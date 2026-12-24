@@ -3,6 +3,7 @@ import {
   withEarlierResources,
 } from "./LibraryResourceLinks";
 import { ToolActivities } from "./ToolActivities";
+import { ToolApprovalCard } from "./ToolApprovalCard";
 import {
   Fragment,
   lazy,
@@ -340,6 +341,7 @@ export function AssistantPanel({
             const reasoning = (tail?.reasoning ?? fullReasoning).trim();
             const tools = tail ? tail.tools : allTools;
             if (tail) timeline = tail.timeline;
+            const approvals = answer === pending ? answer?.approvals : undefined;
             const waiting =
               answer?.phase === "generating" &&
               !content &&
@@ -398,7 +400,7 @@ export function AssistantPanel({
                       : undefined
                   }
                 />
-                {(waiting || answer?.activity) && (
+                {!approvals?.length && (waiting || answer?.activity) && (
                   <Trace className="mb-2" role="status">
                     <TraceLine status="running">
                       <TraceIcon>
@@ -452,7 +454,14 @@ export function AssistantPanel({
                 {answer?.fallback && (
                   <p className="chat-status">{answer.fallback}</p>
                 )}
-                {showNotice && (
+                {approvals?.map((approval) => (
+                  <ToolApprovalCard
+                    key={approval.request.id}
+                    session={session}
+                    approval={approval}
+                  />
+                ))}
+                {!approvals?.length && showNotice && (
                   <p className="chat-status">
                     <span role="status">{status}</span>
                     {noticeRetry && answer === pending && (

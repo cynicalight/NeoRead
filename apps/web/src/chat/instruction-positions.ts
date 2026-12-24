@@ -67,6 +67,8 @@ export class InstructionJournal {
         }
         break;
       case "activity":
+      case "approval":
+      case "approval_end":
       case "done":
       case "error":
       case "fallback":

@@ -280,25 +280,20 @@ export function WorkToolCard({
             {displayJSON(work.request)}
           </ToolSection>
         )}
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-2.5 pb-1 pt-0.5 text-[11px] text-muted-foreground">
-          <span>
-            {work.engine === "go" ? t("NeoRead 工具") : t("内置工具")}
-          </span>
-          {tool.url && /^https?:\/\//i.test(tool.url) && (
-            <a
-              className="text-current underline underline-offset-2"
-              href={tool.url}
-              target="_blank"
-              rel="noreferrer"
-              onClick={(event) => {
-                event.preventDefault();
-                void openExternalLink(event.currentTarget.href);
-              }}
-            >
-              {t("打开网页")}
-            </a>
-          )}
-        </div>
+        {tool.url && /^https?:\/\//i.test(tool.url) && (
+          <a
+            className="inline-block px-2.5 pb-1 text-[11px] text-muted-foreground underline underline-offset-2"
+            href={tool.url}
+            target="_blank"
+            rel="noreferrer"
+            onClick={(event) => {
+              event.preventDefault();
+              void openExternalLink(event.currentTarget.href);
+            }}
+          >
+            {t("打开网页")}
+          </a>
+        )}
       </CollapsibleContent>
       <div
         className={`relative -mb-2 ml-2 flex w-fit max-w-[calc(100%_-_1rem)] flex-wrap items-center gap-x-1.5 bg-background px-1.5 text-[11px] leading-4 tabular-nums [&_svg]:size-3 ${failed ? "text-destructive" : "text-muted-foreground"}`}

@@ -87,6 +87,13 @@ export class RunDiagnostics {
   networkCode = "none";
   partialOutput = false;
   requestCount = 0;
+  private readonly started = performance.now();
+  private firstEventMs?: number;
+  sdkVersion?: string;
+  initMs?: number;
+  reused?: boolean;
+  retries = 0;
+  compactions = 0;
   protocol = "";
   unknownSseEvent?: string;
   unknownJsonType?: string;
@@ -222,6 +229,7 @@ export class RunDiagnostics {
 
   provider(value: unknown) {
     if (!value || typeof value !== "object") return;
+    this.firstEventMs ??= Math.round(performance.now() - this.started);
     const event = value as ProviderFrame;
     if (this.rejected) return;
     if (typeof event.type === "string") {
@@ -434,6 +442,12 @@ export class RunDiagnostics {
       networkCode: this.networkCode,
       partialOutput: this.partialOutput,
       requestCount: this.requestCount,
+      firstEventMs: this.firstEventMs,
+      sdkVersion: this.sdkVersion,
+      initMs: this.initMs,
+      reused: this.reused,
+      retries: this.retries,
+      compactions: this.compactions,
     };
   }
 }

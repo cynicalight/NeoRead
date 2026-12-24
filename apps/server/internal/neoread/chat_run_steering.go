@@ -109,7 +109,7 @@ func (s *Store) persistRunInstruction(ctx context.Context, run *chatRun, index i
 		next.Instructions[index] = instruction
 	}
 	event := chatRunEvent{"run_instruction", json.RawMessage(jsonText(instruction))}
-	next.Events = append(slices.Clone(run.events), event)
+	next.Events = append(run.savedEvents(), event)
 	result, err := s.DB.ExecContext(ctx, "UPDATE chat_runs SET body=? WHERE id=? AND session_id=?", jsonText(next), next.ID, next.SessionID)
 	if err != nil {
 		return err
@@ -120,7 +120,7 @@ func (s *Store) persistRunInstruction(ctx context.Context, run *chatRun, index i
 	}
 	run.record.Instructions = next.Instructions
 	run.record.Events = next.Events
-	run.events = next.Events
+	run.events = append(run.events, event)
 	run.notify()
 	return nil
 }

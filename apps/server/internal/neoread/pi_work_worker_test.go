@@ -22,14 +22,14 @@ func TestWorkWorkerKeepsPiSessionUntilClosed(t *testing.T) {
 	chat := createSessionTest(t, s)
 	path := "/api/documents/doc/chat-sessions/" + chat.ID
 	directory := t.TempDir()
-	patch := func(fields map[string]string) {
+	patch := func(fields map[string]any) {
 		t.Helper()
 		if out := request(t, s, "PATCH", path, strings.NewReader(jsonText(fields))); out.Code != 200 {
 			t.Fatalf("update session: %d %s", out.Code, out.Body.String())
 		}
 	}
 	project := registerWorkspaceTest(t, s, directory)
-	patch(map[string]string{"mode": "work", "workspaceId": project.ID, "workPermission": workNative, "trustedDirectory": project.Directory})
+	patch(map[string]any{"mode": "work", "workspaceId": project.ID, "workPermission": workFullAccess, "workExtensions": true, "trustedDirectory": project.Directory})
 	extensions := filepath.Join(directory, ".pi", "extensions")
 	if err := os.MkdirAll(extensions, 0700); err != nil {
 		t.Fatal(err)
@@ -107,7 +107,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 		t.Helper()
 		request, _, _ := newPiRequest(APIConnection{URL: upstream.URL, Key: "key-" + prompt}, completionRequest{Model: "test"})
 		request.Prompt, request.System, request.DisableRetry, request.Entries = prompt, "Reply to the user", true, entries
-		request.Workspace = &piWorkspace{Directory: directory, AgentDir: agentDir}
+		request.Workspace = &piWorkspace{Directory: directory, AgentDir: agentDir, Permission: workFullAccess, Extensions: true}
 		request.workSession, request.workDocument = chat.ID, "doc"
 		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 		defer cancel()
@@ -127,7 +127,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 	if w == nil {
 		t.Fatal("the Work worker did not stay after its runs")
 	}
-	patch(map[string]string{"mode": "chat"})
+	patch(map[string]any{"mode": "chat"})
 	select {
 	case <-w.done:
 	case <-time.After(10 * time.Second):
@@ -198,7 +198,7 @@ onRPC(createInterface({input:process.stdin}),f=>{
 			s, _ := prepareConversationFixture(t)
 			chat := createSessionTest(t, s)
 			path := "/api/documents/doc/chat-sessions/" + chat.ID
-			patch := func(fields map[string]string) {
+			patch := func(fields map[string]any) {
 				t.Helper()
 				if out := request(t, s, "PATCH", path, strings.NewReader(jsonText(fields))); out.Code != 200 {
 					t.Fatalf("update session: %d %s", out.Code, out.Body.String())
@@ -206,12 +206,12 @@ onRPC(createInterface({input:process.stdin}),f=>{
 			}
 			directory := t.TempDir()
 			project := registerWorkspaceTest(t, s, directory)
-			patch(map[string]string{"mode": "work", "workspaceId": project.ID, "workPermission": workFullAccess, "trustedDirectory": project.Directory})
+			patch(map[string]any{"mode": "work", "workspaceId": project.ID, "workPermission": workFullAccess, "trustedDirectory": project.Directory})
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			_, err := s.runPiGeneration(ctx, piRequest{
 				RunID: id(), Prompt: "test",
-				Workspace:   &piWorkspace{Directory: directory, AgentDir: t.TempDir()},
+				Workspace:   &piWorkspace{Directory: directory, AgentDir: t.TempDir(), Permission: workFullAccess},
 				workSession: chat.ID, workDocument: "doc",
 			}, nil, nil)
 			if err != nil {
@@ -225,9 +225,9 @@ onRPC(createInterface({input:process.stdin}),f=>{
 			}
 			switch change {
 			case "directory":
-				patch(map[string]string{"mode": "work", "workDirectory": t.TempDir()})
+				patch(map[string]any{"mode": "work", "workDirectory": t.TempDir()})
 			case "permission":
-				patch(map[string]string{"workPermission": workReadOnly})
+				patch(map[string]any{"workPermission": workReadOnly})
 			case "session deletion":
 				if out := request(t, s, "DELETE", path, nil); out.Code != 200 {
 					t.Fatal(out.Code, out.Body.String())

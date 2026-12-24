@@ -48,7 +48,6 @@ function examples(mode: Mode, outputLines: number): ToolActivity[] {
     step(
       "bash",
       {
-        engine: "pi",
         request: JSON.stringify({
           command: "python3 scripts/check_references.py notes.md",
           timeout: 30,
@@ -70,7 +69,6 @@ function examples(mode: Mode, outputLines: number): ToolActivity[] {
       },
     ),
     step("edit", {
-      engine: "pi",
       request: JSON.stringify({
         path: "research/notes.md",
         oldText: "待核对",
@@ -82,7 +80,6 @@ function examples(mode: Mode, outputLines: number): ToolActivity[] {
     step(
       "mcp__catalog__lookup",
       {
-        engine: "pi",
         request: JSON.stringify({ query: "attention", limit: 2 }),
         result: running
           ? undefined
@@ -100,15 +97,13 @@ function examples(mode: Mode, outputLines: number): ToolActivity[] {
         finishedAt: running ? undefined : "2026-12-04T08:00:01Z",
       },
     ),
-    step("workspace_read", {
-      engine: "go",
+    step("read", {
       request: JSON.stringify({ path: "research/notes.md", offset: 0 }),
       result: JSON.stringify({ content: "# 阅读笔记\n引用状态：已核对" }),
     }),
     step(
       "read_passage",
       {
-        engine: "go",
         request: JSON.stringify({ pages: { from: 3, to: 3 } }),
         result: JSON.stringify({
           page: 3,
@@ -121,7 +116,6 @@ function examples(mode: Mode, outputLines: number): ToolActivity[] {
     step(
       "library_search",
       {
-        engine: "go",
         request: JSON.stringify({ query: "encoder", limit: 3 }),
         result: JSON.stringify({
           matches: [{ title: "Attention Is All You Need", page: 3 }],
@@ -144,7 +138,6 @@ function examples(mode: Mode, outputLines: number): ToolActivity[] {
     step(
       "web_fetch",
       {
-        engine: "go",
         request: JSON.stringify({ url: "https://example.com/transformer" }),
         result: JSON.stringify({
           source: { title: "Transformer references", id: "W1" },

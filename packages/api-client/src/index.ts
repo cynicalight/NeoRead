@@ -22,9 +22,15 @@ import {
 import {
   ChatStreamError,
   consumeChatStream,
+  type ChatApprovalDecision,
   type ChatStreamEvent,
 } from "./chat-stream";
-export { ChatStreamError, type ChatStreamEvent } from "./chat-stream";
+export {
+  ChatStreamError,
+  type ChatApproval,
+  type ChatApprovalDecision,
+  type ChatStreamEvent,
+} from "./chat-stream";
 import { consumeCiteEvents, type CiteEvent } from "./cite-events";
 export type { CiteEvent } from "./cite-events";
 import createClient from "openapi-fetch";
@@ -1104,6 +1110,7 @@ export const api = {
     sessionId: string,
     input: Pick<Message, "libraries" | "documentIds"> & {
       provider: string;
+      approvalPolicy?: ChatRun["approvalPolicy"];
       prompt: string;
       skill?: string;
       context: string;
@@ -1148,6 +1155,22 @@ export const api = {
     request<{ ok: boolean }>(
       `${chatRunPath(id, sessionId, runId)}/cancel`,
       { method: "POST", signal: AbortSignal.timeout(30_000) },
+    ),
+  resolveChatApproval: (
+    id: string,
+    sessionId: string,
+    runId: string,
+    approvalId: string,
+    decision: ChatApprovalDecision,
+    signal: AbortSignal,
+  ) =>
+    request<{ ok: true }>(
+      `${chatRunPath(id, sessionId, runId)}/approvals/${encodeURIComponent(approvalId)}`,
+      {
+        method: "POST",
+        body: JSON.stringify({ decision }),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+      },
     ),
   steerChatRun: (
     id: string,

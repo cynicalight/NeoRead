@@ -827,7 +827,7 @@ export interface ImageAttachment {
   caption?: string;
 }
 export interface WorkToolTrace {
-  engine: "pi" | "go";
+  engine?: "pi" | "go";
   request?: string;
   output?: string;
   result?: string;
@@ -1260,6 +1260,7 @@ export interface ChatRun {
   startedAt: string;
   finishedAt?: string;
   instructions?: ChatRunInstruction[];
+  approvalPolicy?: "each";
   stoppedOutput?: {
     content?: string;
     reasoning?: string;
@@ -1268,11 +1269,12 @@ export interface ChatRun {
   };
 }
 export type ChatSessionMode = "chat" | "work";
-export type WorkPermission = "read-only" | "workspace-write" | "workspace-native" | "full-access";
+export type WorkPermission = "read-only" | "workspace-write" | "default" | "full-access";
 export interface DocumentChatSession {
   mode?: ChatSessionMode;
   workDirectory?: string;
   workPermission?: WorkPermission;
+  workExtensions?: boolean;
   id: string;
   documentId: string;
   title: string;

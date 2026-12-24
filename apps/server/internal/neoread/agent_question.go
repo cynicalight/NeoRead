@@ -230,6 +230,7 @@ func (s *Server) agentImport(ctx context.Context, root *os.Root, name, library s
 
 func (w *agentStream) follow(o AgentOptions, store *Store, run ChatRun) error {
 	w.steer = o.Steer
+	w.answers = o.ApprovalAnswers
 	for {
 		path := fmt.Sprintf("%s/events?items=1&after=%d", w.base, w.seq)
 		if err := w.client.request(w.ctx, "GET", path, nil, w); err != nil {
@@ -242,7 +243,7 @@ func (w *agentStream) follow(o AgentOptions, store *Store, run ChatRun) error {
 			return w.failure
 		}
 		latest, err := store.latestChatRun(run.SessionID)
-		if err != nil || latest.ID != run.ID || !latest.Resumable || !w.confirm(w.ctx, "本轮已中断，从已确认的检查点继续（可能产生额外费用）？") {
+		if err != nil || latest.ID != run.ID || !latest.Resumable || w.confirm(w.ctx, "本轮已中断，从已确认的检查点继续（可能产生额外费用）？", false) != "approve" {
 			return w.failure
 		}
 		if err := w.client.call(w.ctx, "POST", w.base+"/continue", nil, nil); err != nil {

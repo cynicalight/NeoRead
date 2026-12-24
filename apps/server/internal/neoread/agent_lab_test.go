@@ -224,7 +224,7 @@ func (l *agentLab) reply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	native := l.sample.Scenario == "native" || l.sample.Scenario == "pressure"
-	if slices.Contains(tools, "bash") != native || slices.Contains(tools, "library_import") != native || !native && slices.Contains(tools, "workspace_write") {
+	if slices.Contains(tools, "bash") != native || slices.Contains(tools, "library_import") != native || !native && slices.Contains(tools, "write") {
 		l.t.Errorf("unexpected catalog %v", tools)
 	}
 	answer := "answer"
@@ -485,7 +485,7 @@ func (l *agentLab) measure() {
 		if sample.Scenario == "pressure" {
 			t.Setenv("NEOREAD_PI_WORK_BYTES", "1")
 		}
-		for _, permission := range []string{"workspace-native", workFullAccess} {
+		for _, permission := range []string{workDefault, workFullAccess} {
 			path := l.session(permission)
 			l.turn(path, "native-cold", "native")
 			l.turn(path, "native-warm", "again")

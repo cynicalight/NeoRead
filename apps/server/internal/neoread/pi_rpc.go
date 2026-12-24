@@ -166,6 +166,8 @@ func decodePiFrame(line []byte) (piEvent, error) {
 		switch f.Method {
 		case "thread/checkpoint":
 			e.Type = "checkpoint"
+		case "workspace/operation":
+			e.Type = "workspace_operation"
 		case "item/text/delta":
 			e.Type = "draft"
 		default:
@@ -177,7 +179,7 @@ func decodePiFrame(line []byte) (piEvent, error) {
 				return piEvent{}, invalid
 			}
 		}
-		callback := e.Type == "tool" || e.Type == "checkpoint" || e.Type == "approval"
+		callback := e.Type == "tool" || e.Type == "checkpoint" || e.Type == "approval" || e.Type == "workspace_operation"
 		if callback != (f.ID != "") {
 			return piEvent{}, invalid
 		}

@@ -136,7 +136,7 @@ func TestKimiCodeDiscoveryAndGeneration(t *testing.T) {
 		turn.Prompt, turn.System, turn.DisableRetry = "test", "reply", true
 		turn.translation = route == "translation"
 		if route == "work" {
-			turn.Workspace = &piWorkspace{Directory: t.TempDir(), AgentDir: t.TempDir()}
+			turn.Workspace = &piWorkspace{Directory: t.TempDir(), AgentDir: t.TempDir(), Permission: workFullAccess}
 		}
 		result, err := s.runPiGeneration(t.Context(), turn, func(piEvent) error { return nil }, nil)
 		if err != nil || result.Text != "success" {
