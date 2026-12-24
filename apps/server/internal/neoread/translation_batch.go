@@ -155,7 +155,11 @@ func translationPrompt(doc Document, m translationInput, batch translationBatch,
 		Batch       translationBatch `json:"batch"`
 	}{doc.Title, doc.Author, frontMatter, batch})
 	if _, pdf := m.(layoutManifest); pdf && doc.Type != "epub" {
-		return pdfParagraphPrompt + sourceRule + "\n" + translationStyle(instructions) + "输入资料：\n" + string(data) + "\n逐句检查 parts 按序完整覆盖，跨块续句只翻译一次，多句段落必须输出多个元素。逐句核对 source 和 target 中每个 $...$ 公式完全相同，parts.text 只复制原始片段。"
+		boundary := "没有 mayContinueFrom 的块必须另起一行，即使看似续句也不能跨过图题、缺块或范围边界。"
+		if !batch.hasEdges() {
+			boundary = fmt.Sprintf("本批没有允许续接的边。必须独立输出 %d 行，每个输入块各一行，即使是半句也只翻译本块。每个 parts 只能引用本行 blockId。", len(batch.Paragraphs))
+		}
+		return pdfParagraphPrompt + sourceRule + "\n" + translationStyle(instructions) + "输入资料：\n" + string(data) + "\n" + boundary + "逐句检查 parts 按序完整覆盖，多句段落必须输出多个元素。逐句核对 source 和 target 中每个 $...$ 公式完全相同，parts.text 只复制原始片段。"
 	}
 	return `翻译输入 JSON 中 batch.paragraphs 列出的段落。
 只输出 JSONL，每段一行，顺序与输入一致，不输出说明、代码围栏或外层数组。以下两行只示范格式，blockId 为示意，不要输出示例行：

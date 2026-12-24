@@ -315,6 +315,51 @@ func TestPDFContinuationLayoutParts(t *testing.T) {
 		}
 	}
 }
+func TestPDFCannotJoinAcrossFigureOnRetry(t *testing.T) {
+	m := continuationFixture()
+	m.Blocks[2].Label = "figure_title"
+	input := selectTranslationBlocks(m, []string{"p1-b1", "p2-b2"})
+	batch := translationBatches(input, input.translationItems(), 1000)[0]
+	if batch.hasEdges() || len(batch.Paragraphs) != 2 {
+		t.Fatal(batch)
+	}
+	for _, joined := range []bool{false, true} {
+		var rows []TranslationBlock
+		d := newTranslationJSONL(batch, func(row TranslationBlock) error { rows = append(rows, row); return nil })
+		d.pdf = true
+		text := continuationLine + "\n"
+		if !joined {
+			text = translationParagraphLine(batch.Paragraphs[0]) + translationParagraphLine(batch.Paragraphs[1])
+		}
+		if err := d.feed(text); err != nil {
+			t.Fatal(err)
+		}
+		if joined && len(rows) != 0 || !joined && (len(rows) != 2 || rows[0].Group != nil || rows[1].Group != nil) {
+			t.Fatal(joined, rows)
+		}
+	}
+}
+
+func TestPDFKaTeXMinusRetainsOriginalRange(t *testing.T) {
+	const raw = "Hidden state h t − 1."
+	p := translationParagraph{BlockID: "a", Source: raw + " Next."}
+	for _, formula := range []string{"$h_{t-1}$", "$h_{t+1}$", "$h_{t1}$", "h t - 1"} {
+		rows := decodePDFParagraph([]translationParagraph{p}, []TranslationSentence{
+			{Source: "Hidden state " + formula + ".", Target: "隐藏状态" + formula + "。", Parts: []pdfSentencePart{{BlockID: p.BlockID, Text: raw}}},
+			{Source: "Next.", Target: "下一句。"},
+		})
+		if formula != "$h_{t-1}$" {
+			if rows != nil {
+				t.Fatal(formula, rows)
+			}
+			continue
+		}
+		if len(rows) != 1 || rows[0].Sentences[0].Anchor != raw || rows[0].Sentences[1].Parts[0].Start != utf16Length(raw)+1 {
+			t.Fatal(rows)
+		}
+	}
+}
+
 func TestPDFMovedScriptsRequireLayoutEvidence(t *testing.T) {
 	const a = "Keys have dimension d , and values have dimension √ d ."
 	const b = "We then apply the softmax k v function."

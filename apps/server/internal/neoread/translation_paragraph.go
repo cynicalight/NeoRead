@@ -309,7 +309,20 @@ func pdfFormulaText(s string) string {
 // Normalize only the model's repaired sentence. Explicit parts must still
 // match the extracted text and all offsets refer to that original string.
 func consumePDFSource(source, sentence string) (string, bool) {
-	text := pdfFormulaText(sentence)
+	part, ok := consumePDFFormulaText(source, pdfFormulaText(sentence))
+	if ok || !strings.Contains(source, "−") || !strings.Contains(sentence, "-") {
+		return part, ok
+	}
+	// TeX renders ASCII '-' as a minus operator in math mode. Do not fold
+	// punctuation in prose or change the byte lengths of extracted anchors.
+	marked := strings.ReplaceAll(sentence, `\$`, pdfLiteralDollar)
+	marked = pdfMath.ReplaceAllStringFunc(marked, func(math string) string {
+		return strings.ReplaceAll(math, "-", "−")
+	})
+	return consumePDFFormulaText(source, pdfFormulaText(marked))
+}
+
+func consumePDFFormulaText(source, text string) (string, bool) {
 	rest := source
 	for {
 		part, tail, bar := strings.Cut(text, pdfFractionBar)
