@@ -12,6 +12,7 @@ import {
   type DocumentPrefs,
 } from "./codes";
 import { createEngine, type CiteEngine } from "./engine";
+import { CUSTOM_STYLE } from "./footnote-template";
 import type {
   CiteCommand,
   DocumentField,
@@ -111,10 +112,29 @@ export class CiteSession {
     }
   }
 
-  private async prefs(doc: Loaded, ask: boolean) {
-    if (doc.data && !ask) return doc.data;
+  private async preferences(doc: Loaded, ask: boolean) {
+    const existing = !ask && doc.data;
+    if (existing) {
+      const { styleId, locale, template } = existing.prefs;
+      return {
+        data: existing,
+        engine: await createEngine(styleId, locale, template),
+      };
+    }
     const prefs = await this.ui.documentPrefs(doc.data?.prefs ?? null);
     if (!prefs) return null;
+    if (
+      prefs.styleId === CUSTOM_STYLE &&
+      doc.fields.some((f) => f.parsed.kind === "bibliography")
+    ) {
+      await this.ui.alert(t("文档已有参考文献表，无法切换到自定义期刊脚注。"));
+      return null;
+    }
+    const engine = await createEngine(
+      prefs.styleId,
+      prefs.locale,
+      prefs.template,
+    );
     const data: DocumentData = {
       dataVersion: 1,
       sessionID: doc.data?.sessionID || newCitationID(),
@@ -125,7 +145,7 @@ export class CiteSession {
       data: serializeDocumentData(data),
     });
     doc.data = data;
-    return data;
+    return { data, engine };
   }
 
   /** Citations in document order with their current note numbers and data. */
@@ -191,6 +211,7 @@ export class CiteSession {
         if (code !== field.code.trim()) update.code = code;
         if (update.code || update.text) updates.push(update);
       } else if (field.parsed.kind === "bibliography") {
+        if (engine.style.id === CUSTOM_STYLE) continue;
         // Word mishandles an empty field result, so an empty list keeps a placeholder.
         const result = formatted.bibliography || {
           entries: [[{ text: "{Bibliography}" }]],
@@ -222,9 +243,9 @@ export class CiteSession {
 
   private async addEditCitation() {
     let doc = await load(this.port);
-    const data = await this.prefs(doc, false);
-    if (!data) return;
-    const engine = await createEngine(data.prefs.styleId, data.prefs.locale);
+    const selected = await this.preferences(doc, false);
+    if (!selected) return;
+    const { engine, data } = selected;
     const cursor = doc.cursor === null ? null : doc.fields[doc.cursor];
     if (cursor?.parsed.kind === "bibliography") {
       await this.ui.alert(
@@ -297,9 +318,9 @@ export class CiteSession {
 
   private async addEditBibliography() {
     let doc = await load(this.port);
-    const data = await this.prefs(doc, false);
-    if (!data) return;
-    const engine = await createEngine(data.prefs.styleId, data.prefs.locale);
+    const selected = await this.preferences(doc, false);
+    if (!selected) return;
+    const { engine } = selected;
     if (!engine.style.hasBibliography) {
       await this.ui.alert(t("当前引用样式没有参考文献表。"));
       return;
@@ -328,14 +349,14 @@ export class CiteSession {
   private async setDocPrefs() {
     const doc = await load(this.port);
     const before = doc.data?.prefs;
-    const data = await this.prefs(doc, true);
-    if (!data) return;
-    const engine = await createEngine(data.prefs.styleId, data.prefs.locale);
+    const selected = await this.preferences(doc, true);
+    if (!selected) return;
+    const { engine } = selected;
     if (
       before &&
       doc.fields.some((f) => f.parsed.kind === "citation") &&
-      (await createEngine(before.styleId, before.locale)).style.noteStyle !==
-        engine.style.noteStyle
+      (await createEngine(before.styleId, before.locale, before.template)).style
+        .noteStyle !== engine.style.noteStyle
     )
       await this.ui.alert(
         t("已有引注会保留在原来的位置，不会在正文和脚注之间移动。"),
@@ -349,9 +370,9 @@ export class CiteSession {
       await this.ui.alert(t("文档中还没有 NeoRead 引注。"));
       return;
     }
-    const data = await this.prefs(doc, false);
-    if (!data) return;
-    const engine = await createEngine(data.prefs.styleId, data.prefs.locale);
+    const selected = await this.preferences(doc, false);
+    if (!selected) return;
+    const { engine } = selected;
     await this.update(doc, engine, { force: true });
   }
 

@@ -1,5 +1,5 @@
 import type { NoteType } from "./protocol";
-import { randomUUID } from "@neoread/api";
+import { randomUUID, type FootnoteTemplate } from "@neoread/api";
 
 /**
  * NeoRead's own field codes. The JSON follows the CSL citation schema so every
@@ -45,6 +45,7 @@ export type BibliographyData = {
 
 export type DocumentPrefs = {
   styleId: string;
+  template?: FootnoteTemplate;
   locale: string;
   noteType: NoteType;
   automaticUpdates: boolean;
@@ -178,6 +179,16 @@ export function parseDocumentData(data: string): DocumentData | null {
           : newCitationID(),
       prefs: {
         styleId: prefs.styleId,
+        ...(record(prefs.template) &&
+        typeof prefs.template.name === "string" &&
+        typeof prefs.template.pattern === "string"
+          ? {
+              template: {
+                name: prefs.template.name,
+                pattern: prefs.template.pattern,
+              },
+            }
+          : {}),
         locale: typeof prefs.locale === "string" ? prefs.locale : "",
         noteType: ([0, 1, 2] as const).includes(prefs.noteType as NoteType)
           ? (prefs.noteType as NoteType)
