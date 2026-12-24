@@ -119,6 +119,20 @@ it("projects a continuation-page selection to its own sentence in the first row"
       rows,
     ),
   ).toEqual(["丁。"]);
+  const legacy = (source: string) =>
+    project(
+      {
+        type: "pdf",
+        page: 2,
+        sourceAnchors: [{ blockId: "1", page: 2, bounds, source }],
+      },
+      rows,
+    );
+  // "One." is also present on the first page, outside the saved member.
+  expect(legacy("One.")).toEqual(["乙。丙。"]);
+  expect(legacy("One. Two.")).toEqual(["乙。丙。", "丁。"]);
+  expect(legacy(".")).toEqual([]);
+  expect(legacy("missing")).toEqual([]);
 });
 
 it("takes the union of matched units across EPUB chapters and PDF reflow pages", () => {

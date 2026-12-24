@@ -125,7 +125,31 @@ export function pairedMarks(
         );
         if (owner) {
           const { start, end } = a;
-          if (start === undefined || end === undefined) continue;
+          if (start === undefined || end === undefined) {
+            // Legacy anchors have no offsets. Count matches only inside the
+            // physical member, even when the quote spans several sentences.
+            const quote = compact(a.source);
+            if (!quote) continue;
+            const pieces = owner.sentences.map((s) =>
+              compact(
+                (s.parts ?? [])
+                  .filter((p) => p.blockId === a.blockId)
+                  .map((p) => p.text)
+                  .join(""),
+              ),
+            );
+            const full = pieces.join("");
+            const at = full.indexOf(quote);
+            if (at < 0 || at !== full.lastIndexOf(quote)) continue;
+            let offset = 0;
+            for (const [i, piece] of pieces.entries()) {
+              if (!piece) continue;
+              if (offset >= at + quote.length) break;
+              offset += piece.length;
+              if (offset > at) draw(target(owner.blockId, i));
+            }
+            continue;
+          }
           owner.sentences.forEach((s, i) => {
             if (
               s.parts?.some(
