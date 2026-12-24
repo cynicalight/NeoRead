@@ -4258,11 +4258,17 @@ body[data-resizing] * {
   scrollbar-width: thin;
 }
 .library-trays {
+  /* Keep the two shadows inside their half of the tray gap. */
+  --content-tray-shadow: 0 1px 3px rgb(0 0 0 / 4%), 0 0 0 1px rgb(0 0 0 / 2%);
   display: flex;
   flex: 1;
   min-width: 0;
   position: relative;
   container: library-trays / inline-size;
+}
+.dark .library-trays {
+  --content-tray-shadow:
+    0 1px 3px rgb(0 0 0 / 12%), 0 0 0 1px rgb(255 255 255 / 4%);
 }
 .library-trays > [data-base-ui-portal]:has(> .detail-sheet) {
   display: contents;
