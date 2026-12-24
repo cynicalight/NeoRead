@@ -14,6 +14,8 @@ import (
 )
 
 type TranslationSentence struct {
+	Parts          []pdfSentencePart `json:"parts,omitempty"`
+	ParagraphStart bool              `json:"paragraphStart,omitempty"`
 	// Source is the model's sentence, which may repair extraction errors.
 	Source string `json:"source"`
 	Target string `json:"target"`
@@ -22,6 +24,8 @@ type TranslationSentence struct {
 	Anchor string `json:"anchor,omitempty"`
 }
 type TranslationBlock struct {
+	AttemptID       string                `json:"attemptId,omitempty"`
+	Group           *pdfParagraphGroup    `json:"group,omitempty"`
 	BlockID         string                `json:"blockId"`
 	SourceHash      string                `json:"sourceHash"`
 	Status          string                `json:"status"`
@@ -175,6 +179,7 @@ SELECT 1 FROM translations t WHERE t.document_id=previous.document_id AND t.bloc
 	}
 	idle := replaced || d.Library == "books" || d.Type == "epub"
 	if layout, ok := m.(layoutManifest); ok {
+		invalidatePDFGroups(layout, saved)
 		return composeRows(layout.Blocks, saved, translated, replaced, idle), nil
 	}
 	result := []TranslationBlock{}
@@ -391,7 +396,20 @@ func (s *Server) requestTranslation(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "请先开始翻译")
 		return
 	}
-	if req.Force {
+	var group *pdfParagraphGroup
+	if req.BlockID != "" && d.Type == "pdf" {
+		// The previous generation owns the retry scope, but only the live
+		// rows below can tell us whether a replacement is already running.
+		visible, readErr := s.visibleTranslations(d.ID, selectTranslationBlocks(m, []string{req.BlockID}))
+		if readErr != nil {
+			fail(w, 500, "无法读取译文")
+			return
+		}
+		if len(visible) > 0 && (req.Force || visible[0].Status == "failed") {
+			group = visible[0].Group
+		}
+	}
+	if req.Force || group != nil {
 		if p.Retranslating || s.blockedProcessing[d.ID] || p.Phase == "learning" {
 			fail(w, 409, "正文仍在解析中")
 			return
@@ -400,8 +418,11 @@ func (s *Server) requestTranslation(w http.ResponseWriter, r *http.Request) {
 			fail(w, 409, "请先暂停或完成当前章节翻译，再重新翻译单个段落")
 			return
 		}
-		selected := selectTranslationBlocks(m, []string{req.BlockID})
-		items, readErr := s.translations(d.ID, selected)
+		ids := []string{req.BlockID}
+		if group != nil {
+			ids = group.Members
+		}
+		items, readErr := s.translations(d.ID, selectTranslationBlocks(m, ids))
 		if readErr != nil {
 			fail(w, 500, "无法读取译文")
 			return
@@ -410,7 +431,7 @@ func (s *Server) requestTranslation(w http.ResponseWriter, r *http.Request) {
 			fail(w, 404, "没有可翻译的段落")
 			return
 		}
-		if err = s.queueTranslationBlock(p, items[0]); err != nil {
+		if err = s.queueTranslationBlock(p, items); err != nil {
 			s.diagnosticEvent(slog.LevelError, "translation.block_queue_failed", "documentId", d.ID, "blockId", req.BlockID, "errorCode", ErrorSave)
 			fail(w, 500, "无法保存翻译任务")
 			return
@@ -484,6 +505,8 @@ func parseTranslationSource(raw string, paragraph translationParagraph, repairPD
 	var joined strings.Builder
 	for i, sentence := range out.Sentences {
 		out.Sentences[i].Anchor = ""
+		out.Sentences[i].Parts = nil
+		out.Sentences[i].ParagraphStart = false
 		if strings.TrimSpace(sentence.Source) == "" || strings.TrimSpace(sentence.Target) == "" {
 			return nil, errors.New("译文存在空句，请重试此段")
 		}

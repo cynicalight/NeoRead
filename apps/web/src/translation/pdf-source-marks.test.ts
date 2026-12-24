@@ -32,6 +32,91 @@ const reflow = () => {
     '<span data-source-sentence="1">Alpha gamma.</span></div>';
 };
 
+it("rejects ambiguous continuation marks when the original offset is unavailable", () => {
+  reflow();
+  const ranges = (saved: typeof anchor & { text?: string; start?: number }) =>
+    pdfSourceMarkRanges(
+      host,
+      mark({ type: "pdf", page: 1, sourceAnchors: [saved] }),
+      blocks,
+      {} as ReaderAdapter,
+      [
+        {
+          blockId: "b",
+          sourceHash: "b",
+          status: "complete",
+          group: { generation: "old", members: ["b", "next"] },
+          sentences: [
+            {
+              source: "Alpha beta. Alpha gamma.",
+              target: "译文",
+              parts: [
+                {
+                  blockId: "b",
+                  sourceHash: "b",
+                  page: 1,
+                  start: 0,
+                  end: 24,
+                  text: "Alpha beta. Alpha gamma.",
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    );
+  expect(ranges(anchor)).toEqual([]);
+  expect(ranges({ ...anchor, text: "Older Alpha", start: 6 })).toEqual([]);
+  expect(
+    ranges({ ...anchor, text: "Alpha beta. Alpha gamma.", start: 12 }).at(0)
+      ?.startContainer.parentElement?.dataset.sourceSentence,
+  ).toBe("1");
+});
+
+it("restricts a PDF rectangle to the covered member of a repeated quote", () => {
+  reflow();
+  const members = ["b", "next"];
+  const physical = ["Alpha beta.", "Alpha gamma."].map((text, i) => ({
+    id: members[i] ?? "",
+    text,
+    page: i + 1,
+    bounds,
+    label: "text",
+  }));
+  const ranges = pdfSourceMarkRanges(
+    host,
+    mark({ type: "pdf", page: 2, quote: "Alpha", rects: [bounds] }),
+    physical,
+    {} as ReaderAdapter,
+    [
+      {
+        blockId: "b",
+        sourceHash: "b",
+        status: "complete",
+        group: { generation: "g", members },
+        sentences: physical.map((b) => ({
+          source: b.text,
+          target: "译文",
+          parts: [
+            {
+              blockId: b.id,
+              sourceHash: b.id,
+              page: b.page,
+              start: 0,
+              end: b.text.length,
+              text: b.text,
+            },
+          ],
+        })),
+      },
+    ],
+  );
+  expect(texts(ranges)).toEqual(["Alpha"]);
+  expect(
+    ranges.at(0)?.startContainer.parentElement?.dataset.sourceSentence,
+  ).toBe("1");
+});
+
 it("uses saved offsets while the paragraph renders the same text", () => {
   reflow();
   const ranges = pdfSourceMarkRanges(

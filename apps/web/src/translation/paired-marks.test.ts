@@ -86,6 +86,41 @@ it("maps a half-open slice to the second repeated unit, including every target s
     project(loc, [{ ...data[0], sentences: data[0].sentences.slice(1) }]),
   ).toEqual([]);
 });
+it("projects a continuation-page selection to its own sentence in the first row", () => {
+  const group = { generation: "g", members: ["0", "1"] };
+  const rows = data.map((row, i) => ({
+    ...row,
+    group,
+    sentences: i
+      ? []
+      : row.sentences.map((s, j) => ({
+          ...s,
+          parts: [
+            {
+              blockId: j ? "1" : "0",
+              page: j ? 2 : 1,
+              sourceHash: j ? "b" : "a",
+              start: j === 2 ? 5 : 0,
+              end: j === 2 ? 9 : 5,
+              text: j === 2 ? "Two." : "One. ",
+            },
+          ],
+        })),
+  }));
+  expect(
+    project(
+      {
+        type: "pdf",
+        page: 2,
+        sourceAnchors: [
+          { blockId: "1", page: 2, bounds, source: "Two.", start: 5, end: 9 },
+        ],
+      },
+      rows,
+    ),
+  ).toEqual(["丁。"]);
+});
+
 it("takes the union of matched units across EPUB chapters and PDF reflow pages", () => {
   const expected = ["乙。丙。", "丁。", "合并。"];
   expect(

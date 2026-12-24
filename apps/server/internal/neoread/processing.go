@@ -95,6 +95,8 @@ type PDFBlock struct {
 	OCRLines []pdfOCRLine `json:"ocrLines,omitempty"`
 }
 type layoutManifest struct {
+	// Unfiltered reading order for scoped translation. Never send its text as context.
+	readingOrder []PDFBlock
 	// PDF document information (Title, Author, …) as read by PDF.js.
 	Metadata             map[string]any `json:"metadata"`
 	ScanDetectionVersion int            `json:"scanDetectionVersion,omitempty"`

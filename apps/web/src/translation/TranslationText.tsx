@@ -218,6 +218,11 @@ export function ReflowSource({
             key={i}
             className="reflow-sentence"
             data-source-sentence={i}
+            style={
+              translation?.sentences[i]?.paragraphStart
+                ? { display: "block", marginBlockStart: "1em" }
+                : undefined
+            }
             data-anchor={display ? part : undefined}
           >
             {sourceText(display ?? part, block.id, onCitation)}
@@ -426,6 +431,11 @@ function TranslationContent({
                 key={i}
                 className="translation-sentence"
                 data-sentence={preview ? undefined : i}
+                style={
+                  sentence.paragraphStart
+                    ? { display: "block", marginBlockStart: "1em" }
+                    : undefined
+                }
                 data-linked={(!preview && linked.includes(i)) || undefined}
               >
                 <MessageMarkdown

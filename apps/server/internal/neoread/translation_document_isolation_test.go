@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -31,6 +33,12 @@ func TestConcurrentDocumentTranslationCancellationIsIsolated(t *testing.T) {
 		t.Fatal(err)
 	}
 	second.Enabled = true
+	if err := os.MkdirAll(s.analysisDir("doc2"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.analysisDir("doc2"), "manifest.json"), []byte(jsonText(manifest)), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Store.saveProcessing(second); err != nil {
 		t.Fatal(err)
 	}

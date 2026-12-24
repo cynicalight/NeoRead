@@ -1,0 +1,341 @@
+package neoread
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
+
+// Cross-column example reported by SkylanF in NeoRead #400. The regression
+// cases for physical IDs and right-hand selections follow liru55's #408/#425.
+func continuationFixture() layoutManifest {
+	return layoutManifest{Pages: 2, Blocks: []PDFBlock{
+		{ID: "p1-b1", Page: 1, Label: "text", Text: "We study users’"},
+		{ID: "p1-b2", Page: 1, Label: "footnote", Text: "A note."},
+		{ID: "p2-b1", Page: 2, Label: "header", Text: "HEADER"},
+		{ID: "p2-b2", Page: 2, Label: "text", Text: "epistemic activity. Next."},
+	}}
+}
+
+const continuationLine = `{"blockId":"p1-b1","sentences":[{"source":"We study users’ epistemic activity.","target":"我们研究用户的认知活动。","parts":[{"blockId":"p1-b1","text":"We study users’"},{"blockId":"p2-b2","text":"epistemic activity."}]},{"source":"Next.","target":"下一项。","parts":[{"blockId":"p2-b2","text":"Next."}]}]}`
+
+func TestPDFContinuationWindow(t *testing.T) {
+	m := continuationFixture()
+	batches := translationBatches(m, m.translationItems(), 3)
+	if len(batches) != 2 || len(batches[0].Paragraphs) != 2 || batches[1].Paragraphs[0].BlockID != "p1-b2" {
+		t.Fatal(batches)
+	}
+	batch := batches[0]
+	var saved []TranslationBlock
+	d := newTranslationJSONL(batch, func(b TranslationBlock) error { saved = append(saved, b); return nil })
+	if err := d.feed(continuationLine + "\n"); err != nil || len(saved) != 2 || len(saved[0].Sentences) != 2 || len(saved[1].Sentences) != 0 || saved[1].Group == nil || saved[0].Sentences[1].Parts[0].Start != 20 {
+		t.Fatal(err, saved, d.invalid)
+	}
+	md, err := translationExportMarkdown("Example", m, saved, nil, nil)
+	if err != nil || strings.Count(md, "认知活动") != 1 || strings.Count(md, "下一项") != 1 || strings.Contains(md, "尚未翻译") || !strings.Contains(md, "2 / 2") {
+		t.Fatal(err, md)
+	}
+	for i := range saved {
+		saved[i].Status = "failed"
+	}
+	md, err = translationExportMarkdown("Example", m, saved, nil, nil)
+	if err != nil || strings.Count(md, "认知活动") != 1 || !strings.Contains(md, "2 / 2") {
+		t.Fatal("lost previous translation", err, md)
+	}
+	if !splitsPDFGroup(layoutManifest{Blocks: m.Blocks[3:]}, saved) {
+		t.Fatal("partial page retranslation would split the group")
+	}
+	for _, raw := range []string{strings.Replace(continuationLine, "epistemic activity.", "activity.", 1), strings.ReplaceAll(continuationLine, "p2-b2", "p1-b2"), strings.ReplaceAll(continuationLine, "Next.", "Next"), continuationLine + "\n" + continuationLine, translationParagraphLine(batch.Paragraphs[1])} {
+		decoder := newTranslationJSONL(batch, func(TranslationBlock) error { return nil })
+		if err := decoder.feed(raw + "\n"); err != nil || !decoder.broken {
+			t.Fatalf("accepted corrupt coverage %s", raw)
+		}
+	}
+	m.Blocks[1].Label = "paragraph_title"
+	scoped := selectTranslationBlocks(m, []string{"p1-b1", "p2-b2"})
+	if translationBatches(scoped, scoped.translationItems(), 100)[0].hasEdges() {
+		t.Fatal("filtered heading permitted a merge")
+	}
+	m = continuationFixture()
+	m.Blocks[3].Page = 1
+	m.Blocks[3].Bounds.X = .6
+	if !translationBatches(m, m.translationItems(), 3)[0].hasEdges() {
+		t.Fatal("column boundary split")
+	}
+}
+func TestPDFContinuationExtractedWords(t *testing.T) {
+	p := translationParagraph{BlockID: "a", Source: "Choose ver- sion 𝑋 𝑖. Next."}
+	rows := decodePDFParagraph([]translationParagraph{p}, []TranslationSentence{
+		{Source: "Choose version $X_i$.", Target: "选择版本 $X_i$。", Parts: []pdfSentencePart{{BlockID: "a", Text: "Choose version X i."}}},
+		{Source: "Next.", Target: "下一项。"},
+	})
+	if len(rows) != 1 || rows[0].Sentences[0].Parts[0].Text != "Choose ver- sion 𝑋 𝑖." || rows[0].Sentences[1].Parts[0].Start != utf16Length("Choose ver- sion 𝑋 𝑖. ") {
+		t.Fatal(rows)
+	}
+	for _, bad := range [][2]string{{"record-local", "recordlocal"}, {"5- 10", "510"}, {"ver- sion", "versio"}, {"𝑋 𝑖", "X j"}} {
+		if pdfSentenceValid(TranslationSentence{Source: bad[1], Target: "译文"}, bad[0]) {
+			t.Fatal(bad)
+		}
+	}
+}
+
+func TestPDFContinuationBatchCoverage(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		heading bool
+		sizes   []int
+	}{
+		{"structural boundary", true, []int{2, 3, 2}},
+		{"over budget continuous text", false, []int{3, 3, 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := layoutManifest{Pages: 1}
+			for i := range 7 {
+				m.Blocks = append(m.Blocks, PDFBlock{ID: fmt.Sprintf("b%d", i), Page: 1, Label: "text", Text: fmt.Sprintf("%d%s.", i, strings.Repeat("文", 3998))})
+			}
+			if tc.heading {
+				m.Blocks[1].Label = "paragraph_title"
+			}
+			batches := translationBatches(m, m.translationItems(), translationBatchCharacters)
+			if len(batches) != len(tc.sizes) {
+				t.Fatal(len(batches))
+			}
+			var saved []TranslationBlock
+			for i, b := range batches {
+				if len(b.Paragraphs) != tc.sizes[i] || b.Paragraphs[0].Previous != "" {
+					t.Fatalf("batch %d has %d writable blocks or crosses boundary", i, len(b.Paragraphs))
+				}
+				d := newTranslationJSONL(b, func(row TranslationBlock) error { saved = append(saved, row); return nil })
+				d.pdf = true
+				for _, p := range b.Paragraphs {
+					line := strings.Replace(translationParagraphLine(p), "译文。", "译文"+p.BlockID+"。", 1)
+					if err := d.feed(line); err != nil || d.broken {
+						t.Fatal(p.BlockID, err)
+					}
+				}
+			}
+			md, err := translationExportMarkdown("Example", m, saved, nil, nil)
+			if err != nil || len(saved) != len(m.Blocks) {
+				t.Fatal(err, len(saved))
+			}
+			for i, b := range m.Blocks {
+				if saved[i].BlockID != b.ID || saved[i].Sentences[0].Source != b.Text || strings.Count(md, "译文"+b.ID+"。") != 1 {
+					t.Fatal(b.ID)
+				}
+			}
+		})
+	}
+}
+
+func TestPDFContinuationStrictEvidence(t *testing.T) {
+	greek := TranslationSentence{Source: `Let $\alpha$ be fixed.`, Target: `令 $\alpha$ 固定。`}
+	if !pdfSentenceValid(greek, "Let α be fixed.") || pdfSentenceValid(greek, "Let β be fixed.") {
+		t.Fatal("Greek formula must preserve the extracted variable")
+	}
+	if !pdfSentenceValid(TranslationSentence{Source: "Repeat $h$ times with $d_k$.", Target: "使用 $d_k$ 重复 $h$ 次。"}, "Repeat h times with d k.") || pdfSentenceValid(TranslationSentence{Source: "Repeat $h$ times with $d_k$.", Target: "使用 $d_k$ 重复 $d_k$ 次。"}, "Repeat h times with d k.") {
+		t.Fatal("formula multiplicity or Chinese word order")
+	}
+	p := translationParagraph{BlockID: "a", Source: "A long unmodified introduction. Take 5 mg."}
+	if got := decodePDFParagraph([]translationParagraph{p}, []TranslationSentence{{Source: "A long unmodified introduction.", Target: "很长的引言。"}}); got != nil {
+		t.Fatal("single block lost a dose")
+	}
+	m := layoutManifest{Blocks: []PDFBlock{{ID: "a", Label: "text", Page: 1, Text: "Take 5 mg of x 2."}, {ID: "b", Label: "text", Page: 1, Text: "See Fig. 6", MathText: "See Fig.^{6}"}}}
+	input := m.translationParagraphs()
+	good := []TranslationSentence{{Source: "Take 5 mg of $x^2$.", Target: "取 5 mg 的 $x^2$。", Parts: []pdfSentencePart{{BlockID: "a", Text: input[0].Source}}}, {Source: input[1].Prompt, Target: "见图。[[cite:b:1]]", Parts: []pdfSentencePart{{BlockID: "b", Text: input[1].Source}}}}
+	for _, change := range []string{"", "unit", "formula", "cite"} {
+		var rows []TranslationSentence
+		_ = json.Unmarshal([]byte(jsonText(good)), &rows)
+		switch change {
+		case "unit":
+			rows[0].Target = "取 5 g 的 $x^2$。"
+		case "formula":
+			rows[0].Target = "取 5 mg 的 $x^3$。"
+		case "cite":
+			rows[1].Target = "见图。"
+		}
+		if (decodePDFParagraph(input, rows) != nil) != (change == "") {
+			t.Fatal(change, rows)
+		}
+	}
+}
+func TestPDFContinuationRangeSkipsCompleteGroup(t *testing.T) {
+	s, _, m := bookFixture(t)
+	m.Blocks = m.Blocks[:3]
+	m.Blocks[0].Text, m.Blocks[1].Text = "Across", "pages."
+	m.Blocks[2].ID, m.Blocks[2].Page, m.Blocks[2].Text = "p2-b2", 2, "Later."
+	if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), []byte(jsonText(m)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rows := decodePDFParagraph(m.translationParagraphs(), []TranslationSentence{{Source: "Across pages.", Target: "跨页。", Parts: []pdfSentencePart{{BlockID: "p1-b1", Text: "Across"}, {BlockID: "p2-b1", Text: "pages."}}}})
+	if len(rows) != 2 {
+		t.Fatal(rows)
+	}
+	for _, row := range rows {
+		if err := s.saveTranslation("doc", row, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := request(t, s, "POST", "/api/documents/doc/translations/range", strings.NewReader(`{"fromPage":2,"toPage":2,"retranslate":true}`))
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "跨页段落") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if code, result := requestRange(t, s, 2, 2); code != 202 || result.Queued != 1 || result.Characters != len("Later.") {
+		t.Fatal(code, result)
+	}
+	if statuses := translationStatuses(t, s, "doc", m); statuses["p1-b1"] != "complete" || statuses["p2-b1"] != "complete" || statuses["p2-b2"] != "pending" {
+		t.Fatal(statuses)
+	}
+}
+
+func TestPDFContinuationPartialMark(t *testing.T) {
+	s, _, m := translationFixture(t)
+	ps := m.translationParagraphs()
+	rows := decodePDFParagraph(ps, []TranslationSentence{{Source: ps[0].Source + " " + ps[1].Source, Target: "译文及译文", Parts: []pdfSentencePart{{BlockID: ps[0].BlockID, Text: ps[0].Source}, {BlockID: ps[1].BlockID, Text: ps[1].Source}}}})
+	old := rows[0]
+	part := translationMarkRange{BlockID: old.BlockID, SourceHash: old.SourceHash, Start: 3, End: 5, SentenceIndexes: []int{0}, SourceText: old.Sentences[0].Source, TargetText: old.Sentences[0].Target}
+	a := Annotation{ID: "partial", DocumentID: "doc", Kind: "highlight", Quote: "译文", Location: json.RawMessage(jsonText(map[string]any{"type": "pdf", "page": 1, "translation": part}))}
+	if _, err := s.Store.DB.Exec("INSERT INTO annotations VALUES(?,?,?)", a.ID, a.DocumentID, jsonText(a)); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"译文及译文", "新的译文"} {
+		current := old
+		current.Sentences = append([]TranslationSentence(nil), old.Sentences...)
+		current.Sentences[0].Target = target
+		tx, err := s.Store.DB.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = reconcilePDFWindow(t.Context(), tx, "doc", m, []TranslationBlock{current}, map[string]TranslationBlock{old.BlockID: old}); err != nil {
+			tx.Rollback()
+			t.Fatal(err)
+		}
+		if err = tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if err = json.Unmarshal([]byte(storedAnnotationBody(t, s, a.ID)), &a); err != nil {
+			t.Fatal(err)
+		}
+		r := recoveredMark(t, a).Ranges[0]
+		if r.WholeSentence || target == part.TargetText && (r.Recovered || r.Start != 3 || r.End != 5) || target != part.TargetText && r.MatchedQuote != "译文" {
+			t.Fatal(r)
+		}
+	}
+}
+
+func TestPDFContinuationAtomicReplacement(t *testing.T) {
+	s, _, m := translationFixture(t)
+	for _, b := range m.Blocks {
+		saveExportTranslation(t, s, b, "旧译文")
+	}
+	a := scopedAnnotationFixture(t, s, m)
+	if err := s.prepareChapterRetranslation("doc", m); err != nil {
+		t.Fatal(err)
+	}
+	doc, _ := s.Store.Document("doc")
+	result, err := s.queueTranslationInput(doc, m)
+	if err != nil || result.Queued != 2 || result.Characters != utf8.RuneCountInString(m.Blocks[0].Text+m.Blocks[1].Text) {
+		t.Fatal(err, result)
+	}
+	ps := m.translationParagraphs()
+	rows := decodePDFParagraph(ps, []TranslationSentence{{Source: ps[0].Source + " " + ps[1].Source, Target: "共同译文", Parts: []pdfSentencePart{{BlockID: ps[0].BlockID, Text: ps[0].Source}, {BlockID: ps[1].BlockID, Text: ps[1].Source}}}})
+	if len(rows) != 2 {
+		t.Fatal(rows)
+	}
+	staged := []*TranslationBlock{&rows[0], &rows[1]}
+	for _, row := range staged {
+		s.previewTranslation("doc", row)
+	}
+	if _, err = s.Store.DB.Exec(`CREATE TRIGGER fail_second BEFORE UPDATE ON translations WHEN NEW.block_id='p1-b2' BEGIN SELECT RAISE(ABORT,'stop'); END`); err != nil {
+		t.Fatal(err)
+	}
+	before := storedAnnotationBody(t, s, a.ID)
+	if s.savePDFParagraphs(t.Context(), "doc", m, staged, "") == nil {
+		t.Fatal("injected failure committed")
+	}
+	if storedAnnotationBody(t, s, a.ID) != before {
+		t.Fatal("annotation escaped rollback")
+	}
+	for _, row := range visibleTranslationItems(t, s) {
+		if row.Sentences[0].Target != "旧译文" {
+			t.Fatal(row)
+		}
+	}
+	if _, err = s.Store.DB.Exec(`DROP TRIGGER fail_second`); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.savePDFParagraphs(t.Context(), "doc", m, staged, ""); err != nil {
+		t.Fatal(err)
+	}
+	var migrated Annotation
+	_ = json.Unmarshal([]byte(storedAnnotationBody(t, s, a.ID)), &migrated)
+	mark := recoveredMark(t, migrated)
+	if len(mark.Ranges) != 2 || mark.Ranges[1].BlockID != "p1-b1" || mark.Ranges[1].TargetText != "共同译文" {
+		t.Fatal(mark)
+	}
+	changed := m
+	changed.Blocks = append([]PDFBlock(nil), m.Blocks...)
+	changed.Blocks[0].Text = "Changed."
+	if current, err := s.translations("doc", changed); err != nil || current[1].Status == "complete" {
+		t.Fatal("stale continuation", err, current)
+	}
+	if _, err = s.Store.DB.Exec(`UPDATE document_processing SET status='complete' WHERE document_id='doc'`); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := s.Store.processing("doc")
+	p.TranslationScopeKind = ""
+	p.TranslationBlocks = nil
+	p.Translating = nil
+	if err = s.Store.saveProcessing(p); err != nil {
+		t.Fatal(err)
+	}
+	forceTranslationBlock(t, s, "p1-b2")
+	p, _ = s.Store.processing("doc")
+	if len(p.TranslationBlocks) != 2 {
+		t.Fatal("right-hand retry did not expand", p)
+	}
+	for _, row := range rows {
+		if err := s.saveTranslation("doc", TranslationBlock{BlockID: row.BlockID, SourceHash: row.SourceHash, Status: "running", AttemptID: "active"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	forceTranslationBlock(t, s, "p1-b1")
+	live, err := s.translations("doc", m)
+	if err != nil || len(live) != 2 {
+		t.Fatal(err, live)
+	}
+	for _, row := range live {
+		if row.Status != "running" || row.AttemptID != "active" {
+			t.Fatal("duplicate request superseded active attempt", row)
+		}
+		row.Status = "failed"
+		if err := s.saveTranslation("doc", row); err != nil {
+			t.Fatal(err)
+		}
+		if row.BlockID == "p1-b1" {
+			forceTranslationBlock(t, s, row.BlockID)
+			partial, err := s.translations("doc", m)
+			if err != nil || partial[1].Status != "running" || partial[1].AttemptID != "active" {
+				t.Fatal("retry overwrote in-flight follower", err, partial)
+			}
+		}
+	}
+	p.Enabled = true
+	p.Status = "failed"
+	p.Translating = &ProcessingStage{Status: "failed"}
+	p.TranslationBlocks = nil
+	if err := s.Store.saveProcessing(p); err != nil {
+		t.Fatal(err)
+	}
+	response := request(t, s, "POST", "/api/documents/doc/translations", strings.NewReader(`{"blockId":"p1-b1"}`))
+	live, err = s.translations("doc", m)
+	if response.Code != 202 || err != nil || len(live) != 2 || live[0].Status != "pending" || live[1].Status != "pending" {
+		t.Fatal("retry split the failed group", response.Code, err, live)
+	}
+	if visible := visibleTranslationItems(t, s); visible[0].Sentences[0].Target != "共同译文" || visible[1].Group == nil {
+		t.Fatal("retry discarded previous generation", visible)
+	}
+}

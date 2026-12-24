@@ -392,8 +392,33 @@ export function PDFReadingView({
   const blockImages =
     imageCache?.theme === imageTheme ? imageCache.cache : undefined;
   const imageKey = `${imageTheme}:${blockImages ? "ready" : "pending"}`;
+  const owners = useMemo(() => {
+    const result = new Map<string, string>();
+    for (const row of translations) {
+      const group = row.group;
+      if (
+        group &&
+        group.members[0] === row.blockId &&
+        row.sentences.length &&
+        group.members.every(
+          (id) => byId.get(id)?.group?.generation === group.generation,
+        )
+      ) {
+        for (const id of group.members.slice(1)) result.set(id, row.blockId);
+      }
+    }
+    if (!reflow)
+      for (const [owner, sentences] of previews)
+        for (const sentence of sentences)
+          for (const part of sentence.parts ?? [])
+            if (part.blockId !== owner) result.set(part.blockId, owner);
+    return result;
+  }, [translations, byId, previews, reflow]);
   const visibleBlocks = blocks.filter(
-    (b) => !isPDFPageDecoration(b) && !equationNumbers.pairedIds.has(b.id),
+    (b) =>
+      !owners.has(b.id) &&
+      !isPDFPageDecoration(b) &&
+      !equationNumbers.pairedIds.has(b.id),
   );
   const searchBlockIds = useMemo(
     () => [
@@ -427,7 +452,7 @@ export function PDFReadingView({
   const targetNode = (id: string) =>
     Array.from(
       pane.current?.querySelectorAll<HTMLElement>(blockSelector) ?? [],
-    ).find((n) => nodeBlockId(n) === id);
+    ).find((n) => nodeBlockId(n) === (owners.get(id) ?? id));
   const followTranslation = (
     anchor: PDFReadingAnchor,
     sentenceIndex?: number,
@@ -520,8 +545,13 @@ export function PDFReadingView({
     );
     return completed;
   };
-  const focusTranslation = (block: PDFBlock) => {
-    void focusBlock(block, "translation");
+  const sentenceBlock = (id: string, index: number) =>
+    state.current.translations.find((t) => t.blockId === id)?.sentences[index]
+      ?.parts?.[0]?.blockId;
+  const focusTranslation = (block: PDFBlock, index?: number) => {
+    const id = index === undefined ? undefined : sentenceBlock(block.id, index);
+    const member = id && state.current.blocks.find((b) => b.id === id);
+    void focusBlock(member || block, "translation");
   };
   const locationBlock = (location: DocumentLocation) => {
     if (location.type !== "pdf") return;
@@ -533,6 +563,12 @@ export function PDFReadingView({
         ? location.reflowPosition.blockId
         : undefined) ??
       location.reflowBlockId ??
+      (location.translation?.sentenceIndexes.length
+        ? sentenceBlock(
+            location.translation.blockId,
+            location.translation.sentenceIndexes[0],
+          )
+        : undefined) ??
       location.translation?.blockId ??
       location.sourceAnchors?.[0]?.blockId ??
       location.sentenceLink?.parts[0]?.blockId;
@@ -1143,7 +1179,7 @@ export function PDFReadingView({
       return;
     const range = selected.getRangeAt(0);
     if (reflow) {
-      const source = reflowSourceSelection(pane.current, range, blocks);
+      const source = reflowSourceSelection(pane.current, range, blocks, byId);
       const target = sourceOnly
         ? undefined
         : captureTranslationSelection(pane.current, range, blocks, translations)
@@ -1403,11 +1439,19 @@ export function PDFReadingView({
               5))
       )
         return;
-      if (theme.blockFocus !== false)
+      if (theme.blockFocus !== false) {
+        const span = (event.target as Element).closest<HTMLElement>(
+          "[data-sentence], [data-source-sentence]",
+        );
+        const index = span?.dataset.sentence ?? span?.dataset.sourceSentence;
         deferredFocus.schedule(event.detail, () => {
           if (!window.getSelection()?.toString().trim())
-            focusTranslation(block);
+            focusTranslation(
+              block,
+              index === undefined ? undefined : Number(index),
+            );
         });
+      }
     },
     keyDown: (event: ReactKeyboardEvent<HTMLElement>, block: PDFBlock) => {
       if (

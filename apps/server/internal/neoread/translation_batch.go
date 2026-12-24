@@ -44,7 +44,10 @@ func (s *Server) textConcurrency() int {
 const translationBatchTimeout = time.Hour
 
 type translationParagraph struct {
-	BlockID string `json:"blockId"`
+	Page     int    `json:"page,omitempty"`
+	Previous string `json:"mayContinueFrom,omitempty"`
+	column   float64
+	BlockID  string `json:"blockId"`
 	// The model returns only blockId; the server keeps the hash of the text it
 	// sent, so a miscopied hash can never fail a paragraph.
 	SourceHash string `json:"-"`
@@ -58,17 +61,22 @@ type translationParagraph struct {
 }
 
 func (p translationParagraph) MarshalJSON() ([]byte, error) {
-	source := p.Source
+	source, extracted := p.Source, ""
 	if p.Prompt != "" {
+		extracted = p.Source
 		source = p.Prompt
 	}
 	return json.Marshal(struct {
-		BlockID string `json:"blockId"`
-		Source  string `json:"source"`
-	}{p.BlockID, source})
+		BlockID   string `json:"blockId"`
+		Source    string `json:"source"`
+		Page      int    `json:"page,omitempty"`
+		Previous  string `json:"mayContinueFrom,omitempty"`
+		Extracted string `json:"extracted,omitempty"`
+	}{p.BlockID, source, p.Page, p.Previous, extracted})
 }
 
 type translationBatch struct {
+	attemptID  string
 	Before     []translationParagraph `json:"contextBefore"`
 	Paragraphs []translationParagraph `json:"paragraphs"`
 	After      []translationParagraph `json:"contextAfter"`
@@ -79,9 +87,13 @@ type translationBatch struct {
 func translationBatches(m translationInput, items []TranslationBlock, target int) []translationBatch {
 	paragraphs := m.translationParagraphs()
 	pending := map[string]bool{}
+	owners := map[string]string{}
 	for _, t := range items {
 		if t.Conversion == "" {
 			pending[t.BlockID+":"+t.SourceHash] = t.Status == "pending" || t.Status == "running"
+			if t.Group != nil {
+				owners[t.BlockID] = t.Group.Generation
+			}
 		}
 	}
 	batches := []translationBatch{}
@@ -91,9 +103,33 @@ func translationBatches(m translationInput, items []TranslationBlock, target int
 			characters += utf8.RuneCountInString(paragraphs[end].Source)
 			end++
 		}
+		// Keep page and column transitions in one request. Prefer a structural
+		// break within the preceding run over splitting a writable edge.
+		if end < len(paragraphs) && paragraphs[end].Previous != "" {
+			cut := end
+			for cut > start && paragraphs[cut].Previous != "" {
+				cut--
+			}
+			if cut > start {
+				end = cut
+			} else {
+				// Long uninterrupted runs have no structural cut. Move one physical
+				// transition across the soft limit; never absorb an entire book.
+				left, right := paragraphs[end-1], paragraphs[end]
+				if left.Page != right.Page || left.column-right.column > 0.2 || right.column-left.column > 0.2 {
+					end++
+				}
+			}
+		}
+		for end < len(paragraphs) && owners[paragraphs[end].BlockID] != "" && owners[paragraphs[end].BlockID] == owners[paragraphs[end-1].BlockID] {
+			end++
+		}
 		batch := translationBatch{Before: paragraphs[max(0, start-2):start], After: paragraphs[end:min(len(paragraphs), end+2)], Paragraphs: []translationParagraph{}}
 		for _, paragraph := range paragraphs[start:end] {
 			if pending[paragraph.BlockID+":"+paragraph.SourceHash] {
+				if len(batch.Paragraphs) == 0 || paragraph.Previous != batch.Paragraphs[len(batch.Paragraphs)-1].BlockID {
+					paragraph.Previous = ""
+				}
 				batch.Paragraphs = append(batch.Paragraphs, paragraph)
 			}
 		}
@@ -116,6 +152,9 @@ func translationPrompt(doc Document, m translationInput, batch translationBatch,
 		FrontMatter []string         `json:"frontMatter"`
 		Batch       translationBatch `json:"batch"`
 	}{doc.Title, doc.Author, frontMatter, batch})
+	if _, pdf := m.(layoutManifest); pdf && doc.Type != "epub" {
+		return pdfParagraphPrompt + sourceRule + "\n" + translationStyle(instructions) + "输入资料：\n" + string(data) + "\n逐句检查 parts 按序完整覆盖，跨块续句只翻译一次，多句段落必须输出多个元素。"
+	}
 	return `翻译输入 JSON 中 batch.paragraphs 列出的段落。
 只输出 JSONL，每段一行，顺序与输入一致，不输出说明、代码围栏或外层数组。以下两行只示范格式，blockId 为示意，不要输出示例行：
 {"blockId":"示例-多句段落","sentences":[{"source":"Functions are first-class objects.","target":"函数是一等对象。"},{"source":"You can assign them to variables.","target":"你可以把它们赋给变量。"},{"source":"You can also return them from other functions.","target":"也可以从其他函数中返回它们。"}]}
@@ -143,6 +182,9 @@ func translationStyle(instructions string) string {
 }
 
 type translationJSONL struct {
+	pdf          bool
+	ordered      []translationParagraph
+	broken       bool
 	strictSource bool
 	buffer       string
 	// lines counts non-empty output lines; malformed ones no paragraph could claim.
@@ -200,6 +242,9 @@ func repairInvalidJSONEscapes(line string) (string, bool) {
 
 func newTranslationJSONL(batch translationBatch, emit func(TranslationBlock) error) *translationJSONL {
 	d := &translationJSONL{expected: map[string]translationParagraph{}, completed: map[string]bool{}, invalid: map[string]string{}, emit: emit}
+	if batch.hasEdges() {
+		d.ordered = batch.Paragraphs
+	}
 	for _, p := range batch.Paragraphs {
 		d.expected[p.BlockID] = p
 	}
@@ -240,6 +285,12 @@ func (d *translationJSONL) line(line string) error {
 			}
 		}
 	}
+	if d.ordered != nil {
+		if err != nil {
+			d.malformed++
+		}
+		return d.pdfLine(parsedLine, row.BlockID)
+	}
 	if err != nil {
 		message := fmt.Sprintf("第 %d 行不是合法的 JSON，请重试此段", d.lines)
 		// A broken row still names its paragraph when the blockId is readable.
@@ -259,7 +310,23 @@ func (d *translationJSONL) line(line string) error {
 	if !ok || d.completed[row.BlockID] {
 		return nil
 	} // Never write context, unknown IDs or duplicate output.
-	sentences, err := parseTranslationSource(parsedLine, source, !d.strictSource)
+	var sentences []TranslationSentence
+	if d.pdf {
+		var result struct {
+			Sentences []TranslationSentence `json:"sentences"`
+		}
+		err = json.Unmarshal([]byte(parsedLine), &result)
+		if err == nil {
+			rows := decodePDFParagraph([]translationParagraph{source}, result.Sentences)
+			if len(rows) == 0 {
+				err = errors.New("原文句子未完整对应，请重试此段")
+			} else {
+				sentences = rows[0].Sentences
+			}
+		}
+	} else {
+		sentences, err = parseTranslationSource(parsedLine, source, !d.strictSource)
+	}
 	if err != nil {
 		d.invalid[row.BlockID] = err.Error()
 		return nil
@@ -307,7 +374,7 @@ func (s *Server) translationAttempt(ctx context.Context, doc Document, m transla
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if awaitCompletion || previous[t.BlockID+":"+t.SourceHash] {
+		if a.decoder.ordered != nil || awaitCompletion || previous[t.BlockID+":"+t.SourceHash] {
 			replacements = append(replacements, &t)
 			s.previewTranslation(doc.ID, &t)
 			if len(replacements) == 1 {
@@ -322,6 +389,7 @@ func (s *Server) translationAttempt(ctx context.Context, doc Document, m transla
 		return nil
 	})
 	a.decoder.strictSource = doc.Type == "epub"
+	_, a.decoder.pdf = m.(layoutManifest)
 	service.usageSink = s.processingUsageSink(doc.ID, "translating", batch.Paragraphs[0].BlockID+"…"+batch.Paragraphs[len(batch.Paragraphs)-1].BlockID)
 	_, a.err = service.Generate(ctx, AIInput{Prompt: translationPrompt(doc, m, batch, service.translationInstructions), SystemPrompt: translationSystemPrompt}, false, func(event ProviderEvent) error {
 		if event.Text == "" {
@@ -342,6 +410,22 @@ func (s *Server) translationAttempt(ctx context.Context, doc Document, m transla
 	// Mark those rows failed rather than treating a blocked batch as complete.
 	if kind := errorKind(a.err); kind == ErrorContent || kind == ErrorRefusal {
 		clear(a.decoder.completed)
+	}
+	if a.decoder.ordered != nil {
+		if a.err != nil || ctx.Err() != nil || a.decoder.broken || len(a.decoder.completed) != len(batch.Paragraphs) {
+			blockID := ""
+			if n := len(a.decoder.completed); n < len(batch.Paragraphs) {
+				blockID = batch.Paragraphs[n].BlockID
+			}
+			clear(a.decoder.completed)
+			s.diagnosticEvent(slog.LevelWarn, "translation.paragraph_rejected", "documentId", doc.ID, "requestId", requestID(ctx), "phase", "text", "paragraphs", len(batch.Paragraphs), "blockId", blockID, "reasonCode", "incomplete_window")
+			return a, nil
+		}
+		if err := s.savePDFParagraphs(ctx, doc.ID, m, replacements, batch.attemptID); err != nil {
+			return nil, err
+		}
+		progress()
+		return a, nil
 	}
 	// Both Responses rows and replacements wait for provider completion.
 	// Failed/cancelled streams must not replace it even with complete JSONL rows.
@@ -415,7 +499,7 @@ func (s *Server) translateBatch(ctx context.Context, doc Document, m translation
 		if ctx.Err() != nil {
 			break
 		}
-		retry, err := s.translationAttempt(ctx, doc, m, translationBatch{Before: batch.Before, Paragraphs: missing, After: batch.After}, service, progress)
+		retry, err := s.translationAttempt(ctx, doc, m, translationBatch{Before: batch.Before, Paragraphs: missing, After: batch.After, attemptID: batch.attemptID}, service, progress)
 		if err != nil {
 			return err
 		}
@@ -425,6 +509,8 @@ func (s *Server) translateBatch(ctx context.Context, doc Document, m translation
 	// A rejected login, model permission or quota fails every batch the same
 	// way; keep the paragraphs pending and let the job wait for the user.
 	if last := attempts[len(attempts)-1]; agentBlocked(last.err) && ctx.Err() == nil {
+		s.processingMu.Lock()
+		defer s.processingMu.Unlock()
 		for _, paragraph := range unfinished() {
 			if err := s.saveTranslation(doc.ID, TranslationBlock{BlockID: paragraph.BlockID, SourceHash: paragraph.SourceHash, Status: "pending", Sentences: []TranslationSentence{}}, m); err != nil {
 				return err
@@ -435,16 +521,24 @@ func (s *Server) translateBatch(ctx context.Context, doc Document, m translation
 	// A provider that ended normally but skipped or broke rows is asked once
 	// more for just those paragraphs. Other provider errors are left to the user.
 	if missing := unfinished(); attempts[len(attempts)-1].err == nil && len(missing) > 0 && ctx.Err() == nil {
-		retry, err := s.translationAttempt(ctx, doc, m, translationBatch{Before: batch.Before, Paragraphs: missing, After: batch.After}, service, progress)
+		retry, err := s.translationAttempt(ctx, doc, m, translationBatch{Before: batch.Before, Paragraphs: missing, After: batch.After, attemptID: batch.attemptID}, service, progress)
 		if err != nil {
 			return err
 		}
 		attempts = append(attempts, retry)
 		prefix = "补译后仍未完成："
 	}
+	missing := unfinished()
+	if len(missing) == 0 {
+		return ctx.Err()
+	}
+	// Admission reads the same rows under processingMu. A retry cannot see a
+	// failed owner while its remaining members still belong to the old attempt.
+	s.processingMu.Lock()
+	defer s.processingMu.Unlock()
 	last := attempts[len(attempts)-1]
 	failed := []TranslationBlock{}
-	for _, paragraph := range unfinished() {
+	for _, paragraph := range missing {
 		t := TranslationBlock{BlockID: paragraph.BlockID, SourceHash: paragraph.SourceHash, Status: "failed", Sentences: []TranslationSentence{}, Error: last.reason(paragraph.BlockID)}
 		t.Error = prefix + t.Error
 		if ctx.Err() != nil {
@@ -556,6 +650,34 @@ func (s *Server) settleTranslations(ctx context.Context, p *Processing, m transl
 				return err
 			}
 		}
+		if _, pdf := m.(layoutManifest); pdf {
+			rows, err := s.Store.DB.Query(`SELECT block_id, json_extract(body,'$.group') FROM translation_previous WHERE document_id=? AND json_type(body,'$.group')='object'`, p.DocumentID)
+			if err != nil {
+				return err
+			}
+			groups := map[string]*pdfParagraphGroup{}
+			for rows.Next() {
+				var block, body string
+				var g pdfParagraphGroup
+				if err = rows.Scan(&block, &body); err == nil {
+					err = json.Unmarshal([]byte(body), &g)
+				}
+				if err != nil {
+					rows.Close()
+					return err
+				}
+				groups[block] = &g
+			}
+			rows.Close()
+			if err = rows.Err(); err != nil {
+				return err
+			}
+			for i := range items {
+				if g := groups[items[i].BlockID]; g != nil {
+					items[i].Group = g
+				}
+			}
+		}
 		batches := translationBatches(m, items, translationBatchCharacters)
 		if len(batches) == 0 {
 			return nil
@@ -593,8 +715,11 @@ func (s *Server) settleTranslations(ctx context.Context, p *Processing, m transl
 					}
 					s.processingMu.Lock()
 					var startErr error
+					if batch.hasEdges() {
+						batch.attemptID = id()
+					}
 					for _, paragraph := range batch.Paragraphs {
-						startErr = s.saveTranslation(doc.ID, TranslationBlock{BlockID: paragraph.BlockID, SourceHash: paragraph.SourceHash, Status: "running", Sentences: []TranslationSentence{}})
+						startErr = s.saveTranslation(doc.ID, TranslationBlock{BlockID: paragraph.BlockID, SourceHash: paragraph.SourceHash, Status: "running", Sentences: []TranslationSentence{}, AttemptID: batch.attemptID})
 						if startErr != nil {
 							break
 						}

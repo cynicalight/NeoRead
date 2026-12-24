@@ -17,6 +17,7 @@ import { compact } from "./reflow";
 function aligned(block: EPUBReadingBlock | PDFBlock, t: TranslationBlock) {
   const original = "page" in block && block.image ? block.caption : block.text;
   if (!original || !t.sentences.length) return false;
+  if (t.group && t.sentences.every((s) => s.parts?.length)) return true;
   const source = t.sentences.map(sentenceAnchor).join("");
   if (compact(source) !== compact(original)) return false;
   if (!t.sentences.some((s) => s.anchor)) return true;
@@ -116,6 +117,26 @@ export function pairedMarks(
       }
     } else if (loc.sourceAnchors?.length) {
       for (const a of loc.sourceAnchors) {
+        const owner = translations.find(
+          (t) =>
+            t.status === "complete" &&
+            t.sentences.length &&
+            t.group?.members.includes(a.blockId),
+        );
+        if (owner) {
+          const { start, end } = a;
+          if (start === undefined || end === undefined) continue;
+          owner.sentences.forEach((s, i) => {
+            if (
+              s.parts?.some(
+                (p) =>
+                  p.blockId === a.blockId && p.start < end && p.end > start,
+              )
+            )
+              draw(target(owner.blockId, i));
+          });
+          continue;
+        }
         const t = lookup(a.blockId);
         if (!t) continue;
         const full = compact(t.sentences.map(sentenceAnchor).join(""));

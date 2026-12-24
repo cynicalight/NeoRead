@@ -54,6 +54,11 @@ func TestTranslationRejectsMissingUnrelatedOrEmptySentences(t *testing.T) {
 }
 func TestTranslationPartialFailureAndRetryPreservesCompletedBlocks(t *testing.T) {
 	s, p, m := translationFixture(t)
+	// Independent units still checkpoint separately across a structural boundary.
+	m.Blocks[0].Label = "paragraph_title"
+	if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), []byte(jsonText(m)), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if p.Phase != "translating" {
 		t.Fatal("text-only paper skipped translation")
 	}

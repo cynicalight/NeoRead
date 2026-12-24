@@ -26,6 +26,7 @@ type translationRange struct {
 // Callers hold processingMu.
 func (s *Server) queueTranslationRange(d Document, m layoutManifest, from, to int) (translationRange, error) {
 	chapter := m
+	chapter.readingOrder = m.Blocks
 	chapter.Blocks = nil
 	for _, b := range m.Blocks {
 		if b.Page >= from && b.Page <= to {
@@ -121,10 +122,12 @@ func (s *Server) queueTranslationInput(d Document, input translationInput) (tran
 // Callers hold processingMu. Snapshot and queue the replacement atomically so
 // readers and annotation reconciliation retain the last successful translation.
 // Only the text row is redone: a table's conversion has its own row and queue.
-func (s *Server) queueTranslationBlock(p Processing, item TranslationBlock) error {
+func (s *Server) queueTranslationBlock(p Processing, items []TranslationBlock) error {
 	active := p.Translating != nil && (p.Translating.Status == "running" || p.Translating.Status == "queued")
-	if active && (item.Status == "running" || item.Status == "pending") && (p.Enabled || slices.Contains(p.TranslationBlocks, item.BlockID)) {
-		return nil
+	for _, t := range items {
+		if active && (t.Status == "running" || t.Status == "pending") && (p.Enabled || slices.Contains(p.TranslationBlocks, t.BlockID)) {
+			return nil
+		}
 	}
 	s.translationMu.Lock()
 	defer s.translationMu.Unlock()
@@ -135,26 +138,43 @@ func (s *Server) queueTranslationBlock(p Processing, item TranslationBlock) erro
 		return err
 	}
 	defer tx.Rollback()
-	visible := item
-	if _, err = tx.Exec(`INSERT INTO translation_previous(document_id,block_id,source_hash,body)
+	visibleRows := make([]TranslationBlock, 0, len(items))
+	for _, item := range items {
+		visible := item
+		if _, err = tx.Exec(`INSERT INTO translation_previous(document_id,block_id,source_hash,body)
 SELECT document_id,block_id,source_hash,body FROM translations
 WHERE document_id=? AND block_id=? AND source_hash=? AND status='complete'
 ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET body=excluded.body`, p.DocumentID, item.BlockID, item.SourceHash); err != nil {
-		return err
-	}
-	item.Status, item.Error, item.FormulaMarkdown = "pending", "", ""
-	item.Sentences = []TranslationSentence{}
-	// item.Table is the composed view, never stored. Keep a result an earlier
-	// build nested in this row instead.
-	item.Table = nil
-	if _, err = tx.Exec(`INSERT INTO translations(document_id,block_id,source_hash,status,body) VALUES(?,?,?,?,?)
+			return err
+		}
+		item.Status, item.Error, item.FormulaMarkdown = "pending", "", ""
+		item.Sentences = []TranslationSentence{}
+		// item.Table is the composed view, never stored. Keep a result an earlier
+		// build nested in this row instead.
+		item.Table = nil
+		if _, err = tx.Exec(`INSERT INTO translations(document_id,block_id,source_hash,status,body) VALUES(?,?,?,?,?)
 ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.status,body=CASE WHEN json_type(translations.body,'$.table')='object'
 THEN json_set(excluded.body,'$.table',json(json_extract(translations.body,'$.table'))) ELSE excluded.body END`, p.DocumentID, item.BlockID, item.SourceHash, item.Status, jsonText(item)); err != nil {
-		return err
-	}
-	if (!p.Enabled || len(p.TranslationBlocks) > 0 || !active) && !slices.Contains(p.TranslationBlocks, item.BlockID) {
-		p.TranslationBlocks = append(p.TranslationBlocks, item.BlockID)
-		p.TranslationScopeKind = "paragraph"
+			return err
+		}
+		if (!p.Enabled || len(p.TranslationBlocks) > 0 || !active) && !slices.Contains(p.TranslationBlocks, item.BlockID) {
+			p.TranslationBlocks = append(p.TranslationBlocks, item.BlockID)
+			p.TranslationScopeKind = "paragraph"
+		}
+		if visible.Status != "complete" {
+			var previous string
+			err = tx.QueryRow("SELECT body FROM translation_previous WHERE document_id=? AND block_id=? AND source_hash=?", p.DocumentID, item.BlockID, item.SourceHash).Scan(&previous)
+			if err == nil {
+				if err = json.Unmarshal([]byte(previous), &visible); err != nil {
+					return err
+				}
+			} else if errors.Is(err, sql.ErrNoRows) {
+				visible = item
+			} else {
+				return err
+			}
+		}
+		visibleRows = append(visibleRows, visible)
 	}
 	if p.Translating == nil || p.Translating.Status != "running" {
 		p.Translating = &ProcessingStage{Status: "queued", Detail: "等待翻译指定段落"}
@@ -164,23 +184,12 @@ THEN json_set(excluded.body,'$.table',json(json_extract(translations.body,'$.tab
 	if _, err = tx.Exec("UPDATE document_processing SET phase=?,status=?,body=? WHERE document_id=?", p.Phase, p.Status, jsonText(p), p.DocumentID); err != nil {
 		return err
 	}
-	if visible.Status != "complete" {
-		var previous string
-		err = tx.QueryRow("SELECT body FROM translation_previous WHERE document_id=? AND block_id=? AND source_hash=?", p.DocumentID, item.BlockID, item.SourceHash).Scan(&previous)
-		if err == nil {
-			if err = json.Unmarshal([]byte(previous), &visible); err != nil {
-				return err
-			}
-		} else if errors.Is(err, sql.ErrNoRows) {
-			visible = item
-		} else {
-			return err
-		}
-	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	s.publishTranslation(p.DocumentID, visible)
+	for _, visible := range visibleRows {
+		s.publishTranslation(p.DocumentID, visible)
+	}
 	return nil
 }
 
@@ -235,12 +244,39 @@ func (s *Server) requestTranslationRange(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
+	if known != nil {
+		visible, readErr := s.visibleTranslations(d.ID, m)
+		if readErr != nil {
+			fail(w, 500, "无法读取译文")
+			return
+		}
+		// An ordinary range skips completed rows. Only protect groups that the
+		// request can actually replace, including a failed replacement's snapshot.
+		if !req.Retranslate {
+			complete := make(map[string]bool, len(items))
+			for _, item := range items {
+				complete[item.BlockID] = item.Status == "complete"
+			}
+			visible = slices.DeleteFunc(visible, func(row TranslationBlock) bool { return complete[row.BlockID] })
+		}
+		selected := layoutManifest{}
+		for _, b := range m.Blocks {
+			if b.Page >= req.FromPage && b.Page <= req.ToPage {
+				selected.Blocks = append(selected.Blocks, b)
+			}
+		}
+		if splitsPDFGroup(selected, visible) {
+			fail(w, 409, "请同时选择跨页段落所在的全部页面")
+			return
+		}
+	}
 	if req.Retranslate {
 		if d.Library != "books" || known == nil || len(unparsedPages(known, req.FromPage, req.ToPage)) > 0 {
 			fail(w, 409, "请先完成本章解析和翻译")
 			return
 		}
 		chapter := m
+		chapter.readingOrder = m.Blocks
 		chapter.Blocks = nil
 		for _, b := range m.Blocks {
 			if b.Page >= req.FromPage && b.Page <= req.ToPage {

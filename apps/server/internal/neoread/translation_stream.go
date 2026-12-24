@@ -8,6 +8,7 @@ import (
 )
 
 type translationEvent struct {
+	window  []TranslationBlock
 	preview *TranslationBlock
 	block   TranslationBlock
 }
@@ -229,6 +230,27 @@ func (s *Server) streamTranslations(w http.ResponseWriter, r *http.Request) {
 			if item := event.preview; item != nil {
 				if previews && accepts(*item) && sendPreview(item) != nil {
 					return
+				}
+				continue
+			}
+			if len(event.window) > 0 {
+				updates := make([]TranslationBlock, 0, len(event.window))
+				for _, row := range event.window {
+					if !accepts(row) {
+						return
+					}
+					updates = append(updates, composer.apply(row))
+				}
+				if previews {
+					if send("window", updates) != nil {
+						return
+					}
+				} else {
+					for _, row := range updates {
+						if send("translation", row) != nil {
+							return
+						}
+					}
 				}
 				continue
 			}

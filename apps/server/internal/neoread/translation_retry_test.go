@@ -51,12 +51,12 @@ func TestTranslationRetriesNetworkInterruption(t *testing.T) {
 		case 1: // The first paragraph arrives before the connection drops.
 			cutTranslationStream(w, translationLine(m.Blocks[0]))
 		case 2:
-			if len(batch.Paragraphs) != 1 || batch.Paragraphs[0].BlockID != m.Blocks[1].ID {
-				t.Errorf("retry regenerated completed text: %+v", batch.Paragraphs)
+			if len(batch.Paragraphs) != 2 || batch.Paragraphs[1].Previous != m.Blocks[0].ID {
+				t.Errorf("split retry window: %+v", batch.Paragraphs)
 			}
 			cutTranslationStream(w, `{"blockId":`)
 		default:
-			writeAPIReply(w, translationLine(m.Blocks[1]))
+			writeAPIReply(w, translationLine(m.Blocks[0])+translationLine(m.Blocks[1]))
 		}
 	}))
 	defer provider.Close()

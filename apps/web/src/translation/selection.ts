@@ -15,6 +15,7 @@ import type {
 import { sentenceAnchor } from "@neoread/core";
 import { texText } from "../chat/tex-text";
 import { clipRange, textOffset } from "./dom-ranges";
+import { sentencePassages } from "./sentence-links";
 
 /** The selected text on one side of an interleaved reflow view. */
 export function selectedSideText(
@@ -100,23 +101,28 @@ export function translatedSelection(
           }
         : {}),
     });
-    passages.push({
-      blockId: block.id,
-      sources: sentenceIndexes.map((i) =>
-        sentenceAnchor(translation.sentences[i]),
-      ),
-      sourceOffset: translation.sentences
-        .slice(0, sentenceIndexes[0])
-        .map(sentenceAnchor)
-        .join("")
-        .toLowerCase()
-        .replace(/[\s\u00ad]/g, "").length,
-    });
+    if (translation.group)
+      passages.push(
+        ...sentenceIndexes.flatMap((i) => sentencePassages(translation, i)),
+      );
+    else
+      passages.push({
+        blockId: block.id,
+        sources: sentenceIndexes.map((i) =>
+          sentenceAnchor(translation.sentences[i]),
+        ),
+        sourceOffset: translation.sentences
+          .slice(0, sentenceIndexes[0])
+          .map(sentenceAnchor)
+          .join("")
+          .toLowerCase()
+          .replace(/[\s\u00ad]/g, "").length,
+      });
     links.push({ blockId: block.id, sentenceIndexes });
   }
   if (!ranges.length) return;
   const first = ranges[0],
-    block = blocks.find((b) => b.id === first.blockId)!,
+    block = blocks.find((b) => b.id === passages[0]?.blockId)!,
     rect = range.getBoundingClientRect();
   const selection: ReaderSelection = {
     context: selectionContext(range, host),

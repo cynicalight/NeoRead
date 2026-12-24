@@ -3,11 +3,14 @@ import type {
   EPUBReadingBlock,
   PDFBlock,
   ReaderAdapter,
+  TranslationBlock,
 } from "@neoread/core";
 import { overlap } from "../readers/pdf-reading";
 import { textRange } from "./annotations";
 import { compact, hasReflowSource, reflowSourceElement } from "./reflow";
 import { reflowMarkRanges, reflowQuoteRanges } from "./reflow-marks";
+import { sentenceNodes, sentenceText } from "./reflow";
+import { spanRanges } from "./reflow-alignment";
 
 /**
  * Ranges of a saved PDF source mark in the source text shown now. A mark made
@@ -19,6 +22,7 @@ export function pdfSourceMarkRanges(
   annotation: Annotation,
   blocks: (PDFBlock | EPUBReadingBlock)[],
   engine: ReaderAdapter,
+  translations: TranslationBlock[] = [],
 ): Range[] {
   const location = annotation.location;
   if (
@@ -27,6 +31,10 @@ export function pdfSourceMarkRanges(
     (location.translation && !location.sourceAnchors?.length)
   )
     return [];
+  const owner = (id: string) =>
+    translations.find(
+      (t) => t.group?.members.includes(id) && t.sentences.length,
+    );
   const passages = (location.sourceAnchors ?? []).flatMap((anchor) => {
     const candidates = blocks.filter(
       (block) =>
@@ -56,18 +64,81 @@ export function pdfSourceMarkRanges(
     const covered = blocks.flatMap((block) =>
       "page" in block &&
       block.page === location.page &&
-      hasReflowSource(host, block.id) &&
+      hasReflowSource(host, owner(block.id)?.blockId ?? block.id) &&
       (!location.rects?.length ||
         location.rects.some((r) => overlap(r, block.bounds) > 0))
         ? [block.id]
         : [],
     );
-    return reflowMarkRanges(host, covered, location.quote);
+    if (!covered.some(owner))
+      return reflowMarkRanges(host, covered, location.quote);
+    // A text-layer rectangle covers physical blocks, not the whole reflow
+    // paragraph. Search only their slices, including quotes spanning columns.
+    const pieces = covered.flatMap((id) => {
+      const row = owner(id);
+      const root = reflowSourceElement(host, row?.blockId ?? id);
+      if (!root) return [];
+      const sentences = sentenceNodes(root);
+      const texts = sentences.map((s) => compact(sentenceText(s)));
+      if (!row) return [{ sentences, texts, base: 0, text: texts.join("") }];
+      let base = 0,
+        text = "";
+      for (const sentence of row.sentences) {
+        for (const part of sentence.parts ?? []) {
+          if (part.blockId === id) text += compact(part.text);
+          else if (!text) base += compact(part.text).length;
+        }
+      }
+      return [{ sentences, texts, base, text }];
+    });
+    const full = pieces.map((piece) => piece.text).join("");
+    const quote = compact(location.quote);
+    const start = full.indexOf(quote);
+    if (start < 0 || start !== full.lastIndexOf(quote)) return [];
+    let offset = 0;
+    return pieces.flatMap(({ sentences, texts, base, text }) => {
+      const from = Math.max(0, start - offset);
+      const to = Math.min(text.length, start + quote.length - offset);
+      offset += text.length;
+      return from < to
+        ? spanRanges(sentences, texts, base + from, base + to)
+        : [];
+    });
   }
-  const reflowed = passages.filter((p) => hasReflowSource(host, p.blockId));
+  const reflowed = passages.filter((p) =>
+    hasReflowSource(host, owner(p.blockId)?.blockId ?? p.blockId),
+  );
   // A reflow mark shown in the PDF view is found in the text layer.
   if (!reflowed.length) return engine.sentenceRanges?.(passages) ?? [];
-  return reflowed.flatMap(({ blockId, anchor }) => {
+  return reflowed.flatMap(({ blockId, anchor, sourceOffset }) => {
+    const row = owner(blockId);
+    if (row) {
+      const root = reflowSourceElement(host, row.blockId);
+      if (!root) return [];
+      const sentences = sentenceNodes(root);
+      const texts = sentences.map((s) => compact(sentenceText(s)));
+      const parts = row.sentences.flatMap((s) => s.parts ?? []);
+      const index = parts.findIndex((p) => p.blockId === blockId);
+      if (index < 0) return [];
+      const base = parts
+        .slice(0, index)
+        .reduce((n, p) => n + compact(p.text).length, 0);
+      const full = parts
+        .filter((p) => p.blockId === blockId)
+        .map((p) => compact(p.text))
+        .join("");
+      const quote = compact(anchor.source);
+      const start = sourceOffset ?? full.indexOf(quote);
+      if (sourceOffset === undefined && start !== full.lastIndexOf(quote))
+        return [];
+      if (start < 0 || !full.startsWith(quote, start)) return [];
+      return spanRanges(
+        sentences,
+        texts,
+        base + start,
+        base + start + quote.length,
+      );
+    }
     const node = reflowSourceElement(host, blockId);
     // Saved offsets hold only while the paragraph still renders the same text.
     const exact =

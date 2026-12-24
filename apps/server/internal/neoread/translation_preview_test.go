@@ -105,9 +105,11 @@ func testResponsesPreview(t *testing.T, configure func(*Server, *httptest.Server
 		}
 	}
 	close(terminal)
-	check(scan, 0, "complete")
-	check(scan, 1, "complete")
-	if err := <-done; err != nil || progress.Load() != 2 {
+	var committed []TranslationBlock
+	if err := json.Unmarshal([]byte(nextReparseStreamData(t, scan)), &committed); err != nil || len(committed) != 2 || committed[0].Status != "complete" || committed[1].Status != "complete" {
+		t.Fatal("missing atomic window", err, committed)
+	}
+	if err := <-done; err != nil || progress.Load() != 1 {
 		t.Fatal(err, progress.Load())
 	}
 	for _, row := range translationRetryItems(t, s, m) {

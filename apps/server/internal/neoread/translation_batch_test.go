@@ -253,7 +253,7 @@ func TestTranslationSubscriptionSnapshotAndLiveLine(t *testing.T) {
 		t.Fatal("reconnect lost committed paragraph")
 	}
 }
-func TestTranslationTruncatedBatchRetainsRowsAndRetriesOnlyMissing(t *testing.T) {
+func TestTranslationTruncatedWindowRetriesBothSides(t *testing.T) {
 	s, p, m := translationFixture(t)
 	var calls atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -265,10 +265,12 @@ func TestTranslationTruncatedBatchRetainsRowsAndRetriesOnlyMissing(t *testing.T)
 			sendTranslationDelta(w, tail[:len(tail)/2])
 			return // Upstream disconnects without a successful terminal event.
 		}
-		if len(batch.Paragraphs) != 1 || batch.Paragraphs[0].BlockID != m.Blocks[1].ID {
-			t.Errorf("regenerated completed row: %+v", batch.Paragraphs)
+		if len(batch.Paragraphs) != 2 || batch.Paragraphs[1].Previous != m.Blocks[0].ID {
+			t.Errorf("split retry window: %+v", batch.Paragraphs)
 		}
-		sendTranslationDelta(w, translationParagraphLine(batch.Paragraphs[0]))
+		for _, p := range batch.Paragraphs {
+			sendTranslationDelta(w, translationParagraphLine(p))
+		}
 		finishTranslationStream(w)
 	}))
 	defer provider.Close()
@@ -277,7 +279,7 @@ func TestTranslationTruncatedBatchRetainsRowsAndRetriesOnlyMissing(t *testing.T)
 	if err := s.settleTranslations(context.Background(), &p, m); err != nil {
 		t.Fatalf("individual failure interrupted processing: %v", err)
 	}
-	// The disconnect is retried automatically for the unfinished row only.
+	// The network retry must retain both sides of the possible continuation.
 	items, _ := s.translations("doc", m)
 	if calls.Load() != 2 || items[0].Status != "complete" || items[1].Status != "complete" {
 		t.Fatalf("truncated row not retried: calls=%d %+v", calls.Load(), items)
@@ -399,10 +401,13 @@ func TestTranslationAsksOnceMoreForParagraphsTheModelSkipped(t *testing.T) {
 	var calls atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		batch := readTranslationInput(t, r).Batch
-		if calls.Add(1) == 2 && (len(batch.Paragraphs) != 1 || batch.Paragraphs[0].BlockID != m.Blocks[1].ID) {
-			t.Errorf("follow-up did not ask for the skipped paragraph only: %+v", batch.Paragraphs)
+		if calls.Add(1) == 2 {
+			if len(batch.Paragraphs) != 2 {
+				t.Errorf("split window: %+v", batch.Paragraphs)
+			}
+			writeAPIReply(w, translationLine(m.Blocks[0])+translationLine(m.Blocks[1]))
+			return
 		}
-		// The model ends normally after the first paragraph it was given.
 		writeAPIReply(w, translationParagraphLine(batch.Paragraphs[0]))
 	}))
 	defer provider.Close()
@@ -421,10 +426,11 @@ func TestTranslationAsksOnceMoreForParagraphsTheModelSkipped(t *testing.T) {
 func TestTranslationFailureNamesTheCauseWithoutSavingOutput(t *testing.T) {
 	s, p, m := translationFixture(t)
 	const malformed = "not json at all"
+	var calls atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		batch := readTranslationInput(t, r).Batch
 		text := malformed + "\n"
-		if len(batch.Paragraphs) == 2 {
+		if calls.Add(1) == 1 {
 			text = translationParagraphLine(batch.Paragraphs[0])
 		}
 		writeAPIReply(w, text)
@@ -438,8 +444,8 @@ func TestTranslationFailureNamesTheCauseWithoutSavingOutput(t *testing.T) {
 	if err != nil || len(items) != 2 {
 		t.Fatalf("read translations: %v, got %d items", err, len(items))
 	}
-	want := "补译后仍未完成：模型只返回了 0/1 段，另有 1 行无法解析（第 1 行不是合法的 JSON，请重试此段）"
-	if items[0].Status != "complete" || items[1].Status != "failed" || items[1].Error != want {
+	want := "补译后仍未完成：原文句子未完整对应或段落顺序错误，请重试"
+	if items[0].Status != "failed" || items[1].Status != "failed" || items[1].Error != want {
 		t.Fatalf("failure cause not recorded: %q", items[1].Error)
 	}
 	dir := filepath.Join(s.Store.Root, "cache", "doc", "translation-failures")
@@ -455,8 +461,8 @@ func TestTranslationFailureNamesTheCauseWithoutSavingOutput(t *testing.T) {
 	for _, part := range []string{
 		"batch: p1-b1…p1-b2 (2 paragraphs)",
 		"failed p1-b2: " + want,
-		"=== attempt 1: 2 paragraphs requested, 1 saved, 1 output lines, 0 unparsable",
-		"=== attempt 2: 1 paragraphs requested, 0 saved, 1 output lines, 1 unparsable",
+		"=== attempt 1: 2 paragraphs requested, 0 saved, 1 output lines, 0 unparsable",
+		"=== attempt 2: 2 paragraphs requested, 0 saved, 1 output lines, 1 unparsable",
 	} {
 		if !strings.Contains(report, part) {
 			t.Errorf("diagnostic misses %q", part)

@@ -1000,6 +1000,16 @@ export interface EPUBReadingBlock {
   location: EPUBLocation;
 }
 export interface TranslationSentence {
+  paragraphStart?: boolean;
+  /** Ordered slices of the extracted PDF text. Offsets are UTF-16, end exclusive. */
+  parts?: {
+    blockId: string;
+    sourceHash: string;
+    page: number;
+    text: string;
+    start: number;
+    end: number;
+  }[];
   /** The model's sentence; it may repair PDF extraction errors. */
   source: string;
   target: string;
@@ -1011,6 +1021,7 @@ export function sentenceAnchor(sentence: TranslationSentence): string {
   return sentence.anchor || sentence.source;
 }
 export interface TranslationBlock {
+  group?: { generation: string; members: string[] };
   blockId: string;
   sourceHash: string;
   /** idle: a book paragraph nobody has requested yet. */
