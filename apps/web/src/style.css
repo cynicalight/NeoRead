@@ -2971,7 +2971,7 @@ body[data-resizing] .library-sidebar {
 /* The traffic lights are wider than the collapsed rail. */
 .app[data-platform="darwin"]
   .library-sidebar[data-collapsed]
-  + .library-main
+  + .library-trays
   .library-topbar {
   padding-left: 44px;
 }
@@ -4251,7 +4251,16 @@ body[data-resizing] * {
   border-left: 1px solid var(--border);
   scrollbar-width: thin;
 }
-/* Details float over the library in a sheet instead of taking list width. */
+.library-trays {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  container: library-trays / inline-size;
+}
+.library-trays > [data-base-ui-portal]:has(> .detail-sheet) {
+  display: contents;
+}
 .paper-library-body,
 .book-library-body {
   position: relative;
@@ -4281,18 +4290,32 @@ body[data-resizing] * {
 }
 .detail-sheet {
   position: absolute;
-  inset: 8px 8px 8px auto;
+  inset: var(--tray-gap) var(--tray-gap) var(--tray-gap) auto;
   z-index: 20;
   width: var(--paper-detail-width, 360px);
-  max-width: calc(100% - 16px);
+  max-width: calc(100% - 2 * var(--tray-gap));
   height: auto;
   gap: 0;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  box-shadow:
-    0 16px 40px -16px rgb(0 0 0 / 0.28),
-    0 2px 6px rgb(0 0 0 / 0.06);
+  overflow: clip;
+  border: 0;
+  border-radius: var(--tray-radius);
+  background: var(--background);
+  box-shadow: var(--content-tray-shadow);
+}
+@container library-trays (min-width: 900px) {
+  .detail-sheet {
+    position: relative;
+    inset: auto;
+    flex: none;
+    max-width: calc(100% - 600px);
+    margin: var(--tray-gap) var(--tray-gap) var(--tray-gap) 0;
+  }
+  .app[data-has-tabs] .detail-sheet {
+    margin-top: 0;
+  }
+  .library-trays:has(.detail-sheet) .paper-search {
+    width: clamp(140px, 100cqi - 800px, 280px);
+  }
 }
 .detail-sheet > .paper-detail {
   flex: 1;
