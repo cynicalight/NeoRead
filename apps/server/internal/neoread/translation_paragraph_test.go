@@ -23,6 +23,90 @@ func continuationFixture() layoutManifest {
 
 const continuationLine = `{"blockId":"p1-b1","sentences":[{"source":"We study users’ epistemic activity.","target":"我们研究用户的认知活动。","parts":[{"blockId":"p1-b1","text":"We study users’"},{"blockId":"p2-b2","text":"epistemic activity."}]},{"source":"Next.","target":"下一项。","parts":[{"blockId":"p2-b2","text":"Next."}]}]}`
 
+func TestPDFContinuationFormulaRepairs(t *testing.T) {
+	for _, tc := range []struct {
+		raw, math string
+		valid     bool
+	}{
+		{"log 𝑥", `\log x`, true}, {"ℓ", `\ell`, true},
+		{"1 / √d k", `\frac{1}{\sqrt{d_k}}`, true},
+		{"log x ℓ", `\frac{\log{x}}{\ell}`, true},
+		{"a/b c", `\frac{\frac{a}{b}}{c}`, true},
+		{"log x", `\ln x`, false}, {"log y", `\log x`, false},
+		{"l", `\ell`, false}, {"1/3", `\frac{1}{2}`, false},
+		{"12", `\frac{1}{2}`, false}, {"1+2", `\frac{1}{2}`, false},
+		{"1/2", `\frac{2}{1}`, false}, {"x", `\unknown{x}`, false},
+		{"1/2", `\frac{1}{}2`, false}, {"1⁄2", `\tfrac{1}{2}`, true},
+		{"ϵ and ε", `\epsilon \mathrm{and} \varepsilon`, true},
+		{"𝜖", `\varepsilon`, false}, {"𝜖", `\epsilon`, true},
+	} {
+		t.Run(tc.raw+" to "+tc.math, func(t *testing.T) {
+			first := "Evaluate " + tc.raw + "."
+			p := translationParagraph{BlockID: "a", Page: 3, Source: first + " Next."}
+			s := TranslationSentence{Source: `Evaluate $` + tc.math + `$.`, Target: `计算 $` + tc.math + `$。`}
+			rows := decodePDFParagraph([]translationParagraph{p}, []TranslationSentence{s, {Source: "Next.", Target: "下一句。"}})
+			if !tc.valid {
+				if rows != nil {
+					t.Fatal("accepted changed formula", rows)
+				}
+				return
+			}
+			if len(rows) != 1 {
+				t.Fatal("rejected formula")
+			}
+			parts := rows[0].Sentences
+			if parts[0].Parts[0].Text != first || parts[0].Parts[0].End != utf16Length(first) || parts[1].Parts[0].Start != utf16Length(first)+1 {
+				t.Fatal(parts)
+			}
+		})
+	}
+}
+
+func TestPDFContinuationFormulaWindow(t *testing.T) {
+	left, right := "We evaluate log", "𝑥 and ℓ/2."
+	batch := translationBatch{Paragraphs: []translationParagraph{{BlockID: "a", Page: 1, Source: left}, {BlockID: "b", Previous: "a", Page: 2, Source: right + " See Fig.7", Prompt: right + " See Fig.^{7}"}}}
+	batch.Paragraphs[1].protectCitations()
+	mark := batch.Paragraphs[1].citations[0].marker
+	for _, change := range []string{"", "operator", "denominator", "target", "part", "citation"} {
+		s := TranslationSentence{Source: `We evaluate $\log x$ and $\frac{\ell}{2}$.`, Target: `计算 $\log x$ 和 $\frac{\ell}{2}$。`, Parts: []pdfSentencePart{{BlockID: "a", Text: left}, {BlockID: "b", Text: right}}}
+		next := TranslationSentence{Source: "See Fig." + mark, Target: "见图。" + mark, Parts: []pdfSentencePart{{BlockID: "b", Text: "See Fig.7"}}}
+		switch change {
+		case "operator", "denominator":
+			from, to := "log", "sin"
+			if change == "denominator" {
+				from, to = "2", "3"
+			}
+			s.Source = strings.ReplaceAll(s.Source, from, to)
+			s.Target = strings.ReplaceAll(s.Target, from, to)
+		case "target":
+			s.Target = strings.ReplaceAll(s.Target, "2", "3")
+		case "part":
+			s.Parts[1].Text = "𝑥 and ℓ/3."
+		case "citation":
+			next.Target = "见图。"
+		}
+		var rows []TranslationBlock
+		d := newTranslationJSONL(batch, func(row TranslationBlock) error { rows = append(rows, row); return nil })
+		line := jsonText(map[string]any{"blockId": "a", "sentences": []TranslationSentence{s, next}})
+		if err := d.feed(line + "\n"); err != nil {
+			t.Fatal(err)
+		}
+		if change != "" {
+			if !d.broken || len(rows) != 0 {
+				t.Fatal(change, rows)
+			}
+			continue
+		}
+		if len(rows) != 2 || len(rows[1].Sentences) != 0 {
+			t.Fatal(rows, d.invalid)
+		}
+		got := rows[0].Sentences
+		if got[0].Anchor != left+" "+right || got[0].Parts[1].Page != 2 || got[0].Parts[1].End != 11 || got[1].Parts[0].Start != 12 || got[1].Target != `见图。$^{\text{7}}$` {
+			t.Fatal(got)
+		}
+	}
+}
+
 func TestPDFContinuationWindow(t *testing.T) {
 	m := continuationFixture()
 	batches := translationBatches(m, m.translationItems(), 3)

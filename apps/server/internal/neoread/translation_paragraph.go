@@ -160,20 +160,95 @@ var pdfMathSymbols = map[string]string{
 	`\eta`: "η", `\theta`: "θ", `\iota`: "ι", `\kappa`: "κ", `\lambda`: "λ", `\mu`: "μ", `\nu`: "ν", `\xi`: "ξ",
 	`\pi`: "π", `\rho`: "ρ", `\sigma`: "σ", `\tau`: "τ", `\upsilon`: "υ", `\phi`: "ϕ", `\varphi`: "φ", `\chi`: "χ", `\psi`: "ψ", `\omega`: "ω",
 	`\Gamma`: "Γ", `\Delta`: "Δ", `\Theta`: "Θ", `\Lambda`: "Λ", `\Xi`: "Ξ", `\Pi`: "Π", `\Sigma`: "Σ", `\Upsilon`: "Υ", `\Phi`: "Φ", `\Psi`: "Ψ", `\Omega`: "Ω",
+	`\ell`: "ℓ", `\ll`: "≪", `\gg`: "≫", `\sum`: "∑", `\prod`: "∏", `\int`: "∫",
 	`\cdot`: "·", `\times`: "×", `\sqrt`: "√", `\infty`: "∞", `\leq`: "≤", `\geq`: "≥", `\neq`: "≠", `\pm`: "±",
 }
 var pdfMathMarkup = strings.NewReplacer("$", "", "^", "", "_", "", "{", "", "}", "", `\,`, "")
 
+// This byte cannot occur in a decoded JSON string. A fraction bar may be
+// extracted as a slash or as whitespace between stacked operands, but never
+// silently turn a number such as 12 into a fraction.
+const pdfFractionBar = "\xff"
+
+var pdfFractionToken = regexp.MustCompile(`\\(?:[dt]?frac)\s*\{|[{}]`)
+
+func pdfFractionText(text string) string {
+	if !strings.Contains(text, "frac") {
+		return text
+	}
+	var out strings.Builder
+	var numerators []int
+	depth, start := 0, 0
+	for _, pos := range pdfFractionToken.FindAllStringIndex(text, -1) {
+		switch text[pos[0]] {
+		case '\\':
+			out.WriteString(text[start:pos[0]])
+			start = pos[1]
+			depth++
+			numerators = append(numerators, depth)
+		case '{':
+			depth++
+		case '}':
+			if n := len(numerators); n > 0 && numerators[n-1] == depth {
+				rest := strings.TrimLeftFunc(text[pos[1]:], unicode.IsSpace)
+				denominator, ok := strings.CutPrefix(rest, "{")
+				if !ok || strings.HasPrefix(strings.TrimLeftFunc(denominator, unicode.IsSpace), "}") || strings.TrimSpace(text[start:pos[0]]) == "" {
+					return text
+				}
+				out.WriteString(text[start:pos[0]])
+				out.WriteString(pdfFractionBar)
+				start = pos[1]
+				numerators = numerators[:n-1]
+			}
+			depth--
+		}
+	}
+	if depth != 0 || start == 0 {
+		return text
+	}
+	out.WriteString(text[start:])
+	return out.String()
+}
+
 func pdfFormulaText(s string) string {
 	return pdfMath.ReplaceAllStringFunc(s, func(formula string) string {
 		text := pdfMathCommand.ReplaceAllStringFunc(mathWrapper.ReplaceAllString(formula, ""), func(command string) string {
+			switch command {
+			case `\log`, `\ln`, `\lg`, `\exp`, `\sin`, `\cos`, `\tan`, `\cot`, `\sec`, `\csc`, `\arcsin`, `\arccos`, `\arctan`, `\sinh`, `\cosh`, `\tanh`, `\lim`, `\max`, `\min`, `\sup`, `\inf`, `\det`, `\dim`, `\gcd`:
+				return command[1:]
+			}
 			if symbol, ok := pdfMathSymbols[command]; ok {
 				return symbol
 			}
 			return command
 		})
-		return pdfMathMarkup.Replace(text)
+		return pdfMathMarkup.Replace(pdfFractionText(text))
 	})
+}
+
+// Normalize only the model's repaired sentence. Explicit parts must still
+// match the extracted text and all offsets refer to that original string.
+func consumePDFSource(source, sentence string) (string, bool) {
+	text := pdfFormulaText(strings.ReplaceAll(sentence, `\$`, "$"))
+	rest := source
+	for {
+		part, tail, bar := strings.Cut(text, pdfFractionBar)
+		matched, ok := consumePDFPart(rest, part)
+		if !ok {
+			return "", false
+		}
+		rest = rest[len(matched):]
+		if !bar {
+			return source[:len(source)-len(rest)], true
+		}
+		trimmed := strings.TrimLeftFunc(rest, unicode.IsSpace)
+		if c, n := utf8.DecodeRuneInString(trimmed); c == '/' || c == '⁄' || c == '∕' {
+			rest = trimmed[n:]
+		} else if len(trimmed) == len(rest) {
+			return "", false
+		}
+		text = tail
+	}
 }
 func pdfSentenceValid(s TranslationSentence, anchor string) bool {
 	if strings.TrimSpace(s.Target) == "" || strings.TrimSpace(s.Source) == "" {
@@ -200,8 +275,7 @@ func pdfSentenceValid(s TranslationSentence, anchor string) bool {
 	if !slices.Equal(units(s.Source), units(s.Target)) {
 		return false
 	}
-	normalized := pdfFormulaText(strings.ReplaceAll(s.Source, `\$`, "$"))
-	part, ok := consumePDFPart(anchor, normalized)
+	part, ok := consumePDFSource(anchor, s.Source)
 	return ok && len(part) == len(anchor)
 }
 
@@ -214,8 +288,9 @@ func decodePDFParagraph(input []translationParagraph, sentences []TranslationSen
 	var members []string
 	for i := range sentences {
 		s := &sentences[i]
-		// A one-block sentence's exact source is itself an unambiguous part.
+		consume := consumePDFPart
 		if len(s.Parts) == 0 {
+			consume = consumePDFSource
 			s.Parts = []pdfSentencePart{{BlockID: input[0].BlockID, Text: s.Source}}
 		}
 		var anchor string
@@ -242,7 +317,7 @@ func decodePDFParagraph(input []translationParagraph, sentences []TranslationSen
 			rest := p.Source[offset:]
 			trimmed := strings.TrimLeftFunc(rest, unicode.IsSpace)
 			units += utf16Length(rest[:len(rest)-len(trimmed)])
-			text, ok := consumePDFPart(trimmed, part.Text)
+			text, ok := consume(trimmed, part.Text)
 			if !ok {
 				return nil
 			}
