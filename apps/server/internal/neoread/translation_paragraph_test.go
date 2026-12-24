@@ -23,6 +23,110 @@ func continuationFixture() layoutManifest {
 
 const continuationLine = `{"blockId":"p1-b1","sentences":[{"source":"We study users’ epistemic activity.","target":"我们研究用户的认知活动。","parts":[{"blockId":"p1-b1","text":"We study users’"},{"blockId":"p2-b2","text":"epistemic activity."}]},{"source":"Next.","target":"下一项。","parts":[{"blockId":"p2-b2","text":"Next."}]}]}`
 
+func decodePDFParagraph(input []translationParagraph, sentences []TranslationSentence) []TranslationBlock {
+	return (&pdfParagraphDecoder{input: input}).decode(sentences)
+}
+
+func TestPDFContinuationAcrossOutputLines(t *testing.T) {
+	m := continuationFixture()
+	ps := m.translationParagraphs()[:2]
+	const first = `{"blockId":"p1-b1","sentences":[{"source":"We study users’ epistemic activity.","target":"我们研究用户的认知活动。","parts":[{"blockId":"p1-b1","text":"We study users’"},{"blockId":"p2-b2","text":"epistemic activity."}]}]}`
+	for _, tc := range []struct {
+		name, tail string
+		ok         bool
+	}{
+		{"exact remainder", "Next.", true},
+		{"missing prefix", "ext.", false},
+		{"overlap", "activity. Next.", false},
+		{"repeated", "Next. Next.", false},
+		{"omitted punctuation", "Next", true},
+		{"missing word", "N", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var saved []TranslationBlock
+			d := newTranslationJSONL(translationBatch{Paragraphs: ps}, func(b TranslationBlock) error { saved = append(saved, b); return nil })
+			if err := d.feed(first + "\n"); err != nil || len(saved) != 0 {
+				t.Fatal("premature save", err, saved)
+			}
+			if err := d.feed(translationParagraphLine(translationParagraph{BlockID: "p2-b2", Source: tc.tail})); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.ok {
+				if len(saved) != 0 {
+					t.Fatal("accepted incomplete or overlapping coverage", saved)
+				}
+				return
+			}
+			if len(saved) != 2 || saved[0].Group == nil || saved[1].Group != saved[0].Group || len(saved[0].Sentences) != 2 {
+				t.Fatal(saved, d.invalid)
+			}
+			s := saved[0].Sentences[1]
+			if !s.ParagraphStart || s.Parts[0].Start != 20 || s.Parts[0].End != 25 || s.Parts[0].Page != 2 {
+				t.Fatal(s)
+			}
+		})
+	}
+}
+
+func TestPDFSingleBlockSplitAcrossLines(t *testing.T) {
+	for _, order := range [][]string{{"A.", "B.", "C."}, {"A.", "C.", "B."}, {"A.", "B."}, {"A.", "B.", "B.", "C."}} {
+		var saved []TranslationBlock
+		d := newTranslationJSONL(translationBatch{Paragraphs: []translationParagraph{{BlockID: "a", Source: "A. B. C."}, {BlockID: "b", Source: "Independent."}}}, func(b TranslationBlock) error { saved = append(saved, b); return nil })
+		d.pdf = true
+		for _, text := range order {
+			if err := d.feed(translationParagraphLine(translationParagraph{BlockID: "a", Source: text})); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := d.feed(translationParagraphLine(translationParagraph{BlockID: "b", Source: "Independent."})); err != nil {
+			t.Fatal(err)
+		}
+		if !d.completed["b"] || d.completed["a"] != (strings.Join(order, " ") == "A. B. C.") {
+			t.Fatal(order, saved)
+		}
+	}
+}
+
+func TestPDFBatchKeepsUnfinishedSentence(t *testing.T) {
+	m := layoutManifest{Pages: 1, Blocks: []PDFBlock{
+		{ID: "a", Page: 1, Label: "text", Text: strings.Repeat("a", 2900) + "."},
+		{ID: "b", Page: 1, Label: "text", Text: strings.Repeat("b", 2300) + " continues"},
+		{ID: "c", Page: 1, Label: "text", Text: "on the next line."},
+	}}
+	batches := translationBatches(m, m.translationItems(), pdfBatchCharacters)
+	if len(batches) != 2 || len(batches[0].Paragraphs) != 1 || !batches[1].hasEdges() {
+		t.Fatal("split an unfinished sentence despite an earlier break")
+	}
+}
+
+func TestPDFContinuationTolerantText(t *testing.T) {
+	for _, tc := range []struct {
+		original, model string
+		want            bool
+	}{
+		{"record-local", "recordlocal", true}, {"ver- sion", "versio", true},
+		{"ABCDE", "AbXde", true}, {"ABCDE", "AbXYe", false},
+		{"塔顶•位移—监测。", "塔顶位移监测", true},
+		{"measured 30 m", "measured 31 m", false},
+		{"Tower displacement", "unrelated result", false},
+	} {
+		if _, ok := matchPDFText(tc.original, tc.model, true); ok != tc.want {
+			t.Errorf("%q vs %q: %v", tc.original, tc.model, ok)
+		}
+	}
+	for _, model := range []string{"Abcde", "abcdf", "abcd"} {
+		rows := decodePDFParagraph([]translationParagraph{{BlockID: "a", Source: "ABCDE."}}, []TranslationSentence{{Source: model, Target: "译文"}})
+		if len(rows) != 1 || rows[0].Sentences[0].Parts[0].Text != "ABCDE." {
+			t.Fatal(model, rows)
+		}
+	}
+	p := translationParagraph{BlockID: "a", Source: "Moschas et al. [13] mea•sured displacement. Next."}
+	rows := decodePDFParagraph([]translationParagraph{p}, []TranslationSentence{{Source: "Moschas et al. [13] measured displacemEnt", Target: "Moschas 等 [[cite:13]] 测量了位移。"}, {Source: "Next.", Target: "下一项。"}})
+	if len(rows) != 1 || rows[0].Sentences[0].Target != "Moschas 等 [13] 测量了位移。" || rows[0].Sentences[1].Parts[0].Start != utf16Length("Moschas et al. [13] mea•sured displacement. ") {
+		t.Fatal(rows)
+	}
+}
+
 func TestPDFContinuationFormulaRepairs(t *testing.T) {
 	for _, tc := range []struct {
 		raw, math string
@@ -160,7 +264,7 @@ func TestPDFContinuationWindow(t *testing.T) {
 	if !splitsPDFGroup(layoutManifest{Blocks: m.Blocks[3:]}, saved) {
 		t.Fatal("partial page retranslation would split the group")
 	}
-	for _, raw := range []string{strings.Replace(continuationLine, "epistemic activity.", "activity.", 1), strings.ReplaceAll(continuationLine, "p2-b2", "p1-b2"), strings.ReplaceAll(continuationLine, "Next.", "Next"), continuationLine + "\n" + continuationLine, translationParagraphLine(batch.Paragraphs[1])} {
+	for _, raw := range []string{strings.Replace(continuationLine, "epistemic activity.", "activity.", 1), strings.ReplaceAll(continuationLine, "p2-b2", "p1-b2"), continuationLine + "\n" + continuationLine, translationParagraphLine(batch.Paragraphs[1])} {
 		decoder := newTranslationJSONL(batch, func(TranslationBlock) error { return nil })
 		if err := decoder.feed(raw + "\n"); err != nil || !decoder.broken {
 			t.Fatalf("accepted corrupt coverage %s", raw)
@@ -203,7 +307,11 @@ func TestPDFContinuationSoftHyphen(t *testing.T) {
 			t.Fatal(got)
 		}
 	}
-	for _, raw := range []string{"sum-mary", "sum−mary", "sum\u00ad1mary"} {
+	rows := decodePDFParagraph([]translationParagraph{{BlockID: "a", Source: "sum-mary"}}, []TranslationSentence{{Source: "summary", Target: "摘要"}})
+	if len(rows) != 1 || rows[0].Sentences[0].Anchor != "sum-mary" {
+		t.Fatal(rows)
+	}
+	for _, raw := range []string{"sum−mary", "sum\u00ad1mary"} {
 		if rows := decodePDFParagraph([]translationParagraph{{BlockID: "a", Source: raw}}, []TranslationSentence{{Source: "summary", Target: "摘要"}}); rows != nil {
 			t.Fatal(raw, rows)
 		}
@@ -219,7 +327,7 @@ func TestPDFContinuationExtractedWords(t *testing.T) {
 	if len(rows) != 1 || rows[0].Sentences[0].Parts[0].Text != "Choose ver- sion 𝑋 𝑖." || rows[0].Sentences[1].Parts[0].Start != utf16Length("Choose ver- sion 𝑋 𝑖. ") {
 		t.Fatal(rows)
 	}
-	for _, bad := range [][2]string{{"record-local", "recordlocal"}, {"5- 10", "510"}, {"ver- sion", "versio"}, {"𝑋 𝑖", "X j"}} {
+	for _, bad := range [][2]string{{"5- 10", "510"}, {"𝑋 𝑖", "X j"}} {
 		if pdfSentenceValid(TranslationSentence{Source: bad[1], Target: "译文"}, bad[0]) {
 			t.Fatal(bad)
 		}

@@ -82,8 +82,36 @@ func (d *translationJSONL) pdfLine(raw, blockID string) error {
 		}
 	}
 	start, known := d.positions[blockID]
-	if known && start >= d.next && err == nil {
-		if records := decodePDFParagraph(d.ordered[start:], row.Sentences); len(records) > 0 {
+	pending := d.partial
+	d.partial = nil
+	if d.ordered == nil {
+		start, known = 0, true
+	}
+	if known && start >= d.next && err == nil && len(row.Sentences) > 0 {
+		if pending == nil || pending.input[pending.at].BlockID != blockID {
+			if d.ordered != nil {
+				pending = &pdfParagraphDecoder{input: d.ordered[start:]}
+			} else {
+				pending = &pdfParagraphDecoder{input: []translationParagraph{d.expected[blockID]}}
+			}
+		} else {
+			row.Sentences[0].ParagraphStart = true
+		}
+		records := pending.decode(row.Sentences)
+		if pending.offset != 0 {
+			d.partial = pending
+			return nil
+		}
+		if len(records) > 0 {
+			if d.ordered == nil {
+				if err := d.emit(records[0]); err != nil {
+					return err
+				}
+				d.completed[blockID] = true
+				delete(d.invalid, blockID)
+				return nil
+			}
+			start = d.positions[records[0].BlockID]
 			// A gap can be a skipped row. A later backtrack invalidates the
 			// entire inverted range, including any rows already previewed.
 			if start > d.next {
@@ -98,6 +126,10 @@ func (d *translationJSONL) pdfLine(raw, blockID string) error {
 			}
 			return nil
 		}
+	}
+	if d.ordered == nil {
+		d.invalid[blockID] = pdfCoverageError
+		return nil
 	}
 	d.broken = true
 	if known {
@@ -260,6 +292,130 @@ func consumePDFRun(source, text string, math bool) (string, bool) {
 	return source[:end], end > 0 && pending == ""
 }
 
+// Keep the exact matcher for legacy annotation recovery. For new translations
+// compare the model's text with a prefix of the unconsumed original block.
+// Never search past a missing sentence for a similar substring elsewhere.
+func matchPDFText(source, text string, whole bool) (string, bool) {
+	if exact, ok := consumePDFPart(source, text); ok {
+		if len(exact) == len(source) {
+			return exact, true
+		}
+		if !whole {
+			span := pdfSpanEnd(source, len(exact))
+			if len(span) == len(source) || !insidePDFWord(source, len(span)) {
+				return span, true
+			}
+		}
+	}
+	model := pdfProse(text)
+	if len(model) == 0 {
+		return "", false
+	}
+	// A candidate longer than 125% cannot reach 80% agreement.
+	limit := len(model) * 5 / 4
+	original := make([]rune, 0, min(limit, len(source)))
+	ends := make([]int, 0, cap(original))
+	for i, r := range source {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			continue
+		}
+		if len(original) == limit {
+			if whole {
+				return "", false
+			}
+			break
+		}
+		original = append(original, unicode.ToLower(pdfLetter(r)))
+		ends = append(ends, i+utf8.RuneLen(r))
+	}
+	if len(original)*5 < len(model)*4 {
+		return "", false
+	}
+	// Drop the shared prefix before computing ordered matches. Most layout
+	// differences disappear entirely when punctuation and spaces are removed.
+	prefix := 0
+	for prefix < min(len(original), len(model)) && original[prefix] == model[prefix] {
+		prefix++
+	}
+	best := prefix
+	if whole {
+		best = len(original)
+		if (len(original)-prefix)*(len(model)-prefix) > alignmentCells || citationMatches(original, model)*5 < 4*max(len(original), len(model)) {
+			return "", false
+		}
+	} else if prefix < len(model) {
+		if (len(original)-prefix)*(len(model)-prefix) > alignmentCells {
+			return "", false
+		}
+		lengths := make([]int, len(model)-prefix+1)
+		matched := prefix
+		for i, r := range original[prefix:] {
+			diagonal := 0
+			for j, c := range model[prefix:] {
+				old := lengths[j+1]
+				if r == c {
+					lengths[j+1] = diagonal + 1
+				} else {
+					lengths[j+1] = max(old, lengths[j])
+				}
+				diagonal = old
+			}
+			n := prefix + i + 1
+			score := prefix + lengths[len(lengths)-1]
+			if score*max(best, len(model)) > matched*max(n, len(model)) || n <= len(model) && score == matched {
+				best, matched = n, score
+			}
+		}
+		if matched*5 < 4*max(best, len(model)) {
+			return "", false
+		}
+	}
+	// A clipped final letter should not strand the rest of the same word.
+	for best < len(original) && insidePDFWord(source, ends[best-1]) {
+		best++
+	}
+	if best > len(model) && citationMatches(original[:best], model)*5 < 4*best {
+		return "", false
+	}
+	span := pdfSpanEnd(source, ends[best-1])
+	if !slices.Equal(pdfNumbers.FindAllString(span, -1), pdfNumbers.FindAllString(text, -1)) {
+		return "", false
+	}
+	return span, true
+}
+
+func pdfProse(text string) []rune {
+	var out []rune
+	for _, r := range text {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			out = append(out, unicode.ToLower(pdfLetter(r)))
+		}
+	}
+	return out
+}
+
+func insidePDFWord(source string, end int) bool {
+	left, _ := utf8.DecodeLastRuneInString(source[:end])
+	right, _ := utf8.DecodeRuneInString(source[end:])
+	return unicode.In(left, unicode.Latin) && unicode.In(right, unicode.Latin)
+}
+
+func pdfSpanEnd(source string, end int) string {
+	for _, r := range source[end:] {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsSpace(r) {
+			break
+		}
+		end += utf8.RuneLen(r)
+	}
+	if strings.TrimFunc(source[end:], func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) == "" {
+		return source
+	}
+	return source[:end]
+}
+
+var pdfNumbers = regexp.MustCompile(`[0-9]+(?:\.[0-9]+)?`)
+var plainPDFCitation = regexp.MustCompile(`\[\[cite:([0-9]+)\]\]`)
+
 var pdfMath = regexp.MustCompile(`\$[^$\n]+\$`)
 var pdfUnit = regexp.MustCompile(`\b[0-9]+(?:\.[0-9]+)?\s*(?:[kMGmunµ]?Hz|[kMGT]?B|[munµ]?s|[kcmµn]?m|[kmµ]?g|[mMk]?W|[mMk]?V|Pa|K|mol)\b|\[[0-9]+(?:[, –-]+[0-9]+)*\]`)
 var mathWrapper = regexp.MustCompile(`\\(?:text|mathrm|mathbf|mathit)\b`)
@@ -392,6 +548,10 @@ func consumePDFFormulaText(source, text string, math bool) (string, bool) {
 }
 func pdfSentenceValid(s TranslationSentence, anchor string) bool {
 	part, ok := consumePDFSource(anchor, s.Source)
+	if (!ok || len(part) != len(anchor)) && !strings.ContainsAny(s.Source+anchor, "$−^_\\") {
+		_, ok = matchPDFText(anchor, s.Source, true)
+		return ok && pdfSentencePairValid(s)
+	}
 	return ok && len(part) == len(anchor) && pdfSentencePairValid(s)
 }
 
@@ -507,20 +667,33 @@ func (p translationParagraph) confirmsMovedScripts(sentences []TranslationSenten
 	return false
 }
 
-func decodePDFParagraph(input []translationParagraph, sentences []TranslationSentence) []TranslationBlock {
-	if len(sentences) == 0 || len(input) == 0 {
+// One physical block may span several consecutive output lines. Retain only
+// the open group, with a byte cursor for matching and UTF-16 offsets for marks.
+type pdfParagraphDecoder struct {
+	input             []translationParagraph
+	at, offset, units int
+	evidence          translationParagraph
+	members           []string
+	sentences         []TranslationSentence
+}
+
+func (d *pdfParagraphDecoder) decode(sentences []TranslationSentence) []TranslationBlock {
+	input := d.input
+	at, offset, units := d.at, d.offset, d.units
+	d.offset = 0 // Only a valid prefix can be continued by the next line.
+	evidence := &d.evidence
+	members := d.members
+	if len(sentences) == 0 || at >= len(input) {
 		return nil
 	}
-	at, offset, units := 0, 0, 0
-	var evidence translationParagraph
-	var members []string
+	lineBlock := input[at].BlockID
 	for i := range sentences {
 		s := &sentences[i]
 		explicit := len(s.Parts) != 0
 		consume := consumePDFPart
 		if !explicit {
 			consume = consumePDFSource
-			s.Parts = []pdfSentencePart{{BlockID: input[0].BlockID, Text: s.Source}}
+			s.Parts = []pdfSentencePart{{BlockID: lineBlock, Text: s.Source}}
 		}
 		var anchor string
 		for j, part := range s.Parts {
@@ -550,6 +723,9 @@ func decodePDFParagraph(input []translationParagraph, sentences []TranslationSen
 			if !ok && explicit {
 				text, ok = p.consumeLayoutPart(len(p.Source)-len(trimmed), part.Text)
 			}
+			if !strings.ContainsAny(s.Source, "$−^_\\") && !pdfLayoutScript.MatchString(p.Prompt) && (!ok || len(text) < len(trimmed)) {
+				text, ok = matchPDFText(trimmed, part.Text, false)
+			}
 			if !ok {
 				return nil
 			}
@@ -570,8 +746,25 @@ func decodePDFParagraph(input []translationParagraph, sentences []TranslationSen
 			}
 		}
 		s.Anchor = anchor
+		if strings.Contains(s.Target, "[[cite:") && !strings.Contains(anchor, "[[cite:") {
+			s.Target = plainPDFCitation.ReplaceAllStringFunc(s.Target, func(marker string) string {
+				ref := "[" + marker[len("[[cite:"):len(marker)-2] + "]"
+				if strings.Contains(anchor, ref) && strings.Contains(s.Source, ref) {
+					return ref
+				}
+				return marker
+			})
+		}
 	}
-	if offset != 0 || at == 0 || !evidence.restoreCitations(sentences) {
+	if len(d.sentences) > 0 {
+		sentences = append(d.sentences, sentences...)
+	}
+	if offset != 0 {
+		d.at, d.offset, d.units = at, offset, units
+		d.members, d.sentences = members, sentences
+		return nil
+	}
+	if at == 0 || !evidence.restoreCitations(sentences) {
 		return nil
 	}
 	for _, s := range sentences {

@@ -396,6 +396,34 @@ func TestTranslationJSONLNamesStructurallyBrokenLines(t *testing.T) {
 		t.Fatalf("broken lines not attributed: %+v %d %q", d.invalid, d.malformed, d.firstMalformed)
 	}
 }
+func TestPDFRetryOnlyInvalidFirstParagraph(t *testing.T) {
+	s, p, m := translationFixture(t)
+	var calls atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		batch := readTranslationInput(t, r).Batch
+		if calls.Add(1) == 1 {
+			if !batch.hasEdges() {
+				t.Error("expected adjacent PDF text")
+			}
+			writeAPIReply(w, strings.Replace(translationLine(m.Blocks[0]), "First sentence.", "Wrong text.", 1)+translationLine(m.Blocks[1]))
+			return
+		}
+		if len(batch.Paragraphs) != 1 || batch.Paragraphs[0].BlockID != m.Blocks[0].ID {
+			t.Errorf("retried valid paragraph: %+v", batch.Paragraphs)
+		}
+		writeAPIReply(w, translationLine(m.Blocks[0]))
+	}))
+	defer provider.Close()
+	configureTranslationTest(t, s, provider.URL)
+	if err := s.settleTranslations(t.Context(), &p, m); err != nil {
+		t.Fatal(err)
+	}
+	items, err := s.translations("doc", m)
+	if err != nil || calls.Load() != 2 || len(items) != 2 || items[0].Status != "complete" || items[1].Status != "complete" {
+		t.Fatal(err, items)
+	}
+}
+
 func TestTranslationAsksOnceMoreForParagraphsTheModelSkipped(t *testing.T) {
 	s, p, m := translationFixture(t)
 	var calls atomic.Int32

@@ -19,6 +19,7 @@ import (
 )
 
 const translationBatchCharacters = 10000
+const pdfBatchCharacters = translationBatchCharacters / 2
 const (
 	defaultTextConcurrency = 3
 	minTextConcurrency     = 1
@@ -114,11 +115,21 @@ func translationBatches(m translationInput, items []TranslationBlock, target int
 			if cut > start {
 				end = cut
 			} else {
-				// Long uninterrupted runs have no structural cut. Move one physical
-				// transition across the soft limit; never absorb an entire book.
-				left, right := paragraphs[end-1], paragraphs[end]
-				if left.Page != right.Page || left.column-right.column > 0.2 || right.column-left.column > 0.2 {
-					end++
+				// In continuous prose prefer a sentence ending within the same
+				// column. If none exists, keep a physical transition together.
+				for i := end; i > start; i-- {
+					left, right := paragraphs[i-1], paragraphs[i]
+					if left.Page != right.Page || left.column-right.column > 0.2 || right.column-left.column > 0.2 {
+						if i == end {
+							end++
+						}
+						continue
+					}
+					last, _ := utf8.DecodeLastRuneInString(strings.TrimRight(left.Source, `"'”’）)]】`))
+					if strings.ContainsRune(".!?。！？", last) {
+						end = i
+						break
+					}
 				}
 			}
 		}
@@ -188,7 +199,9 @@ func translationStyle(instructions string) string {
 }
 
 type translationJSONL struct {
-	pdf          bool
+	pdf     bool
+	partial *pdfParagraphDecoder
+
 	ordered      []translationParagraph
 	positions    map[string]int
 	next         int
@@ -304,6 +317,8 @@ func (d *translationJSONL) line(line string) error {
 		return d.pdfLine(parsedLine, row.BlockID)
 	}
 	if err != nil {
+		d.partial = nil
+
 		message := fmt.Sprintf("第 %d 行不是合法的 JSON，请重试此段", d.lines)
 		// A broken row still names its paragraph when the blockId is readable.
 		if id := translationRowID.FindStringSubmatch(line); id != nil {
@@ -320,25 +335,13 @@ func (d *translationJSONL) line(line string) error {
 	} // Missing rows are failed at batch completion.
 	source, ok := d.expected[row.BlockID]
 	if !ok || d.completed[row.BlockID] {
+		d.partial = nil
 		return nil
 	} // Never write context, unknown IDs or duplicate output.
-	var sentences []TranslationSentence
 	if d.pdf {
-		var result struct {
-			Sentences []TranslationSentence `json:"sentences"`
-		}
-		err = json.Unmarshal([]byte(parsedLine), &result)
-		if err == nil {
-			rows := decodePDFParagraph([]translationParagraph{source}, result.Sentences)
-			if len(rows) == 0 {
-				err = errors.New("原文句子未完整对应，请重试此段")
-			} else {
-				sentences = rows[0].Sentences
-			}
-		}
-	} else {
-		sentences, err = parseTranslationSource(parsedLine, source, !d.strictSource)
+		return d.pdfLine(parsedLine, row.BlockID)
 	}
+	sentences, err := parseTranslationSource(parsedLine, source, !d.strictSource)
 	if err != nil {
 		d.invalid[row.BlockID] = err.Error()
 		return nil
@@ -700,7 +703,11 @@ func (s *Server) settleTranslations(ctx context.Context, p *Processing, m transl
 				}
 			}
 		}
-		batches := translationBatches(m, items, translationBatchCharacters)
+		target := translationBatchCharacters
+		if _, pdf := m.(layoutManifest); pdf {
+			target = pdfBatchCharacters
+		}
+		batches := translationBatches(m, items, target)
 		if len(batches) == 0 {
 			return nil
 		}
