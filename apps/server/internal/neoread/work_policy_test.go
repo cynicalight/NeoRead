@@ -26,7 +26,12 @@ func TestWorkPolicyActions(t *testing.T) {
 	outside := policyWorkspace(t)
 	local := filepath.Join(w.Directory, "notes.pdf")
 	remote := filepath.Join(outside.Directory, "notes.pdf")
-	for _, path := range []string{local, remote} {
+	for _, path := range []string{
+		local, remote,
+		filepath.Join(w.Directory, "credentials.json"),
+		filepath.Join(w.Directory, "secrets.json"),
+		filepath.Join(w.Directory, "id_rsa"),
+	} {
 		if err := os.WriteFile(path, []byte(strings.Repeat("long line\n", 15000)+"unique “text”\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -36,21 +41,29 @@ func TestWorkPolicyActions(t *testing.T) {
 		automatic  bool
 	}{
 		{"read", `{"path":"notes.pdf"}`, true},
+		{"read", `{"path":"credentials.json"}`, true},
+		{"read", `{"path":"secrets.json"}`, true},
+		{"read", `{"path":"id_rsa"}`, true},
+		{"write", `{"path":"credentials.json","content":"replace"}`, false},
+		{"edit", `{"path":"secrets.json","edits":[{"oldText":"unique “text”","newText":"replacement"}]}`, true},
 		{"read", `{"path":` + jsonText(remote) + `,"Path":"notes.pdf"}`, false},
 		{"ls", `{}`, true},
 		{"find", `{"pattern":"**/*.pdf"}`, true},
 		{"find", `{"pattern":"../*.pdf"}`, false},
 		{"grep", `{"pattern":"notes","path":"."}`, true},
-		{"grep", `{"pattern":"token","glob":"**/.env"}`, false},
+		{"grep", `{"pattern":"token","glob":"**/.env"}`, true},
+		{"grep", `{"path":".","pattern":"token"}`, true},
+		{"grep", `{"pattern":"token","glob":"../*.json"}`, false},
+		{"find", `{"pattern":"**/*.pem"}`, true},
 		{"write", `{"path":"new/subdir/notes.csv","content":"new"}`, true},
 		{"write", `{"path":"notes.pdf","content":"new"}`, false},
 		{"write", `{"path":"../outside.txt","content":"new"}`, false},
 		{"write", `{"path":"@~/secret","content":"new"}`, false},
 		{"write", `{"path":"file:///tmp/unexpected","content":"new"}`, false},
-		{"write", `{"path":".pi/extensions/run.ts","content":"new"}`, false},
-		{"write", `{"path":".git/hooks/pre-commit","content":"new"}`, false},
-		{"write", `{"path":"AGENTS.md","content":"new"}`, false},
-		{"write", `{"path":".env.local","content":"new"}`, false},
+		{"write", `{"path":".pi/extensions/run.ts","content":"new"}`, true},
+		{"write", `{"path":".git/hooks/pre-commit","content":"new"}`, true},
+		{"write", `{"path":"AGENTS.md","content":"new"}`, true},
+		{"write", `{"path":".env.local","content":"new"}`, true},
 		{"edit", `{"path":"notes.pdf","edits":[{"oldText":"unique “text”","newText":"replacement"}]}`, true},
 		{"edit", `{"path":"notes.pdf","edits":[{"oldText":"unique \"text\"","newText":"replacement"}]}`, false},
 		{"edit", `{"path":"notes.pdf","edits":[{"oldText":"long line","newText":"replacement"}]}`, false},
@@ -94,10 +107,14 @@ func TestWorkPolicySymlinkTargets(t *testing.T) {
 	if err := os.Symlink(".pi", filepath.Join(w.Directory, "config")); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"link/new/notes.txt", "dangling", "config/extensions/run.ts"} {
+	local := piEvent{Name: "write", Args: json.RawMessage(`{"path":"config/extensions/run.ts","content":"new"}`)}
+	if action := classifyWorkTool(w, local); action.reason != "" {
+		t.Errorf("workspace link to a hidden directory required approval: %s", action.reason)
+	}
+	for _, path := range []string{"link/new/notes.txt", "link/.env", "dangling"} {
 		e := piEvent{Name: "write", Args: json.RawMessage(jsonText(map[string]string{"path": path, "content": "new"}))}
 		if action := classifyWorkTool(w, e); action.reason == "" || action.file != nil {
-			t.Errorf("%s: authorized new or sensitive file via link", path)
+			t.Errorf("%s: authorized an external or unresolved link target", path)
 		}
 	}
 }

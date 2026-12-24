@@ -171,7 +171,6 @@
   "无法确认此工具的访问范围和影响": "This tool’s scope and effects could not be determined.",
   "无法确认文件的实际位置或操作范围": "The file location or scope of this operation could not be verified.",
   "无法确认文件的实际位置": "The file location could not be verified.",
-  "目标可能包含凭据、隐藏文件或项目执行配置": "The target may contain credentials, hidden files or project execution settings.",
   "目标不是普通文件或目录": "The target is not a regular file or directory.",
   "将访问工作区以外的文件或目录": "This will access a file or directory outside the workspace.",
   "将覆盖已有文件": "This will overwrite an existing file.",

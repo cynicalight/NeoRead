@@ -162,7 +162,7 @@ func classifyWorkFiles(workspace *piWorkspace, e piEvent) workAction {
 		}
 		if raw, ok := args[field]; ok {
 			var glob string
-			if json.Unmarshal(raw, &glob) != nil || strings.Contains(glob, "..") || filepath.IsAbs(glob) || sensitiveWorkPath(glob) {
+			if json.Unmarshal(raw, &glob) != nil || strings.Contains(glob, "..") || filepath.IsAbs(glob) {
 				return uncertain
 			}
 		}
@@ -193,10 +193,7 @@ func classifyWorkPath(root, path string, e piEvent, edits json.RawMessage) workA
 		rel, err := filepath.Rel(root, candidate)
 		if err != nil || !filepath.IsLocal(rel) {
 			inside = false
-			rel = candidate
-		}
-		if sensitiveWorkPath(rel) {
-			return workAction{reason: "目标可能包含凭据、隐藏文件或项目执行配置"}
+			break
 		}
 	}
 	if info != nil && !info.Mode().IsRegular() && !info.IsDir() {
@@ -255,24 +252,6 @@ func workFileTarget(path string) (string, os.FileInfo, bool) {
 		rel, err := filepath.Rel(current, path)
 		return filepath.Join(real, rel), nil, err == nil && info.IsDir()
 	}
-}
-
-func sensitiveWorkPath(path string) bool {
-	for part := range strings.SplitSeq(strings.ToLower(filepath.ToSlash(path)), "/") {
-		if part != "." && strings.HasPrefix(part, ".") {
-			return true
-		}
-		switch part {
-		case "agents.md", "claude.md", "mcp.json", "settings.json", "pi-work", "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "makefile", "pyproject.toml", "setup.py", "go.mod", "cargo.toml",
-			"credentials", "credentials.json", "secrets", "secrets.json", "auth.json", "id_rsa", "id_ed25519", "authorized_keys":
-			return true
-		}
-		switch filepath.Ext(part) {
-		case ".pem", ".key", ".p12", ".pfx", ".keystore":
-			return true
-		}
-	}
-	return false
 }
 
 // Pi can fall back to fuzzy matching. Only the exact path is automatic.
