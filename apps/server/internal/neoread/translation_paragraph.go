@@ -210,8 +210,13 @@ func pdfFractionText(text string) string {
 	return out.String()
 }
 
+// Keep literal dollars out of delimiter matching. As with pdfFractionBar,
+// the temporary byte cannot collide with text decoded from JSON.
+const pdfLiteralDollar = "\xfe"
+
 func pdfFormulaText(s string) string {
-	return pdfMath.ReplaceAllStringFunc(s, func(formula string) string {
+	s = strings.ReplaceAll(s, `\$`, pdfLiteralDollar)
+	s = pdfMath.ReplaceAllStringFunc(s, func(formula string) string {
 		text := pdfMathCommand.ReplaceAllStringFunc(mathWrapper.ReplaceAllString(formula, ""), func(command string) string {
 			switch command {
 			case `\log`, `\ln`, `\lg`, `\exp`, `\sin`, `\cos`, `\tan`, `\cot`, `\sec`, `\csc`, `\arcsin`, `\arccos`, `\arctan`, `\sinh`, `\cosh`, `\tanh`, `\lim`, `\max`, `\min`, `\sup`, `\inf`, `\det`, `\dim`, `\gcd`:
@@ -224,12 +229,13 @@ func pdfFormulaText(s string) string {
 		})
 		return pdfMathMarkup.Replace(pdfFractionText(text))
 	})
+	return strings.ReplaceAll(s, pdfLiteralDollar, "$")
 }
 
 // Normalize only the model's repaired sentence. Explicit parts must still
 // match the extracted text and all offsets refer to that original string.
 func consumePDFSource(source, sentence string) (string, bool) {
-	text := pdfFormulaText(strings.ReplaceAll(sentence, `\$`, "$"))
+	text := pdfFormulaText(sentence)
 	rest := source
 	for {
 		part, tail, bar := strings.Cut(text, pdfFractionBar)
@@ -254,7 +260,7 @@ func pdfSentenceValid(s TranslationSentence, anchor string) bool {
 	if strings.TrimSpace(s.Target) == "" || strings.TrimSpace(s.Source) == "" {
 		return false
 	}
-	source, target := strings.ReplaceAll(s.Source, `\$`, ""), strings.ReplaceAll(s.Target, `\$`, "")
+	source, target := strings.ReplaceAll(s.Source, `\$`, pdfLiteralDollar), strings.ReplaceAll(s.Target, `\$`, pdfLiteralDollar)
 	// Chinese word order may move a variable within its sentence. Require the
 	// same formulas with the same multiplicities; citations were checked in order.
 	formulas := func(text string) []string {

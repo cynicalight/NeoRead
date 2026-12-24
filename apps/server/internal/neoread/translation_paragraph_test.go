@@ -62,6 +62,33 @@ func TestPDFContinuationFormulaRepairs(t *testing.T) {
 	}
 }
 
+func TestPDFContinuationEscapedDollars(t *testing.T) {
+	for _, tc := range []struct{ raw, source, target string }{
+		{`Cost $5 or $10.`, `Cost \$5 or \$10.`, `费用为 \$5 或 \$10。`},
+		{`Cost $5 for log 𝑥 or $10.`, `Cost \$5 for $\log x$ or \$10.`, `计算 $\log x$ 需 \$5 或 \$10。`},
+	} {
+		for _, explicit := range []bool{false, true} {
+			p := translationParagraph{BlockID: "a", Source: tc.raw + " Next."}
+			for _, source := range []string{tc.source, strings.Replace(tc.source, `\$5`, "5", 1), strings.Replace(tc.source, "10", "11", 1)} {
+				s := TranslationSentence{Source: source, Target: tc.target}
+				if explicit {
+					s.Parts = []pdfSentencePart{{BlockID: "a", Text: tc.raw}}
+				}
+				rows := decodePDFParagraph([]translationParagraph{p}, []TranslationSentence{s, {Source: "Next.", Target: "下一句。"}})
+				if source != tc.source {
+					if rows != nil {
+						t.Fatalf("accepted changed amount %q", source)
+					}
+					continue
+				}
+				if len(rows) != 1 || rows[0].Sentences[0].Anchor != tc.raw || rows[0].Sentences[1].Parts[0].Start != utf16Length(tc.raw)+1 {
+					t.Fatal(source, explicit, rows)
+				}
+			}
+		}
+	}
+}
+
 func TestPDFContinuationFormulaWindow(t *testing.T) {
 	left, right := "We evaluate log", "𝑥 and ℓ/2."
 	batch := translationBatch{Paragraphs: []translationParagraph{{BlockID: "a", Page: 1, Source: left}, {BlockID: "b", Previous: "a", Page: 2, Source: right + " See Fig.7", Prompt: right + " See Fig.^{7}"}}}
