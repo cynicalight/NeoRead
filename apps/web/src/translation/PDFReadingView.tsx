@@ -453,6 +453,39 @@ export function PDFReadingView({
     Array.from(
       pane.current?.querySelectorAll<HTMLElement>(blockSelector) ?? [],
     ).find((n) => nodeBlockId(n) === (owners.get(id) ?? id));
+  const joinedPosition = (node: HTMLElement, anchor: PDFReadingAnchor) => {
+    const row = byId.get(nodeBlockId(node)!);
+    if (!row?.group) return;
+    const block = blocks.find((b) => b.id === anchor.blockId);
+    if (!block) return;
+    const offset = anchor.fraction * block.text.length;
+    let closest: { index: number; fraction: number } | undefined;
+    let distance = Infinity;
+    for (const [index, sentence] of row.sentences.entries()) {
+      const parts = sentence.parts;
+      if (!parts) continue;
+      let preceding = 0;
+      for (const part of parts) {
+        if (part.blockId === block.id) {
+          // Whitespace between sentences belongs to the nearest endpoint.
+          const at = Math.max(part.start, Math.min(part.end, offset));
+          const gap = Math.abs(at - offset);
+          if (gap < distance) {
+            const total = parts.reduce((n, p) => n + p.end - p.start, 0);
+            if (!total) continue;
+            closest = {
+              index,
+              fraction: (preceding + at - part.start) / total,
+            };
+            if (!gap) return closest;
+            distance = gap;
+          }
+        }
+        preceding += part.end - part.start;
+      }
+    }
+    return closest;
+  };
   const followTranslation = (
     anchor: PDFReadingAnchor,
     sentenceIndex?: number,
@@ -462,12 +495,17 @@ export function PDFReadingView({
       host = pane.current;
     if (!node || !host) return;
     control.current.following("translation");
+    const position =
+      sentenceIndex === undefined ? joinedPosition(node, anchor) : undefined;
+    const index = sentenceIndex ?? position?.index;
     const target =
-      sentenceIndex === undefined
+      index === undefined
         ? node
         : (node.querySelector<HTMLElement>(
-            `[data-sentence="${sentenceIndex}"]`,
+            `[data-sentence="${index}"], [data-source-sentence="${index}"]`,
           ) ?? node);
+    const fraction =
+      target === node ? anchor.fraction : (position?.fraction ?? 0);
     const r = target.getBoundingClientRect(),
       v = host.getBoundingClientRect();
     const top =
@@ -476,8 +514,7 @@ export function PDFReadingView({
       v.top -
       (options.center
         ? Math.max(0, (v.height - r.height) / 2)
-        : v.height * 0.5 -
-          (sentenceIndex === undefined ? r.height * anchor.fraction : 0));
+        : v.height * 0.5 - r.height * fraction);
     if (
       translationMotion.current.moving &&
       translationMotion.current.blockId === anchor.blockId &&

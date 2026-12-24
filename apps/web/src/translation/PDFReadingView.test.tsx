@@ -1834,6 +1834,16 @@ it("follows the visible sentence on the continuation page when scrolling a joine
     }),
     expect.any(Number),
   );
+  const source = host.querySelector<HTMLElement>(".translation-source")!;
+  pane.scrollTop = 400;
+  await act(async () => {
+    source.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    source.dispatchEvent(new Event("scroll"));
+    fixture.events!.readingAnchor?.({ blockId: later.id, fraction: 0 });
+    source.dispatchEvent(new Event("scrollend"));
+  });
+  // Align the second sentence's top with the viewport center.
+  await vi.waitFor(() => expect(pane.scrollTop).toBeCloseTo(300));
 });
 it("saves the visible reflow paragraph when the reader scrolls", async () => {
   await renderReflowView(defaultTheme);
