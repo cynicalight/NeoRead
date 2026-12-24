@@ -123,60 +123,44 @@ export function pairedMarks(
             t.sentences.length &&
             t.group?.members.includes(a.blockId),
         );
-        if (owner) {
-          const { start, end } = a;
-          if (start === undefined || end === undefined) {
-            // Legacy anchors have no offsets. Count matches only inside the
-            // physical member, even when the quote spans several sentences.
-            const quote = compact(a.source);
-            if (!quote) continue;
-            const pieces = owner.sentences.map((s) =>
-              compact(
-                (s.parts ?? [])
+        const t = owner ?? lookup(a.blockId);
+        const quote = compact(a.source);
+        if (!t || !quote) continue;
+        // Search only this physical member. Re-parsing may preserve block IDs
+        // while moving or replacing text, so offsets require a matching snapshot.
+        const pieces = t.sentences.map((s) =>
+          compact(
+            owner
+              ? (s.parts ?? [])
                   .filter((p) => p.blockId === a.blockId)
                   .map((p) => p.text)
-                  .join(""),
-              ),
-            );
-            const full = pieces.join("");
-            const at = full.indexOf(quote);
-            if (at < 0 || at !== full.lastIndexOf(quote)) continue;
-            let offset = 0;
-            for (const [i, piece] of pieces.entries()) {
-              if (!piece) continue;
-              if (offset >= at + quote.length) break;
-              offset += piece.length;
-              if (offset > at) draw(target(owner.blockId, i));
-            }
-            continue;
-          }
-          owner.sentences.forEach((s, i) => {
-            if (
-              s.parts?.some(
-                (p) =>
-                  p.blockId === a.blockId && p.start < end && p.end > start,
-              )
-            )
-              draw(target(owner.blockId, i));
-          });
-          continue;
-        }
-        const t = lookup(a.blockId);
-        if (!t) continue;
-        const full = compact(t.sentences.map(sentenceAnchor).join(""));
-        const quote = compact(a.source);
-        if (!quote) continue;
+                  .join("")
+              : sentenceAnchor(s),
+          ),
+        );
+        const full = pieces.join("");
+        const { text, start, end } = a;
         const exact =
-          a.text && a.start !== undefined && compact(a.text) === full;
+          text &&
+          start !== undefined &&
+          end !== undefined &&
+          start >= 0 &&
+          start < end &&
+          end <= text.length &&
+          compact(text) === full &&
+          compact(text.slice(start, end)) === quote;
         const at = exact
-          ? compact(a.text!.slice(0, a.start)).length
+          ? compact(text.slice(0, start)).length
           : full.indexOf(quote);
-        if (
-          at >= 0 &&
-          full.startsWith(quote, at) &&
-          (exact || at === full.lastIndexOf(quote))
-        )
-          project(a.blockId, at, at + quote.length);
+        if (at < 0 || !full.startsWith(quote, at)) continue;
+        if (!exact && at !== full.lastIndexOf(quote)) continue;
+        let offset = 0;
+        for (const [i, piece] of pieces.entries()) {
+          if (!piece) continue;
+          if (offset >= at + quote.length) break;
+          offset += piece.length;
+          if (offset > at) draw(target(t.blockId, i));
+        }
       }
     } else if (loc.quote?.trim() && loc.rects?.length) {
       for (const link of engine.matchSentences?.(loc, translations) ?? []) {

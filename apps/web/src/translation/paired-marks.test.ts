@@ -133,6 +133,30 @@ it("projects a continuation-page selection to its own sentence in the first row"
   expect(legacy("One. Two.")).toEqual(["乙。丙。", "丁。"]);
   expect(legacy(".")).toEqual([]);
   expect(legacy("missing")).toEqual([]);
+  const saved = (text: string, source: string, start: number) =>
+    project(
+      {
+        type: "pdf",
+        page: 2,
+        sourceAnchors: [
+          {
+            blockId: "1",
+            page: 2,
+            bounds,
+            text,
+            source,
+            start,
+            end: start + source.length,
+          },
+        ],
+      },
+      rows,
+    );
+  expect(saved("Old sentence.", "Old", 0)).toEqual([]);
+  expect(saved("Two. One.", "Two.", 0)).toEqual(["丁。"]);
+  expect(saved("Two. One.", ".", 3)).toEqual([]);
+  expect(saved("One. Two.", ".", 8)).toEqual(["丁。"]);
+  expect(saved("One. Two.", ".", 0)).toEqual([]);
 });
 
 it("takes the union of matched units across EPUB chapters and PDF reflow pages", () => {
