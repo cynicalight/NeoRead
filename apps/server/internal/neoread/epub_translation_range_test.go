@@ -201,10 +201,11 @@ func TestEPUBQueuesWholeLongChapterWithoutDuplicatingPendingWork(t *testing.T) {
 func TestEPUBSourceIsStrictWhilePDFRepairsRemainAvailable(t *testing.T) {
 	raw := sentencesJSON("The AGENT reads the paper. It writes a summary.")
 	source := "The A GENT reads the paper. It writes a sum- mary."
-	if _, err := parseTranslationSource(raw, source, false); err == nil {
+	paragraph := translationParagraph{Source: source}
+	if _, err := parseTranslationSource(raw, paragraph, false); err == nil {
 		t.Fatal("EPUB source was rewritten")
 	}
-	if _, err := parseTranslationSource(raw, source, true); err != nil {
+	if _, err := parseTranslationSource(raw, paragraph, true); err != nil {
 		t.Fatal(err)
 	}
 	prompt := translationPrompt(Document{Type: "epub"}, epubTranslationDocument{}, translationBatch{}, "")

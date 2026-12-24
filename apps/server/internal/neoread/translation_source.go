@@ -47,6 +47,7 @@ func (m layoutManifest) translationParagraphs() []translationParagraph {
 			// Captions are translated from Caption; mathText belongs to Text.
 			if source == strings.TrimSpace(b.Text) {
 				p.Prompt = strings.TrimSpace(b.MathText)
+				p.protectCitations()
 			}
 			out = append(out, p)
 		}

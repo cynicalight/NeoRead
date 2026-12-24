@@ -53,7 +53,8 @@ type translationParagraph struct {
 	Source string `json:"source"`
 	// What the model reads instead of Source, when set: the PDF paragraph with
 	// layout sub- and superscripts marked as _{…} and ^{…}.
-	Prompt string `json:"-"`
+	Prompt    string `json:"-"`
+	citations []pdfCitation
 }
 
 func (p translationParagraph) MarshalJSON() ([]byte, error) {
@@ -105,7 +106,7 @@ func translationBatches(m translationInput, items []TranslationBlock, target int
 }
 func translationPrompt(doc Document, m translationInput, batch translationBatch, instructions string) string {
 	frontMatter := m.translationFrontMatter()
-	sourceRule := `source 默认逐字保留原文，仅修正确定的 PDF 提取错误，如多余空格、断词和错位上下标；不确定时保持原样。行内数学是例外：source 与 target 中对应的数学须写成相同的 $...$ KaTeX，恢复可确定的上下标，公式以外不改写。输入段落中的 ^{…} 和 _{…} 标记 PDF 版面上的上标和下标，用于还原公式；公式以外的标记（如脚注或引用上标）在输出中按普通字符写出，不保留 ^{} 或 _{}。`
+	sourceRule := `source 默认逐字保留原文，仅修正确定的 PDF 提取错误，如多余空格、断词和错位上下标；不确定时保持原样。行内数学是例外：source 与 target 中对应的数学须写成相同的 $...$ KaTeX，恢复可确定的上下标，公式以外不改写。输入段落中的 ^{…} 和 _{…} 标记 PDF 版面上的上标和下标，用于还原公式。[[cite:…]] 是上标引用，必须在同一句的 source 和 target 对应位置原样各写一次，保持顺序，不包进公式，不另写编号。句末引用紧跟前句标点，作者名后的引用跟随作者名，et al. 后仍可接谓语。`
 	if doc.Type == "epub" {
 		sourceRule = "EPUB 的 sentences.source 必须逐字保留，禁止修正、改写、增删或重排；source 不写成 LaTeX。"
 	}
@@ -258,7 +259,7 @@ func (d *translationJSONL) line(line string) error {
 	if !ok || d.completed[row.BlockID] {
 		return nil
 	} // Never write context, unknown IDs or duplicate output.
-	sentences, err := parseTranslationSource(parsedLine, source.Source, !d.strictSource)
+	sentences, err := parseTranslationSource(parsedLine, source, !d.strictSource)
 	if err != nil {
 		d.invalid[row.BlockID] = err.Error()
 		return nil
