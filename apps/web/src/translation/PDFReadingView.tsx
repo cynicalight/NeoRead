@@ -1246,6 +1246,45 @@ export function PDFReadingView({
         blockId: nodeBlockId(node)!,
         fraction: Math.max(0, Math.min(1, (y - r.top) / (r.height || 1))),
       };
+    const row = byId.get(anchor.blockId);
+    if (row?.group) {
+      for (const element of node.querySelectorAll<HTMLElement>(
+        "[data-sentence], [data-source-sentence]",
+      )) {
+        const rect = element.getBoundingClientRect();
+        if (!rect.height || rect.bottom <= y) continue;
+        const index = Number(
+          element.dataset.sentence ?? element.dataset.sourceSentence,
+        );
+        const parts = row.sentences[index]?.parts;
+        if (!parts?.length) break;
+        const fraction = Math.max(0, Math.min(1, (y - rect.top) / rect.height));
+        const total = parts.reduce(
+          (sum, part) => sum + part.end - part.start,
+          0,
+        );
+        let offset = fraction * total;
+        for (const part of parts) {
+          const length = part.end - part.start;
+          if (offset <= length) {
+            const block = blocks.find((b) => b.id === part.blockId);
+            if (
+              block?.text.length &&
+              (block.id === row.blockId || owners.get(block.id) === row.blockId)
+            ) {
+              anchor.blockId = block.id;
+              anchor.fraction = Math.min(
+                1,
+                (part.start + offset) / block.text.length,
+              );
+            }
+            break;
+          }
+          offset -= length;
+        }
+        break;
+      }
+    }
     recordReading(anchor);
     return anchor;
   };

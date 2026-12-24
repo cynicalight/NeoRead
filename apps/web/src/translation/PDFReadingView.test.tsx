@@ -1766,6 +1766,75 @@ it("restores the saved reflow paragraph after that paragraph arrives", async () 
   }
 });
 
+it("follows the visible sentence on the continuation page when scrolling a joined translation", async () => {
+  const later = {
+    id: "p2-b1",
+    page: 2,
+    label: "text",
+    text: "Second sentence.",
+    bounds: { x: 0.1, y: 0.2, width: 0.3, height: 0.3 },
+  };
+  const group = { generation: "joined", members: ["p1-b1", later.id] };
+  const owner = fixture.translations[0];
+  await renderView(defaultTheme, [later]);
+  await click("对照");
+  await act(async () =>
+    fixture.push!({
+      event: "snapshot",
+      data: [
+        {
+          ...owner,
+          group,
+          sentences: owner.sentences.map((s, i) => ({
+            ...s,
+            parts: [
+              {
+                blockId: group.members[i],
+                page: i + 1,
+                sourceHash: "hash",
+                text: s.source,
+                start: 0,
+                end: s.source.length,
+              },
+            ],
+          })),
+        },
+        {
+          blockId: later.id,
+          sourceHash: "hash",
+          status: "complete",
+          group,
+          sentences: [],
+        },
+      ],
+    }),
+  );
+  const pane = host.querySelector<HTMLElement>(".translation-document")!;
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 600, 600);
+  pane.querySelector<HTMLElement>(
+    '[data-translation-block="p1-b1"]',
+  )!.getBoundingClientRect = () => new DOMRect(0, 0, 600, 400);
+  pane.querySelectorAll<HTMLElement>("[data-sentence]").forEach((node, i) => {
+    node.getBoundingClientRect = () => new DOMRect(0, i * 200, 600, 200);
+  });
+  events.location.mockClear();
+  await act(async () => {
+    pane.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 100 }));
+    pane.dispatchEvent(new Event("scroll", { bubbles: true }));
+    await new Promise(requestAnimationFrame);
+  });
+  expect(adapter.followBlock).toHaveBeenLastCalledWith({
+    blockId: later.id,
+    fraction: 0.5,
+  });
+  expect(events.location).toHaveBeenCalledWith(
+    expect.objectContaining({
+      page: 2,
+      reflowPosition: { page: 2, blockId: later.id },
+    }),
+    expect.any(Number),
+  );
+});
 it("saves the visible reflow paragraph when the reader scrolls", async () => {
   await renderReflowView(defaultTheme);
   const pane = host.querySelector<HTMLElement>(".translation-document")!;
