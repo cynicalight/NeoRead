@@ -262,7 +262,7 @@ export function PaperDetail({
     : undefined;
   const papers = all.filter((d) => d.library === "papers");
   const categories = paperCategories(prefs, papers);
-  const [abstractOpen, setAbstractOpen] = useState(false);
+  const { ref, expanded, setExpanded } = useDetailScroll(doc.id);
   const [editingAbstract, setEditingAbstract] = useState(false);
   const [lookingUp, setLookingUp] = useState(false);
   const [snapshotAvailable, setSnapshotAvailable] = useState(false);
@@ -293,7 +293,7 @@ export function PaperDetail({
       : t("添加摘要");
   return (
     <aside
-      ref={useDetailScroll(doc.id)}
+      ref={ref}
       className="paper-detail"
       aria-label={t("论文详情")}
     >
@@ -563,11 +563,8 @@ export function PaperDetail({
             <Field doc={doc} name="abstract" multiline />
           ) : m.abstract ? (
             <>
-              <p data-open={abstractOpen}>{m.abstract}</p>
-              <ExpandToggle
-                open={abstractOpen}
-                onOpenChange={setAbstractOpen}
-              />
+              <p data-open={expanded}>{m.abstract}</p>
+              <ExpandToggle open={expanded} onOpenChange={setExpanded} />
             </>
           ) : null}
         </section>

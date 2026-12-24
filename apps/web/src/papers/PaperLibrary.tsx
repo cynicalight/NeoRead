@@ -301,7 +301,8 @@ export function PaperLibrary({
   );
   const cardScale = prefs.cardScale || 1;
   const [listPane, setListPane] = useState<HTMLElement | null>(null);
-  const depth = use(RelatedNavigationContext)?.depth ?? 0;
+  const navigation = use(RelatedNavigationContext);
+  const depth = navigation?.depth ?? 0;
   useScrollMemoryOn(listPane, `library:papers:${view}:${layout}:${depth}`);
   useCardZoom(
     listPane,
@@ -962,7 +963,7 @@ export function PaperLibrary({
                 }
               >
                 <PaperGraph
-                  key={depth}
+                  key={navigation?.graphKey}
                   documents={visible}
                   selectedId={selectedId}
                   showBilingualTitles={showBilingualTitles}

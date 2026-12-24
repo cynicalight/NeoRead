@@ -1,5 +1,5 @@
 import { createContext, use, useCallback, useRef, useState } from "react";
-import { useScrollMemory } from "./panel-memory";
+import { panelMemory, usePanelState, useScrollMemory } from "./panel-memory";
 import type { Document, LibraryMode } from "@neoread/core";
 import { initialFilters, type LibraryFilters } from "./library";
 import { useBookUI, usePaperUI } from "./papers/state";
@@ -17,6 +17,9 @@ interface PanelState {
     filters: Record<"author" | "venue" | "manual", boolean>;
     query: string;
     hub: string | null;
+    exploring: boolean;
+    inspectorTop: number;
+    resultsTop: number;
     view: { x: number; y: number; scale: number; fit: number };
   };
 }
@@ -33,12 +36,18 @@ export const RelatedNavigationContext = createContext<{
   back?: () => void;
   returning?: Visit;
   depth: number;
+  graphKey: number;
   registerPanel: (capture: () => PanelState) => () => void;
 } | null>(null);
 
+const expandedDetails = panelMemory<boolean>();
+
 export function useDetailScroll(id: string) {
   const navigation = use(RelatedNavigationContext);
-  return useScrollMemory<HTMLElement>(`detail:${id}:${navigation?.depth ?? 0}`);
+  const key = `detail:${id}:${navigation?.depth ?? 0}`;
+  const [expanded, setExpanded] = usePanelState(expandedDetails, key, false);
+  const ref = useScrollMemory<HTMLElement>(key);
+  return { ref, expanded, setExpanded };
 }
 
 // Navigate through the real library panels so menus, attachments and keyboard
@@ -59,6 +68,8 @@ export function useRelatedNavigation(
     };
   }, []);
   const [path, setPath] = useState<Visit[]>([]);
+  // Ordinary selection clears history but must keep the live graph mounted.
+  const [graphKey, setGraphKey] = useState(0);
   const [returning, setReturning] = useState<Visit>();
   const book = useBookUI((s) => s.selectedId);
   const paper = usePaperUI((s) => s.selectedId);
@@ -70,6 +81,7 @@ export function useRelatedNavigation(
   if (returning && returning.from !== selected) setReturning(undefined);
 
   function show(target: Document) {
+    if (target.library === "papers") setGraphKey((key) => key + 1);
     const state = useReaderStore.getState();
     if (mode !== target.library)
       state.setLibraryPreferences({
@@ -131,6 +143,7 @@ export function useRelatedNavigation(
     visit,
     back: current?.to === selected ? back : undefined,
     depth: path.length,
+    graphKey,
     registerPanel,
     returning,
   };

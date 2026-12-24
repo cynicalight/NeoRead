@@ -67,7 +67,7 @@ export function PaperGraph({
   const [hub, setHub] = useState<string | null>(saved?.hub ?? null);
   const [hovered, setHovered] = useState<string | null>(null);
   const [focused, setFocused] = useState<string | null>(null);
-  const [exploring, setExploring] = useState(false);
+  const [exploring, setExploring] = useState(saved?.exploring ?? false);
   const [layoutRevision, setLayoutRevision] = useState(0);
   const graph = useMemo(
     () => buildPaperGraph(documents, filters),
@@ -235,12 +235,27 @@ export function PaperGraph({
   const view = useRef({ x: 0, y: 0, scale: 1, fit: 1 });
   const registerPanel = navigation?.registerPanel;
   const restoreView = useRef(saved?.view);
+  const inspector = useRef<HTMLElement>(null);
+  const results = useRef<HTMLUListElement>(null);
+  useLayoutEffect(() => {
+    if (!saved) return;
+    if (inspector.current) inspector.current.scrollTop = saved.inspectorTop;
+    if (results.current) results.current.scrollTop = saved.resultsTop;
+  }, [saved]);
   useLayoutEffect(
     () =>
       registerPanel?.(() => ({
-        graph: { filters, query, hub, view: { ...view.current } },
+        graph: {
+          filters,
+          query,
+          hub,
+          exploring,
+          inspectorTop: inspector.current?.scrollTop ?? 0,
+          resultsTop: results.current?.scrollTop ?? 0,
+          view: { ...view.current },
+        },
       })),
-    [registerPanel, filters, query, hub],
+    [registerPanel, filters, query, hub, exploring],
   );
   const drag = useRef<{
     id: number;
@@ -718,7 +733,11 @@ export function PaperGraph({
             <p className="paper-graph-empty">{t("当前筛选中没有论文")}</p>
           )}
         </div>
-        <aside className="paper-graph-inspector" aria-label={t("图谱文字视图")}>
+        <aside
+          ref={inspector}
+          className="paper-graph-inspector"
+          aria-label={t("图谱文字视图")}
+        >
           <label htmlFor={inputId}>{t("搜索图谱")}</label>
           <SearchInput
             id={inputId}
@@ -762,7 +781,7 @@ export function PaperGraph({
                 : t("全部论文")}{" "}
             <span>{list.length}</span>
           </h3>
-          <ul className="paper-graph-results" role="list">
+          <ul ref={results} className="paper-graph-results" role="list">
             {list.map((node) => (
               <li key={node.id}>
                 <Button
