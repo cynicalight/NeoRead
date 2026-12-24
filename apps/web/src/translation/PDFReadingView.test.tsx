@@ -1834,6 +1834,19 @@ it("follows the visible sentence on the continuation page when scrolling a joine
     }),
     expect.any(Number),
   );
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 600, 760);
+  const last = pane.querySelector<HTMLElement>('[data-sentence="1"]')!;
+  last.getBoundingClientRect = () => new DOMRect(0, 200, 600, 165);
+  await act(async () => {
+    pane.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 80 }));
+    pane.dispatchEvent(new Event("scroll", { bubbles: true }));
+    await new Promise(requestAnimationFrame);
+  });
+  expect(adapter.followBlock).toHaveBeenLastCalledWith({
+    blockId: later.id,
+    fraction: 1,
+  });
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 600, 600);
   const source = host.querySelector<HTMLElement>(".translation-source")!;
   pane.scrollTop = 400;
   await act(async () => {

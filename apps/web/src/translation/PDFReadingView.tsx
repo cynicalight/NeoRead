@@ -1285,16 +1285,22 @@ export function PDFReadingView({
       };
     const row = byId.get(anchor.blockId);
     if (row?.group) {
+      // The section can extend beyond the last inline sentence's box.
+      let rect: DOMRect | undefined;
+      let index = -1;
       for (const element of node.querySelectorAll<HTMLElement>(
         "[data-sentence], [data-source-sentence]",
       )) {
-        const rect = element.getBoundingClientRect();
-        if (!rect.height || rect.bottom <= y) continue;
-        const index = Number(
+        const bounds = element.getBoundingClientRect();
+        if (!bounds.height) continue;
+        rect = bounds;
+        index = Number(
           element.dataset.sentence ?? element.dataset.sourceSentence,
         );
-        const parts = row.sentences[index]?.parts;
-        if (!parts?.length) break;
+        if (bounds.bottom > y) break;
+      }
+      const parts = row.sentences[index]?.parts;
+      if (rect && parts?.length) {
         const fraction = Math.max(0, Math.min(1, (y - rect.top) / rect.height));
         const total = parts.reduce(
           (sum, part) => sum + part.end - part.start,
@@ -1319,7 +1325,6 @@ export function PDFReadingView({
           }
           offset -= length;
         }
-        break;
       }
     }
     recordReading(anchor);
