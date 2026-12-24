@@ -852,7 +852,10 @@ export const api = {
       percentage?: number;
       library?: LibraryMode;
       metadata?: Partial<
-        Pick<PaperMetadata, PaperMetadataField | "suggestedTitle">
+        Pick<
+          PaperMetadata,
+          PaperMetadataField | "suggestedTitle" | "dismissedRelated"
+        >
       >;
       readingStatus?: ReadingStatus;
     },

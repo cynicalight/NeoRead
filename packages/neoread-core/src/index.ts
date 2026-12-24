@@ -116,6 +116,8 @@ export type MetadataSource = "file" | "lookup" | "manual";
 export interface PaperMetadata {
   itemType?: PaperItemType;
   suggestedTitle?: string;
+  /** Suggestions hidden for this document only, independent of manual links. */
+  dismissedRelated?: string[];
   translatedTitle?: string;
   shortTitle?: string;
   creators?: Creator[];
@@ -146,7 +148,7 @@ export interface PaperMetadata {
 }
 export type PaperMetadataField = Exclude<
   keyof PaperMetadata,
-  "sources" | "lookup" | "lookedUpAt" | "suggestedTitle"
+  "sources" | "lookup" | "lookedUpAt" | "suggestedTitle" | "dismissedRelated"
 >;
 export type ReadingStatus = "unread" | "reading" | "done";
 export type PaperSort =

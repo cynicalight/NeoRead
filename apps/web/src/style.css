@@ -4404,6 +4404,15 @@ body[data-resizing] * {
   border-radius: 8px;
   background: color-mix(in oklch, var(--foreground) 6%, transparent);
 }
+.related-suggestions .paper-title-suggestion {
+  align-items: center;
+  width: 100%;
+  margin-top: 0;
+}
+.related-suggestions .paper-title-suggestion-dismiss {
+  inset-block: 0;
+  margin-block: auto;
+}
 .paper-title-suggestion-apply.paper-title-suggestion-apply {
   min-width: 0;
   max-width: 100%;

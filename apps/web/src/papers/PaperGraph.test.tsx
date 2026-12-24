@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, type ContextType } from "react";
+import { RelatedNavigationContext } from "../related-navigation";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -81,6 +82,50 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
+});
+
+it("restores both graph scrollers after visiting a related document", async () => {
+  type Navigation = NonNullable<ContextType<typeof RelatedNavigationContext>>;
+  let capture: Parameters<Navigation["registerPanel"]>[0] = () => ({});
+  const navigation: Navigation = {
+    depth: 0,
+    graphKey: 0,
+    visit: vi.fn(),
+    registerPanel: (read) => {
+      capture = read;
+      return vi.fn();
+    },
+  };
+  const show = async () => {
+    await act(async () =>
+      root.render(
+        <RelatedNavigationContext value={navigation}>
+          <PaperGraph
+            documents={docs}
+            selectedId="a"
+            showBilingualTitles={false}
+            onSelect={select}
+            onOpen={open}
+          />
+        </RelatedNavigationContext>,
+      ),
+    );
+  };
+  await show();
+  const inspector = () => host.querySelector("aside")!;
+  const results = () => host.querySelector("ul")!;
+  inspector().scrollTop = 12;
+  results().scrollTop = 88;
+  navigation.returning = {
+    from: "a",
+    to: "b",
+    restore: vi.fn(),
+    panel: capture(),
+  };
+  await act(async () => root.render(null));
+  await show();
+  expect(inspector().scrollTop).toBe(12);
+  expect(results().scrollTop).toBe(88);
 });
 
 it("exposes native keyboard-operable paper controls, selects without opening, and opens explicitly or by double click", async () => {

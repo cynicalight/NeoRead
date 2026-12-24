@@ -1948,6 +1948,7 @@ export interface paths {
                         metadata?: {
                             /** @enum {unknown} */
                             itemType?: "journal" | "conference" | "preprint" | "thesis" | "book" | "chapter" | "report" | "other";
+                            dismissedRelated?: string[];
                             suggestedTitle?: string;
                             translatedTitle?: string;
                             shortTitle?: string;
@@ -8694,6 +8695,7 @@ export interface components {
             /** @enum {unknown} */
             itemType?: "journal" | "conference" | "preprint" | "thesis" | "book" | "chapter" | "report" | "other";
             suggestedTitle?: string;
+            dismissedRelated?: string[];
             translatedTitle?: string;
             shortTitle?: string;
             creators?: components["schemas"]["Creator"][];
