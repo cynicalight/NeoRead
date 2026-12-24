@@ -121,13 +121,15 @@ export function resizeBoundary(
  * Fit visible column widths into the table's available width. Saved widths
  * are preferences; when they would overflow, columns give up width above
  * their minimums in proportion, then scale below minimums as a last resort.
- * A title without a width is flexible and keeps at least its minimum.
+ * A title without a width is flexible and keeps at least its minimum. A
+ * measured title can also grow to fill space released by the detail tray.
  */
 export function fitColumnWidths(
   widths: ColumnWidths,
   visible: readonly ("title" | PaperColumn)[],
   available: number,
   minimums: ColumnWidths,
+  keepTrailingSpace = false,
 ): ColumnWidths {
   if (available <= 0) return widths;
   const fixed = visible.filter((column) => widths[column] !== undefined);
@@ -140,6 +142,13 @@ export function fitColumnWidths(
   const minimum = (column: "title" | PaperColumn) =>
     Math.min(width(column), minimums[column] ?? 0);
   const total = fixed.reduce((sum, column) => sum + width(column), 0);
+  if (
+    !keepTrailingSpace &&
+    total < target &&
+    widths.title !== undefined &&
+    visible.includes("title")
+  )
+    return { ...widths, title: widths.title + (target - total) };
   if (total <= target) return widths;
   const floor = fixed.reduce((sum, column) => sum + minimum(column), 0);
   const excess = total - target;

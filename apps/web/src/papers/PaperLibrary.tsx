@@ -428,9 +428,12 @@ export function PaperLibrary({
   >({});
   const [tableSpace, setTableSpace] = useState(0);
   const visibleColumnKey = columnControls.visible.join(",");
+  // A gap dragged out at the last boundary belongs to this layout only.
+  const [manualGap, setManualGap] = useState(false);
   useLayoutEffect(() => {
     const root = listRef.current;
     if (loading || !table || !root) return;
+    let lastWidth = 0;
     const measure = () => {
       const measured = columnMinimums(root);
       setMinimumWidths((previous) =>
@@ -438,7 +441,12 @@ export function PaperLibrary({
           ? previous
           : measured,
       );
-      setTableSpace(root.clientWidth);
+      const width = root.clientWidth;
+      if (width !== lastWidth) {
+        lastWidth = width;
+        setManualGap(false);
+        setTableSpace(width);
+      }
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -466,16 +474,16 @@ export function PaperLibrary({
     columnControls.visible,
     tableSpace - 32 - (picking ? 32 : 0),
     minimumWidths,
+    manualGap,
   );
   // Columns squeezed by fitting are saved at their displayed width alongside a
   // resize, so releasing the drag does not refit the columns that just moved.
   const fittedWidths = Object.fromEntries(
     columnControls.visible
-      .filter((c) => columnWidths[c] !== savedWidths[c])
+      .filter((c) => (columnWidths[c] ?? 0) < (savedWidths[c] ?? 0))
       .map((c) => [c, columnWidths[c]]),
   );
-  // Once the title has an explicit width, spare space belongs to a blank
-  // column so resizing any boundary (including the last) stays under the pointer.
+  // With all widths fixed, a filler catches rounding and manual spare space.
   const fillTableSpace =
     columnWidths.title !== undefined ||
     !columnControls.visible.includes("title");
@@ -524,6 +532,7 @@ export function PaperLibrary({
         spareWidth = result.spareWidth;
         current = { ...current, ...result.widths };
         changedWidths = { ...changedWidths, ...result.widths };
+        if (!right.length) setManualGap(true);
         setDraftWidths({ ...fittedWidths, ...changedWidths });
       },
       () => {
@@ -542,6 +551,7 @@ export function PaperLibrary({
     if (!dx) return;
     e.preventDefault();
     const current = headerWidths(e.currentTarget);
+    if (!right.length) setManualGap(true);
     saveColumnWidths({
       ...fittedWidths,
       ...resizeBoundary(
