@@ -230,6 +230,46 @@ func TestPDFContinuationPartialMark(t *testing.T) {
 	}
 }
 
+func TestPDFContinuationSplitPartialMark(t *testing.T) {
+	s, _, m := translationFixture(t)
+	m.Blocks[1].Page = 2
+	ps := m.translationParagraphs()
+	old := decodePDFParagraph(ps, []TranslationSentence{{Source: ps[0].Source + " " + ps[1].Source, Target: "前半和后半", Parts: []pdfSentencePart{{BlockID: ps[0].BlockID, Text: ps[0].Source}, {BlockID: ps[1].BlockID, Text: ps[1].Source}}}})[0]
+	part := translationMarkRange{BlockID: old.BlockID, SourceHash: old.SourceHash, Start: 3, End: 5, SentenceIndexes: []int{0}, SourceText: old.Sentences[0].Source, TargetText: old.Sentences[0].Target}
+	a := Annotation{ID: "partial", DocumentID: "doc", Kind: "highlight", Quote: "后半", Location: json.RawMessage(jsonText(map[string]any{"type": "pdf", "page": 1, "translation": part}))}
+	if _, err := s.Store.DB.Exec("INSERT INTO annotations VALUES(?,?,?)", a.ID, a.DocumentID, jsonText(a)); err != nil {
+		t.Fatal(err)
+	}
+	var rows []TranslationBlock
+	for i, target := range []string{"前半。", "新的后半。"} {
+		rows = append(rows, decodePDFParagraph(ps[i:], []TranslationSentence{{Source: ps[i].Source, Target: target}})...)
+	}
+	tx, err := s.Store.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err = reconcilePDFWindow(t.Context(), tx, "doc", m, rows, map[string]TranslationBlock{old.BlockID: old}); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal([]byte(storedAnnotationBody(t, s, a.ID)), &a); err != nil {
+		t.Fatal(err)
+	}
+	var loc struct {
+		Page int `json:"page"`
+	}
+	if err = json.Unmarshal(a.Location, &loc); err != nil {
+		t.Fatal(err)
+	}
+	ranges := recoveredMark(t, a).Ranges
+	if loc.Page != 2 || len(ranges) != 1 || ranges[0].BlockID != ps[1].BlockID || ranges[0].WholeSentence || ranges[0].MatchedQuote != "后半" {
+		t.Fatal(loc.Page, ranges)
+	}
+}
+
 func TestPDFContinuationAtomicReplacement(t *testing.T) {
 	s, _, m := translationFixture(t)
 	for _, b := range m.Blocks {

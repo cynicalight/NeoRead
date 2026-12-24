@@ -255,7 +255,6 @@ func reconcilePDFWindow(ctx context.Context, tx *sql.Tx, document string, input 
 		}
 		var out []translationMarkRange
 		updated := false
-		firstBlock := ""
 		for _, r := range ranges {
 			old, ok := previous[r.BlockID]
 			if !ok || old.SourceHash != r.SourceHash {
@@ -291,9 +290,6 @@ func reconcilePDFWindow(ctx context.Context, tx *sql.Tx, document string, input 
 							})
 						})
 						if hit {
-							if len(out) == 0 && firstBlock == "" {
-								firstBlock = s.Parts[0].BlockID
-							}
 							part.SentenceIndexes = append(part.SentenceIndexes, i)
 							part.SourceText += recoverySentenceSource(s)
 							target += s.Target
@@ -315,6 +311,33 @@ func reconcilePDFWindow(ctx context.Context, tx *sql.Tx, document string, input 
 					}
 				}
 			}
+			// When one old sentence splits across rows, a unique quoted span
+			// takes precedence over whole-sentence fallback on its neighbours.
+			if !r.WholeSentence && len(out)-before > 1 {
+				match, score := -1, 0
+				for i := before; i < len(out); i++ {
+					if out[i].WholeSentence {
+						continue
+					}
+					rank := 1
+					if !out[i].Recovered || out[i].MatchedQuote == r.Quote {
+						rank = 2
+					}
+					if rank > score {
+						match, score = i, rank
+					} else if rank == score {
+						match = -1
+					}
+				}
+				if score > 0 {
+					if match >= 0 {
+						out[before] = out[match]
+					} else {
+						out[before] = r
+					}
+					out = out[:before+1]
+				}
+			}
 			if before == len(out) {
 				out = append(out, r)
 			}
@@ -324,7 +347,15 @@ func reconcilePDFWindow(ctx context.Context, tx *sql.Tx, document string, input 
 		}
 		mark.translationMarkRange, mark.Ranges = out[0], out
 		loc["translation"] = json.RawMessage(jsonText(mark))
-		if m, ok := input.(layoutManifest); ok {
+		if m, ok := input.(layoutManifest); ok && len(out[0].SentenceIndexes) > 0 {
+			firstBlock := ""
+			for _, row := range current {
+				i := out[0].SentenceIndexes[0]
+				if row.BlockID == out[0].BlockID && i >= 0 && i < len(row.Sentences) && len(row.Sentences[i].Parts) > 0 {
+					firstBlock = row.Sentences[i].Parts[0].BlockID
+					break
+				}
+			}
 			for _, b := range m.Blocks {
 				if b.ID == firstBlock {
 					loc["page"] = json.RawMessage(jsonText(b.Page))
