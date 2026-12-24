@@ -2971,7 +2971,7 @@ body[data-resizing] .library-sidebar {
 /* The traffic lights are wider than the collapsed rail. */
 .app[data-platform="darwin"]
   .library-sidebar[data-collapsed]
-  + .library-main
+  + .library-trays
   .library-topbar {
   padding-left: 44px;
 }
@@ -3356,8 +3356,14 @@ body[data-resizing] .library-sidebar {
     transition: none;
   }
 }
-.book-detail-cover:not(:has(> .book-cover-image[data-loaded="true"])) {
+/* Reserve the PDF page before decode so the title and actions stay put. */
+.book-detail-cover:not(
+  :has(> .book-cover-image:is([data-pdf], [data-loaded="true"]))
+) {
   display: none;
+}
+.book-detail-cover > .book-cover-image[data-loaded="false"] {
+  visibility: hidden;
 }
 .book-detail-cover {
   display: flex;
@@ -4251,7 +4257,22 @@ body[data-resizing] * {
   border-left: 1px solid var(--border);
   scrollbar-width: thin;
 }
-/* Details float over the library in a sheet instead of taking list width. */
+.library-trays {
+  /* Keep the two shadows inside their half of the tray gap. */
+  --content-tray-shadow: 0 1px 3px rgb(0 0 0 / 4%), 0 0 0 1px rgb(0 0 0 / 2%);
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  container: library-trays / inline-size;
+}
+.dark .library-trays {
+  --content-tray-shadow:
+    0 1px 3px rgb(0 0 0 / 12%), 0 0 0 1px rgb(255 255 255 / 4%);
+}
+.library-trays > [data-base-ui-portal]:has(> .detail-sheet) {
+  display: contents;
+}
 .paper-library-body,
 .book-library-body {
   position: relative;
@@ -4281,18 +4302,56 @@ body[data-resizing] * {
 }
 .detail-sheet {
   position: absolute;
-  inset: 8px 8px 8px auto;
+  inset: var(--tray-gap) var(--tray-gap) var(--tray-gap) auto;
   z-index: 20;
   width: var(--paper-detail-width, 360px);
-  max-width: calc(100% - 16px);
+  max-width: calc(100% - 2 * var(--tray-gap));
   height: auto;
   gap: 0;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  box-shadow:
-    0 16px 40px -16px rgb(0 0 0 / 0.28),
-    0 2px 6px rgb(0 0 0 / 0.06);
+  overflow: clip;
+  border: 0;
+  border-radius: var(--tray-radius);
+  background: var(--background);
+  box-shadow: var(--content-tray-shadow);
+  transition: none;
+  transform-origin: right center;
+}
+.detail-sheet:is([data-starting-style], [data-ending-style]) {
+  translate: none;
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-motion="true"])
+    body:not([data-resizing])
+    .detail-sheet {
+    transition-property: opacity, scale, margin-right;
+    transition-duration: 220ms;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+    &:is([data-starting-style], [data-ending-style]) {
+      opacity: 0;
+      scale: 0.96;
+      /* In a docked row the list expands into exactly the space vacated
+         by the sheet. The sheet's text width stays fixed on reversal. */
+      margin-right: calc(-1 * var(--docked-width, 0px));
+    }
+  }
+}
+@container library-trays (min-width: 900px) {
+  .detail-sheet {
+    position: relative;
+    inset: auto;
+    flex: none;
+    --docked-width: min(var(--paper-detail-width, 360px), 100cqi - 600px);
+    width: var(--docked-width);
+    margin: var(--tray-gap) var(--tray-gap) var(--tray-gap) 0;
+    transform-origin: left center;
+  }
+  .app[data-has-tabs] .detail-sheet {
+    margin-top: 0;
+  }
+  .library-trays:has(.detail-sheet) .paper-search {
+    width: clamp(140px, 100cqi - 800px, 280px);
+  }
 }
 .detail-sheet > .paper-detail {
   flex: 1;
@@ -4308,7 +4367,10 @@ body[data-resizing] * {
   margin: 0;
 }
 /* Keep titles clear of both corner buttons when there is no cover. */
-.detail-sheet .paper-detail-body:not(:has(.book-cover-image[data-loaded="true"])) {
+.detail-sheet
+  .paper-detail-body:not(
+    :has(.book-cover-image:is([data-pdf], [data-loaded="true"]))
+  ) {
   padding-top: 44px;
 }
 @media (prefers-reduced-motion: no-preference) {

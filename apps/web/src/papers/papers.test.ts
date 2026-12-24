@@ -593,7 +593,13 @@ it("applies temporary tags after finding duplicate groups", () => {
 });
 
 it("keeps tags immediately after the title when toggling other default or optional columns", () => {
-  for (const column of ["status", "authors", "published"] as const) {
+  for (const column of [
+    "year",
+    "venue",
+    "status",
+    "authors",
+    "published",
+  ] as const) {
     const toggled = showColumn(
       {},
       column,
@@ -609,12 +615,6 @@ it("keeps tags immediately after the title when toggling other default or option
 
 it("restores the tag column to its default position after hiding and showing it", () => {
   const hidden = showColumn({}, "tags", false);
-  expect(hidden.columns).toEqual([
-    "year",
-    "venue",
-    "status",
-    "opened",
-    "remark",
-  ]);
+  expect(hidden.columns).toEqual(["year", "opened", "remark"]);
   expect(showColumn(hidden, "tags", true).columns).toEqual(defaultColumns);
 });
