@@ -401,6 +401,12 @@ func (s *Server) sessionRunEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		events = record.Events
 		prior = record.Prior
+		if len(record.Instructions) != 0 {
+			var boundary steerBoundary
+			for i := range events {
+				boundary.restore(&events[i])
+			}
+		}
 		if len(events) == 0 || (events[len(events)-1].Event != "done" && events[len(events)-1].Event != "error") {
 			event := "error"
 			message := "运行已中断，可重新生成"

@@ -248,6 +248,7 @@ func (l *agentLab) reply(w http.ResponseWriter, r *http.Request) {
 		}
 	case "steer":
 		if n == 1 {
+			answer = "completed-before-steer"
 			l.entered <- struct{}{}
 			select {
 			case <-l.gate:
@@ -442,6 +443,11 @@ func (l *agentLab) measure() {
 		record := awaitRunTest(t, s, run)
 		if l.calls.Load() != 2 || len(record.Instructions) != 1 || record.Instructions[0].Status != instructionApplied {
 			t.Fatal("steering was not persisted")
+		}
+		messages, err := s.Store.chatHistory("", run.SessionID)
+		if err != nil || len(messages) != 2 || messages[1].Content != "answer" ||
+			!slices.Equal(messages[1].WorkTimeline, []WorkTimelinePart{{Kind: "commentary", Text: "completed-before-steer"}}) {
+			t.Fatal("steering lost the completed reply or duplicated the final answer", err)
 		}
 	case "history":
 		path := l.session(workReadOnly)

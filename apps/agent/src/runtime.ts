@@ -483,6 +483,7 @@ export async function runAgent(
   );
   const lastToolPreview = new Map<string, number>();
   let acceptingSteering = false;
+  let completedWorkDraft = false;
   let pendingSteering: Map<object, string> | undefined;
   const unsubscribe = session.subscribe((event) => {
     if (event.type === "agent_start") acceptingSteering = true;
@@ -558,6 +559,12 @@ export async function runAgent(
     ) {
       const message = event.message;
       const id = pendingSteering?.get(message);
+      // A steer can follow a normal stop, not just a tool turn. Commit that
+      // completed text to the timeline before checkpointing the new input.
+      if (id !== undefined && completedWorkDraft) {
+        completedWorkDraft = false;
+        emit({ type: "draft", reset: true, text: "", keep: true });
+      }
       queueMicrotask(() => {
         checkpoint(
           undefined,
@@ -607,6 +614,7 @@ export async function runAgent(
       });
     }
     if (event.type === "message_start" && event.message.role === "assistant") {
+      completedWorkDraft = false;
       emit({ type: "draft", reset: true, text: "" });
     }
     if (event.type === "message_update") {
@@ -637,7 +645,9 @@ export async function runAgent(
               ? "failed"
               : "complete",
       });
-      if (m.content.some((part) => part.type === "toolCall"))
+      const hasTool = m.content.some((part) => part.type === "toolCall");
+      completedWorkDraft = !!input.workTrace && !hasTool && m.stopReason === "stop";
+      if (hasTool)
         emit({
           type: "draft",
           reset: true,

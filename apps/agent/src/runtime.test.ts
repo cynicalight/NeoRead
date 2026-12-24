@@ -1047,11 +1047,15 @@ test.each([false, true])(
       child.stdin.write(start({
           ...responsesInput(`http://127.0.0.1:${address.port}/v1`),
           runId,
+          workTrace: true,
           durableCheckpoints: true,
         }));
       const [code] = await bounded(exited, 10000, "steering worker did not exit");
       expect(code).toBe(rejectSteerCheckpoint ? 1 : 0);
       expect(steerCheckpointIndex).toBeGreaterThan(-1);
+      const kept = events.filter((event) => event.type === "draft" && "keep" in event && event.keep);
+      expect(kept).toHaveLength(1);
+      expect(events.indexOf(kept[0]!)).toBeLessThan(steerCheckpointIndex);
       const statuses = events.filter((event) => event.type === "steer");
       expect(statuses).toMatchObject([
         {
