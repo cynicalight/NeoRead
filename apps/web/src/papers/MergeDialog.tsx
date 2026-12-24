@@ -20,7 +20,7 @@ import { locale, t } from "../i18n";
 const filled = (doc: Document) =>
   Object.entries(doc.metadata).filter(
     ([key, value]) =>
-      !["sources", "lookup", "lookedUpAt"].includes(key) &&
+      !["sources", "lookup", "lookedUpAt", "dismissedRelated"].includes(key) &&
       (Array.isArray(value) ? value.length : value),
   ).length;
 

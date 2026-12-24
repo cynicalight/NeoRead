@@ -768,11 +768,6 @@ func validLocation(data json.RawMessage, kind string) bool {
 	return l.Href != "" && err == nil && l.Progression >= 0 && l.Progression <= 1 && validEPUBLocator(l.Locator, l.Href) && validEPUBTranslationLocations(data) && validEPUBBlockLocation(data)
 }
 func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
-	d, err := s.Store.Document(r.PathValue("id"))
-	if err != nil {
-		fail(w, 404, "文档不存在")
-		return
-	}
 	var v struct {
 		Title           json.RawMessage            `json:"title"`
 		Author          json.RawMessage            `json:"author"`
@@ -788,6 +783,25 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 		Status          *string                    `json:"readingStatus"`
 	}
 	if !decode(w, r, &v) {
+		return
+	}
+	// Metadata patches must start from the latest saved snapshot, including
+	// dismissals made in other windows. Keep progress-only writes lightweight.
+	var tx *sql.Tx
+	var err error
+	read, write := s.Store.DB.QueryRow, s.Store.DB.Exec
+	if v.Metadata != nil || v.Title != nil || v.Library != nil {
+		tx, err = s.Store.DB.BeginTx(r.Context(), nil)
+		if err != nil {
+			fail(w, 500, "保存失败")
+			return
+		}
+		defer tx.Rollback()
+		read, write = tx.QueryRow, tx.Exec
+	}
+	d, err := scanDocument(read(`SELECT `+documentColumns+` FROM documents WHERE id=?`, r.PathValue("id")))
+	if err != nil {
+		fail(w, 404, "文档不存在")
 		return
 	}
 	var title, author, category, tags, folders, library, metadata any
@@ -921,8 +935,8 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 		query += " AND (SELECT json_group_array(value) FROM json_each(folders)) = (SELECT json_group_array(value) FROM json_each(?))"
 		args = append(args, string(expected))
 	}
-	result, err := s.Store.DB.Exec(query, args...)
-	if err != nil {
+	result, err := write(query, args...)
+	if err != nil || (tx != nil && tx.Commit() != nil) {
 		fail(w, 500, "保存失败")
 		return
 	}

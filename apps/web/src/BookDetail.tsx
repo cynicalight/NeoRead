@@ -21,6 +21,8 @@ import {
 import { addTags, patchPapers, saveSectionPreferences } from "./papers/actions";
 import { hasTag, togglePinned } from "./papers/model";
 import { Field, MarkReadButton, TagChips } from "./papers/PaperDetail";
+import { RelatedBack, RelatedDocuments } from "./RelatedDocuments";
+import { useDetailScroll } from "./related-navigation";
 import { relativeTime, wasOpened } from "./papers/format";
 import { CategoryDialog } from "./papers/CategoryDialog";
 import { displayTitleTranslation, libraryTags } from "./library";
@@ -85,7 +87,12 @@ export function BookDetail({
       : t("添加简介");
   const percent = Math.round(doc.percentage * 100);
   return (
-    <aside className="paper-detail book-detail" aria-label={t("图书详情")}>
+    <aside
+      ref={useDetailScroll(doc.id)}
+      className="paper-detail book-detail"
+      aria-label={t("图书详情")}
+    >
+      <RelatedBack doc={doc} />
       {exporting && (
         <ExportDocumentDialog
           key={doc.id}
@@ -310,6 +317,7 @@ export function BookDetail({
             </>
           ) : null}
         </section>
+        <RelatedDocuments doc={doc} />
       </div>
     </aside>
   );

@@ -2,7 +2,7 @@ import { showColumn } from "./columns";
 import { expect, it } from "vitest";
 import type { Document, Processing } from "@neoread/core";
 import { paper } from "./fixtures";
-import { relatedCandidates } from "./RelatedPapers";
+import { relatedCandidates, relatedSuggestions } from "../related-documents";
 import {
   authorsShort,
   formatCreators,
@@ -353,7 +353,7 @@ it("keeps up to nine colored categories in key order", () => {
   ).toEqual(["c3", "c5"]);
 });
 
-it("offers unlinked papers matching every term as related candidates", () => {
+it("offers unlinked books and papers matching every term", () => {
   const doc = paper({ id: "a", title: "Attention", related: ["b"] });
   const docs = [
     doc,
@@ -364,7 +364,112 @@ it("offers unlinked papers matching every term as related candidates", () => {
   expect(
     relatedCandidates(doc, docs, "attention 2020").map((d) => d.id),
   ).toEqual(["c"]);
+  expect(relatedCandidates(doc, docs, "attention").map((d) => d.id)).toEqual([
+    "c",
+    "d",
+  ]);
   expect(relatedCandidates(doc, docs, " ")).toEqual([]);
+});
+
+it("finds identifiers across libraries and prioritizes exact matches", () => {
+  const doc = paper();
+  const book = paper({
+    id: "book",
+    library: "books",
+    author: "王小明",
+    metadata: { isbn: "978-1-4493-7332-0" },
+  });
+  const article = paper({
+    id: "article",
+    metadata: { doi: "10.1234/abc", arxiv: "1706.03762v3" },
+  });
+  const docs = [
+    paper({ id: "noise", title: "10.1234/abc preview" }),
+    book,
+    article,
+  ];
+  expect(relatedCandidates(doc, docs, "9781449373320")).toEqual([book]);
+  expect(relatedCandidates(doc, docs, "王小明")).toEqual([book]);
+  expect(relatedCandidates(book, docs, "https://doi.org/10.1234/ABC")[0]).toBe(
+    article,
+  );
+  expect(relatedCandidates(book, docs, "arXiv:1706.03762v2")).toEqual([
+    article,
+  ]);
+});
+
+it("ranks strong local evidence, removes duplicate works and keeps dismissed suggestions searchable", () => {
+  const doc = paper({
+    id: "root",
+    title: "Neural attention systems",
+    author: "Jane Smith",
+    tags: ["待读", "Transformer"],
+    related: ["linked"],
+    metadata: { dismissedRelated: ["dismissed"] },
+  });
+  const candidate = (id: string, extra: Partial<Document> = {}) =>
+    paper({ id, title: id, tags: ["transformer"], ...extra });
+  const docs = [
+    doc,
+    candidate("weak", {
+      author: "Smith, John",
+      tags: ["待读"],
+      title: "Attention only",
+    }),
+    candidate("trash", { deletedAt: "today" }),
+    candidate("linked", { metadata: { doi: "10.1234/abc" } }),
+    candidate("copy", { metadata: { doi: "10.1234/ABC" } }),
+    candidate("dismissed"),
+    candidate("first", { library: "books", author: "Jane Smith" }),
+    candidate("second", { title: "Neural attention" }),
+    candidate("third"),
+    candidate("fourth", { tags: [], author: "Jane Smith" }),
+  ];
+  const suggestions = relatedSuggestions(doc, docs);
+  expect(suggestions.map((s) => s.doc.id)).toEqual([
+    "first",
+    "second",
+    "third",
+  ]);
+  expect(suggestions[0]?.reason).toContain("Jane Smith");
+  expect(suggestions[0]?.reason).toContain("transformer");
+  expect(relatedCandidates(doc, docs, "dismissed")[0]?.id).toBe("dismissed");
+  expect(relatedSuggestions(doc, docs.slice(0, 6))).toEqual([]);
+});
+
+it.each(["未知", "Unknown Author"])(
+  "ignores %s and versioned arXiv DOI duplicates",
+  (author) => {
+    const doc = paper({
+      author,
+      metadata: { arxiv: "1706.03762v2" },
+      tags: ["Transformer"],
+    });
+    expect(
+      relatedSuggestions(doc, [
+        paper({ id: "other", author, title: "Unrelated" }),
+        paper({
+          id: "copy",
+          title: "Another title",
+          metadata: { doi: "10.48550/arXiv.1706.03762v3" },
+          tags: doc.tags,
+        }),
+      ]),
+    ).toEqual([]);
+  },
+);
+
+it("keeps same-title works with conflicting identifiers, years or explicit distinctions", () => {
+  const doc = paper({
+    id: "a",
+    metadata: { doi: "10.1234/a", date: "2020" },
+    tags: ["Transformer"],
+  });
+  const distinct = paper({ ...doc, id: "b", metadata: { doi: "10.1234/b" } });
+  const later = paper({ ...doc, id: "c", metadata: { date: "2024" } });
+  const separate = paper({ ...doc, id: "d", metadata: {} });
+  for (const other of [distinct, later, separate])
+    expect(relatedSuggestions(doc, [other], ["a:d"])[0]?.doc).toBe(other);
 });
 
 it("sorts by every column in either direction", () => {

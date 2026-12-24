@@ -21,25 +21,26 @@ type Creator struct {
 // PaperMetadata is bibliographic data. Sources records where each field came
 // from ("file", "lookup" or "manual"); sources do not lock fields against lookup.
 type PaperMetadata struct {
-	ItemType        string    `json:"itemType,omitempty"`
-	SuggestedTitle  string    `json:"suggestedTitle,omitempty"`
-	TranslatedTitle string    `json:"translatedTitle,omitempty"`
-	ShortTitle      string    `json:"shortTitle,omitempty"`
-	Creators        []Creator `json:"creators,omitempty"`
-	Affiliation     string    `json:"affiliation,omitempty"`
-	Date            string    `json:"date,omitempty"`
-	Venue           string    `json:"venue,omitempty"`
-	VenueShort      string    `json:"venueShort,omitempty"`
-	Volume          string    `json:"volume,omitempty"`
-	Issue           string    `json:"issue,omitempty"`
-	Pages           string    `json:"pages,omitempty"`
-	Publisher       string    `json:"publisher,omitempty"`
-	DOI             string    `json:"doi,omitempty"`
-	ArXiv           string    `json:"arxiv,omitempty"`
-	ISBN            string    `json:"isbn,omitempty"`
-	URL             string    `json:"url,omitempty"`
-	Abstract        string    `json:"abstract,omitempty"`
-	Language        string    `json:"language,omitempty"`
+	ItemType         string    `json:"itemType,omitempty"`
+	SuggestedTitle   string    `json:"suggestedTitle,omitempty"`
+	DismissedRelated []string  `json:"dismissedRelated,omitempty"`
+	TranslatedTitle  string    `json:"translatedTitle,omitempty"`
+	ShortTitle       string    `json:"shortTitle,omitempty"`
+	Creators         []Creator `json:"creators,omitempty"`
+	Affiliation      string    `json:"affiliation,omitempty"`
+	Date             string    `json:"date,omitempty"`
+	Venue            string    `json:"venue,omitempty"`
+	VenueShort       string    `json:"venueShort,omitempty"`
+	Volume           string    `json:"volume,omitempty"`
+	Issue            string    `json:"issue,omitempty"`
+	Pages            string    `json:"pages,omitempty"`
+	Publisher        string    `json:"publisher,omitempty"`
+	DOI              string    `json:"doi,omitempty"`
+	ArXiv            string    `json:"arxiv,omitempty"`
+	ISBN             string    `json:"isbn,omitempty"`
+	URL              string    `json:"url,omitempty"`
+	Abstract         string    `json:"abstract,omitempty"`
+	Language         string    `json:"language,omitempty"`
 	// Remark is the reader's own note on the item, never looked up.
 	Remark string `json:"remark,omitempty"`
 	// Rating is the reader's own 1–5 star score; 0 means unrated.
@@ -222,10 +223,25 @@ func (m *PaperMetadata) set(key string, value any, source string) {
 	m.Sources[key] = source
 }
 
+var validRelatedID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
+
 // ApplyManual validates every field before changing any.
 func (m *PaperMetadata) ApplyManual(patch map[string]json.RawMessage) error {
 	values := map[string]any{}
 	for key, raw := range patch {
+		if key == "dismissedRelated" {
+			var ids []string
+			if json.Unmarshal(raw, &ids) != nil || ids == nil {
+				return errors.New("已关闭建议须为文档 ID 列表")
+			}
+			for _, id := range ids {
+				if !validRelatedID.MatchString(id) {
+					return errors.New("无效的文档 ID")
+				}
+			}
+			values[key] = ids
+			continue
+		}
 		if key == "suggestedTitle" {
 			var value string
 			if json.Unmarshal(raw, &value) != nil {
@@ -256,6 +272,19 @@ func (m *PaperMetadata) ApplyManual(patch map[string]json.RawMessage) error {
 		delete(m.Sources, "venueShort")
 	}
 	for key, value := range values {
+		if key == "dismissedRelated" {
+			seen := make(map[string]bool, len(m.DismissedRelated))
+			for _, id := range m.DismissedRelated {
+				seen[id] = true
+			}
+			for _, id := range value.([]string) {
+				if !seen[id] {
+					m.DismissedRelated = append(m.DismissedRelated, id)
+					seen[id] = true
+				}
+			}
+			continue
+		}
 		if key == "suggestedTitle" {
 			m.SuggestedTitle = value.(string)
 			continue

@@ -1,4 +1,14 @@
-import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  use,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { RelatedNavigationContext } from "../related-navigation";
 import { SearchInput } from "../SearchInput";
 import type { CSSProperties } from "react";
 import type { Document } from "@neoread/core";
@@ -50,9 +60,11 @@ export function PaperGraph({
   onSelect: (doc: Document) => void;
   onOpen: (doc: Document) => void;
 }) {
-  const [filters, setFilters] = useState(allGraphRelations);
-  const [query, setQuery] = useState("");
-  const [hub, setHub] = useState<string | null>(null);
+  const navigation = use(RelatedNavigationContext);
+  const saved = navigation?.returning?.panel.graph;
+  const [filters, setFilters] = useState(saved?.filters ?? allGraphRelations);
+  const [query, setQuery] = useState(saved?.query ?? "");
+  const [hub, setHub] = useState<string | null>(saved?.hub ?? null);
   const [hovered, setHovered] = useState<string | null>(null);
   const [focused, setFocused] = useState<string | null>(null);
   const [exploring, setExploring] = useState(false);
@@ -221,6 +233,15 @@ export function PaperGraph({
   const scene = useRef<HTMLDivElement>(null);
   const zoomOutput = useRef<HTMLOutputElement>(null);
   const view = useRef({ x: 0, y: 0, scale: 1, fit: 1 });
+  const registerPanel = navigation?.registerPanel;
+  const restoreView = useRef(saved?.view);
+  useLayoutEffect(
+    () =>
+      registerPanel?.(() => ({
+        graph: { filters, query, hub, view: { ...view.current } },
+      })),
+    [registerPanel, filters, query, hub],
+  );
   const drag = useRef<{
     id: number;
     x: number;
@@ -343,13 +364,22 @@ export function PaperGraph({
     paint();
   }
   useEffect(() => {
-    reset();
     const element = viewport.current;
     if (!element) return;
+    const savedView = restoreView.current;
+    restoreView.current = undefined;
+    if (savedView) {
+      view.current = savedView;
+      paint();
+    } else reset();
+    let initial = !!savedView;
     const observer =
       typeof ResizeObserver === "undefined"
         ? null
-        : new ResizeObserver(() => reset());
+        : new ResizeObserver(() => {
+            if (!initial) reset();
+            initial = false;
+          });
     observer?.observe(element);
     const wheel = (event: WheelEvent) => {
       event.preventDefault();
