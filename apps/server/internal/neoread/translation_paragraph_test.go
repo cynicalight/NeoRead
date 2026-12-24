@@ -178,6 +178,38 @@ func TestPDFContinuationWindow(t *testing.T) {
 		t.Fatal("column boundary split")
 	}
 }
+func TestPDFContinuationSoftHyphen(t *testing.T) {
+	for _, split := range []bool{false, true} {
+		left, right := "Read 𝑋 sum\u00ad", "mary."
+		input := []translationParagraph{{BlockID: "a", Source: left + right + " Next."}}
+		s := TranslationSentence{Source: "Read $X$ summary.", Target: "阅读 $X$ 摘要。"}
+		next := TranslationSentence{Source: "Next.", Target: "下一句。"}
+		if split {
+			input[0].Source = left
+			input = append(input, translationParagraph{BlockID: "b", Previous: "a", Source: right + " Next."})
+			s.Parts = []pdfSentencePart{{BlockID: "a", Text: left}, {BlockID: "b", Text: right}}
+			next.Parts = []pdfSentencePart{{BlockID: "b", Text: "Next."}}
+		}
+		rows := decodePDFParagraph(input, []TranslationSentence{s, next})
+		if len(rows) != len(input) {
+			t.Fatal(split, rows)
+		}
+		got := rows[0].Sentences
+		first, last := left+right, left+right
+		if split {
+			first, last = left, right
+		}
+		if got[0].Parts[0].Text != first || got[0].Parts[0].End != utf16Length(first) || got[1].Parts[0].Start != utf16Length(last)+1 {
+			t.Fatal(got)
+		}
+	}
+	for _, raw := range []string{"sum-mary", "sum−mary", "sum\u00ad1mary"} {
+		if rows := decodePDFParagraph([]translationParagraph{{BlockID: "a", Source: raw}}, []TranslationSentence{{Source: "summary", Target: "摘要"}}); rows != nil {
+			t.Fatal(raw, rows)
+		}
+	}
+}
+
 func TestPDFContinuationExtractedWords(t *testing.T) {
 	p := translationParagraph{BlockID: "a", Source: "Choose ver- sion 𝑋 𝑖. Next."}
 	rows := decodePDFParagraph([]translationParagraph{p}, []TranslationSentence{

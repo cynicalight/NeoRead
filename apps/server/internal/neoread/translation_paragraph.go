@@ -117,7 +117,7 @@ func pdfLetter(r rune) rune {
 func consumePDFPart(source, text string) (string, bool) {
 	end := 0
 	for _, r := range text {
-		if unicode.IsSpace(r) {
+		if unicode.IsSpace(r) || r == '\u00ad' {
 			continue
 		}
 		for {
@@ -126,7 +126,7 @@ func consumePDFPart(source, text string) (string, bool) {
 				return "", false
 			}
 			end += n
-			if unicode.IsSpace(c) {
+			if unicode.IsSpace(c) || c == '\u00ad' {
 				continue
 			}
 			if c == '-' && unicode.IsLetter(r) && end > 1 && end < len(source) {
@@ -141,6 +141,11 @@ func consumePDFPart(source, text string) (string, bool) {
 			}
 			break
 		}
+	}
+	// A discretionary break at a block boundary belongs to the preceding
+	// word. Include its original bytes even if the model dropped the glyph.
+	for end > 0 && strings.HasPrefix(source[end:], "\u00ad") {
+		end += len("\u00ad")
 	}
 	return source[:end], end > 0
 }
