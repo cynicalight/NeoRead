@@ -208,11 +208,11 @@ Windows 上只有检测到独立显卡时才使用 WebGPU：服务端用 DXGI �
 
 ## Work 诊断
 
-「工作区内修改（同完全权限）」和「完全权限」共用原生 Work 进程。未确认或目录不一致时记录 `chat.session.trust_required`，只记录会话、请求和所选权限，不记目录。
+「默认权限」和「完全权限」使用相同的原生 Work 工具。完全权限或项目扩展未确认、目录不一致时记录 `chat.session.trust_required`，只记录会话、请求和所选权限，不记目录。
 
 `chat.session.mode_changed`、`chat.session.work_permission_changed` 记录会话切换 Work 与权限档位；`chat.workspace.default_failed / picker_failed` 记录默认工作区与目录选择失败。运行前的失败记录为 `chat.workspace.setup_failed`，`errorCode` 为 `create_config_directory`、`invalid_permission`、`open_workspace` 或 `tools_unsupported`，不记录工作区路径和系统错误文案。
 
-完全权限的 Work 使用按会话常驻的独立 worker。`pi.work.ready / not_ready / exit` 可通过进程号与 `pi.worker.start` 关联，区分首次启动、单轮失败和进程关闭。Windows 无法绑定进程组时记录 `pi.worker.process_group_failed` 并拒绝启动。MCP 服务器发送的日志在会话进程退出时收集；连接问题的界面通知仍实时写入 stderr。
+默认和完全权限的 Work 使用按会话常驻的独立 worker。`pi.work.ready / not_ready / exit` 可通过进程号与 `pi.worker.start` 关联，区分首次启动、单轮失败和进程关闭。Windows 无法绑定进程组时记录 `pi.worker.process_group_failed` 并拒绝启动。MCP 服务器发送的日志在会话进程退出时收集；连接问题的界面通知仍实时写入 stderr。
 
 桌面退出时先关闭服务的标准输入，再等待后端清理 Work 和其他运行中的任务。优雅关闭失败时记录 `server.stop_failed`，再请求结束后端进程。
 
