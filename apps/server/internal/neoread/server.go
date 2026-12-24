@@ -340,6 +340,12 @@ func (s *Server) Handler() http.Handler {
 		if !decode(w, r, &v) {
 			return
 		}
+		if value, exists := v["translationFailureDetails"]; exists {
+			if _, ok := value.(bool); !ok {
+				fail(w, 400, "保存翻译失败详情必须为布尔值")
+				return
+			}
+		}
 		if value, exists := v["autoGenerateOverview"]; exists {
 			if _, ok := value.(bool); !ok {
 				fail(w, 400, "自动概要设置必须为布尔值")

@@ -2428,6 +2428,7 @@ it.each([
   ["number", "2"],
   ["header_image", "2"],
   ["footer_image", "2"],
+  ["aside_text", "Downloaded on Friday"],
   ["text", "2"],
   ["text", ""],
   ["text", " \t\n "],

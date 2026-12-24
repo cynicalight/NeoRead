@@ -27,11 +27,28 @@ func splitsPDFGroup(m layoutManifest, rows []TranslationBlock) bool {
 	return false
 }
 
+type pdfSourceIndex map[string]pdfOrder
+
+func (m layoutManifest) pdfSourceIndex() pdfSourceIndex {
+	order := m.fullOrder()
+	blocks := make(pdfSourceIndex, len(order))
+	for i := range order {
+		blocks[order[i].ID] = order[i:]
+	}
+	return blocks
+}
+
+func (blocks pdfSourceIndex) hash(id string) string {
+	if order := blocks[id]; len(order) > 0 {
+		return translationHash(translationSource(order[0]))
+	}
+	return ""
+}
+
 // A follower with no sentences is meaningful only in the same revision as
 // its owner. Validate against the unfiltered manifest, even on a page read.
 func invalidatePDFGroups(m layoutManifest, saved map[string]TranslationBlock) {
-	var edges map[string]string
-	var blocks map[string]PDFBlock
+	var blocks pdfSourceIndex
 	checked := map[string]bool{}
 	for key, row := range saved {
 		if row.Status != "complete" && row.Status != "failed" {
@@ -53,21 +70,12 @@ func invalidatePDFGroups(m layoutManifest, saved map[string]TranslationBlock) {
 		}
 		checked[g.Generation] = true
 		if blocks == nil {
-			edges = pdfReadingEdges(m)
-			blocks = map[string]PDFBlock{}
-			order := m.readingOrder
-			if order == nil {
-				order = m.Blocks
-			}
-			for _, b := range order {
-				blocks[b.ID] = b
-			}
+			blocks = m.pdfSourceIndex()
 		}
 		valid := true
 		for i, member := range g.Members {
-			b := blocks[member]
-			r := saved[member+":"+translationHash(translationSource(b))]
-			if r.Group == nil || r.Group.Generation != g.Generation || !slices.Equal(r.Group.Members, g.Members) || i > 0 && edges[member] != g.Members[i-1] || i == 0 && len(r.Sentences) == 0 {
+			r := saved[member+":"+blocks.hash(member)]
+			if r.Group == nil || r.Group.Generation != g.Generation || !slices.Equal(r.Group.Members, g.Members) || i > 0 && !blocks[g.Members[i-1]].followedBy(member) || i == 0 && len(r.Sentences) == 0 {
 				valid = false
 				break
 			}
@@ -77,7 +85,7 @@ func invalidatePDFGroups(m layoutManifest, saved map[string]TranslationBlock) {
 						valid = false
 					}
 					for _, p := range s.Parts {
-						if p.Page != blocks[p.BlockID].Page || p.SourceHash != translationHash(translationSource(blocks[p.BlockID])) {
+						if order := blocks[p.BlockID]; len(order) == 0 || p.Page != order[0].Page || p.SourceHash != blocks.hash(p.BlockID) {
 							valid = false
 						}
 					}
@@ -86,7 +94,7 @@ func invalidatePDFGroups(m layoutManifest, saved map[string]TranslationBlock) {
 		}
 		if !valid {
 			for _, member := range g.Members {
-				k := member + ":" + translationHash(translationSource(blocks[member]))
+				k := member + ":" + blocks.hash(member)
 				if other := saved[k].Group; other != nil && other.Generation == g.Generation {
 					delete(saved, k)
 				}
@@ -111,19 +119,15 @@ func (s *Server) savePDFParagraphs(ctx context.Context, document string, input t
 		if err != nil {
 			return err
 		}
-		revisions := map[string]string{}
-		for _, b := range fresh.Blocks {
-			revisions[b.ID] = translationHash(translationSource(b))
-		}
-		edges := pdfReadingEdges(fresh)
+		blocks := fresh.pdfSourceIndex()
 		for _, row := range staged {
-			if revisions[row.BlockID] != row.SourceHash {
+			if blocks.hash(row.BlockID) != row.SourceHash {
 				reason = "source_changed"
 				return errors.New("翻译期间原文已变化")
 			}
 			if g := row.Group; g != nil && g.Members[0] == row.BlockID {
 				for i, member := range g.Members[1:] {
-					if edges[member] != g.Members[i] {
+					if !blocks[g.Members[i]].followedBy(member) {
 						reason = "order_changed"
 						return errors.New("翻译期间段落顺序已变化")
 					}

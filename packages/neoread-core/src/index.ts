@@ -453,6 +453,8 @@ export interface ReaderTheme {
   documentTranslationConcurrency?: number;
   /** Concurrent text translation batches per document, 1–5. */
   textTranslationConcurrency?: number;
+  /** Opt in to local capture of source text and model replies on failed translation attempts. */
+  translationFailureDetails?: boolean;
   /** How figures and embedded images are displayed when a PDF uses dark mode. */
   pdfDarkImageMode?: "preserve" | "invert" | "adaptive";
   /** Contrast used for PDF text and paper while the dark reading appearance is active. */

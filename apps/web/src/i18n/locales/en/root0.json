@@ -31,6 +31,8 @@
   "诊断包已导出，可发送给开发者。": "Diagnostics exported. You can send them to the developers.",
   "导出失败，请重试或使用“帮助 → 导出诊断包”。": "Export failed. Try again or use Help → Export Diagnostics.",
   "导出全部日志": "Export all logs",
+  "保存翻译失败详情": "Save translation failure details",
+  "开启后，仅在翻译尝试失败时将原文和模型回复保存在本机。这些内容可能包含敏感信息，不会随诊断包导出。每份文档在书库/cache/<文档 ID>/translation-debug 中只保留最新的 10 个文件。": "When enabled, NeoRead saves the source text and model reply locally only when a translation attempt fails. This content may be sensitive and is excluded from diagnostic exports. Only the 10 most recent files per document are kept in library/cache/<document ID>/translation-debug.",
   "等待生成概要": "Waiting to generate summary",
   "正在生成概要": "Generating summary",
   "请先在设置中配置 AI": "Set up AI in Settings first",

@@ -42,13 +42,30 @@ type translationInput interface {
 	translationItems() []TranslationBlock
 }
 
+func (m layoutManifest) fullOrder() []PDFBlock {
+	if m.readingOrder != nil {
+		return m.readingOrder
+	}
+	return m.Blocks
+}
+
 func (m layoutManifest) translationParagraphs() []translationParagraph {
 	out := []translationParagraph{}
-	edges := pdfReadingEdges(m)
 	var notes []translationParagraph
-	for _, b := range m.Blocks {
+	order := m.fullOrder()
+	// Selections are ordered subsets. Keep the original position across retries.
+	selected := m.Blocks
+	for i := range order {
+		if len(selected) == 0 {
+			break
+		}
+		if order[i].ID != selected[0].ID {
+			continue
+		}
+		b := selected[0]
+		selected = selected[1:]
 		if source := translationSource(b); source != "" {
-			p := translationParagraph{BlockID: b.ID, SourceHash: translationHash(source), Source: source, Page: b.Page, Previous: edges[b.ID], column: b.Bounds.X}
+			p := translationParagraph{BlockID: b.ID, SourceHash: translationHash(source), Source: source, Page: b.Page, order: order[i:]}
 			// Captions are translated from Caption; mathText belongs to Text.
 			if source == strings.TrimSpace(b.Text) {
 				p.Prompt = strings.TrimSpace(b.MathText)
