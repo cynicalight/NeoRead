@@ -36,6 +36,7 @@ import { openExternalLink } from "../reading-links";
 import { Thinking } from "./Thinking";
 import { WorkToolCard } from "./WorkToolCard";
 import { ToolTraceContent } from "./ToolTraceContent";
+import { workToolLabel, workToolName } from "./tool-text";
 
 const TimelineMarkdown = lazy(() =>
   import("./MessageMarkdown").then(({ MessageMarkdown }) => ({
@@ -103,31 +104,10 @@ function displayTarget(tool: ToolActivity) {
       first === last ? t("第 {{page}} 页", { page: first }) : match,
     );
 }
-const workToolLabels = () =>
-  new Map([
-    ["bash", t("运行命令")],
-    ["powershell", t("运行 PowerShell")],
-    ["read", t("读取文件")],
-    ["write", t("写入文件")],
-    ["edit", t("编辑文件")],
-    ["find", t("查找文件")],
-    ["grep", t("搜索文件内容")],
-    ["ls", t("列出目录")],
-    ["tool_search", t("查找工具")],
-    ["codemode", t("调用组合工具")],
-    ["workspace_list", t("列出目录")],
-    ["workspace_find", t("查找文件")],
-    ["workspace_read", t("读取文件")],
-    ["workspace_write", t("写入文件")],
-    ["workspace_edit", t("编辑文件")],
-  ]);
 const fileTools: Record<string, true> = {
   read: true,
   write: true,
   edit: true,
-  workspace_read: true,
-  workspace_write: true,
-  workspace_edit: true,
 };
 
 function workspaceToolTitle(tool: ToolActivity) {
@@ -135,7 +115,7 @@ function workspaceToolTitle(tool: ToolActivity) {
   if (tool.tool.startsWith("mcp__")) {
     return t("调用 MCP · {{name}}", { name: tool.tool.split("__").at(-1) });
   }
-  return workToolLabels().get(tool.tool);
+  return workToolLabel(tool.tool);
 }
 
 const action = (tool: ToolActivity) =>
@@ -150,7 +130,7 @@ function toolLabel(tool: ToolActivity, target: string | undefined) {
 }
 
 function targetName(tool: ToolActivity, target: string | undefined) {
-  if (!target || !Object.hasOwn(fileTools, tool.tool)) return target;
+  if (!target || !Object.hasOwn(fileTools, workToolName(tool.tool))) return target;
   const separator = Math.max(target.lastIndexOf("/"), target.lastIndexOf("\\"));
   return separator < target.length - 1 ? target.slice(separator + 1) : target;
 }
@@ -170,11 +150,12 @@ function ToolIcon({ tool }: { tool: ToolActivity }) {
   if (tool.kind === "search") return <Search />;
   if (tool.kind === "web") return <Globe />;
   if (workspaceToolTitle(tool)) {
-    if (tool.tool === "bash" || tool.tool === "powershell") return <Terminal />;
-    if (tool.tool.startsWith("mcp__")) return <Plug />;
-    if (tool.tool === "ls" || tool.tool === "workspace_list") return <Folder />;
-    if (Object.hasOwn(fileTools, tool.tool)) return <FileText />;
-    if (["find", "grep"].includes(tool.tool)) return <Search />;
+    const name = workToolName(tool.tool);
+    if (name === "bash" || name === "powershell") return <Terminal />;
+    if (name.startsWith("mcp__")) return <Plug />;
+    if (name === "ls") return <Folder />;
+    if (Object.hasOwn(fileTools, name)) return <FileText />;
+    if (name === "find" || name === "grep") return <Search />;
   }
   return /read|search|page|passage|pdf/i.test(tool.tool) ? (
     <BookOpen />

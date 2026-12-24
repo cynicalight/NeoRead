@@ -311,7 +311,6 @@ it("shows Work request and live output in the same expanded card through failure
     status: "running",
     startedAt: "2026-12-04T00:00:00Z",
     work: {
-      engine: "pi",
       request: '{"command":"printf start","timeout":30}',
       output: "start",
     },
@@ -341,6 +340,7 @@ it("shows Work request and live output in the same expanded card through failure
     await act(async () => command.click());
     expect(host.textContent).toContain("参数");
     expect(host.textContent).toContain("实时输出");
+    expect(host.textContent).not.toContain("内置工具");
     const failed: ToolActivity = {
       ...shell,
       status: "failed",
@@ -362,6 +362,7 @@ it("shows Work request and live output in the same expanded card through failure
     );
     const reloaded = host.querySelectorAll("button")[1];
     await act(async () => reloaded.click());
+    expect(host.textContent).toContain("编辑文件");
     expect(host.textContent).toContain("文件改动");
     expect(host.textContent).toContain("+reviewed");
     expect(host.textContent).toContain('"saved": true');

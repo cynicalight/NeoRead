@@ -64,6 +64,55 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 describe("chat request lifecycle", () => {
+  it("rejects stale or misrouted approvals and expires outstanding grants without a mounted panel", async () => {
+    vi.useFakeTimers();
+    const wait = deferred<undefined>();
+    const resolveApproval = vi.fn();
+    let emit!: (event: ChatStreamEvent) => void;
+    const session = new ChatSession("doc", {
+      messages: async () => [],
+      resolveApproval,
+      stream: async (documentId, input, _signal, receive, accepted) => {
+        emit = receive;
+        accepted({
+          id: "turn", sessionId: "s", documentId, userMessageId: input.userMessageId!,
+          status: "running", startedAt: "", provider: input.provider,
+        });
+        await wait.promise;
+      },
+    }, "s");
+    try {
+      await session.load();
+      const sending = session.send(input);
+      const request = {
+        id: "current", threadId: "s", turnId: "turn", attemptId: "a", itemId: "tool",
+        name: "bash", args: { command: "ls -R" }, deadline: new Date(Date.now() + 1000).toISOString(),
+      };
+      for (const patch of [
+        { id: "foreign", threadId: "other" },
+        { id: "old", turnId: "previous" },
+        { id: "expired", deadline: new Date(Date.now() - 1).toISOString() },
+      ]) emit({ event: "approval", data: { ...request, ...patch } });
+      emit({ event: "approval", data: request });
+      expect(session.getSnapshot().pending?.approvals?.map(({ request }) => request.id)).toEqual(["current"]);
+      await session.resolveApproval(request, "session");
+      expect(resolveApproval).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(session.getSnapshot().pending?.approvals).toHaveLength(0);
+      await session.resolveApproval(request, "approve");
+      const late = { ...request, id: "late", deadline: new Date(Date.now() + 1000).toISOString() };
+      emit({ event: "approval", data: late });
+      session.cancel();
+      await session.resolveApproval(late, "approve");
+      expect(resolveApproval).not.toHaveBeenCalled();
+      expect(session.getSnapshot().pending?.approvals).toBeUndefined();
+      wait.resolve(undefined);
+      await sending;
+    } finally {
+      session.dispose();
+      vi.useRealTimers();
+    }
+  });
   it("regenerates a failed question with the current provider and replaces all partial output", async () => {
     let history: Message[] = [];
     const requests: ChatInput[] = [];

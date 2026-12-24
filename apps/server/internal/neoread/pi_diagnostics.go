@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"regexp"
+	"time"
 
 	"neoread.local/server/internal/diagnostics"
 )
@@ -11,6 +13,12 @@ import (
 // Worker strings are untrusted even when produced by the bundled worker. Keep
 // the log schema closed; raw errors, payloads and user-defined IDs stay out.
 type piFailureDiagnostics struct {
+	SDKVersion         string `json:"sdkVersion"`
+	InitMs             *int64 `json:"initMs"`
+	FirstEventMs       *int64 `json:"firstEventMs"`
+	Reused             bool   `json:"reused"`
+	Retries            int    `json:"retries"`
+	Compactions        int    `json:"compactions"`
 	Protocol           string `json:"protocol"`
 	UnknownSseEvent    string `json:"unknownSseEvent"`
 	UnknownJsonType    string `json:"unknownJsonType"`
@@ -26,6 +34,32 @@ type piFailureDiagnostics struct {
 	UpstreamStatus     int    `json:"upstreamStatus"`
 	RequestCount       int    `json:"requestCount"`
 	PartialOutput      bool   `json:"partialOutput"`
+}
+
+var piReleaseVersion = regexp.MustCompile(`^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$`)
+
+func (d piFailureDiagnostics) logRun(ctx context.Context, e piEvent, elapsed time.Duration) {
+	fields := []any{"requestId", requestID(ctx), "runId", e.Turn, "attemptId", e.Attempt, "outcome", e.Type, "protocol", d.protocol(), "durationMs", elapsed.Milliseconds(), "requests", d.RequestCount, "retries", d.Retries, "compactions", d.Compactions, "rssBytes", e.RSS}
+	if d.InitMs != nil && piReleaseVersion.MatchString(d.SDKVersion) {
+		fields = append(fields, "sdkVersion", d.SDKVersion, "initMs", *d.InitMs, "reused", d.Reused)
+	}
+	if d.FirstEventMs != nil {
+		fields = append(fields, "firstEventMs", *d.FirstEventMs)
+	}
+	slog.InfoContext(ctx, "pi.worker.finish", fields...)
+}
+
+// Provider tool IDs and extension names may contain user data.
+func workToolLogFields(e piEvent) []any {
+	name := e.Name
+	if !automaticWorkTool(name) {
+		name = piDiagnosticEnum(name, "read", "ls", "find", "grep", "write", "edit", "bash", "powershell", "codemode", "library_import")
+	}
+	fields := []any{"runId", e.Turn, "attemptId", e.Attempt, "tool", name, "call", sourceKey(e.ID)}
+	if e.ParentToolCallID != "" {
+		fields = append(fields, "parent", sourceKey(e.ParentToolCallID))
+	}
+	return fields
 }
 
 func piDiagnosticEnum(value string, allowed ...string) string {

@@ -95,7 +95,10 @@ try {
         console.error(result.error ?? result.stderr, result.stdout);
         throw Error(`Failed: ${scenario}`);
       }
-      runs.push(JSON.parse(output.slice("TRANSLATION_LAB ".length)));
+      const sample = JSON.parse(output.slice("TRANSLATION_LAB ".length));
+      if (sample.readyModules.includes("pi-coding-agent"))
+        throw Error("Worker loaded the coding agent before receiving a chat");
+      runs.push(sample);
     }
 } finally {
   rmSync(dir, { recursive: true, force: true });

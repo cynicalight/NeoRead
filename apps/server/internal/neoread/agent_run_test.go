@@ -3,6 +3,7 @@ package neoread
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -35,7 +36,7 @@ func TestAgentCLIAPI(t *testing.T) {
 				if r.Header.Get("Authorization") != "Bearer "+key && r.Header.Get("X-Api-Key") != key && r.Header.Get("X-Goog-Api-Key") != key {
 					t.Error("missing key")
 				}
-				if !bytes.Contains(raw, []byte("read the test")) || bytes.Contains(raw, []byte("\"bash\"")) || bytes.Contains(raw, []byte("\"library_import\"")) || !bytes.Contains(raw, []byte("workspace_read")) {
+				if !bytes.Contains(raw, []byte("read the test")) || bytes.Contains(raw, []byte("\"bash\"")) || bytes.Contains(raw, []byte("\"library_import\"")) || !bytes.Contains(raw, []byte(`"read"`)) {
 					t.Error("wrong prompt or permission")
 				}
 				w.Header().Set("Content-Type", "text/event-stream")
@@ -76,7 +77,8 @@ func TestAgentCLIImportRequiresApprovalAndDeduplicates(t *testing.T) {
 	}))
 	defer upstream.Close()
 	o := agentAPIOptions(t, upstream.URL)
-	o.Permission = "workspace-native"
+	o.Permission = workFullAccess
+	o.TrustExtensions = true
 	o.Approval = "each"
 	var out bytes.Buffer
 	if err := RunAgent(t.Context(), o, "", &out, nil); err == nil || calls.Load() != 0 {
@@ -85,9 +87,12 @@ func TestAgentCLIImportRequiresApprovalAndDeduplicates(t *testing.T) {
 	o.ConfirmWorkspace = o.Workspace
 	o.LibraryOut = filepath.Join(t.TempDir(), "library")
 	approvals := 0
-	if err := RunAgent(t.Context(), o, "", &out, func(_ context.Context, question string) bool {
+	if err := RunAgent(t.Context(), o, "", &out, func(_ context.Context, question string, canRemember bool) string {
 		approvals++
-		return strings.Contains(question, "library_import")
+		if !strings.Contains(question, "library_import") || canRemember {
+			t.Fatal("incorrect per-call approval")
+		}
+		return "approve"
 	}); err != nil {
 		t.Fatal(err, out.String())
 	}
@@ -99,6 +104,10 @@ func TestAgentCLIImportRequiresApprovalAndDeduplicates(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.DB.Close()
+	var grants int
+	if err := store.DB.QueryRow("SELECT COUNT(*) FROM chat_work_permissions").Scan(&grants); err != nil || grants != 0 {
+		t.Fatal("exported library retained work or extension grants", err)
+	}
 	docs, err := store.Documents()
 	if err != nil || len(docs) != 1 {
 		t.Fatal("expected one document", err)
@@ -139,6 +148,81 @@ func TestAgentCLICancellationAndFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentCLITemporaryWorkspace(t *testing.T) {
+	piTestRuntime(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeAPIReply(w, "finished")
+	}))
+	defer server.Close()
+	o := agentAPIOptions(t, server.URL)
+	o.Permission, o.Workspace = workDefault, ""
+	o.LibraryOut = filepath.Join(t.TempDir(), "library")
+	var out bytes.Buffer
+	if err := RunAgent(t.Context(), o, "", &out, nil); err != nil {
+		t.Fatal(err)
+	}
+	var started struct{ SessionID, Workspace string }
+	if err := json.NewDecoder(&out).Decode(&started); err != nil || started.Workspace == "" {
+		t.Fatal("missing temporary workspace", err)
+	}
+	if _, err := os.Stat(started.Workspace); !os.IsNotExist(err) {
+		t.Fatal("temporary workspace not removed", err)
+	}
+	store, err := OpenStore(o.LibraryOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.DB.Close()
+	session, err := store.chatSession("", started.SessionID)
+	if err != nil || session.WorkDirectory != "" || session.WorkPermission != workReadOnly || session.WorkExtensions {
+		t.Fatal("exported session retained a temporary workspace or permissions", err)
+	}
+	var registered bool
+	if err := store.DB.QueryRow("SELECT EXISTS(SELECT 1 FROM chat_workspace_registry WHERE directory=?)", started.Workspace).Scan(&registered); err != nil || registered {
+		t.Fatal("deleted workspace still registered", err)
+	}
+}
+
+func TestAgentCLIScriptedApprovalScope(t *testing.T) {
+	piTestRuntime(t)
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch calls.Add(1) {
+		case 1, 2:
+			writeToolReply(w, "write", `{"path":"note.md","content":"allowed"}`)
+		case 3:
+			writeToolReply(w, "write", `{"path":"note.md","content":"not-approved"}`)
+		default:
+			writeAPIReply(w, "finished")
+		}
+	}))
+	defer server.Close()
+	o := agentAPIOptions(t, server.URL)
+	o.Permission = workDefault
+	o.ApprovalAnswers = []string{"session"}
+	note := filepath.Join(o.Workspace, "note.md")
+	if err := os.WriteFile(note, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	err := RunAgent(t.Context(), o, "", &out, func(context.Context, string, bool) string {
+		t.Fatal("scripted answers must never fall through to a terminal prompt")
+		return "approve"
+	})
+	if err != nil || calls.Load() != 4 {
+		t.Fatal("scripted run did not finish", err)
+	}
+	data, err := os.ReadFile(note)
+	if err != nil || string(data) != "allowed" {
+		t.Fatal("session approval escaped its exact arguments", err)
+	}
+	events := out.String()
+	if strings.Count(events, `"event":"approval_end"`) != 2 || !strings.Contains(events, `"decision":"session"`) || !strings.Contains(events, `"decision":"deny"`) || strings.Contains(events, "not-approved") {
+		t.Fatal("incorrect or unsafe approval projection")
+	}
+}
+
 func TestAgentCLIDenialPreventsNativeExecution(t *testing.T) {
 	piTestRuntime(t)
 	var calls atomic.Int32

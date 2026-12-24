@@ -160,9 +160,6 @@ func toolArgumentMaxBytes(name string) int {
 		// The same call may carry the full Markdown report, not just a path.
 		return 0
 	}
-	if name == "workspace_write" || name == "workspace_edit" {
-		return workspaceToolArguments
-	}
 	if name == "web_search" {
 		return searchArgumentBytes
 	}

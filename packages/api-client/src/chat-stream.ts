@@ -1,7 +1,13 @@
 import type { ChatRunInstruction, ToolActivity, WorkTimelinePart } from "@neoread/core";
+import type { components } from "./schema";
+
+export type ChatApproval = components["schemas"]["ChatApproval"];
+export type ChatApprovalDecision = components["schemas"]["ChatApprovalDecision"];
 /** Decoded frozen wire contract. No provider-native events enter the renderer. */
 export type ChatStreamEvent =
   | { event: "tool"; data: ToolActivity }
+  | { event: "approval"; data: ChatApproval }
+  | { event: "approval_end"; data: components["schemas"]["ChatApprovalEnd"] }
   | { event: "run_instruction"; data: ChatRunInstruction }
   | {
       event: "read_sources";
@@ -40,6 +46,8 @@ const known = new Set([
   "status",
   "activity",
   "tool",
+  "approval",
+  "approval_end",
   "run_instruction",
   "read_sources",
   "delta",
@@ -49,6 +57,20 @@ const known = new Set([
   "error",
   "done",
 ]);
+function isChatApproval(value: Record<string, unknown>): value is ChatApproval {
+  const { args, deadline, reason, canRemember } = value;
+  return (
+    ["id", "threadId", "turnId", "attemptId", "itemId", "name"].every(
+      (key) => typeof value[key] === "string" && value[key].length > 0,
+    ) &&
+    args !== null && typeof args === "object" && !Array.isArray(args) &&
+    typeof deadline === "string" && Number.isFinite(Date.parse(deadline)) &&
+    (reason === undefined || typeof reason === "string") &&
+    (value.script === undefined || typeof value.script === "string") &&
+    (canRemember === undefined || typeof canRemember === "boolean")
+  );
+}
+
 export function decodeFrame(frame: string): ChatStreamEvent | undefined {
   let event = "message";
   const data: string[] = [];
@@ -69,6 +91,22 @@ export function decodeFrame(frame: string): ChatStreamEvent | undefined {
   }
   if (!parsed || typeof parsed !== "object")
     throw new ChatStreamError("AI 事件数据无效", "protocol");
+  if (event === "approval" || event === "approval_end") {
+    const { id, decision } = parsed;
+    if (typeof id !== "string" || !id || id === "." || id === "..")
+      throw new ChatStreamError("审批编号无效", "protocol");
+    if (event === "approval_end") {
+      if (
+        decision !== "approve" && decision !== "session" &&
+        decision !== "deny" && decision !== "cancel" && decision !== "timeout"
+      )
+        throw new ChatStreamError("审批结果无效", "protocol");
+      return { event, data: { id, decision } };
+    }
+    if (!isChatApproval(parsed))
+      throw new ChatStreamError("审批请求字段无效", "protocol");
+    return { event, data: parsed };
+  }
   if (event === "run_instruction") {
     const { id, text, status, createdAt } = parsed;
     if (

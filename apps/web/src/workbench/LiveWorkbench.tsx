@@ -35,7 +35,6 @@ import type {
   WorkbenchAutomationInput,
   WorkbenchAutomationRun,
   WorkbenchFolderPlan,
-  WorkPermission,
 } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { Badge } from "@neoread/ui/components/badge";
@@ -663,7 +662,7 @@ export function LiveWorkbench({
   // An existing session keeps its stored choice. A new draft is not a grant:
   // only an explicit send can request trust for its actual workspace.
   const draftPermission = view.kind === "new" && !current
-    ? draft.workPermission ?? "workspace-native"
+    ? draft.workPermission ?? "default"
     : undefined;
   const [trust, setTrust] = useState<{
     view: View;
@@ -671,7 +670,6 @@ export function LiveWorkbench({
     draft: WorkbenchDraft;
     provider: string;
     library: LibraryMode;
-    permission: WorkPermission;
     directory: string;
   }>();
   const createSession = async () => {
@@ -698,6 +696,7 @@ export function LiveWorkbench({
   const prepareSession = async (
     pending: DocumentChatSession | undefined,
     trustedDirectory?: string,
+    workExtensions = false,
   ) => {
     if (current) return current;
     if (!draftPermission) throw new Error(t("来源会话已不存在。"));
@@ -705,26 +704,28 @@ export function LiveWorkbench({
     const directory = record.workDirectory || (pending &&
       (selectedWorkspace || (await api.defaultChatWorkDirectory()).directory));
     if (!directory) throw new Error(t("工作区已不可用，请选择其他工作区。"));
-    if ((draftPermission === "workspace-native" || draftPermission === "full-access") &&
-        directory !== trustedDirectory)
+    if (draftPermission === "full-access" && directory !== trustedDirectory)
       throw new Error(t("工作区或权限已变化，请重新确认。"));
-    if (record.workDirectory && draftPermission === "read-only" && record.workPermission === "read-only") {
+    if (draftPermission === "default" && record.workPermission !== "default" &&
+        record.workPermission !== "full-access")
+      throw new Error(t("工作区或权限已变化，请重新确认。"));
+    if (record.workDirectory && draftPermission === "default" && record.workPermission === "default") {
       remember(record);
       return record;
     }
     const updated = await api.updateChatSession("", record.id, {
       ...(!record.workDirectory && { workDirectory: directory }),
       workPermission: draftPermission,
-      trustedDirectory,
+      ...(trustedDirectory && { trustedDirectory, workExtensions }),
     });
     if (updated.id !== record.id || updated.workPermission !== draftPermission ||
-        updated.workDirectory !== directory)
+        updated.workDirectory !== directory || !!updated.workExtensions !== workExtensions)
       throw new Error(t("工作区或权限已变化，请重新确认。"));
     remember(updated);
     return updated;
   };
   const fileInput = chatFileInput(draft.files ?? [], files => changeDraft({ ...draft, files }), busy);
-  const send = (trustedDirectory?: string) => {
+  const send = (trustedDirectory?: string, workExtensions = false) => {
     if (!canSend) return;
     if (
       draft.documentIds.some(
@@ -748,15 +749,15 @@ export function LiveWorkbench({
       if ((pendingId && !pending && (trustedDirectory || composerStore.getState().pendingSessions[draftKey])) ||
           (pending && (pending.latestRun || pending.automation || pending.title !== "新会话")))
         throw new Error(t("工作区或权限已变化，请重新确认。"));
-      if (!trustedDirectory && (draftPermission === "workspace-native" || draftPermission === "full-access")) {
+      if (!trustedDirectory && draftPermission === "full-access") {
         const directory = pending?.workDirectory || selectedWorkspace || defaultWorkspace?.directory ||
           (await api.defaultChatWorkDirectory()).directory;
         if (!directory) throw new Error(t("工作区已不可用，请选择其他工作区。"));
-        setTrust({ view, draft, provider, library, permission: draftPermission, directory, pendingId: pending?.id });
+        setTrust({ view, draft, provider, library, directory, pendingId: pending?.id });
         return;
       }
       const uploads = await prepareChatFiles(draft.files ?? []);
-      const record = await prepareSession(pending, trustedDirectory);
+      const record = await prepareSession(pending, trustedDirectory, workExtensions);
       const controller = getChatSession("", record.id);
       controller.activate();
       if (!controller.getSnapshot().loaded) await controller.load();
@@ -981,10 +982,7 @@ export function LiveWorkbench({
       workSession={current}
       onPermissionChange={
         current && !current.automation
-          ? (workPermission, trustedDirectory) =>
-              void withPreparation(() =>
-                saveSession(current, { workPermission, trustedDirectory }),
-              )
+          ? (patch) => void withPreparation(() => saveSession(current, patch))
           : undefined
       }
       onSettings={onSettings}
@@ -1053,16 +1051,16 @@ export function LiveWorkbench({
     >
       {active && trust && trust.view === view && trust.draft === draft && trust.library === library &&
         trust.pendingId === pendingSessions[draftKey] &&
-        trust.provider === provider && trust.permission === draftPermission && (
+        trust.provider === provider && draftPermission === "full-access" && (
           <WorkspaceTrustDialog
             sending
-            permission={trust.permission}
+            permission="full-access"
             directory={trust.directory}
             disabled={!canSend}
             onCancel={() => setTrust(undefined)}
-            onConfirm={() => {
+            onConfirm={(workExtensions) => {
               setTrust(undefined);
-              send(trust.directory);
+              send(trust.directory, workExtensions);
             }}
           />
         )}

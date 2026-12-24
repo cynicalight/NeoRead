@@ -355,6 +355,11 @@ func TestWorkbenchAutomationManagedTerminal(t *testing.T) {
 		}
 		body, _ := io.ReadAll(r.Body)
 		prompt := string(body)
+		for _, tool := range []string{"bash", "powershell", "write", "edit", "library_import"} {
+			if strings.Contains(prompt, `"name":"`+tool+`"`) {
+				t.Errorf("automation session exposed %s", tool)
+			}
+		}
 		if strings.Contains(prompt, manualPrompt) {
 			if !strings.Contains(prompt, "FIRST_ANSWER") {
 				t.Error("manual follow-up did not receive the scheduled answer")
@@ -449,11 +454,12 @@ func TestWorkbenchAutomationManagedTerminal(t *testing.T) {
 	finish(workbenchAutomationRun{SessionID: manual.SessionID, ChatRunID: manual.ID}, "done")
 	var sessions []ChatSession
 	send("GET", "/api/chat-sessions", "", 200, &sessions)
-	if len(sessions) != 1 || !sessions[0].Automation || sessions[0].WorkDirectory != "" || sessions[0].WorkPermission != workReadOnly {
+	if len(sessions) != 1 || !sessions[0].Automation || sessions[0].WorkDirectory != "" || sessions[0].WorkPermission != workReadOnly || sessions[0].WorkExtensions {
 		t.Fatalf("manual follow-up changed task session identity or workspace access: %+v", sessions)
 	}
 	send("PATCH", sessionPath, `{"workPermission":"full-access"}`, 409, nil)
-	send("PATCH", sessionPath, `{"workPermission":"workspace-native","trustedDirectory":"/"}`, 409, nil)
+	send("PATCH", sessionPath, `{"workPermission":"default"}`, 409, nil)
+	send("PATCH", sessionPath, `{"pinned":true,"workExtensions":true,"trustedDirectory":"/"}`, 409, nil)
 	send("PATCH", sessionPath, `{"workDirectory":"/"}`, 409, nil)
 	send("PATCH", sessionPath, `{"provider":"claude"}`, 409, nil)
 	send("PATCH", sessionPath, `{"title":"自动总结记录"}`, 200, nil)

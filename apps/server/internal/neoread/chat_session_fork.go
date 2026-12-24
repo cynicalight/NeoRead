@@ -50,11 +50,12 @@ func (s *Store) forkChatSession(ctx context.Context, sourceID string) (ChatSessi
 	defer tx.Rollback()
 
 	var v ChatSession
-	// Native approval belongs to the original conversation only.
-	err = tx.QueryRowContext(ctx, `SELECT c.title,c.provider,COALESCE(w.directory,''),CASE WHEN p.permission=? THEN p.permission ELSE ? END
+	// Default and scoped modes can carry over. Full access, project extensions
+	// and remembered approvals belong to the original conversation only.
+	err = tx.QueryRowContext(ctx, `SELECT c.title,c.provider,COALESCE(w.directory,''),CASE WHEN p.permission IN (?,?) THEN p.permission ELSE ? END
 		FROM chat_sessions c LEFT JOIN chat_workspaces w ON w.session_id=c.id
 		LEFT JOIN chat_work_permissions p ON p.session_id=c.id
-		WHERE c.id=? AND c.document_id IS NULL`, workWorkspaceWrite, workReadOnly, sourceID).
+		WHERE c.id=? AND c.document_id IS NULL`, workDefault, workWorkspaceWrite, workReadOnly, sourceID).
 		Scan(&v.Title, &v.Provider, &v.WorkDirectory, &v.WorkPermission)
 	if err != nil {
 		return ChatSession{}, err

@@ -28,8 +28,8 @@ export default function WebSearchPreview() {
     {
       id: "file",
       kind: "tool",
-      tool: "workspace_read",
-      title: "workspace_read",
+      tool: "read",
+      title: "read",
       target: "research/transformer/reading-notes/attention-notes.md",
       detail: "已读取笔记中的问题列表与待核对引用。",
       status: "completed",

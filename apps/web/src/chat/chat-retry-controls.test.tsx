@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import type { ChatRun, ChatRunInstruction, Message } from "@neoread/core";
+import { RequestError, type ChatApproval } from "@neoread/api";
 import { AssistantPanel } from "./AssistantPanel";
 import { useReaderStore } from "../store";
 import {
@@ -54,6 +55,82 @@ const button = (text: string) =>
       element.textContent === text ||
       element.getAttribute("aria-label") === text,
   );
+
+it("keeps concurrent reader approvals independent through replay and delayed POST results", async () => {
+  let emit!: Parameters<ChatTransport["stream"]>[3];
+  let finish!: () => void, fail!: (error: Error) => void;
+  const resolveApproval = vi.fn<NonNullable<ChatTransport["resolveApproval"]>>()
+    .mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }))
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockRejectedValueOnce(new RequestError("审批已失效", undefined, undefined, 409));
+  const run: ChatRun = {
+    id: "turn", sessionId: "reader", documentId: "doc", provider: "codex",
+    userMessageId: "question", status: "running", startedAt: "",
+  };
+  const request: ChatApproval = {
+    id: "file", threadId: run.sessionId, turnId: run.id, attemptId: "a", itemId: "i",
+    name: "read", args: { path: "../[report](file:///secret)", offset: 2 }, canRemember: true,
+    reason: "将访问工作区以外的文件或目录",
+    deadline: new Date(Date.now() + 30_000).toISOString(),
+  };
+  const command = {
+    ...request, id: "command", itemId: "shell", name: "bash", canRemember: false,
+    script: "echo '<em>unsafe</em>'\u202e.sh",
+    args: { command: "echo '<b>test</b>'\\nls", timeout: 10 },
+  };
+  session = new ChatSession("doc", {
+    messages: async () => [{
+      id: "question", sessionId: "reader", documentId: "doc", role: "user",
+      content: "检查报告", createdAt: "", chatRun: run,
+    }],
+    latestRun: async () => run,
+    stream: vi.fn(),
+    resolveApproval,
+    resume: async (_, _signal, receive) => {
+      emit = receive;
+      emit({ event: "approval", data: request });
+      emit({ event: "approval", data: command });
+      emit({ event: "approval", data: request });
+      await new Promise<void>((resolve) => { finish = resolve; });
+    },
+  }, "reader");
+  await session.load();
+  await act(async () => root.render(
+    <AssistantPanel session={session} empty={null} extras={() => null}
+      references={() => null} onRegenerate={() => {}} />,
+  ));
+  expect(host.querySelectorAll('[aria-label="调用参数"]')).toHaveLength(2);
+  expect(host.querySelector("time")?.dateTime).toBe(request.deadline);
+  expect(host.textContent).toContain(request.reason);
+  expect(host.textContent).toContain(request.args.path);
+  expect(host.textContent).toContain(command.args.command);
+  expect(host.querySelector("details pre")?.textContent).toBe("echo '<em>unsafe</em>'\\u202e.sh");
+  expect(host.querySelector("dl a, dl b, details em")).toBeNull();
+  expect(host.textContent.match(/本会话记住此操作/g)).toHaveLength(1);
+  await act(async () => {
+    button("本会话记住此操作")!.click();
+    button("允许一次")!.click();
+  });
+  expect(resolveApproval).toHaveBeenCalledExactlyOnceWith(run, "file", "session", expect.any(AbortSignal));
+  expect(button("拒绝")!.disabled).toBe(true);
+  await act(async () => {
+    emit({ event: "approval_end", data: { id: "file", decision: "deny" } });
+    emit({ event: "approval", data: request });
+    fail(new Error("late"));
+  });
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.textContent).not.toContain(request.args.path);
+  expect(button("拒绝")!.disabled).toBe(false);
+  await act(async () => button("拒绝")!.click());
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("请重试");
+  await act(async () => button("拒绝")!.click());
+  expect(resolveApproval).toHaveBeenLastCalledWith(run, "command", "deny", expect.any(AbortSignal));
+  expect(button("允许一次")).toBeUndefined();
+  await act(async () => {
+    emit({ event: "done", data: { ok: true } });
+    finish();
+  });
+});
 
 it("renders PDF activity as a running trace without duplicating it beside partial output", async () => {
   let emit!: Parameters<ChatTransport["stream"]>[3];

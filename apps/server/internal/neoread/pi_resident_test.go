@@ -156,8 +156,9 @@ func TestPiResidentWorkerReusesRealRuntime(t *testing.T) {
 		}
 	}
 	assertRealResidentPiRun(t, s, "key-work", "private-prompt-work", false, &piWorkspace{
-		Directory: t.TempDir(),
-		AgentDir:  t.TempDir(),
+		Directory:  t.TempDir(),
+		AgentDir:   t.TempDir(),
+		Permission: workFullAccess,
 	})
 	if reused := s.piWorker.acquire(); reused != worker {
 		t.Fatal("a Work run replaced the resident process")

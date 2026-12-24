@@ -171,7 +171,7 @@ func (s *Server) deleteChatWorkspaceSessions(w http.ResponseWriter, r *http.Requ
 	default:
 		s.diagnosticEvent(slog.LevelInfo, "chat.workspace.sessions_deleted", "requestId", requestID(ctx), "count", len(ids))
 		for _, id := range ids {
-			s.workWorkers.closeSession(id)
+			s.clearSessionWork(id)
 		}
 		respond(w, 200, map[string]int{"deleted": len(ids)})
 	}
