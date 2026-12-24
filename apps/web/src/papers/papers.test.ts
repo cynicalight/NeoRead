@@ -427,37 +427,49 @@ it("ranks strong local evidence, removes duplicate works and keeps dismissed sug
   ];
   const suggestions = relatedSuggestions(doc, docs);
   expect(suggestions.map((s) => s.doc.id)).toEqual([
-    "first",
     "second",
+    "first",
     "third",
   ]);
-  expect(suggestions[0]?.reason).toContain("Jane Smith");
-  expect(suggestions[0]?.reason).toContain("transformer");
+  expect(suggestions[0]?.reason).toContain("neural");
+  expect(suggestions[1]?.reason).toContain("transformer");
+  expect(suggestions[1]?.reason).not.toContain("Jane Smith");
   expect(relatedCandidates(doc, docs, "dismissed")[0]?.id).toBe("dismissed");
   expect(relatedSuggestions(doc, docs.slice(0, 6))).toEqual([]);
 });
 
-it.each(["未知", "Unknown Author"])(
-  "ignores %s and versioned arXiv DOI duplicates",
-  (author) => {
-    const doc = paper({
-      author,
-      metadata: { arxiv: "1706.03762v2" },
-      tags: ["Transformer"],
-    });
-    expect(
-      relatedSuggestions(doc, [
-        paper({ id: "other", author, title: "Unrelated" }),
-        paper({
-          id: "copy",
-          title: "Another title",
-          metadata: { doi: "10.48550/arXiv.1706.03762v3" },
-          tags: doc.tags,
-        }),
-      ]),
-    ).toEqual([]);
-  },
-);
+it("keeps author matches searchable without recommending or boosting them", () => {
+  const doc = paper({ title: "Neural attention systems", tags: ["Transformer"] });
+  const author = "Jane Smith";
+  const sameAuthor = paper({ id: "a", title: "Other work", author });
+  const tagged = paper({ id: "b", title: "Architecture", tags: doc.tags });
+  const mixed = paper({ id: "c", title: "Design", tags: doc.tags, author });
+  const keywords = paper({ id: "d", title: "Neural attention" });
+  const docs = [sameAuthor, tagged, mixed, keywords];
+  const withAuthor = { ...doc, author };
+  expect(relatedCandidates(withAuthor, docs, author)).toEqual([
+    sameAuthor,
+    mixed,
+  ]);
+  expect(relatedSuggestions(withAuthor, [sameAuthor])).toEqual([]);
+  const suggestions = relatedSuggestions(withAuthor, docs);
+  expect(suggestions).toEqual(relatedSuggestions(doc, docs));
+  expect(suggestions.map((s) => s.doc.id)).toEqual(["b", "c", "d"]);
+});
+
+it("ignores versioned arXiv DOI duplicates", () => {
+  const doc = paper({
+    metadata: { arxiv: "1706.03762v2" },
+    tags: ["Transformer"],
+  });
+  const copy = paper({
+    id: "copy",
+    title: "Another title",
+    metadata: { doi: "10.48550/arXiv.1706.03762v3" },
+    tags: doc.tags,
+  });
+  expect(relatedSuggestions(doc, [copy])).toEqual([]);
+});
 
 it("keeps same-title works with conflicting identifiers, years or explicit distinctions", () => {
   const doc = paper({

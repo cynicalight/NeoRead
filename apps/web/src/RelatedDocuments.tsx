@@ -26,7 +26,7 @@ import {
 function Entry({ doc, reason }: { doc: Document; reason?: string }) {
   const book = doc.library === "books";
   const detail =
-    reason ||
+    reason ??
     [authorsShort(doc, 1), paperYear(doc.metadata)].filter(Boolean).join(" · ");
   return (
     <>

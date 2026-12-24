@@ -1,6 +1,5 @@
 import type { Document } from "@neoread/core";
 import { t } from "./i18n";
-import { creatorName } from "./papers/format";
 import { compatibleTitles, pairKey, searchText } from "./papers/model";
 
 export const relationLimit = 100;
@@ -75,18 +74,6 @@ function keywords(doc: Document) {
   }
   return result;
 }
-function authors(doc: Document) {
-  const names = doc.metadata.creators?.length
-    ? doc.metadata.creators.map(creatorName)
-    : doc.author.split(/\s*(?:[;；、]|\band\b)\s*/i);
-  return names.filter(
-    (name) =>
-      /\p{L}.*\s+\p{L}|\p{Script=Han}{2}/u.test(name.trim()) &&
-      !/^(unknown( authors?)?|anonymous|佚名|未知(作者)?|无名氏|匿名)$/i.test(
-        normalize(name),
-      ),
-  );
-}
 function identity(d: Document) {
   const keys = identifiers(d);
   const title = normalize(d.title).replace(/[^\p{L}\p{N}]/gu, "");
@@ -116,7 +103,6 @@ export function relatedSuggestions(
   }
   remember(doc, identity(doc));
   const tags = new Set(doc.tags.map(normalize).filter(meaningful));
-  const names = new Set(authors(doc).map(normalize));
   const tokens = keywords(doc);
   const matches: { doc: Document; score: number; reason: string }[] = [];
   for (const d of docs) {
@@ -126,29 +112,20 @@ export function relatedSuggestions(
     }
     if (d.deletedAt || d.related.length >= relationLimit) continue;
     const commonTags = d.tags.filter((tag) => tags.has(normalize(tag)));
-    const commonAuthors = names.size
-      ? authors(d).filter((name) => names.has(normalize(name)))
-      : [];
     const commonWords = tokens.size
       ? [...keywords(d)].filter((word) => tokens.has(word))
       : [];
-    if (!commonTags.length && !commonAuthors.length && commonWords.length < 2)
-      continue;
+    if (!commonTags.length && commonWords.length < 2) continue;
     const score =
-      Math.min(commonTags.length, 3) * 4 +
-      Math.min(commonAuthors.length, 2) * 3 +
-      Math.min(commonWords.length, 4);
+      Math.min(commonTags.length, 3) * 4 + Math.min(commonWords.length, 4);
     const reason = [
       commonTags.length && t("共同标签：{{tag}}", { tag: commonTags[0] }),
-      commonAuthors.length &&
-        t("共同作者：{{name}}", { name: commonAuthors[0] }),
       commonWords.length &&
         t("标题关键词：{{words}}", {
           words: commonWords.slice(0, 2).join(" · "),
         }),
     ]
       .filter(Boolean)
-      .slice(0, 2)
       .join(" · ");
     matches.push({ doc: d, score, reason });
   }
