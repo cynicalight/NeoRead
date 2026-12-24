@@ -340,6 +340,25 @@ func TestPDFCannotJoinAcrossFigureOnRetry(t *testing.T) {
 	}
 }
 
+func TestPDFQuantityOrderAndCitationCoverage(t *testing.T) {
+	const raw = "Latency is 10 ms at 5 Hz [1] [2]."
+	for _, tc := range []struct {
+		target string
+		valid  bool
+	}{
+		{"在 5 Hz 下，延迟为 10 ms [1] [2]。", true},
+		{"在 5 ms 下，延迟为 10 Hz [1] [2]。", false},
+		{"在 5 Hz 下，延迟为 10 ms 和 10 ms [1] [2]。", false},
+		{"延迟为 10 ms [1] [2]。", false},
+		{"在 5 Hz 下，延迟为 10 ms [2] [1]。", false},
+	} {
+		rows := decodePDFParagraph([]translationParagraph{{BlockID: "a", Source: raw}}, []TranslationSentence{{Source: raw, Target: tc.target}})
+		if (len(rows) == 1) != tc.valid {
+			t.Fatal(tc, rows)
+		}
+	}
+}
+
 func TestPDFKaTeXMinusRetainsOriginalRange(t *testing.T) {
 	for _, tc := range []struct {
 		raw, repaired string

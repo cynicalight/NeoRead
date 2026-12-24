@@ -376,14 +376,21 @@ func pdfSentencePairValid(s TranslationSentence) bool {
 	if strings.Contains(source, "$$") || strings.Contains(target, "$$") || strings.Count(source, "$")%2 != 0 || strings.Count(target, "$")%2 != 0 || !slices.Equal(formulas(source), formulas(target)) {
 		return false
 	}
-	units := func(text string) []string {
-		tokens := pdfUnit.FindAllString(text, -1)
-		for i, token := range tokens {
-			tokens[i] = pdfLiteral(token)
+	// Quantities may move with word order. Numbered citations stay ordered.
+	units := func(text string) (quantities, citations []string) {
+		for _, token := range pdfUnit.FindAllString(text, -1) {
+			if token[0] == '[' {
+				citations = append(citations, pdfLiteral(token))
+			} else {
+				quantities = append(quantities, pdfLiteral(token))
+			}
 		}
-		return tokens
+		slices.Sort(quantities)
+		return quantities, citations
 	}
-	return slices.Equal(units(s.Source), units(s.Target))
+	values, refs := units(s.Source)
+	translated, translatedRefs := units(s.Target)
+	return slices.Equal(values, translated) && slices.Equal(refs, translatedRefs)
 }
 
 var pdfLayoutScript = regexp.MustCompile(`[_^]\{([^{}]+)\}`)
