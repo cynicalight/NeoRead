@@ -340,6 +340,33 @@ func TestPDFCannotJoinAcrossFigureOnRetry(t *testing.T) {
 	}
 }
 
+func TestPDFLigatureSourceOffsets(t *testing.T) {
+	for _, tc := range []struct{ raw, repaired string }{
+		{"The ﬁnal result.", "The final result."},
+		{"A ﬀ ﬂ ﬃ ﬄ ﬅ ﬆ.", "A ff fl ffi ffl st st."},
+		{"The final result.", "The ﬁnal result."},
+	} {
+		for _, part := range []string{tc.raw, tc.repaired} {
+			block := translationParagraph{BlockID: "a", Source: tc.raw + " Next."}
+			rows := decodePDFParagraph([]translationParagraph{block}, []TranslationSentence{
+				{Source: tc.repaired, Target: "结果。", Parts: []pdfSentencePart{{BlockID: "a", Text: part}}},
+				{Source: "Next.", Target: "下一句。"},
+			})
+			if len(rows) != 1 || rows[0].Sentences[0].Anchor != tc.raw || rows[0].Sentences[0].Parts[0].End != utf16Length(tc.raw) || rows[0].Sentences[1].Parts[0].Start != utf16Length(tc.raw)+1 {
+				t.Fatal(tc, part, rows)
+			}
+		}
+	}
+	if rows := decodePDFParagraph([]translationParagraph{{BlockID: "a", Source: "ﬁnal"}}, []TranslationSentence{{Source: "f", Target: "一"}, {Source: "inal", Target: "二"}}); rows != nil {
+		t.Fatal(rows)
+	}
+	for _, bad := range []string{"f", "if", "fl", "ffi"} {
+		if rows := decodePDFParagraph([]translationParagraph{{BlockID: "a", Source: "ﬁ"}}, []TranslationSentence{{Source: bad, Target: "译"}}); rows != nil {
+			t.Fatal(bad, rows)
+		}
+	}
+}
+
 func TestPDFQuantityOrderAndCitationCoverage(t *testing.T) {
 	const raw = "Latency is 10 ms at 5 Hz [1] [2]."
 	for _, tc := range []struct {

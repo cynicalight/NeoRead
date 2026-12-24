@@ -187,10 +187,39 @@ func consumePDFPart(source, text string) (string, bool) {
 	return consumePDFRun(source, text, false)
 }
 
+// Only expand Latin presentation ligatures. General compatibility folding
+// would also collapse exponents, unit symbols and distinct Greek variables.
+var pdfLigatures = [...]string{"ff", "fi", "fl", "ffi", "ffl", "st", "st"}
+
+func expandPDFLigatures(text string) string {
+	var out strings.Builder
+	start := 0
+	for i, r := range text {
+		if r >= 'ﬀ' && r <= 'ﬆ' {
+			out.WriteString(text[start:i])
+			out.WriteString(pdfLigatures[r-'ﬀ'])
+			start = i + utf8.RuneLen(r)
+		}
+	}
+	if start == 0 {
+		return text
+	}
+	out.WriteString(text[start:])
+	return out.String()
+}
+
 func consumePDFRun(source, text string, math bool) (string, bool) {
 	end := 0
-	for _, r := range text {
+	pending := ""
+	for _, r := range expandPDFLigatures(text) {
 		if unicode.IsSpace(r) || r == '\u00ad' {
+			continue
+		}
+		if pending != "" {
+			if rune(pending[0]) != pdfLetter(r) {
+				return "", false
+			}
+			pending = pending[1:]
 			continue
 		}
 		for {
@@ -212,6 +241,10 @@ func consumePDFRun(source, text string, math bool) (string, bool) {
 					continue
 				}
 			}
+			if c >= 'ﬀ' && c <= 'ﬆ' {
+				letters := pdfLigatures[c-'ﬀ']
+				c, pending = rune(letters[0]), letters[1:]
+			}
 			if c != r && pdfLetter(c) != pdfLetter(r) {
 				return "", false
 			}
@@ -223,7 +256,8 @@ func consumePDFRun(source, text string, math bool) (string, bool) {
 	for end > 0 && strings.HasPrefix(source[end:], "\u00ad") {
 		end += len("\u00ad")
 	}
-	return source[:end], end > 0
+	// A sentence or part cannot end inside a single extracted glyph.
+	return source[:end], end > 0 && pending == ""
 }
 
 var pdfMath = regexp.MustCompile(`\$[^$\n]+\$`)
