@@ -402,10 +402,10 @@ func TestTranslationAsksOnceMoreForParagraphsTheModelSkipped(t *testing.T) {
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		batch := readTranslationInput(t, r).Batch
 		if calls.Add(1) == 2 {
-			if len(batch.Paragraphs) != 2 {
-				t.Errorf("split window: %+v", batch.Paragraphs)
+			if len(batch.Paragraphs) != 1 || batch.Paragraphs[0].BlockID != m.Blocks[1].ID || batch.Paragraphs[0].Previous != "" {
+				t.Errorf("unexpected retry: %+v", batch.Paragraphs)
 			}
-			writeAPIReply(w, translationLine(m.Blocks[0])+translationLine(m.Blocks[1]))
+			writeAPIReply(w, translationLine(m.Blocks[1]))
 			return
 		}
 		writeAPIReply(w, translationParagraphLine(batch.Paragraphs[0]))
@@ -421,6 +421,99 @@ func TestTranslationAsksOnceMoreForParagraphsTheModelSkipped(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(s.Store.Root, "cache", "doc", "translation-failures")); !os.IsNotExist(err) {
 		t.Fatal("recorded a failure for a recovered batch")
+	}
+}
+
+func TestPDFIndependentParagraphRecovery(t *testing.T) {
+	for _, n := range []int{7, 24, 55} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			s, p, m := translationFixture(t)
+			for len(m.Blocks) < n {
+				b := m.Blocks[0]
+				b.ID = fmt.Sprintf("p1-b%d", len(m.Blocks)+1)
+				b.Text = fmt.Sprintf("Paragraph %d. Take 5 mg.", len(m.Blocks)+1)
+				m.Blocks = append(m.Blocks, b)
+			}
+			if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), []byte(jsonText(m)), 0600); err != nil {
+				t.Fatal(err)
+			}
+			bad := m.Blocks[n/2].ID
+			var calls atomic.Int32
+			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				batch := readTranslationInput(t, r).Batch
+				if calls.Add(1) == 2 {
+					if len(batch.Paragraphs) != 1 || batch.Paragraphs[0].BlockID != bad || batch.Paragraphs[0].Previous != "" {
+						t.Errorf("retry included independent rows: %v", batch.Paragraphs)
+					}
+					items, err := s.translations("doc", m)
+					if err != nil || len(items) != n || items[0].Status != "complete" || items[n-1].Status != "complete" {
+						t.Errorf("independent rows not saved before retry: %v %v", items, err)
+					}
+				}
+				var lines strings.Builder
+				for _, row := range batch.Paragraphs {
+					if row.BlockID == bad && (calls.Load() == 1 || n == 55) {
+						row.Source = strings.TrimSuffix(row.Source, " Take 5 mg.")
+					}
+					lines.WriteString(strings.Replace(translationParagraphLine(row), "译文。", row.Source, 1))
+				}
+				writeAPIReply(w, lines.String())
+			}))
+			defer provider.Close()
+			configureTranslationTest(t, s, provider.URL)
+			if err := s.settleTranslations(t.Context(), &p, m); err != nil {
+				t.Fatal(err)
+			}
+			items, err := s.translations("doc", m)
+			if err != nil || len(items) != n || calls.Load() != 2 || len(s.translationPreviews) != 0 {
+				t.Fatal(err, len(items), calls.Load(), s.translationPreviews)
+			}
+			for _, item := range items {
+				if item.BlockID == bad && n == 55 {
+					if item.Status != "failed" || len(item.Sentences) != 0 {
+						t.Fatal(item)
+					}
+				} else if item.Status != "complete" || len(item.Sentences) != 1 {
+					t.Fatal(item)
+				}
+			}
+		})
+	}
+}
+
+func TestPDFJoinedParagraphRecovery(t *testing.T) {
+	ps := continuationFixture().translationParagraphs()[:2]
+	ps = append(ps, translationParagraph{BlockID: "C", Source: "Independent."})
+	a, b, c := translationParagraphLine(ps[0]), translationParagraphLine(ps[1]), translationParagraphLine(ps[2])
+	for _, tc := range []struct {
+		name, output, want string
+		old                bool
+	}{
+		{"two lines cover three blocks", continuationLine + "\n" + c, "p1-b1 p2-b2 C", false},
+		{"missing B", a + c, "p1-b1 C", false},
+		{"missing end of B", strings.Split(continuationLine, `},{"source":"Next.`)[0] + `}]}` + "\n" + c, "C", false},
+		{"reordered", b + a + c, "C", false},
+		{"duplicate", a + a + b + c, "p2-b2 C", false},
+		{"previous B+C overlaps new A+B", continuationLine + "\n", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := append([]translationParagraph(nil), ps...)
+			if tc.old {
+				input[1].previousGroup, input[2].previousGroup = "prior", "prior"
+			}
+			var staged []*TranslationBlock
+			d := newTranslationJSONL(translationBatch{Paragraphs: input}, func(row TranslationBlock) error { staged = append(staged, &row); return nil })
+			if err := d.feed(tc.output); err != nil {
+				t.Fatal(err)
+			}
+			var ids []string
+			for _, r := range d.acceptPDFGroups(staged) {
+				ids = append(ids, r.BlockID)
+			}
+			if strings.Join(ids, " ") != tc.want || len(d.completed) != len(ids) {
+				t.Fatal(ids, d.completed)
+			}
+		})
 	}
 }
 func TestTranslationFailureNamesTheCauseWithoutSavingOutput(t *testing.T) {
@@ -445,7 +538,7 @@ func TestTranslationFailureNamesTheCauseWithoutSavingOutput(t *testing.T) {
 		t.Fatalf("read translations: %v, got %d items", err, len(items))
 	}
 	want := "补译后仍未完成：原文句子未完整对应或段落顺序错误，请重试"
-	if items[0].Status != "failed" || items[1].Status != "failed" || items[1].Error != want {
+	if items[0].Status != "complete" || items[1].Status != "failed" || items[1].Error != want {
 		t.Fatalf("failure cause not recorded: %q", items[1].Error)
 	}
 	dir := filepath.Join(s.Store.Root, "cache", "doc", "translation-failures")
@@ -461,8 +554,8 @@ func TestTranslationFailureNamesTheCauseWithoutSavingOutput(t *testing.T) {
 	for _, part := range []string{
 		"batch: p1-b1…p1-b2 (2 paragraphs)",
 		"failed p1-b2: " + want,
-		"=== attempt 1: 2 paragraphs requested, 0 saved, 1 output lines, 0 unparsable",
-		"=== attempt 2: 2 paragraphs requested, 0 saved, 1 output lines, 1 unparsable",
+		"=== attempt 1: 2 paragraphs requested, 1 saved, 1 output lines, 0 unparsable",
+		"=== attempt 2: 1 paragraphs requested, 0 saved, 1 output lines, 1 unparsable",
 	} {
 		if !strings.Contains(report, part) {
 			t.Errorf("diagnostic misses %q", part)

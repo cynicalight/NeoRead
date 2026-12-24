@@ -274,6 +274,84 @@ func TestPDFContinuationBatchCoverage(t *testing.T) {
 	}
 }
 
+func TestPDFContinuationLayoutParts(t *testing.T) {
+	for _, cross := range []bool{false, true} {
+		p := translationParagraph{BlockID: "a", Source: "Start. Project d model to d v", Prompt: "Start. Project d_{model} to d_{v}"}
+		q := translationParagraph{BlockID: "b", Previous: "a", Source: "dimensions."}
+		parts := []pdfSentencePart{{BlockID: "a", Text: "Project d_{model} to d_{v}"}}
+		if cross {
+			parts = append(parts, pdfSentencePart{BlockID: "b", Text: q.Source})
+		} else {
+			p.Source += " dimensions."
+			p.Prompt += " dimensions."
+			parts[0].Text += " dimensions."
+		}
+		for _, change := range []string{"", "wrong variable", "invented script", "omission", "wrong target"} {
+			s := TranslationSentence{Source: `Project $d_{model}$ to $d_{v}$ dimensions.`, Target: `投影 $d_{model}$ 至 $d_{v}$ 维。`, Parts: append([]pdfSentencePart(nil), parts...)}
+			switch change {
+			case "wrong variable":
+				s.Parts[0].Text = strings.Replace(s.Parts[0].Text, "_{v}", "_{k}", 1)
+			case "invented script":
+				s.Parts[0].Text = strings.Replace(s.Parts[0].Text, "_{v}", "^{v}", 1)
+			case "omission":
+				s.Parts[0].Text = strings.Replace(s.Parts[0].Text, " to ", " ", 1)
+			case "wrong target":
+				s.Target = strings.Replace(s.Target, "_{v}", "_{k}", 1)
+			}
+			rows := decodePDFParagraph([]translationParagraph{p, q}, []TranslationSentence{{Source: "Start.", Target: "开始。"}, s})
+			if change != "" {
+				if rows != nil {
+					t.Fatal(cross, change, rows)
+				}
+				continue
+			}
+			if len(rows) != len(parts) {
+				t.Fatal(cross, rows)
+			}
+			got := rows[0].Sentences[1].Parts[0]
+			if got.Start != 7 || got.End != utf16Length(p.Source) || got.Text != p.Source[7:] {
+				t.Fatal(got)
+			}
+		}
+	}
+}
+func TestPDFMovedScriptsRequireLayoutEvidence(t *testing.T) {
+	const a = "Keys have dimension d , and values have dimension √ d ."
+	const b = "We then apply the softmax k v function."
+	const layout = "Keys have dimension d_{k}, and values have dimension √ d_{v}. We then apply the softmax function."
+	for _, change := range []string{"", "no layout", "reordered", "dropped", "target", "wrong script", "direction"} {
+		p := translationParagraph{BlockID: "a", Source: a + " " + b, Prompt: layout}
+		s := []TranslationSentence{
+			{Source: `Keys have dimension $d_k$, and values have dimension $\sqrt{d_v}$.`, Target: `键的维度为 $d_k$，值的维度为 $\sqrt{d_v}$。`, Parts: []pdfSentencePart{{BlockID: "a", Text: a}}},
+			{Source: "We then apply the softmax function.", Target: "然后应用 softmax 函数。", Parts: []pdfSentencePart{{BlockID: "a", Text: b}}},
+		}
+		switch change {
+		case "no layout":
+			p.Prompt = ""
+		case "reordered":
+			p.Source = strings.Replace(p.Source, "k v", "v k", 1)
+			s[1].Parts[0].Text = strings.Replace(b, "k v", "v k", 1)
+		case "dropped":
+			s[1].Parts[0].Text = s[1].Source
+		case "target":
+			s[0].Target = "键和值。"
+		case "wrong script":
+			p.Prompt = strings.Replace(layout, "_{k}", "_{j}", 1)
+		case "direction":
+			p.Prompt = strings.Replace(layout, "_{k}", "^{k}", 1)
+		}
+		rows := decodePDFParagraph([]translationParagraph{p}, s)
+		if change != "" {
+			if rows != nil {
+				t.Fatal(change, rows)
+			}
+			continue
+		}
+		if len(rows) != 1 || rows[0].Sentences[1].Parts[0].Start != utf16Length(a)+1 || rows[0].Sentences[1].Anchor != b {
+			t.Fatal(rows)
+		}
+	}
+}
 func TestPDFContinuationStrictEvidence(t *testing.T) {
 	variants := TranslationSentence{Source: `$\epsilon + \varepsilon$`, Target: `$\epsilon + \varepsilon$`}
 	if !pdfSentenceValid(variants, "ϵ + ε") || pdfSentenceValid(variants, "ε + ε") || !pdfSentenceValid(variants, "𝜖 + 𝜀") || pdfSentenceValid(variants, "𝜀 + 𝜀") {

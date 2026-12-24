@@ -44,10 +44,11 @@ func (s *Server) textConcurrency() int {
 const translationBatchTimeout = time.Hour
 
 type translationParagraph struct {
-	Page     int    `json:"page,omitempty"`
-	Previous string `json:"mayContinueFrom,omitempty"`
-	column   float64
-	BlockID  string `json:"blockId"`
+	Page          int    `json:"page,omitempty"`
+	Previous      string `json:"mayContinueFrom,omitempty"`
+	column        float64
+	previousGroup string
+	BlockID       string `json:"blockId"`
 	// The model returns only blockId; the server keeps the hash of the text it
 	// sent, so a miscopied hash can never fail a paragraph.
 	SourceHash string `json:"-"`
@@ -130,6 +131,7 @@ func translationBatches(m translationInput, items []TranslationBlock, target int
 				if len(batch.Paragraphs) == 0 || paragraph.Previous != batch.Paragraphs[len(batch.Paragraphs)-1].BlockID {
 					paragraph.Previous = ""
 				}
+				paragraph.previousGroup = owners[paragraph.BlockID]
 				batch.Paragraphs = append(batch.Paragraphs, paragraph)
 			}
 		}
@@ -153,7 +155,7 @@ func translationPrompt(doc Document, m translationInput, batch translationBatch,
 		Batch       translationBatch `json:"batch"`
 	}{doc.Title, doc.Author, frontMatter, batch})
 	if _, pdf := m.(layoutManifest); pdf && doc.Type != "epub" {
-		return pdfParagraphPrompt + sourceRule + "\n" + translationStyle(instructions) + "输入资料：\n" + string(data) + "\n逐句检查 parts 按序完整覆盖，跨块续句只翻译一次，多句段落必须输出多个元素。"
+		return pdfParagraphPrompt + sourceRule + "\n" + translationStyle(instructions) + "输入资料：\n" + string(data) + "\n逐句检查 parts 按序完整覆盖，跨块续句只翻译一次，多句段落必须输出多个元素。逐句核对 source 和 target 中每个 $...$ 公式完全相同，parts.text 只复制原始片段。"
 	}
 	return `翻译输入 JSON 中 batch.paragraphs 列出的段落。
 只输出 JSONL，每段一行，顺序与输入一致，不输出说明、代码围栏或外层数组。以下两行只示范格式，blockId 为示意，不要输出示例行：
@@ -184,6 +186,8 @@ func translationStyle(instructions string) string {
 type translationJSONL struct {
 	pdf          bool
 	ordered      []translationParagraph
+	positions    map[string]int
+	next         int
 	broken       bool
 	strictSource bool
 	buffer       string
@@ -242,8 +246,12 @@ func repairInvalidJSONEscapes(line string) (string, bool) {
 
 func newTranslationJSONL(batch translationBatch, emit func(TranslationBlock) error) *translationJSONL {
 	d := &translationJSONL{expected: map[string]translationParagraph{}, completed: map[string]bool{}, invalid: map[string]string{}, emit: emit}
-	if batch.hasEdges() {
+	if batch.hasEdges() || batch.attemptID != "" {
 		d.ordered = batch.Paragraphs
+		d.positions = make(map[string]int, len(d.ordered))
+		for i, p := range d.ordered {
+			d.positions[p.BlockID] = i
+		}
 	}
 	for _, p := range batch.Paragraphs {
 		d.expected[p.BlockID] = p
@@ -412,16 +420,23 @@ func (s *Server) translationAttempt(ctx context.Context, doc Document, m transla
 		clear(a.decoder.completed)
 	}
 	if a.decoder.ordered != nil {
-		if a.err != nil || ctx.Err() != nil || a.decoder.broken || len(a.decoder.completed) != len(batch.Paragraphs) {
-			blockID := ""
-			if n := len(a.decoder.completed); n < len(batch.Paragraphs) {
-				blockID = batch.Paragraphs[n].BlockID
-			}
+		if a.err != nil || ctx.Err() != nil {
 			clear(a.decoder.completed)
-			s.diagnosticEvent(slog.LevelWarn, "translation.paragraph_rejected", "documentId", doc.ID, "requestId", requestID(ctx), "phase", "text", "paragraphs", len(batch.Paragraphs), "blockId", blockID, "reasonCode", "incomplete_window")
 			return a, nil
 		}
-		if err := s.savePDFParagraphs(ctx, doc.ID, m, replacements, batch.attemptID); err != nil {
+		accepted := a.decoder.acceptPDFGroups(replacements)
+		if len(accepted) != len(batch.Paragraphs) {
+			for _, p := range batch.Paragraphs {
+				if !a.decoder.completed[p.BlockID] {
+					s.diagnosticEvent(slog.LevelWarn, "translation.paragraph_rejected", "documentId", doc.ID, "requestId", requestID(ctx), "phase", "text", "paragraphs", len(batch.Paragraphs)-len(accepted), "blockId", p.BlockID, "reasonCode", "incomplete_window")
+					break
+				}
+			}
+		}
+		if len(accepted) == 0 {
+			return a, nil
+		}
+		if err := s.savePDFParagraphs(ctx, doc.ID, m, accepted, batch.attemptID); err != nil {
 			return nil, err
 		}
 		progress()
@@ -477,6 +492,9 @@ func (s *Server) translateBatch(ctx context.Context, doc Document, m translation
 		out := []translationParagraph{}
 		for _, paragraph := range batch.Paragraphs {
 			if !slices.ContainsFunc(attempts, func(a *translationAttempt) bool { return a.decoder.completed[paragraph.BlockID] }) {
+				if len(out) == 0 || paragraph.Previous != out[len(out)-1].BlockID {
+					paragraph.Previous = ""
+				}
 				out = append(out, paragraph)
 			}
 		}

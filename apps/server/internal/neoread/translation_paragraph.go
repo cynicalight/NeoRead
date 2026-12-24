@@ -63,20 +63,33 @@ func (b translationBatch) hasEdges() bool {
 const pdfParagraphPrompt = `只翻译 batch.paragraphs，按输入顺序判断跨栏、跨页或同栏的相邻块是否属于同一自然段。仅当 mayContinueFrom 等于上一块 blockId 时才允许延续；语义独立的段落、列表项必须分开。标题、作者、上下文和 frontMatter 只供参考。
 只输出 JSONL，每个自然段一行，blockId 是首块 ID。每块恰好归入一行。若多个自然段共享同一物理块，须在同一行输出这些段，后续自然段首句加 "paragraphStart":true。按原句分割 sentences，跨界续句必须一次译成完整的一句，不分块翻译。例：
 {"blockId":"A","sentences":[{"source":"We study users’ epistemic activity.","target":"我们研究用户的认知活动。","parts":[{"blockId":"A","text":"We study users’"},{"blockId":"B","text":"epistemic activity."}]},{"source":"Next.","target":"下一项。","parts":[{"blockId":"B","text":"Next."}]}]}
+公式示例：原文为「Let 𝑋 𝑖 be a record.」时，只有 parts.text 保留提取字形。source 和 target 必须同时写相同的公式，禁止只在译文一侧写公式：
+{"blockId":"C","sentences":[{"source":"Let $X_i$ be a record.","target":"设 $X_i$ 为一条记录。","parts":[{"blockId":"C","text":"Let 𝑋 𝑖 be a record."}]}]}
 每个自然段必须按原文句子拆分，不能把整段放进一个元素。不沿用已输出行的格式。独立公式由其他任务处理，不要输出 $$ 公式块。相邻公式间保留空格，按 JSON 转义，例如 \ll 写作 \\ll，\$ 写作 \\$。
 parts 按序逐字复制本句涉及的每块原始片段（有 extracted 时从 extracted 复制，否则从 source 复制），完整无遗漏、无重复。source 写完整原句，保留原文、单位、数字和引文，可修复跨块断词。source 和 target 中的行内公式使用完全相同的 $...$ KaTeX，保留上下标，[[cite:…]] 在两侧对应位置原样各写一次。普通美元符写成 \$。保留术语、代码和图题，不补充解释。按 JSON 转义反斜杠、引号和换行，不输出围栏或示例。
 `
 
+const pdfCoverageError = "原文句子未完整对应或段落顺序错误，请重试"
+
 func (d *translationJSONL) pdfLine(raw, blockID string) error {
-	if d.broken {
-		return nil
-	}
-	remaining := d.ordered[len(d.completed):]
 	var row struct {
 		Sentences []TranslationSentence `json:"sentences"`
 	}
-	if len(remaining) > 0 && remaining[0].BlockID == blockID && json.Unmarshal([]byte(raw), &row) == nil {
-		if records := decodePDFParagraph(remaining, row.Sentences); len(records) > 0 {
+	err := json.Unmarshal([]byte(raw), &row)
+	if err != nil && blockID == "" {
+		if id := translationRowID.FindStringSubmatch(raw); id != nil {
+			blockID = id[1]
+		}
+	}
+	start, known := d.positions[blockID]
+	if known && start >= d.next && err == nil {
+		if records := decodePDFParagraph(d.ordered[start:], row.Sentences); len(records) > 0 {
+			// A gap can be a skipped row. A later backtrack invalidates the
+			// entire inverted range, including any rows already previewed.
+			if start > d.next {
+				d.broken = true
+			}
+			d.next = start + len(records)
 			for _, record := range records {
 				if err := d.emit(record); err != nil {
 					return err
@@ -87,10 +100,66 @@ func (d *translationJSONL) pdfLine(raw, blockID string) error {
 		}
 	}
 	d.broken = true
-	for _, p := range d.ordered {
-		d.invalid[p.BlockID] = "原文句子未完整对应或段落顺序错误，请重试"
+	if known {
+		end := start + 1
+		if !d.completed[blockID] && d.invalid[blockID] == "" {
+			end = max(end, d.next)
+		}
+		for _, p := range d.ordered[start:end] {
+			d.invalid[p.BlockID] = pdfCoverageError
+		}
+		d.next = max(d.next, start+1)
+	}
+	// Never commit another line that claims part of this rejected paragraph.
+	for _, sentence := range row.Sentences {
+		for _, part := range sentence.Parts {
+			if _, ok := d.positions[part.BlockID]; ok {
+				d.invalid[part.BlockID] = pdfCoverageError
+			}
+		}
 	}
 	return nil
+}
+
+// Groups are contiguous in reading order. The union of old and new internal
+// boundaries forms the smallest atomic replacement units, including A+B -> B+C.
+func (d *translationJSONL) acceptPDFGroups(staged []*TranslationBlock) []*TranslationBlock {
+	joined := make([]bool, len(d.ordered))
+	for i, p := range d.ordered {
+		joined[i] = i > 0 && p.previousGroup != "" && p.previousGroup == d.ordered[i-1].previousGroup
+	}
+	for _, r := range staged {
+		if r.Group != nil && r.BlockID != r.Group.Members[0] {
+			joined[d.positions[r.BlockID]] = true
+		}
+	}
+	for start := 0; start < len(joined); {
+		end := start + 1
+		for end < len(joined) && joined[end] {
+			end++
+		}
+		group := d.ordered[start:end]
+		if slices.ContainsFunc(group, func(p translationParagraph) bool {
+			return !d.completed[p.BlockID] || d.invalid[p.BlockID] != ""
+		}) {
+			for _, p := range group {
+				delete(d.completed, p.BlockID)
+				d.invalid[p.BlockID] = pdfCoverageError
+			}
+		}
+		start = end
+	}
+	if len(d.completed) == len(staged) {
+		return staged
+	}
+	// Keep staged intact so the deferred rollback withdraws rejected previews.
+	accepted := make([]*TranslationBlock, 0, len(d.completed))
+	for _, row := range staged {
+		if d.completed[row.BlockID] {
+			accepted = append(accepted, row)
+		}
+	}
+	return accepted
 }
 
 // Fold only mathematical alphabet styles, never exponents or unit symbols.
@@ -262,6 +331,11 @@ func consumePDFSource(source, sentence string) (string, bool) {
 	}
 }
 func pdfSentenceValid(s TranslationSentence, anchor string) bool {
+	part, ok := consumePDFSource(anchor, s.Source)
+	return ok && len(part) == len(anchor) && pdfSentencePairValid(s)
+}
+
+func pdfSentencePairValid(s TranslationSentence) bool {
 	if strings.TrimSpace(s.Target) == "" || strings.TrimSpace(s.Source) == "" {
 		return false
 	}
@@ -283,11 +357,87 @@ func pdfSentenceValid(s TranslationSentence, anchor string) bool {
 		}
 		return tokens
 	}
-	if !slices.Equal(units(s.Source), units(s.Target)) {
+	return slices.Equal(units(s.Source), units(s.Target))
+}
+
+var pdfLayoutScript = regexp.MustCompile(`[_^]\{([^{}]+)\}`)
+
+// Some providers copy the model-facing layout instead of extracted text into
+// parts. Only unwrap scripts present at this exact position in the supplied
+// prompt. Both the prefix and the returned span must still match the PDF.
+func (p translationParagraph) consumeLayoutPart(offset int, text string) (string, bool) {
+	if p.Prompt == "" || !pdfLayoutScript.MatchString(text) {
+		return "", false
+	}
+	prompt := p.Prompt
+	for _, ref := range p.citations {
+		prompt = strings.Replace(prompt, ref.marker, ref.number, 1)
+	}
+	prefix := pdfLiteral(p.Source[:offset])
+	part := pdfLiteral(text)
+	marked := pdfLiteral(prompt)
+	for i := 0; i < len(marked); {
+		pos := strings.Index(marked[i:], part)
+		if pos < 0 {
+			break
+		}
+		i += pos
+		if pdfLayoutScript.ReplaceAllString(marked[:i], "$1") == prefix {
+			return consumePDFPart(p.Source[offset:], pdfLayoutScript.ReplaceAllString(text, "$1"))
+		}
+		i += len(part)
+	}
+	return "", false
+}
+
+var pdfSingleScript = regexp.MustCompile(`([_^])(?:\{([^{}])\}|([\pL\pN]))`)
+
+// PDF text extraction can place a run of script glyphs after the baseline
+// text. Only the supplied layout may relocate them, never model inference.
+// Parts have already consumed the original block in order, including the run.
+func (p translationParagraph) confirmsMovedScripts(sentences []TranslationSentence) bool {
+	if p.Prompt == "" || len(p.citations) != 0 {
 		return false
 	}
-	part, ok := consumePDFSource(anchor, s.Source)
-	return ok && len(part) == len(anchor)
+	matches := pdfLayoutScript.FindAllStringSubmatch(p.Prompt, -1)
+	if len(matches) == 0 {
+		return false
+	}
+	var restored, scripts strings.Builder
+	for _, match := range matches {
+		if utf8.RuneCountInString(match[1]) != 1 {
+			return false
+		}
+		scripts.WriteString(match[1])
+	}
+	for _, s := range sentences {
+		if !pdfSentencePairValid(s) {
+			return false
+		}
+		// Preserve script direction and position through formula normalization.
+		marked := pdfMath.ReplaceAllStringFunc(s.Source, func(math string) string {
+			return pdfSingleScript.ReplaceAllStringFunc(math, func(script string) string {
+				return strings.NewReplacer("_", "₋", "^", "⁺", "{", "", "}", "").Replace(script)
+			})
+		})
+		restored.WriteString(pdfFormulaText(marked))
+	}
+	if pdfLiteral(restored.String()) != pdfLiteral(strings.NewReplacer("_{", "₋", "^{", "⁺", "}", "").Replace(p.Prompt)) {
+		return false
+	}
+	base := pdfLiteral(pdfLayoutScript.ReplaceAllString(p.Prompt, ""))
+	// The only extra text in the raw block must be exactly these isolated
+	// glyphs, in layout order, following the last affected base character.
+	last := strings.LastIndex(p.Prompt, matches[len(matches)-1][0])
+	minPos := len(pdfLiteral(pdfLayoutScript.ReplaceAllString(p.Prompt[:last], "")))
+	fields := strings.Fields(p.Source)
+	for i, pos := 0, 0; i+len(matches) <= len(fields); i++ {
+		if pos >= minPos && fields[i] == matches[0][1] && strings.Join(fields[i:i+len(matches)], "") == scripts.String() && strings.Join(fields[:i], "")+strings.Join(fields[i+len(matches):], "") == base {
+			return true
+		}
+		pos += len(fields[i])
+	}
+	return false
 }
 
 func decodePDFParagraph(input []translationParagraph, sentences []TranslationSentence) []TranslationBlock {
@@ -299,8 +449,9 @@ func decodePDFParagraph(input []translationParagraph, sentences []TranslationSen
 	var members []string
 	for i := range sentences {
 		s := &sentences[i]
+		explicit := len(s.Parts) != 0
 		consume := consumePDFPart
-		if len(s.Parts) == 0 {
+		if !explicit {
 			consume = consumePDFSource
 			s.Parts = []pdfSentencePart{{BlockID: input[0].BlockID, Text: s.Source}}
 		}
@@ -329,6 +480,9 @@ func decodePDFParagraph(input []translationParagraph, sentences []TranslationSen
 			trimmed := strings.TrimLeftFunc(rest, unicode.IsSpace)
 			units += utf16Length(rest[:len(rest)-len(trimmed)])
 			text, ok := consume(trimmed, part.Text)
+			if !ok && explicit {
+				text, ok = p.consumeLayoutPart(len(p.Source)-len(trimmed), part.Text)
+			}
 			if !ok {
 				return nil
 			}
@@ -349,17 +503,19 @@ func decodePDFParagraph(input []translationParagraph, sentences []TranslationSen
 			}
 		}
 		s.Anchor = anchor
-		if len(evidence.citations) == 0 && !pdfSentenceValid(*s, anchor) {
-			return nil
-		}
 	}
 	if offset != 0 || at == 0 || !evidence.restoreCitations(sentences) {
 		return nil
 	}
-	for i, s := range sentences {
-		if len(evidence.citations) > 0 && !pdfSentenceValid(s, s.Anchor) {
-			return nil
+	for _, s := range sentences {
+		if !pdfSentenceValid(s, s.Anchor) {
+			if at != 1 || !input[0].confirmsMovedScripts(sentences) {
+				return nil
+			}
+			break
 		}
+	}
+	for i, s := range sentences {
 		if s.Source == s.Anchor {
 			sentences[i].Anchor = ""
 		}
