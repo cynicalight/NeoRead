@@ -46,15 +46,22 @@ export function pdfSourceMarkRanges(
       candidates.find((block) => block.id === anchor.blockId) ??
       (candidates.length === 1 ? candidates[0] : undefined);
     if (!block) return [];
-    const sourceOffset =
+    // Reflow uses the extracted anchor, including discretionary hyphens.
+    // Only the PDF text-layer index omits those characters.
+    const prefix =
       anchor.text &&
       anchor.start !== undefined &&
       compact(anchor.text) === compact(block.text)
-        ? compact(anchor.text.slice(0, anchor.start)).replace(/\u00ad/g, "")
-            .length
+        ? compact(anchor.text.slice(0, anchor.start))
         : undefined;
     return [
-      { blockId: block.id, sources: [anchor.source], anchor, sourceOffset },
+      {
+        blockId: block.id,
+        sources: [anchor.source],
+        anchor,
+        sourceOffset: prefix?.replace(/\u00ad/g, "").length,
+        reflowOffset: prefix?.length,
+      },
     ];
   });
   if (!passages.length) {
@@ -110,7 +117,7 @@ export function pdfSourceMarkRanges(
   );
   // A reflow mark shown in the PDF view is found in the text layer.
   if (!reflowed.length) return engine.sentenceRanges?.(passages) ?? [];
-  return reflowed.flatMap(({ blockId, anchor, sourceOffset }) => {
+  return reflowed.flatMap(({ blockId, anchor, reflowOffset }) => {
     const row = owner(blockId);
     if (row) {
       const root = reflowSourceElement(host, row.blockId);
@@ -128,8 +135,8 @@ export function pdfSourceMarkRanges(
         .map((p) => compact(p.text))
         .join("");
       const quote = compact(anchor.source);
-      const start = sourceOffset ?? full.indexOf(quote);
-      if (sourceOffset === undefined && start !== full.lastIndexOf(quote))
+      const start = reflowOffset ?? full.indexOf(quote);
+      if (reflowOffset === undefined && start !== full.lastIndexOf(quote))
         return [];
       if (start < 0 || !full.startsWith(quote, start)) return [];
       return spanRanges(

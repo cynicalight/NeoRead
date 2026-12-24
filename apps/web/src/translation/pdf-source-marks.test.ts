@@ -73,6 +73,53 @@ it("rejects ambiguous continuation marks when the original offset is unavailable
   ).toBe("1");
 });
 
+it("keeps soft hyphens in joined reflow offsets but excludes them in the PDF text layer", () => {
+  const text = "sum\u00admary. Next. Next.";
+  const start = text.lastIndexOf("Next.");
+  const saved = mark({
+    type: "pdf",
+    page: 1,
+    sourceAnchors: [
+      { ...anchor, source: "Next.", text, start, end: start + 5 },
+    ],
+  });
+  const physical = [{ ...blocks[0], text }];
+  const sentenceRanges = vi.fn(() => []);
+  const engine = { sentenceRanges } as unknown as ReaderAdapter;
+  pdfSourceMarkRanges(host, saved, physical, engine);
+  expect(sentenceRanges).toHaveBeenCalledWith([
+    expect.objectContaining({ sourceOffset: "summary.Next.".length }),
+  ]);
+  host.innerHTML =
+    '<div data-reflow-source="b"><span data-source-sentence="0">summary. Next. Next.</span></div>';
+  host.querySelector<HTMLElement>("span")!.dataset.anchor = text;
+  const ranges = pdfSourceMarkRanges(host, saved, physical, engine, [
+    {
+      blockId: "b",
+      sourceHash: "b",
+      status: "complete",
+      group: { generation: "g", members: ["b", "next"] },
+      sentences: [
+        {
+          source: "summary. Next. Next.",
+          target: "译文",
+          parts: [
+            {
+              blockId: "b",
+              sourceHash: "b",
+              page: 1,
+              text,
+              start: 0,
+              end: text.length,
+            },
+          ],
+        },
+      ],
+    },
+  ]);
+  expect(texts(ranges)).toEqual(["Next."]);
+  expect(ranges[0].startOffset).toBe("summary. Next. ".length);
+});
 it("restricts a PDF rectangle to the covered member of a repeated quote", () => {
   reflow();
   const members = ["b", "next"];
