@@ -77,6 +77,7 @@ if (process.platform === "darwin") {
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error("Failed to compile Apple Vision OCR");
 }
+await cp(join(root, "agent-pdf.mjs"), join(root, "dist/agent-pdf.mjs"));
 const models = join(root, "dist/models");
 await rm(models, { recursive: true, force: true });
 await mkdir(models, { recursive: true });

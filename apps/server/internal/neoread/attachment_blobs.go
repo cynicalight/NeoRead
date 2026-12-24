@@ -67,19 +67,40 @@ func validAttachmentBlobHash(hash string) bool {
 	return true
 }
 
+func (s *Store) attachmentDirectory() (string, error) {
+	return realDirectory(filepath.Join(s.Root, "attachments"))
+}
+
+func attachmentBlobPath(dir, hash string) (string, error) {
+	if !validAttachmentBlobHash(hash) {
+		return "", os.ErrNotExist
+	}
+	path := filepath.Join(dir, hash)
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", os.ErrNotExist
+	}
+	return path, nil
+}
+
 func (s *Store) openAttachmentBlob(hash string) (*os.File, error) {
 	if !validAttachmentBlobHash(hash) {
 		return nil, os.ErrNotExist
 	}
-	path := filepath.Join(s.Root, "attachments", hash)
-	info, err := os.Lstat(path)
+	root, err := os.OpenRoot(s.Root)
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() {
+	defer root.Close()
+	// Pin both the directory and the file while opening. Neither may be a link.
+	file, err := openAttachmentReader(root, "attachments/"+hash)
+	if err != nil {
 		return nil, os.ErrNotExist
 	}
-	return os.Open(path)
+	return file, nil
 }
 
 func (s *Server) closeAttachmentBlob(f *os.File) {

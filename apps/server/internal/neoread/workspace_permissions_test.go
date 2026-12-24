@@ -19,7 +19,8 @@ func TestWorkPermissionFileBoundary(t *testing.T) {
 	defer root.Close()
 
 	run := func(permission, tool, args string) (any, error) {
-		return runScopedWorkspaceTool(t.Context(), root, permission, tool, json.RawMessage(args))
+		chat := &chatInput{WorkPermission: permission}
+		return chat.runScopedWorkspaceTool(t.Context(), root, false, tool, json.RawMessage(args))
 	}
 	if _, err := run(workReadOnly, "workspace_write", `{"path":"refused.txt","content":"blocked"}`); err == nil {
 		t.Fatal("read-only permission accepted a write")
