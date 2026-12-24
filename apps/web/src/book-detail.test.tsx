@@ -155,6 +155,34 @@ it("keeps the drawn cover when an EPUB has no cover image", async () => {
   expect(mocks.getDocument).not.toHaveBeenCalled();
 });
 
+it("reuses one warmed PDF thumbnail across A/B/A without showing A on B", async () => {
+  const a = book({ id: "warm-a", type: "pdf" });
+  const b = book({ id: "warm-b", type: "pdf" });
+  const image = document.createElement("img");
+  image.decode = vi.fn(async () => {});
+  const create = vi.spyOn(window, "Image").mockImplementation(function () {
+    return image;
+  });
+  try {
+    BookCoverImage.preload(a);
+    BookCoverImage.preload(a);
+    expect(create).toHaveBeenCalledOnce();
+    expect(image.getAttribute("src")).toBe("/cover/warm-a");
+    image.dispatchEvent(new Event("load"));
+    const show = async (doc: Document) => {
+      await act(async () =>
+        root.render(<BookCoverImage key={doc.id} doc={doc} />),
+      );
+      return host.querySelector("img")!;
+    };
+    expect((await show(a)).dataset.loaded).toBe("true");
+    expect((await show(b)).dataset.loaded).toBe("false");
+    expect((await show(a)).dataset.loaded).toBe("true");
+  } finally {
+    create.mockRestore();
+  }
+});
+
 it("renders and stores the first page of a PDF without a cover", async () => {
   const destroy = vi.fn(async () => {});
   const getPage = vi.fn(async () => ({

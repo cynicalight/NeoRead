@@ -84,7 +84,50 @@ export async function renderPDFCover(
   }
 }
 
-function coverFailed(doc: Document) {
+// Keep only recent, detached PDF thumbnails. Retaining a mounted image would
+// also retain its React owner tree. Grid and detail use the same JPEG URL.
+const thumbnails = new Map<
+  string,
+  { image: HTMLImageElement; ready: boolean }
+>();
+const thumbnailLimit = 16;
+
+function preloadPaperCover(doc: Document) {
+  if (
+    doc.type !== "pdf" ||
+    useCovers.getState().missing[doc.id] ||
+    rendering.has(doc.id)
+  )
+    return;
+  const cached = thumbnails.get(doc.id);
+  if (cached) {
+    thumbnails.delete(doc.id);
+    thumbnails.set(doc.id, cached);
+    return;
+  }
+  if (thumbnails.size >= thumbnailLimit) {
+    const oldest = thumbnails.keys().next();
+    if (!oldest.done) thumbnails.delete(oldest.value);
+  }
+  const revision = useCovers.getState().revisions[doc.id];
+  const image = new Image();
+  const entry = { image, ready: false };
+  thumbnails.set(doc.id, entry);
+  image.onload = () => {
+    image.onload = image.onerror = null;
+    entry.ready = true;
+    void image.decode().catch(() => {});
+  };
+  image.onerror = () => {
+    if (thumbnails.get(doc.id) !== entry) return;
+    thumbnails.delete(doc.id);
+    coverFailed(doc, revision, true);
+  };
+  image.src = coverURL(doc.id, revision);
+}
+
+function coverFailed(doc: Document, revision?: number, warm = false) {
+  if (useCovers.getState().revisions[doc.id] !== revision) return;
   const missing = () =>
     useCovers.setState((s) => ({ missing: { ...s.missing, [doc.id]: true } }));
   // Another view of the same PDF is already rendering its cover.
@@ -95,11 +138,12 @@ function coverFailed(doc: Document) {
   const task = limited(async () =>
     api.saveCover(doc.id, await renderPDFCover(doc)),
   )
-    .then(() =>
+    .then(() => {
+      thumbnails.delete(doc.id);
       useCovers.setState((s) => ({
         revisions: { ...s.revisions, [doc.id]: Date.now() },
-      })),
-    )
+      }));
+    })
     .catch((error) => {
       // The upload is logged by the API client; rendering is not.
       reportDiagnostic({
@@ -109,7 +153,10 @@ function coverFailed(doc: Document) {
       });
       missing();
     })
-    .finally(() => rendering.delete(doc.id));
+    .finally(() => {
+      rendering.delete(doc.id);
+      if (warm) preloadPaperCover(doc);
+    });
   rendering.set(doc.id, task);
 }
 
@@ -137,6 +184,7 @@ export async function refreshDocumentCover(doc: Document) {
       throw error;
     }
   }
+  thumbnails.delete(doc.id);
   attempted.delete(doc.id);
   useCovers.setState((s) => {
     const missing = { ...s.missing };
@@ -149,19 +197,27 @@ export async function refreshDocumentCover(doc: Document) {
 export function BookCoverImage({ doc }: { doc: Document }) {
   const revision = useCovers((s) => s.revisions[doc.id]);
   const missing = useCovers((s) => s.missing[doc.id]);
-  const [loaded, setLoaded] = useState<string>();
   const src = coverURL(doc.id, revision);
+  const [loaded, setLoaded] = useState(() =>
+    thumbnails.get(doc.id)?.ready ? src : undefined,
+  );
   if (missing) return null;
+  // A failed prefetch may already be drawing page one when the sheet mounts.
+  const generating =
+    !revision && attempted.has(doc.id) && rendering.has(doc.id);
   return (
     <img
       key={src}
       className="book-cover-image"
-      src={src}
+      src={generating ? undefined : src}
+      data-pdf={doc.type === "pdf" || undefined}
       alt=""
       draggable={false}
       data-loaded={loaded === src}
       onLoad={() => setLoaded(src)}
-      onError={() => coverFailed(doc)}
+      onError={() => coverFailed(doc, revision)}
     />
   );
 }
+
+BookCoverImage.preload = preloadPaperCover;

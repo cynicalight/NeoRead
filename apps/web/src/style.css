@@ -3356,8 +3356,14 @@ body[data-resizing] .library-sidebar {
     transition: none;
   }
 }
-.book-detail-cover:not(:has(> .book-cover-image[data-loaded="true"])) {
+/* Reserve the PDF page before decode so the title and actions stay put. */
+.book-detail-cover:not(
+  :has(> .book-cover-image:is([data-pdf], [data-loaded="true"]))
+) {
   display: none;
+}
+.book-detail-cover > .book-cover-image[data-loaded="false"] {
+  visibility: hidden;
 }
 .book-detail-cover {
   display: flex;
@@ -4331,7 +4337,10 @@ body[data-resizing] * {
   margin: 0;
 }
 /* Keep titles clear of both corner buttons when there is no cover. */
-.detail-sheet .paper-detail-body:not(:has(.book-cover-image[data-loaded="true"])) {
+.detail-sheet
+  .paper-detail-body:not(
+    :has(.book-cover-image:is([data-pdf], [data-loaded="true"]))
+  ) {
   padding-top: 44px;
 }
 @media (prefers-reduced-motion: no-preference) {

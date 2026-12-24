@@ -734,20 +734,17 @@ export function PaperLibrary({
         onActivate={(e) => {
           if (picking || e.metaKey || e.ctrlKey || e.shiftKey)
             ui.togglePick(doc.id, e.shiftKey, visibleIds);
-          else if (e.detail > 0) {
+          else {
+            // Warm only the activated paper, using the double-click window.
+            if (selectedId !== doc.id) BookCoverImage.preload(doc);
             // A click waits out the double-click window; an open sheet
             // switches to the paper at once, as a double click opens it anyway.
-            if (selectedId && selectedId !== doc.id) {
+            const select = () => {
               useAttachments.setState({ selected: null });
-              ui.select(doc.id);
-            } else
-              clickIntent.defer(doc.id, () => {
-                useAttachments.setState({ selected: null });
-                ui.select(selectedId === doc.id ? null : doc.id);
-              });
-          } else {
-            useAttachments.setState({ selected: null });
-            ui.select(selectedId === doc.id ? null : doc.id);
+              ui.select(selectedId === doc.id ? null : doc.id);
+            };
+            if (!e.detail || (selectedId && selectedId !== doc.id)) select();
+            else clickIntent.defer(doc.id, select);
           }
         }}
         onOpen={() => {
