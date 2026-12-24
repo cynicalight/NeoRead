@@ -45,6 +45,14 @@ export function useClickIntent(current: string | null | undefined) {
   }, [pending, cancel]);
   const defer = useCallback((id: string, run: () => void) => {
     window.clearTimeout(timer.current);
+    // A still-visible sheet can reverse its exit like an in-place switch.
+    if (
+      document.querySelector("[data-neoread-library-detail][data-ending-style]")
+    ) {
+      setPending(null);
+      run();
+      return;
+    }
     setPending(id);
     timer.current = window.setTimeout(() => {
       setPending(null);
@@ -114,7 +122,9 @@ export function DetailSheet({
       disablePointerDismissal
     >
       <SheetContent
-        container={container.closest<HTMLElement>(".library-trays") ?? container}
+        container={
+          container.closest<HTMLElement>(".library-trays") ?? container
+        }
         showOverlay={false}
         // Focus stays in the list so arrow keys keep moving between items.
         initialFocus={false}

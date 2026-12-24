@@ -4307,14 +4307,38 @@ body[data-resizing] * {
   border-radius: var(--tray-radius);
   background: var(--background);
   box-shadow: var(--content-tray-shadow);
+  transition: none;
+  transform-origin: right center;
+}
+.detail-sheet:is([data-starting-style], [data-ending-style]) {
+  translate: none;
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-motion="true"])
+    body:not([data-resizing])
+    .detail-sheet {
+    transition-property: opacity, scale, margin-right;
+    transition-duration: 220ms;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+    &:is([data-starting-style], [data-ending-style]) {
+      opacity: 0;
+      scale: 0.96;
+      /* In a docked row the list expands into exactly the space vacated
+         by the sheet. The sheet's text width stays fixed on reversal. */
+      margin-right: calc(-1 * var(--docked-width, 0px));
+    }
+  }
 }
 @container library-trays (min-width: 900px) {
   .detail-sheet {
     position: relative;
     inset: auto;
     flex: none;
-    max-width: calc(100% - 600px);
+    --docked-width: min(var(--paper-detail-width, 360px), 100cqi - 600px);
+    width: var(--docked-width);
     margin: var(--tray-gap) var(--tray-gap) var(--tray-gap) 0;
+    transform-origin: left center;
   }
   .app[data-has-tabs] .detail-sheet {
     margin-top: 0;
