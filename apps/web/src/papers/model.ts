@@ -196,8 +196,6 @@ export const defaultColumnWidths: Record<PaperColumn, number> = {
 export const defaultColumns: PaperColumn[] = [
   "tags",
   "year",
-  "venue",
-  "status",
   "opened",
   "remark",
 ];
