@@ -163,7 +163,7 @@ func TestDeepSeekDocumentAgentOverHTTP(t *testing.T) {
 		t.Fatal("stale source still navigable")
 	}
 }
-func TestAPIToolProbeAndNonAgentRetrieval(t *testing.T) {
+func TestAPIToolProbeAndDocumentToolRequirement(t *testing.T) {
 	calls := 0
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
@@ -182,25 +182,12 @@ func TestAPIToolProbeAndNonAgentRetrieval(t *testing.T) {
 	if e != nil || status != "passed" || calls != 2 {
 		t.Fatalf("probe %s %v calls=%d", status, e, calls)
 	}
-	s, a := originalDocumentFixture(t)
-	var evidence string
-	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var request map[string]any
-		json.NewDecoder(r.Body).Decode(&request)
-		if _, ok := request["tools"]; ok {
-			t.Error("unsupported model received tools")
-		}
-		evidence = jsonText(request)
-		writeAPIReply(w, "Original nonce [S2]")
-	}))
-	defer plain.Close()
+	_, a := originalDocumentFixture(t)
 	in := AIInput{Prompt: "COBALT-19", Chat: &chatInput{Question: "COBALT-19", Agent: a}}
-	var text strings.Builder
-	_, e = streamAPIDocumentChat(t.Context(), APIConnection{URL: plain.URL}, completionRequest{Model: "plain"}, in, func(v ProviderEvent) error { text.WriteString(v.Text); return nil })
-	if e != nil || a.Mode != "retrieval" || !strings.Contains(evidence, "serial transactions") || text.Len() == 0 {
-		t.Fatalf("retrieval: mode=%s %v", a.Mode, e)
+	_, e = streamAPIDocumentChat(t.Context(), APIConnection{URL: upstream.URL}, completionRequest{Model: "plain"}, in, nil)
+	if errorKind(e) != ErrorCapability || calls != 2 || len(a.Traces) != 0 {
+		t.Fatalf("unsupported model received document data: err=%v calls=%d traces=%v", e, calls, a.Traces)
 	}
-	_ = s
 }
 func TestToolDecoderRejectsIncompleteAndAmbiguousCalls(t *testing.T) {
 	for _, body := range []string{

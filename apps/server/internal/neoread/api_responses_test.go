@@ -30,8 +30,7 @@ func TestResponsesStreamErrorsAreClassified(t *testing.T) {
 	}
 }
 
-// 不支持工具的文档问答在 Responses 下改用同一组文本消息。
-func TestResponsesDocumentCompletionWithoutTools(t *testing.T) {
+func TestResponsesTextCompletionPreservesInstructions(t *testing.T) {
 	var body map[string]any
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		json.NewDecoder(r.Body).Decode(&body)
