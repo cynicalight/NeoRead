@@ -341,6 +341,20 @@ func TestPDFCannotJoinAcrossFigureOnRetry(t *testing.T) {
 }
 
 func TestPDFKaTeXMinusRetainsOriginalRange(t *testing.T) {
+	for _, tc := range []struct {
+		raw, repaired string
+		valid         bool
+	}{
+		{"x- y", "$xy$", false},
+		{"x- y", "$x-y$", true},
+		{"x-1 and y−1", "$x-1$ and $y-1$", true},
+		{"x-1 and y−1", "$x+1$ and $y-1$", false},
+	} {
+		rows := decodePDFParagraph([]translationParagraph{{BlockID: "a", Source: tc.raw}}, []TranslationSentence{{Source: tc.repaired, Target: tc.repaired, Parts: []pdfSentencePart{{BlockID: "a", Text: tc.raw}}}})
+		if (len(rows) == 1) != tc.valid || tc.valid && rows[0].Sentences[0].Anchor != tc.raw {
+			t.Fatal(tc, rows)
+		}
+	}
 	const raw = "Hidden state h t − 1."
 	p := translationParagraph{BlockID: "a", Source: raw + " Next."}
 	for _, formula := range []string{"$h_{t-1}$", "$h_{t+1}$", "$h_{t1}$", "h t - 1"} {

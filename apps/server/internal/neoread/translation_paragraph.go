@@ -184,6 +184,10 @@ func pdfLetter(r rune) rune {
 // Keep original UTF-16 coordinates even when the model repairs a word split
 // across lines ("ver- sion"). Never skip a lexical hyphen, a sign or a digit.
 func consumePDFPart(source, text string) (string, bool) {
+	return consumePDFRun(source, text, false)
+}
+
+func consumePDFRun(source, text string, math bool) (string, bool) {
 	end := 0
 	for _, r := range text {
 		if unicode.IsSpace(r) || r == '\u00ad' {
@@ -198,7 +202,10 @@ func consumePDFPart(source, text string) (string, bool) {
 			if unicode.IsSpace(c) || c == '\u00ad' {
 				continue
 			}
-			if c == '-' && unicode.IsLetter(r) && end > 1 && end < len(source) {
+			if math && (r == '-' || r == '−') && (c == '-' || c == '−') {
+				break
+			}
+			if !math && c == '-' && unicode.IsLetter(r) && end > 1 && end < len(source) {
 				before, _ := utf8.DecodeLastRuneInString(source[:end-1])
 				after, _ := utf8.DecodeRuneInString(source[end:])
 				if unicode.IsLetter(before) && unicode.IsSpace(after) {
@@ -288,7 +295,9 @@ func pdfFractionText(text string) string {
 // the temporary byte cannot collide with text decoded from JSON.
 const pdfLiteralDollar = "\xfe"
 
-func pdfFormulaText(s string) string {
+const pdfMathBoundary = "\xfd"
+
+func pdfFormulaText(s, boundary string) string {
 	s = strings.ReplaceAll(s, `\$`, pdfLiteralDollar)
 	s = pdfMath.ReplaceAllStringFunc(s, func(formula string) string {
 		text := pdfMathCommand.ReplaceAllStringFunc(mathWrapper.ReplaceAllString(formula, ""), func(command string) string {
@@ -301,7 +310,7 @@ func pdfFormulaText(s string) string {
 			}
 			return command
 		})
-		return pdfMathMarkup.Replace(pdfFractionText(text))
+		return boundary + pdfMathMarkup.Replace(pdfFractionText(text)) + boundary
 	})
 	return strings.ReplaceAll(s, pdfLiteralDollar, "$")
 }
@@ -309,24 +318,28 @@ func pdfFormulaText(s string) string {
 // Normalize only the model's repaired sentence. Explicit parts must still
 // match the extracted text and all offsets refer to that original string.
 func consumePDFSource(source, sentence string) (string, bool) {
-	part, ok := consumePDFFormulaText(source, pdfFormulaText(sentence))
-	if ok || !strings.Contains(source, "−") || !strings.Contains(sentence, "-") {
-		return part, ok
+	// Match each operator independently. A TeX minus may be extracted as
+	// ASCII or U+2212, but a line-break hyphen is only removable in prose.
+	rest := source
+	math := false
+	for run := range strings.SplitSeq(pdfFormulaText(sentence, pdfMathBoundary), pdfMathBoundary) {
+		if math || strings.TrimSpace(run) != "" {
+			matched, ok := consumePDFFormulaText(rest, run, math)
+			if !ok {
+				return "", false
+			}
+			rest = rest[len(matched):]
+		}
+		math = !math
 	}
-	// TeX renders ASCII '-' as a minus operator in math mode. Do not fold
-	// punctuation in prose or change the byte lengths of extracted anchors.
-	marked := strings.ReplaceAll(sentence, `\$`, pdfLiteralDollar)
-	marked = pdfMath.ReplaceAllStringFunc(marked, func(math string) string {
-		return strings.ReplaceAll(math, "-", "−")
-	})
-	return consumePDFFormulaText(source, pdfFormulaText(marked))
+	return source[:len(source)-len(rest)], len(rest) < len(source)
 }
 
-func consumePDFFormulaText(source, text string) (string, bool) {
+func consumePDFFormulaText(source, text string, math bool) (string, bool) {
 	rest := source
 	for {
 		part, tail, bar := strings.Cut(text, pdfFractionBar)
-		matched, ok := consumePDFPart(rest, part)
+		matched, ok := consumePDFRun(rest, part, math)
 		if !ok {
 			return "", false
 		}
@@ -433,7 +446,7 @@ func (p translationParagraph) confirmsMovedScripts(sentences []TranslationSenten
 				return strings.NewReplacer("_", "₋", "^", "⁺", "{", "", "}", "").Replace(script)
 			})
 		})
-		restored.WriteString(pdfFormulaText(marked))
+		restored.WriteString(pdfFormulaText(marked, ""))
 	}
 	if pdfLiteral(restored.String()) != pdfLiteral(strings.NewReplacer("_{", "₋", "^{", "⁺", "}", "").Replace(p.Prompt)) {
 		return false
