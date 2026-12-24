@@ -100,6 +100,7 @@ import { LibraryDocuments } from "./LibraryDocuments";
 import { useScrollMemoryOn } from "./panel-memory";
 import { BookDetail, saveBookDetailWidth } from "./BookDetail";
 import { DetailSheet } from "./DetailSheet";
+import { RelatedNavigationContext, useRelatedNavigation } from "./related-navigation";
 import type { BookMenuActions } from "./BookMenu";
 import { DocumentOverviewDialog } from "./DocumentOverview";
 import { ProcessingUsageDialog } from "./ProcessingUsage";
@@ -184,6 +185,8 @@ export function App() {
   const [filters, setFilters] = useState(initialFilters);
   const [libraryView, setLibraryView] = useState<"grid" | "list">("grid");
   const [editingLibrary, setEditingLibrary] = useState(false);
+  const [query, setQuery] = useState("");
+  const navigation = useRelatedNavigation(mode, filters, setFilters, query, setQuery, setEditingLibrary);
   const bookPrefs = libraryPreferences.books;
   const [libraryBody, setLibraryBody] = useState<HTMLDivElement | null>(null);
   const [bookPane, setBookPane] = useState<HTMLDivElement | null>(null);
@@ -191,7 +194,7 @@ export function App() {
   // The hook sits outside the library's <Activity>: restore when it reappears.
   useScrollMemoryOn(
     bookPane,
-    `library:books:${bookView}:${libraryView}`,
+    `library:books:${bookView}:${libraryView}:${navigation.depth}`,
     libraryActive,
   );
   useCardZoom(
@@ -213,7 +216,6 @@ export function App() {
     null,
   );
   const [usageDocument, setUsageDocument] = useState<Document | null>(null);
-  const [query, setQuery] = useState("");
   const [commandQuery, setCommandQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [largePapers, setLargePapers] = useState<LargePaper[]>([]);
@@ -760,6 +762,7 @@ export function App() {
         </WorkbenchActivityProvider>
         {/* Keep the library mounted like a background tab, with its effects
             paused while the reader or workbench is visible. */}
+        <RelatedNavigationContext value={navigation}>
         <Activity mode={libraryActive ? "visible" : "hidden"}>
           <div
             id="reader-library-panel"
@@ -1085,6 +1088,7 @@ export function App() {
             </div>
           </div>
         </Activity>
+        </RelatedNavigationContext>
         <DocumentOverviewDialog
           key={overviewDocument?.id}
           document={overviewDocument}

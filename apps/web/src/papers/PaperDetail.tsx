@@ -24,7 +24,7 @@ import type {
   PaperMetadataField,
 } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
-import { Badge } from "@neoread/ui/components/badge";
+import { DetailSuggestion } from "../DetailSuggestion";
 import { api, publicationURL } from "@neoread/api";
 import {
   Dialog,
@@ -83,7 +83,8 @@ import {
 import { usePaperUI } from "./state";
 import { PaperMenuItems, type PaperMenuActions } from "./PaperMenu";
 import { CitationMenuItems } from "./CitationMenu";
-import { RelatedPapers } from "./RelatedPapers";
+import { RelatedBack, RelatedDocuments } from "../RelatedDocuments";
+import { useDetailScroll } from "../related-navigation";
 import { PaperAttachments } from "./PaperAttachments";
 import { PaperNotes } from "./PaperNotes";
 import { conferenceVenue } from "./conferences";
@@ -261,7 +262,7 @@ export function PaperDetail({
     : undefined;
   const papers = all.filter((d) => d.library === "papers");
   const categories = paperCategories(prefs, papers);
-  const [abstractOpen, setAbstractOpen] = useState(false);
+  const { ref, expanded, setExpanded } = useDetailScroll(doc.id);
   const [editingAbstract, setEditingAbstract] = useState(false);
   const [lookingUp, setLookingUp] = useState(false);
   const [snapshotAvailable, setSnapshotAvailable] = useState(false);
@@ -291,7 +292,12 @@ export function PaperDetail({
       ? t("编辑摘要")
       : t("添加摘要");
   return (
-    <aside className="paper-detail" aria-label={t("论文详情")}>
+    <aside
+      ref={ref}
+      className="paper-detail"
+      aria-label={t("论文详情")}
+    >
+      <RelatedBack doc={doc} />
       <Dialog open={snapshotOpen} onOpenChange={setSnapshotOpen}>
         <DialogContent className="max-w-5xl h-[85vh] flex flex-col">
           <DialogHeader>
@@ -332,9 +338,11 @@ export function PaperDetail({
         />
         {translated && <p className="detail-title-translation">{translated}</p>}
         {m.suggestedTitle && m.suggestedTitle !== doc.title && (
-          <Badge
-            variant="secondary"
-            className="paper-title-suggestion !h-auto !overflow-visible !p-0 !whitespace-normal"
+          <DetailSuggestion
+            dismissLabel={t("删除 AI 建议标题")}
+            dismiss={() =>
+              void patchPapers([[doc, { metadata: { suggestedTitle: "" } }]])
+            }
           >
             <Button
               variant="ghost"
@@ -361,18 +369,7 @@ export function PaperDetail({
                 {t("AI 建议：{{title}}", { title: m.suggestedTitle })}
               </span>
             </Button>
-            <Button
-              variant="destructive-ghost"
-              size="icon"
-              className="paper-title-suggestion-dismiss"
-              aria-label={t("删除 AI 建议标题")}
-              onClick={() =>
-                void patchPapers([[doc, { metadata: { suggestedTitle: "" } }]])
-              }
-            >
-              <X />
-            </Button>
-          </Badge>
+          </DetailSuggestion>
         )}
         <Button className="paper-detail-open" onClick={() => actions.open(doc)}>
           <BookOpen />
@@ -566,16 +563,13 @@ export function PaperDetail({
             <Field doc={doc} name="abstract" multiline />
           ) : m.abstract ? (
             <>
-              <p data-open={abstractOpen}>{m.abstract}</p>
-              <ExpandToggle
-                open={abstractOpen}
-                onOpenChange={setAbstractOpen}
-              />
+              <p data-open={expanded}>{m.abstract}</p>
+              <ExpandToggle open={expanded} onOpenChange={setExpanded} />
             </>
           ) : null}
         </section>
         <PaperAttachments key={doc.id} doc={doc} />
-        <RelatedPapers doc={doc} />
+        <RelatedDocuments doc={doc} />
         <PaperNotes key={`notes:${doc.id}`} doc={doc} />
       </div>
     </aside>

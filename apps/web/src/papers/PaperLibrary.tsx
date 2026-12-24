@@ -7,6 +7,7 @@ import {
   Fragment,
   Suspense,
   lazy,
+  use,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -154,6 +155,7 @@ import { LibraryWorkbenchButton } from "../LibraryWorkbenchButton";
 import { SearchInput } from "../SearchInput";
 import { locale, t } from "../i18n";
 import { useScrollMemoryOn } from "../panel-memory";
+import { RelatedNavigationContext } from "../related-navigation";
 const AttachmentPreview = lazy(() => import("./AttachmentPreview"));
 const PaperGraph = lazy(() => import("./PaperGraph"));
 
@@ -299,7 +301,9 @@ export function PaperLibrary({
   );
   const cardScale = prefs.cardScale || 1;
   const [listPane, setListPane] = useState<HTMLElement | null>(null);
-  useScrollMemoryOn(listPane, `library:papers:${view}:${layout}`);
+  const navigation = use(RelatedNavigationContext);
+  const depth = navigation?.depth ?? 0;
+  useScrollMemoryOn(listPane, `library:papers:${view}:${layout}:${depth}`);
   useCardZoom(
     listPane,
     !table && !graph && view !== "duplicates" && view !== "trash",
@@ -959,6 +963,7 @@ export function PaperLibrary({
                 }
               >
                 <PaperGraph
+                  key={navigation?.graphKey}
                   documents={visible}
                   selectedId={selectedId}
                   showBilingualTitles={showBilingualTitles}

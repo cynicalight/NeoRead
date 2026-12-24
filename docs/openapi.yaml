@@ -1943,6 +1943,11 @@
                                                   "other",
                                                 ],
                                             },
+                                          "dismissedRelated":
+                                            {
+                                              "type": "array",
+                                              "items": { "type": "string", "pattern": "^[a-zA-Z0-9_-]{1,128}$" },
+                                            },
                                           "suggestedTitle":
                                             {
                                               "type": "string",
@@ -10725,6 +10730,11 @@
                         ],
                     },
                   "suggestedTitle": { "type": "string", "maxLength": 300 },
+                  "dismissedRelated":
+                    {
+                      "type": "array",
+                      "items": { "type": "string", "pattern": "^[a-zA-Z0-9_-]{1,128}$" },
+                    },
                   "translatedTitle": { "type": "string" },
                   "shortTitle": { "type": "string" },
                   "creators":
