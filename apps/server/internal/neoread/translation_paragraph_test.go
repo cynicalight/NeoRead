@@ -132,6 +132,10 @@ func TestPDFContinuationBatchCoverage(t *testing.T) {
 }
 
 func TestPDFContinuationStrictEvidence(t *testing.T) {
+	variants := TranslationSentence{Source: `$\epsilon + \varepsilon$`, Target: `$\epsilon + \varepsilon$`}
+	if !pdfSentenceValid(variants, "ϵ + ε") || pdfSentenceValid(variants, "ε + ε") {
+		t.Fatal("distinct Greek variable forms must not collapse")
+	}
 	greek := TranslationSentence{Source: `Let $\alpha$ be fixed.`, Target: `令 $\alpha$ 固定。`}
 	if !pdfSentenceValid(greek, "Let α be fixed.") || pdfSentenceValid(greek, "Let β be fixed.") {
 		t.Fatal("Greek formula must preserve the extracted variable")
