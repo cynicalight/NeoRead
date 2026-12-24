@@ -380,6 +380,13 @@ func (s *Server) Handler() http.Handler {
 				return
 			}
 		}
+		if value, exists := v["documentTranslationConcurrency"]; exists {
+			n, ok := value.(float64)
+			if !ok || n < 1 || n > maxDocumentConcurrency || n != float64(int(n)) {
+				fail(w, 400, "同时翻译篇数须为 1—5 的整数")
+				return
+			}
+		}
 		if value, exists := v["textTranslationConcurrency"]; exists {
 			n, ok := value.(float64)
 			if !ok || n < minTextConcurrency || n > maxTextConcurrency || n != float64(int(n)) {

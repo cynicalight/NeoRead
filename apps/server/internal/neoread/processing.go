@@ -487,6 +487,7 @@ func (s *Server) StartProcessing(parent context.Context) func() {
 		workers.Add(1)
 		go func(phase string) {
 			defer workers.Done()
+			active := make(chan struct{}, maxDocumentConcurrency)
 			tick := time.NewTicker(time.Second)
 			defer tick.Stop()
 			for {
@@ -495,82 +496,53 @@ func (s *Server) StartProcessing(parent context.Context) func() {
 					return
 				case <-tick.C:
 				}
-				s.processingMu.Lock()
-				var body string
-				// Documents in the trash keep their queue position until restored.
-				e := s.Store.DB.QueryRow("SELECT p.body FROM document_processing p JOIN documents d ON d.id=p.document_id WHERE p.phase=? AND p.status='queued' AND (json_extract(p.body,'$.enabled')=1 OR json_array_length(json_extract(p.body,'$.translationBlocks'))>0) AND d.deleted_at='' ORDER BY p.rowid LIMIT 1", phase).Scan(&body)
-				var p Processing
-				if e == nil {
-					e = json.Unmarshal([]byte(body), &p)
+				limit := 1
+				if phase == "translating" {
+					limit = s.documentConcurrency()
 				}
-				if e == nil && (s.activeProcessing[p.DocumentID] != nil || s.blockedProcessing[p.DocumentID]) {
-					e = errors.New("processing still finishing")
-				}
-				var task *documentTask
-				workContext := ctx
-				if e == nil {
-					task = &documentTask{done: make(chan struct{})}
-					workContext, task.cancel = context.WithCancel(ctx)
-					if s.activeProcessing == nil {
-						s.activeProcessing = map[string]*documentTask{}
+				// Lowering the limit drains existing jobs without interrupting them.
+				for range limit - len(active) {
+					s.processingMu.Lock()
+					var body string
+					// Documents in the trash keep their queue position until restored.
+					e := s.Store.DB.QueryRow("SELECT p.body FROM document_processing p JOIN documents d ON d.id=p.document_id WHERE p.phase=? AND p.status='queued' AND (json_extract(p.body,'$.enabled')=1 OR json_array_length(json_extract(p.body,'$.translationBlocks'))>0) AND d.deleted_at='' ORDER BY p.rowid LIMIT 1", phase).Scan(&body)
+					var p Processing
+					if e == nil {
+						e = json.Unmarshal([]byte(body), &p)
 					}
-					s.activeProcessing[p.DocumentID] = task
-					p.Status = "running"
-					if p.StartedAt == "" {
-						p.StartedAt = now()
+					if e == nil && (s.activeProcessing[p.DocumentID] != nil || s.blockedProcessing[p.DocumentID]) {
+						e = errors.New("processing still finishing")
 					}
-					p.CompletedAt = ""
-					e = s.Store.saveProcessing(p)
-				}
-				s.processingMu.Unlock()
-				if e != nil {
-					s.finishProcessingTask(p.DocumentID, task)
-					continue
-				}
-				work, finish, startErr := s.beginDocumentTask(workContext, p.DocumentID)
-				if startErr != nil {
-					// Leave a task that could not register runnable for the next poll.
-					p.Status = "queued"
-					p.Detail = "等待继续处理"
-					_ = s.Store.saveProcessing(p)
-					s.finishProcessingTask(p.DocumentID, task)
-					continue
-				}
-				taskID := id()
-				taskStarted := time.Now()
-				s.diagnosticEvent(slog.LevelInfo, "processing.start", "taskId", taskID, "documentId", p.DocumentID, "phase", phase)
-				if phase == "learning" {
-					finishStage, stageErr := s.startUsageStage(p.DocumentID, "learning")
-					if stageErr != nil {
-						e = stageErr
-					} else {
-						e = s.learnPDF(work, &p)
-						if endErr := finishStage(); e == nil {
-							e = endErr
+					var task *documentTask
+					workContext := ctx
+					if e == nil {
+						task = &documentTask{done: make(chan struct{})}
+						workContext, task.cancel = context.WithCancel(ctx)
+						if s.activeProcessing == nil {
+							s.activeProcessing = map[string]*documentTask{}
 						}
+						s.activeProcessing[p.DocumentID] = task
+						p.Status = "running"
+						if p.StartedAt == "" {
+							p.StartedAt = now()
+						}
+						p.CompletedAt = ""
+						e = s.Store.saveProcessing(p)
 					}
-				} else {
-					e = s.processTranslation(work, &p)
-				}
-				if e != nil && phase == "learning" {
-					if ctx.Err() != nil {
-						p.Status = "queued"
-						p.Detail = "已暂停，将在下次启动时继续"
-					} else {
-						p.Status = "failed"
-						p.Detail = e.Error()
+					s.processingMu.Unlock()
+					if e != nil {
+						s.finishProcessingTask(p.DocumentID, task)
+						break
 					}
-					_ = s.Store.saveProcessing(p)
+					active <- struct{}{}
+					workers.Add(1)
+					go func() {
+						defer workers.Done()
+						defer func() { <-active }()
+						defer s.finishProcessingTask(p.DocumentID, task)
+						s.runProcessingTask(workContext, phase, p)
+					}()
 				}
-				level := slog.LevelInfo
-				kind := ErrorKind("")
-				if e != nil {
-					level = slog.LevelError
-					kind = errorKind(e)
-				}
-				s.diagnosticEvent(level, "processing.finish", "taskId", taskID, "durationMs", time.Since(taskStarted).Milliseconds(), "documentId", p.DocumentID, "phase", phase, "errorCode", kind)
-				finish()
-				s.finishProcessingTask(p.DocumentID, task)
 			}
 		}(phase)
 	}
@@ -587,6 +559,52 @@ func (s *Server) StartProcessing(parent context.Context) func() {
 	workers.Add(1)
 	go func() { defer workers.Done(); s.paperRefreshWorker(ctx) }()
 	return func() { cancel(); workers.Wait() }
+}
+
+func (s *Server) runProcessingTask(ctx context.Context, phase string, p Processing) {
+	work, finish, startErr := s.beginDocumentTask(ctx, p.DocumentID)
+	if startErr != nil {
+		// Leave a task that could not register runnable for the next poll.
+		p.Status = "queued"
+		p.Detail = "等待继续处理"
+		_ = s.Store.saveProcessing(p)
+		return
+	}
+	defer finish()
+	var e error
+	taskID := id()
+	taskStarted := time.Now()
+	s.diagnosticEvent(slog.LevelInfo, "processing.start", "taskId", taskID, "documentId", p.DocumentID, "phase", phase)
+	if phase == "learning" {
+		finishStage, stageErr := s.startUsageStage(p.DocumentID, "learning")
+		if stageErr != nil {
+			e = stageErr
+		} else {
+			e = s.learnPDF(work, &p)
+			if endErr := finishStage(); e == nil {
+				e = endErr
+			}
+		}
+	} else {
+		e = s.processTranslation(work, &p)
+	}
+	if e != nil && phase == "learning" {
+		if ctx.Err() != nil {
+			p.Status = "queued"
+			p.Detail = "已暂停，将在下次启动时继续"
+		} else {
+			p.Status = "failed"
+			p.Detail = e.Error()
+		}
+		_ = s.Store.saveProcessing(p)
+	}
+	level := slog.LevelInfo
+	kind := ErrorKind("")
+	if e != nil {
+		level = slog.LevelError
+		kind = errorKind(e)
+	}
+	s.diagnosticEvent(level, "processing.finish", "taskId", taskID, "durationMs", time.Since(taskStarted).Milliseconds(), "documentId", p.DocumentID, "phase", phase, "errorCode", kind)
 }
 
 // wakeProcessing resumes work that waited for a connection. Callers may hold

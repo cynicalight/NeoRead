@@ -7,15 +7,107 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
-// Exercise the translation primitive directly: the production queue currently
-// has one translation worker, but a future multi-document queue must not let
-// one document's cancellation stop another document or poison its retry.
+func TestTranslationDocumentConcurrency(t *testing.T) {
+	s, p, m := translationFixture(t)
+	for _, value := range []string{"0", "6", "1.5", `"2"`, "null"} {
+		if w := request(t, s, "PUT", "/api/settings", strings.NewReader(`{"documentTranslationConcurrency":`+value+`}`)); w.Code != 400 {
+			t.Fatalf("accepted invalid limit %s", value)
+		}
+	}
+	setLimit := func(value string) {
+		t.Helper()
+		if w := request(t, s, "PUT", "/api/settings", strings.NewReader(`{"documentTranslationConcurrency":`+value+`}`)); w.Code != 200 {
+			t.Fatal(w.Body.String())
+		}
+	}
+	m.Blocks = append(m.Blocks, m.Blocks[1])
+	m.Blocks[2].ID = "p1-b3"
+	for i := range m.Blocks {
+		m.Blocks[i].Text = strings.Repeat("Long paragraph. ", 400)
+	}
+	for _, id := range []string{"doc", "second", "third"} {
+		if id != "doc" {
+			if _, err := s.Store.DB.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library) VALUES(?,'pdf',?,'',1,?,?,'papers')", id, id, now(), now()); err != nil {
+				t.Fatal(err)
+			}
+			p.DocumentID = id
+			if err := s.Store.saveProcessing(p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.MkdirAll(s.analysisDir(id), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(s.analysisDir(id), "manifest.json"), []byte(jsonText(m)), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Automatic classification otherwise sends unrelated prompts to this provider.
+	if _, err := s.Store.DB.Exec("UPDATE documents SET category_source='manual'"); err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan string, 9)
+	releaseFirst := make(chan struct{})
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		input := readTranslationInput(t, r)
+		started <- input.Title
+		if input.Title != "test" {
+			<-r.Context().Done()
+			return
+		}
+		select {
+		case <-releaseFirst:
+		case <-r.Context().Done():
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		sendTranslationDelta(w, translationParagraphLine(input.Batch.Paragraphs[0]))
+		finishTranslationStream(w)
+	}))
+	defer provider.Close()
+	configureTranslationTest(t, s, provider.URL)
+	stop := s.StartProcessing(context.Background())
+	defer stop()
+	counts := map[string]int{}
+	for range 6 {
+		counts[waitTranslationSignal(t, started)]++
+	}
+	if counts["test"] != 3 || counts["second"] != 3 {
+		t.Fatalf("expected three batches per document in queue order, got %v", counts)
+	}
+	setLimit("1")
+	close(releaseFirst)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		first, err := s.Store.processing("doc")
+		if err == nil && first.Status == "complete" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("first document did not finish: %+v, %v", first, err)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	time.Sleep(1100 * time.Millisecond) // Allow a queue poll with only the second document running.
+	if third, err := s.Store.processing("third"); err != nil || third.Status != "queued" {
+		t.Fatalf("third document bypassed reduced limit: %+v, %v", third, err)
+	}
+	setLimit("2")
+	for range 3 {
+		if title := waitTranslationSignal(t, started); title != "third" {
+			t.Fatalf("unexpected batch after increasing limit: %s", title)
+		}
+	}
+}
+
+// Canceling one document must not stop another document or poison its retry.
 func TestConcurrentDocumentTranslationCancellationIsIsolated(t *testing.T) {
 	s, first, manifest := translationFixture(t)
 	if _, err := s.Store.DB.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library) VALUES('doc2','pdf','second document','',1,?,?,'papers')", now(), now()); err != nil {

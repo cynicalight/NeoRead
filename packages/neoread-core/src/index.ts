@@ -449,7 +449,9 @@ export interface ReaderTheme {
   autoTranslateMaxPages?: number;
   /** Concurrent formula and table image conversions, 1–5. */
   formulaConcurrency?: number;
-  /** Concurrent text translation batches, 1–5. */
+  /** Concurrent documents in the translation queue, 1–5. */
+  documentTranslationConcurrency?: number;
+  /** Concurrent text translation batches per document, 1–5. */
   textTranslationConcurrency?: number;
   /** How figures and embedded images are displayed when a PDF uses dark mode. */
   pdfDarkImageMode?: "preserve" | "invert" | "adaptive";
