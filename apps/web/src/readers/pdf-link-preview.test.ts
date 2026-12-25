@@ -38,44 +38,21 @@ it("reads the target point of each destination mode", () => {
   });
 });
 
-it("forgets return points that are back on screen", async () => {
-  let near = false;
+it("records each PDF link and drops the forward branch after a new link", async () => {
   const origin: DocumentLocation = { type: "pdf", page: 2, y: 0.3 };
   const reader = {
-    getLocation: () => origin,
+    getLocation: () => ({ type: "pdf" as const, page: 12 }),
     goTo: vi.fn().mockResolvedValue(undefined),
-    isNear: () => near,
   };
   const navigation = new ReferenceNavigation(reader);
-  // A link click records the start; a far target keeps it.
   navigation.remember(origin);
-  expect(navigation.settle()).toBe(false);
-  expect(navigation.origin).toEqual(origin);
-  // A second jump keeps the first start.
   navigation.remember({ type: "pdf", page: 9 });
-  expect(navigation.origin).toEqual(origin);
-  // Scrolling back near the start drops the return button.
-  near = true;
-  expect(navigation.settle()).toBe(true);
-  expect(navigation.origin).toBeUndefined();
-  // A visit to something already on screen leaves no return point.
-  await navigation.visit({ type: "pdf", page: 2, y: 0.4 });
-  expect(navigation.origin).toBeUndefined();
-});
-
-it("keeps the return point during location events before the link has moved the viewport", () => {
-  let near = true;
-  const origin: DocumentLocation = { type: "pdf", page: 2, y: 0.3 };
-  const navigation = new ReferenceNavigation({
-    getLocation: () => origin,
-    goTo: vi.fn(),
-    isNear: () => near,
-  });
-  navigation.remember(origin);
-  expect(navigation.settle()).toBe(false);
-  expect(navigation.origin).toEqual(origin);
-  near = false;
-  expect(navigation.settle()).toBe(false);
-  near = true;
-  expect(navigation.settle()).toBe(true);
+  await navigation.move("back");
+  expect(reader.goTo).toHaveBeenLastCalledWith({ type: "pdf", page: 9 });
+  expect(navigation.canForward).toBe(true);
+  navigation.remember({ type: "pdf", page: 7 });
+  expect(navigation.canForward).toBe(false);
+  await navigation.move("back");
+  await navigation.move("back");
+  expect(reader.goTo).toHaveBeenLastCalledWith(origin);
 });

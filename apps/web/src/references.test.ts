@@ -77,7 +77,7 @@ it("keeps the page or chapter used for automatic context, independent of subsequ
     })[0].location,
   ).toEqual({ type: "epub", href: "ch2.xhtml", progression: 0 });
 });
-it("returns to the original position after visiting multiple citations", async () => {
+it("steps in both directions and invalidates only a successful new branch", async () => {
   let current: DocumentLocation = { type: "pdf", page: 8, x: 0.1, y: 0.65 };
   const reader = {
     getLocation: () => current,
@@ -88,9 +88,47 @@ it("returns to the original position after visiting multiple citations", async (
   const navigation = new ReferenceNavigation(reader);
   await navigation.visit({ type: "pdf", page: 1 });
   await navigation.visit({ type: "pdf", page: 3 });
-  await navigation.back();
+  expect(navigation.canForward).toBe(false);
+  await navigation.move("back");
+  expect(current).toEqual({ type: "pdf", page: 1 });
+  expect(navigation.canBack && navigation.canForward).toBe(true);
+  await navigation.move("back");
   expect(current).toEqual({ type: "pdf", page: 8, x: 0.1, y: 0.65 });
-  expect(navigation.origin).toBeUndefined();
+  expect(navigation.canBack).toBe(false);
+  await navigation.move("forward");
+  expect(current).toEqual({ type: "pdf", page: 1 });
+  await navigation.move("forward");
+  expect(current).toEqual({ type: "pdf", page: 3 });
+  await navigation.move("back");
+  reader.goTo.mockRejectedValueOnce(new Error("failed"));
+  await expect(navigation.visit({ type: "pdf", page: 5 })).rejects.toThrow(
+    "failed",
+  );
+  expect(navigation.canForward).toBe(true);
+  await navigation.visit({ type: "pdf", page: 5 });
+  await navigation.move("forward");
+  expect(current).toEqual({ type: "pdf", page: 5 });
+  expect(navigation.canForward).toBe(false);
+});
+it("does not accumulate PDF target margins on repeated trips and keeps manual scrolling", async () => {
+  let current = { type: "pdf" as const, page: 1, y: 0.4 };
+  const navigation = new ReferenceNavigation({
+    getLocation: () => current,
+    goTo: async (target) => {
+      if (target.type === "pdf")
+        current = { type: "pdf", page: target.page, y: (target.y ?? 0) - 0.02 };
+    },
+  });
+  await navigation.visit({ type: "pdf", page: 2, y: 0.6 });
+  await navigation.move("back");
+  const first = current;
+  await navigation.move("forward");
+  await navigation.move("back");
+  expect(current).toEqual(first);
+  current = { type: "pdf", page: 3, y: 0.8 };
+  await navigation.move("forward");
+  await navigation.move("back");
+  expect(current).toEqual({ type: "pdf", page: 3, y: 0.78 });
 });
 it("uses block-focused navigation for a source reference and keeps its return point", async () => {
   const original: DocumentLocation = { type: "pdf", page: 8, y: 0.6 };
@@ -104,7 +142,8 @@ it("uses block-focused navigation for a source reference and keeps its return po
   await navigation.visit(target, focus);
   expect(focus).toHaveBeenCalledWith(target);
   expect(reader.goTo).not.toHaveBeenCalled();
-  expect(navigation.origin).toEqual(original);
+  await navigation.move("back");
+  expect(reader.goTo).toHaveBeenCalledWith(original);
 });
 it("retains a return point on failed navigation and permits retrying", async () => {
   const reader = {
@@ -120,10 +159,10 @@ it("retains a return point on failed navigation and permits retrying", async () 
   const navigation = new ReferenceNavigation(reader);
   await navigation.visit({ type: "epub", href: "ch1.xhtml" });
   reader.goTo.mockRejectedValueOnce(new Error("navigation failed"));
-  await expect(navigation.back()).rejects.toThrow("navigation failed");
-  expect(navigation.origin?.type).toBe("epub");
+  await expect(navigation.move("back")).rejects.toThrow("navigation failed");
+  expect(navigation.canForward).toBe(false);
   expect(navigation.busy).toBe(false);
-  await navigation.back();
+  await navigation.move("back");
   expect(reader.goTo).toHaveBeenLastCalledWith({
     type: "epub",
     href: "ch2.xhtml",

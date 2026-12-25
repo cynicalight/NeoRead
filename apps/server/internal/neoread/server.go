@@ -24,6 +24,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sync/semaphore"
 	"golang.org/x/sync/singleflight"
 
 	"neoread.local/server/internal/diagnostics"
@@ -51,7 +52,7 @@ type Server struct {
 	annotationRevisions    map[string]string
 	annotationSubscribers  map[string]map[chan struct{}]struct{}
 	annotationHistory      []annotationChange
-	corpusMu               sync.Mutex
+	corpusGate             *semaphore.Weighted
 	overviewMu             sync.Mutex
 	overviewActive         map[string]context.CancelFunc
 	Store                  *Store
@@ -99,8 +100,10 @@ type Server struct {
 	capabilityRechecks  map[string]capabilityRecheck
 }
 
-func NewServer(s *Store, token, web string) *Server { return &Server{Store: s, Token: token, Web: web} }
-func id() string                                    { b := make([]byte, 16); _, _ = rand.Read(b); return hex.EncodeToString(b) }
+func NewServer(s *Store, token, web string) *Server {
+	return &Server{Store: s, Token: token, Web: web, corpusGate: semaphore.NewWeighted(1)}
+}
+func id() string { b := make([]byte, 16); _, _ = rand.Read(b); return hex.EncodeToString(b) }
 func respond(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -1010,7 +1013,7 @@ func (s *Server) saveAnnotation(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &a) {
 		return
 	}
-	if !validLocation(a.Location, d.Type) || (a.Kind != "highlight" && a.Kind != "underline" && a.Kind != "note" && a.Kind != "question" && a.Kind != "bookmark") {
+	if !validLocation(a.Location, d.Type) || !validAnnotationKind(a, d.Type) {
 		fail(w, 400, "批注类型或位置无效")
 		return
 	}

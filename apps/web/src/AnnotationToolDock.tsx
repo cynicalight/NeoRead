@@ -7,11 +7,14 @@ import {
 import {
   Highlighter,
   MousePointer2,
+  PenLine,
+  Undo2,
   StickyNote,
   Underline,
 } from "lucide-react";
 import type { AnnotationTool, AnnotationToolbarPosition } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
+import { Slider } from "@neoread/ui/components/slider";
 import {
   Popover,
   PopoverContent,
@@ -38,6 +41,7 @@ const tools: {
   { value: "highlight", label: () => t("高亮"), icon: Highlighter },
   { value: "underline", label: () => t("下划线"), icon: Underline },
   { value: "note", label: () => t("批注"), icon: StickyNote },
+  { value: "ink", label: () => t("画笔"), icon: PenLine },
 ];
 
 /** Tooltips and the color popover open away from the docked edge. */
@@ -110,6 +114,10 @@ export function AnnotationToolDock({
   color,
   onTool,
   onColor,
+  canDraw,
+  width,
+  onWidth,
+  onUndo,
 }: {
   pane: RefObject<HTMLDivElement | null>;
   position: AnnotationToolbarPosition;
@@ -117,6 +125,10 @@ export function AnnotationToolDock({
   color: string;
   onTool: (tool: AnnotationTool) => void;
   onColor: (color: string) => void;
+  canDraw: boolean;
+  width: number;
+  onWidth: (value: number) => void;
+  onUndo: () => void;
 }) {
   const [style, setStyle] = useState<CSSProperties>();
   const [colorsOpen, setColorsOpen] = useState(false);
@@ -185,24 +197,44 @@ export function AnnotationToolDock({
           )
         }
       >
-        {tools.map(({ value, label, icon: Icon }) => (
-          <Tooltip key={value}>
-            <TooltipTrigger
-              render={
-                <ToggleGroupItem
-                  value={value}
-                  aria-label={label()}
-                  className="annotation-tool"
-                />
-              }
-            >
-              <Icon />
-            </TooltipTrigger>
-            <TooltipContent side={side}>{label()}</TooltipContent>
-          </Tooltip>
-        ))}
+        {tools
+          .filter((item) => canDraw || item.value !== "ink")
+          .map(({ value, label, icon: Icon }) => (
+            <Tooltip key={value}>
+              <TooltipTrigger
+                render={
+                  <ToggleGroupItem
+                    value={value}
+                    aria-label={label()}
+                    className="annotation-tool"
+                  />
+                }
+              >
+                <Icon />
+              </TooltipTrigger>
+              <TooltipContent side={side}>{label()}</TooltipContent>
+            </Tooltip>
+          ))}
       </ToggleGroup>
       <span className="annotation-tool-divider" aria-hidden />
+      {tool === "ink" && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                className="annotation-tool"
+                aria-label={t("撤销上一笔")}
+                onClick={onUndo}
+              />
+            }
+          >
+            <Undo2 />
+          </TooltipTrigger>
+          <TooltipContent side={side}>{t("撤销上一笔")}</TooltipContent>
+        </Tooltip>
+      )}
       <Popover open={colorsOpen} onOpenChange={setColorsOpen}>
         <Tooltip>
           <TooltipTrigger
@@ -232,9 +264,36 @@ export function AnnotationToolDock({
             current={color}
             onPick={(value) => {
               onColor(value);
-              setColorsOpen(false);
+              if (tool !== "ink") setColorsOpen(false);
             }}
           />
+          {tool === "ink" && (
+            <div className="w-40 space-y-2 px-1 pb-2">
+              <div className="flex h-6 items-center gap-3">
+                <span
+                  aria-hidden
+                  className="flex-1 rounded-full"
+                  style={{ background: color, height: width + "pt" }}
+                />
+                <span className="text-xs tabular-nums text-muted-foreground">
+                  {width} pt
+                </span>
+              </div>
+              <Slider
+                thumbLabel={t("画笔粗细")}
+                getAriaValueText={(_, value) => value + " pt"}
+                thumbAlignment="center"
+                min={0.5}
+                max={12}
+                step={0.1}
+                value={[width]}
+                onValueChange={(value) => {
+                  const next = typeof value === "number" ? value : value[0];
+                  if (next !== undefined) onWidth(next);
+                }}
+              />
+            </div>
+          )}
         </PopoverContent>
       </Popover>
     </div>

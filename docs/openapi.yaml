@@ -2092,6 +2092,12 @@
               "parameters":
                 [
                   {
+                    "name": "kind",
+                    "in": "query",
+                    "description": "Restrict undo to the latest added PDF stroke.",
+                    "schema": { "enum": ["ink"] },
+                  },
+                  {
                     "name": "id",
                     "in": "path",
                     "required": true,
@@ -2274,6 +2280,7 @@
                                         [
                                           "highlight",
                                           "underline",
+                                          "ink",
                                           "note",
                                           "bookmark",
                                         ],
@@ -9058,6 +9065,18 @@
                     "properties":
                       {
                         "type": { "const": "pdf" },
+                        "ink": {
+                          "type": "object",
+                          "required": ["points", "width"],
+                          "properties": {
+                            "points": {
+                              "description": "Alternating x,y fractions of the displayed PDF page.",
+                              "type": "array", "minItems": 4, "maxItems": 8192,
+                              "items": { "type": "number", "minimum": 0, "maximum": 1 }
+                            },
+                            "width": { "type": "number", "minimum": 0.5, "maximum": 12, "description": "Stroke width in points." }
+                          }
+                        },
                         "sourceAnchors":
                           {
                             "type": "array",
@@ -9234,6 +9253,7 @@
                         [
                           "highlight",
                           "underline",
+                          "ink",
                           "note",
                           "question",
                           "bookmark",

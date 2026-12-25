@@ -195,7 +195,7 @@ func TestChatRetryKeepsImagesAndUsesNewProvider(t *testing.T) {
 	defer upstream.Close()
 	config := AIConfig{Primary: "codex", API: APIConnection{URL: upstream.URL}, Models: map[string]string{"api": "vision"}, APIModels: []string{"vision"}, Capabilities: map[string]Capability{}}
 	config.Capabilities["codex"] = Capability{Text: true, Vision: true, Fingerprint: configPrint(config, "codex")}
-	passModels(&config, map[string]bool{"vision": true})
+	passDocumentModel(&config, "vision", true)
 	if err := s.writeAIConfig(config); err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestChatRetryKeepsImagesAndUsesNewProvider(t *testing.T) {
 		t.Fatal(second.Body.String())
 	}
 	after := chatMessages(t, s)
-	if calls != 1 || len(after) != 2 || jsonText(before[0]) != jsonText(after[0]) || after[1].Content != "image answer" {
+	if calls != 1 || len(after) != 2 || jsonText(before[0]) != jsonText(after[0]) || !strings.HasPrefix(after[1].Content, "image answer\n\n阅读范围：") {
 		t.Fatal("image retry changed question or left duplicates", after)
 	}
 }

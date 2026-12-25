@@ -83,7 +83,7 @@ export const matchesFilter = (a: Annotation, filter: NotesFilter) =>
 export function annotationFacets(annotations: Annotation[]) {
   const colors = new Map<string, string>();
   for (const a of annotations) {
-    if (a.kind !== "bookmark" && a.color)
+    if (a.kind !== "bookmark" && a.kind !== "ink" && a.color)
       colors.set(a.color.toLowerCase(), a.color);
   }
   return {
@@ -390,6 +390,7 @@ export function NotesPanel({
         (!openOnly || filter !== "question" || isOpenQuestion(a)) &&
         (!activeColor ||
           (a.kind !== "bookmark" &&
+            a.kind !== "ink" &&
             a.color.toLowerCase() === activeColor.toLowerCase())) &&
         (!query || `${a.quote} ${a.note}`.toLocaleLowerCase().includes(query)),
     )

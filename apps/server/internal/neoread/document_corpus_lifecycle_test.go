@@ -3,6 +3,7 @@ package neoread
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 )
@@ -59,13 +60,58 @@ func TestDocumentCorpusPreparedDuringPDFParsing(t *testing.T) {
 		t.Fatal("PDF parsing did not publish its original-text index", err)
 	}
 	// An unrelated import preparing its index must not block a cached document.
-	s.corpusMu.Lock()
-	defer s.corpusMu.Unlock()
+	if err := s.corpusGate.Acquire(t.Context(), 1); err != nil {
+		t.Fatal(err)
+	}
+	defer s.corpusGate.Release(1)
 	if _, err := s.documentCorpus(t.Context(), "doc", func() error {
 		t.Error("cached PDF displayed preparation or attempted to rebuild")
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestChatWaitsForCorpusAndCanCancel(t *testing.T) {
+	s, _ := epubRangeFixture(t, nil)
+	for _, stop := range []bool{true, false} {
+		if err := s.corpusGate.Acquire(t.Context(), 1); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		preparing := make(chan struct{})
+		result := make(chan error, 1)
+		go func() {
+			_, err := s.documentCorpus(ctx, "doc", func() error {
+				close(preparing)
+				return nil
+			})
+			result <- err
+		}()
+		select {
+		case <-preparing:
+		case err := <-result:
+			cancel()
+			t.Fatalf("did not wait for indexing: %v", err)
+		}
+		if stop {
+			cancel()
+		} else {
+			s.corpusGate.Release(1)
+		}
+		select {
+		case err := <-result:
+			cancel()
+			if stop && !errors.Is(err, context.Canceled) || !stop && err != nil {
+				t.Fatalf("cancel=%v: %v", stop, err)
+			}
+		case <-time.After(2 * time.Second):
+			cancel()
+			t.Fatal("index wait did not finish")
+		}
+		if stop {
+			s.corpusGate.Release(1)
+		}
 	}
 }
 

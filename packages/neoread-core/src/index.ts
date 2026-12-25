@@ -21,6 +21,8 @@ export type SentenceLink = {
   }[];
 };
 export type PDFLocation = {
+  /** One stroke in displayed page fractions (alternating x,y), width in pt. */
+  ink?: { points: number[]; width: number };
   /** Independent source marks split from legacy translation-origin records. */
   sourceAnchors?: {
     blockId: string;
@@ -342,7 +344,7 @@ export interface TOCItem {
 export interface Annotation {
   id: string;
   documentId: string;
-  kind: "highlight" | "underline" | "note" | "question" | "bookmark";
+  kind: "highlight" | "underline" | "note" | "question" | "bookmark" | "ink";
   location: DocumentLocation;
   quote: string;
   /** The note text, or the question for a question. */
@@ -407,8 +409,9 @@ export interface ReaderSelection {
   text: string;
   location: DocumentLocation;
 }
-/** Annotation tool modes: anything but "select" annotates text as it is selected. */
-export type AnnotationTool = "select" | "highlight" | "underline" | "note";
+/** Ink draws on PDF pages. The other marking tools act on text selections. */
+export type AnnotationTool =
+  "select" | "highlight" | "underline" | "note" | "ink";
 export type AnnotationToolbarPosition = "top" | "bottom" | "left" | "right";
 export interface ReaderAnnotationTarget {
   ids: string[];
@@ -467,6 +470,7 @@ export interface ReaderTheme {
   systemDarkContrast?: "high" | "soft";
   /** Custom #rrggbb accents, keyed by the resolved appearance. */
   brandColors?: Partial<Record<"light" | "sepia" | "dark" | "black", string>>;
+  hoverColors?: ReaderTheme["brandColors"];
   mode: "light" | "sepia" | "dark";
   fontSize: number;
   /** "sans-serif", "serif" or an installed font family name. */
@@ -722,6 +726,11 @@ export interface ReaderAdapter {
   getSelection(): ReaderSelection | null;
   clearSelection(): void;
   highlight(annotations: Annotation[]): Promise<void>;
+  setInkTool?(tool?: {
+    color: string;
+    width: number;
+    save: (location: PDFLocation) => Promise<void>;
+  }): void;
   setTheme(theme: ReaderTheme): Promise<void>;
   /** Layout choices that must apply before the first page is shown. */
   preferTheme?(theme: ReaderTheme): void;

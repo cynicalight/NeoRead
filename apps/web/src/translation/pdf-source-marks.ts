@@ -28,6 +28,7 @@ export function pdfSourceMarkRanges(
   if (
     location.type !== "pdf" ||
     annotation.kind === "bookmark" ||
+    annotation.kind === "ink" ||
     (location.translation && !location.sourceAnchors?.length)
   )
     return [];

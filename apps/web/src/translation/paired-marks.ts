@@ -55,6 +55,7 @@ export function pairedMarks(
     const loc = annotation.location;
     if (
       annotation.kind === "bookmark" ||
+      annotation.kind === "ink" ||
       annotation.kind === "underline" ||
       (loc.translation && loc.type === "pdf" && loc.sourceAnchors?.length)
     )

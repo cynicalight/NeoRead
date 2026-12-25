@@ -62,7 +62,7 @@ func TestAnthropicThinkingIsNotAnswerText(t *testing.T) {
 	}
 }
 
-func TestAnthropicDocumentRetrievalConversation(t *testing.T) {
+func TestAnthropicDocumentChatRequiresTools(t *testing.T) {
 	s, _ := prepareConversationFixture(t)
 	calls, probes := 0, 0
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -74,9 +74,7 @@ func TestAnthropicDocumentRetrievalConversation(t *testing.T) {
 			t.Errorf("wrong protocol: %s", r.URL.Path)
 		}
 		var payload struct {
-			System   json.RawMessage
-			Messages []completionMessage
-			Tools    []any
+			Tools []any
 		}
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 			t.Error(err)
@@ -88,25 +86,7 @@ func TestAnthropicDocumentRetrievalConversation(t *testing.T) {
 			return
 		}
 		calls++
-		if len(payload.Tools) > 0 || len(payload.System) == 0 {
-			t.Error("invalid retrieval payload")
-		}
-		if !strings.Contains(jsonText(payload.Messages), "first-turn-marker") {
-			t.Error("lost conversation history")
-		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		for _, frame := range strings.Split(anthropicTestWire("answer"), "\n\n") {
-			if strings.HasPrefix(frame, "data: ") {
-				var event struct{ Type string }
-				if err := json.Unmarshal([]byte(strings.TrimPrefix(frame, "data: ")), &event); err != nil {
-					t.Error(err)
-				}
-				fmt.Fprintf(w, "event: %s\n", event.Type)
-			}
-			if frame != "" {
-				fmt.Fprintf(w, "%s\n\n", frame)
-			}
-		}
+		t.Error("sent a chat request after the tool probe failed")
 	}))
 	defer upstream.Close()
 	configureDocumentAPI(t, s, upstream.URL)
@@ -116,25 +96,21 @@ func TestAnthropicDocumentRetrievalConversation(t *testing.T) {
 	if err := s.writeAIConfig(c); err != nil {
 		t.Fatal(err)
 	}
-	for _, question := range []string{"first-turn-marker", "继续"} {
-		r := conversationRequest(t, s, "api", question)
-		if strings.Count(r.Body.String(), "event: done") != 1 {
+	for range 2 {
+		r := conversationRequest(t, s, "api", "继续")
+		if !strings.Contains(r.Body.String(), "event: error") || !strings.Contains(r.Body.String(), "文档问答需要工具调用") || strings.Contains(r.Body.String(), "event: done") {
 			t.Fatal(r.Body)
 		}
 	}
-	if calls != 2 || probes != 1 {
+	if calls != 0 || probes != 1 {
 		t.Fatalf("unexpected capability calls: %d probes: %d", calls, probes)
 	}
 	if tools := s.aiConfig().Capabilities["api:test"].Tools; tools != "unsupported" {
 		t.Fatalf("tool check not persisted: %q", tools)
 	}
-	var raw string
-	if err := s.Store.DB.QueryRow("SELECT body FROM document_conversations WHERE document_id='doc'").Scan(&raw); err != nil {
-		t.Fatal(err)
-	}
-	var state documentConversation
-	if err := json.Unmarshal([]byte(raw), &state); err != nil || len(state.PiEntries) == 0 {
-		t.Fatalf("conversation not persisted: %v %d", err, len(state.PiEntries))
+	var count int
+	if err := s.Store.DB.QueryRow("SELECT count(*) FROM document_conversations WHERE document_id='doc'").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("unexpected saved conversation: %v %d", err, count)
 	}
 }
 

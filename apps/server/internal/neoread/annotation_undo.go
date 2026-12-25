@@ -13,6 +13,7 @@ const annotationUndoLimit = 100
 const annotationUndoBytes = 16 << 20
 
 type annotationChange struct {
+	ink               bool
 	session, document string
 	before, after     map[string]string
 	size              int
@@ -115,6 +116,12 @@ func (s *Server) recordAnnotation(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		change.session, change.document = session, document
+		if len(change.before) == 1 {
+			for id, previous := range change.before {
+				var mark struct{ Kind string }
+				change.ink = previous == "" && json.Unmarshal([]byte(change.after[id]), &mark) == nil && mark.Kind == "ink"
+			}
+		}
 		s.annotationHistory = append(s.annotationHistory, change)
 		size := 0
 		for _, entry := range s.annotationHistory {
@@ -136,10 +143,15 @@ func (s *Server) undoAnnotation(w http.ResponseWriter, r *http.Request) {
 	}
 	s.annotationMu.Lock()
 	defer s.annotationMu.Unlock()
+	kind := r.URL.Query().Get("kind")
+	if kind != "" && kind != "ink" {
+		fail(w, 400, "撤销类型无效")
+		return
+	}
 	index := -1
 	for i := len(s.annotationHistory) - 1; i >= 0; i-- {
 		entry := s.annotationHistory[i]
-		if entry.session == session && entry.document == document {
+		if entry.session == session && entry.document == document && (kind == "" || entry.ink) {
 			index = i
 			break
 		}
@@ -168,13 +180,17 @@ func (s *Server) undoAnnotation(w http.ResponseWriter, r *http.Request) {
 	for id, expected := range entry.after {
 		if !sameAnnotationBody(current[id], expected) {
 			history := s.annotationHistory[:0]
-			for _, item := range s.annotationHistory {
-				if item.session != session || item.document != document {
+			for i, item := range s.annotationHistory {
+				if (kind == "ink" && i != index) || item.session != session || item.document != document {
 					history = append(history, item)
 				}
 			}
 			clear(s.annotationHistory[len(history):])
 			s.annotationHistory = history
+			if kind == "ink" {
+				fail(w, 409, "笔迹已被修改，无法撤销此笔")
+				return
+			}
 			fail(w, 409, "批注已被其他窗口修改，撤销记录已重置")
 			return
 		}
