@@ -74,7 +74,7 @@ it("uses selected glyph positions to distinguish repeated words and includes bot
       { location: vi.fn(), selection: vi.fn() },
     );
     expect(
-      await nav.matchSentences(
+      nav.matchSentences(
         {
           type: "pdf",
           page: 1,
@@ -84,7 +84,7 @@ it("uses selected glyph positions to distinguish repeated words and includes bot
       ),
     ).toEqual([{ blockId: "a", sentenceIndexes: [0] }]);
     expect(
-      await nav.matchSentences(
+      nav.matchSentences(
         {
           type: "pdf",
           page: 1,
@@ -99,6 +99,18 @@ it("uses selected glyph positions to distinguish repeated words and includes bot
       { blockId: "a", sentenceIndexes: [1] },
       { blockId: "b", sentenceIndexes: [0] },
     ]);
+    // A sliver of the previous line's font box isn't selected text.
+    expect(
+      nav.matchSentences(
+        {
+          type: "pdf",
+          page: 1,
+          quote: "model",
+          rects: [{ x: 0.15, y: 0.119, width: 0.05, height: 0.03 }],
+        },
+        translations,
+      ),
+    ).toEqual([{ blockId: "a", sentenceIndexes: [1] }]);
     await nav.focusPassages([
       { blockId: "a", sources: ["The model works."], sourceOffset: 14 },
     ]);

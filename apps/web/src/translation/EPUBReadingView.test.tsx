@@ -437,32 +437,37 @@ it("keeps selection navigation without highlighting the source counterpart", asy
     }),
   );
 });
-it("follows source block anchors and scrolls the source to the translated block in both directions", async () => {
-  useReaderStore.getState().setTheme({ reducedMotion: true });
-  await click("对照");
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
-  const pane = host.querySelector<HTMLElement>(".translation-document")!;
-  Object.defineProperty(pane, "clientHeight", { value: 400 });
-  pane.getBoundingClientRect = () => new DOMRect(0, 0, 400, 400);
-  const nodes = Array.from(
-    pane.querySelectorAll<HTMLElement>("[data-translation-block]"),
-  );
-  nodes[0].getBoundingClientRect = () => new DOMRect(0, -200, 400, 100);
-  nodes[1].getBoundingClientRect = () => new DOMRect(0, 300, 400, 100);
-  await act(async () => fixture.events!.epubReadingAnchor?.("e-b"));
-  expect(pane.scrollTop).toBe(150);
-  vi.mocked(adapter.goTo).mockClear();
-  await act(async () => {
-    pane.dispatchEvent(new Event("wheel", { bubbles: true }));
-    pane.dispatchEvent(new Event("scroll"));
-    await new Promise((resolve) => setTimeout(resolve, 30));
-  });
-  expect(adapter.followBlock).toHaveBeenLastCalledWith({
-    blockId: "e-b",
-    fraction: 0,
-  });
-  expect(adapter.goTo).not.toHaveBeenCalled();
-});
+it.each([false, true])(
+  "syncs EPUB in both directions with PDF sync set to %s",
+  async (pdfSyncScrollByDefault) => {
+    await act(async () => root.render(null));
+    await renderView({ ...defaultTheme, pdfSyncScrollByDefault });
+    useReaderStore.getState().setTheme({ reducedMotion: true });
+    await click("对照");
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
+    const pane = host.querySelector<HTMLElement>(".translation-document")!;
+    Object.defineProperty(pane, "clientHeight", { value: 400 });
+    pane.getBoundingClientRect = () => new DOMRect(0, 0, 400, 400);
+    const nodes = Array.from(
+      pane.querySelectorAll<HTMLElement>("[data-translation-block]"),
+    );
+    nodes[0].getBoundingClientRect = () => new DOMRect(0, -200, 400, 100);
+    nodes[1].getBoundingClientRect = () => new DOMRect(0, 300, 400, 100);
+    await act(async () => fixture.events!.epubReadingAnchor?.("e-b"));
+    expect(pane.scrollTop).toBe(150);
+    vi.mocked(adapter.goTo).mockClear();
+    await act(async () => {
+      pane.dispatchEvent(new Event("wheel", { bubbles: true }));
+      pane.dispatchEvent(new Event("scroll"));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(adapter.followBlock).toHaveBeenLastCalledWith({
+      blockId: "e-b",
+      fraction: 0,
+    });
+    expect(adapter.goTo).not.toHaveBeenCalled();
+  },
+);
 
 it("links block hover and focuses a clicked block in both panes", async () => {
   await click("对照");

@@ -14,11 +14,7 @@ const states = {
 export default function WebSearchPreview() {
   const [dark, setDark] = useState(false),
     [state, setState] = useState<keyof typeof states>("running");
-  const [searchConfig, setSearchConfig] = useState<WebSearchConfig>({
-    provider: "",
-    url: "https://api.deepseek.com",
-    hasKey: false,
-  });
+  const [searchConfig, setSearchConfig] = useState<WebSearchConfig>();
   const tools: ToolActivity[] = [
     {
       id: "search",
@@ -32,8 +28,8 @@ export default function WebSearchPreview() {
     {
       id: "file",
       kind: "tool",
-      tool: "workspace_read",
-      title: "workspace_read",
+      tool: "read",
+      title: "read",
       target: "research/transformer/reading-notes/attention-notes.md",
       detail: "已读取笔记中的问题列表与待核对引用。",
       status: "completed",

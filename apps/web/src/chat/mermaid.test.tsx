@@ -96,6 +96,43 @@ describe("isClosedFence", () => {
   );
 });
 
+describe("SVG fences in chat Markdown", () => {
+  const source =
+    '<svg viewBox="0 0 400 100"><text fill="currentColor">阅读顺序</text></svg>';
+  it("renders only closed diagrams as isolated images and preserves the original source", async () => {
+    await show("```svg\n" + source, true);
+    expect(host.querySelector("img")).toBeNull();
+    await show("```svg\n" + source + "\n```", true);
+    await settled(".mermaid-diagram img");
+    const url = host.querySelector("img")!.src;
+    expect(decodeURIComponent(url)).toContain(
+      'xmlns="http://www.w3.org/2000/svg"',
+    );
+    expect(decodeURIComponent(url)).toContain("阅读顺序");
+    expect(renderMermaid).not.toHaveBeenCalled();
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[aria-label="查看代码"]')!.click(),
+    );
+    await settled("pre");
+    expect(host.textContent).toContain(source);
+  });
+
+  it.each([
+    "<script>alert(1)</script>",
+    '<rect onclick="run()"/>',
+    "<foreignObject/>",
+    '<image href="https://example.org"/>',
+    '<path fill="url(https://example.org)"/>',
+    "<animate/>",
+    "<g>",
+  ])("keeps invalid or active SVG as text: %s", async (body) => {
+    await show(`~~~SVG\n<svg viewBox="0 0 10 10">${body}</svg>\n~~~`);
+    await settled("pre");
+    expect(host.querySelector(".mermaid-diagram, img, script")).toBeNull();
+    expect(host.textContent).toContain("图表无法渲染，已显示源码");
+  });
+});
+
 describe("Mermaid fences in chat Markdown", () => {
   const diagram = "```mermaid\ngraph TD\n  A[开始] --> B[结束]\n```";
 

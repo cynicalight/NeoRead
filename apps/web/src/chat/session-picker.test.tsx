@@ -167,12 +167,16 @@ it("activates the default workspace on first use and can return to Chat", async 
     mode: "work",
   });
   expect(document.querySelector('[role="dialog"]')).toBeNull();
-  await renderWorkspaceSession({ ...current, mode: "work", workDirectory });
+  const context = document.createElement("div");
+  await renderWorkspaceSession({ ...current, mode: "work", workDirectory, workPermission: "default" }, context);
+  expect(context.querySelector('[aria-label="Work 权限，当前为默认权限"]')).not.toBeNull();
   expect(buttonWithText("Work").getAttribute("aria-pressed")).toBe("true");
   await act(async () => buttonWithText("Chat").click());
   expect(mocks.update).toHaveBeenNthCalledWith(2, "doc", "current", {
     mode: "chat",
   });
+  await renderWorkspaceSession({ ...current, mode: "chat" }, context);
+  expect(context.querySelector("button")).toBeNull();
 });
 
 it("reuses registered folders and only saves a native pick when confirmed", async () => {
@@ -260,7 +264,7 @@ it("searches Work directories from the composer workspace control", async () => 
 });
 
 it.each([
-  ["工作区内修改（同完全权限）", "workspace-native"],
+  ["默认权限", "default"],
   ["完全权限", "full-access"],
 ])(
   "does not grant %s until the Work directory is trusted",
@@ -272,6 +276,7 @@ it.each([
       await renderWorkspaceSession(
         {
           ...session("permission", "方法问题"),
+          workPermission: "read-only",
           mode: "work",
           workDirectory: "/tmp/Alpha",
         },
@@ -282,9 +287,12 @@ it.each([
       )!;
       const select = async () => {
         await act(async () => trigger.click());
-        const item = Array.from(
+        const options = Array.from(
           document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
-        ).find((item) => item.textContent === name);
+        );
+        expect(options.map((option) => option.getAttribute("aria-label"))).toEqual(["默认权限", "完全权限"]);
+        expect(document.querySelector('[role="menuitemcheckbox"]')).toBeNull();
+        const item = options.find((option) => option.getAttribute("aria-label") === name);
         await act(async () => item!.click());
       };
       await select();
@@ -292,17 +300,21 @@ it.each([
         '[role="alertdialog"]',
       )?.textContent;
       expect(notice).toContain("/tmp/Alpha");
-      expect(notice).toContain("读写工作区外的文件");
+      expect(notice).toContain(workPermission === "default" ? "将解除原有文件限制" : "读写工作区外的文件");
+      expect(!!document.querySelector('[role="alertdialog"] [role="checkbox"]')).toBe(workPermission === "full-access");
       await act(async () => buttonWithText("取消").click());
       expect(mocks.update).not.toHaveBeenCalled();
       await select();
-      await act(async () => buttonWithText("信任此工作区").click());
+      await act(async () => buttonWithText("信任并允许").click());
       expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
         "doc",
         "permission",
         {
           workPermission,
-          trustedDirectory: "/tmp/Alpha",
+          ...(workPermission === "full-access" && {
+            trustedDirectory: "/tmp/Alpha",
+            workExtensions: false,
+          }),
         },
       );
     } finally {
@@ -310,6 +322,36 @@ it.each([
     }
   },
 );
+
+it.each([false, true])("changes project trust independently in full access (trusted: %s)", async (trusted) => {
+  mocks.workspaces.mockResolvedValue([]);
+  const context = document.createElement("div");
+  document.body.append(context);
+  await renderWorkspaceSession({
+    ...session("trust", "研究项目"),
+    mode: "work",
+    workDirectory: "/tmp/research",
+    workPermission: "full-access",
+    workExtensions: trusted,
+  }, context);
+  try {
+    await act(async () => button("Work 权限，当前为完全权限").click());
+    const item = document.querySelector<HTMLElement>('[role="menuitemcheckbox"]')!;
+    expect(item.getAttribute("aria-checked")).toBe(String(trusted));
+    await act(async () => item.click());
+    if (!trusted) {
+      expect(mocks.update).not.toHaveBeenCalled();
+      expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("/tmp/research");
+      await act(async () => buttonWithText("信任并允许").click());
+    }
+    expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
+      "doc", "trust",
+      trusted ? { workExtensions: false } : { workExtensions: true, trustedDirectory: "/tmp/research" },
+    );
+  } finally {
+    context.remove();
+  }
+});
 
 it("uses the local host folder chooser in the browser", async () => {
   const current = session("browser", "读取论文");

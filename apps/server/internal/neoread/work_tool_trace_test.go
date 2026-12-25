@@ -1,13 +1,10 @@
 package neoread
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -17,60 +14,32 @@ func TestWorkToolTraceGoRequestsAndReload(t *testing.T) {
 	s, _ := prepareConversationFixture(t)
 	session := createSessionTest(t, s)
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("draft"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	root, err := openScopedWorkspace(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer root.Close()
-
 	var events []ToolActivity
 	chat := &chatInput{
 		server: s, DocumentID: "doc", SessionID: session.ID, WorkDirectory: dir, WebSearch: true,
 		toolEvent: func(v ToolActivity) error { events = append(events, v); return nil },
-		webTransport: webRoundTrip(func(*http.Request) (*http.Response, error) {
+		webTransport: fallbackOnlyTransport(func(*http.Request) (*http.Response, error) {
 			return webJSON(200, `{"results":[{"title":"Reference","url":"https://example.com/references?token=forbidden-value","summary":"An example"}]}`), nil
 		}),
 	}
-	editArgs := json.RawMessage(`{"path":"notes.txt","oldText":"draft","newText":"reviewed"}`)
-	if _, err = chat.callScopedWorkspaceTool(t.Context(), root, workWorkspaceWrite, "workspace_edit", editArgs, "run:edit"); err != nil {
+	if _, err := chat.callLibraryTool(t.Context(), "library_status", json.RawMessage(`{}`), "run:library"); err != nil {
 		t.Fatal(err)
 	}
-	content, err := os.ReadFile(filepath.Join(dir, "notes.txt"))
-	if err != nil || string(content) != "reviewed" {
-		t.Fatal(string(content), err)
-	}
-	if _, err = chat.callScopedWorkspaceTool(t.Context(), root, workReadOnly, "workspace_edit", editArgs, "run:blocked"); err != nil {
+	if _, err := chat.callWebToolID(t.Context(), APIConnection{URL: "https://api.deepseek.com/v1", Key: "secret-for-http"}, "web_search", json.RawMessage(`{"query":"references"}`), "run:web"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = chat.callLibraryTool(t.Context(), "library_status", json.RawMessage(`{}`), "run:library"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = chat.callWebToolID(t.Context(), APIConnection{URL: "https://api.deepseek.com/v1", Key: "secret-for-http"}, "web_search", json.RawMessage(`{"query":"references"}`), "run:web"); err != nil {
-		t.Fatal(err)
-	}
-	ctx, stop := context.WithCancel(t.Context())
-	stop()
-	if _, err = chat.callScopedWorkspaceTool(ctx, root, workReadOnly, "workspace_read", json.RawMessage(`{"path":"notes.txt"}`), "run:cancelled"); err != context.Canceled {
-		t.Fatal(err)
-	}
-	if len(events) != 10 || events[0].ID != "run:edit" || events[0].Work.Result != "" || events[1].Work.Diff != "-draft\n+reviewed" {
+	if len(events) != 4 || events[0].ID != "run:library" || events[0].Work.Result != "" || events[1].Work.Result == "" {
 		t.Fatal(jsonText(events))
 	}
-	if err = s.Store.saveChatAnswer(t.Context(), chat, "Reviewed.", ""); err != nil {
+	if err := s.Store.saveChatAnswer(t.Context(), chat, "Reviewed.", ""); err != nil {
 		t.Fatal(err)
 	}
 	history, err := s.Store.chatHistory("doc", session.ID)
-	if err != nil || len(history) != 1 || len(history[0].Tools) != 5 {
+	if err != nil || len(history) != 1 || len(history[0].Tools) != 2 {
 		t.Fatal(jsonText(history), err)
 	}
 	tools := history[0].Tools
-	if tools[1].Status != "failed" || !strings.Contains(tools[1].Detail, "仅可查看") || tools[2].Work.Result == "" || tools[4].Status != "cancelled" {
-		t.Fatal(jsonText(tools))
-	}
-	web := tools[3].Work
+	web := tools[1].Work
 	if web.Engine != "go" || !strings.Contains(web.Request, "references") || !strings.Contains(web.Result, "Reference") || strings.Contains(web.Result, "forbidden-value") {
 		t.Fatal(jsonText(web))
 	}

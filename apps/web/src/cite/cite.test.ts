@@ -10,6 +10,7 @@ import {
   type DocumentPrefs,
 } from "./codes";
 import { createEngine } from "./engine";
+import { CUSTOM_STYLE, defaultTemplate } from "./footnote-template";
 import { citationItemFor, librarySource } from "./items";
 import type {
   DocumentField,
@@ -166,6 +167,156 @@ function ui(patch: Partial<CiteUI> = {}): CiteUI {
 
 const library = librarySource([attention, bert, chinese]);
 
+const journal: DocumentPrefs = {
+  ...gb,
+  styleId: CUSTOM_STYLE,
+  noteType: 1,
+  template: {
+    name: "学报",
+    pattern: "《{标题}》{文献起止页}，第 {引文所在页码} 页",
+  },
+};
+
+describe("journal footnotes", () => {
+  it("keeps each page locator through edits and refresh, independently of the library and same-name templates", async () => {
+    const article = paper({
+      ...chinese,
+      metadata: { ...chinese.metadata, pages: "20–40" },
+    });
+    const doc = new FakeDocument();
+    const source = librarySource([article]);
+    const edit = async (
+      cursor: number | null,
+      locator: string,
+      previous?: string,
+    ) => {
+      doc.cursor = cursor;
+      const editor = ui({
+        documentPrefs: async () => journal,
+        editCitation: async ({ initial }) => {
+          expect(initial?.citationItems[0]?.locator).toBe(previous);
+          const next = initial ?? citation(article);
+          next.citationItems[0]!.locator = locator;
+          return next;
+        },
+      });
+      await new CiteSession(doc, editor, source).run("addEditCitation");
+    };
+    await edit(null, "23");
+    await edit(null, "31–32");
+    const expected = [
+      "《大语言模型综述》20–40，第 23 页",
+      "《大语言模型综述》20–40，第 31–32 页",
+    ];
+    expect(doc.texts()).toEqual(expected);
+    expect(doc.fields.map((f) => f.noteIndex)).toEqual([1, 2]);
+    await edit(0, "24", "23");
+    expect(doc.texts()).toEqual([
+      "《大语言模型综述》20–40，第 24 页",
+      expected[1],
+    ]);
+    await edit(1, "32–33", "31–32");
+    await edit(0, "23", "24");
+    await edit(1, "31–32", "32–33");
+    const other = new FakeDocument();
+    await new CiteSession(
+      other,
+      ui({
+        documentPrefs: async () => ({
+          ...journal,
+          template: { name: "学报", pattern: "另见{标题}" },
+        }),
+      }),
+      library,
+    ).run("addEditCitation");
+    expect(other.texts()).toEqual(["另见Attention is all you need"]);
+    await new CiteSession(doc, ui(), librarySource([])).run("refresh");
+    expect(doc.texts()).toEqual(expected);
+    expect(article.metadata.pages).toBe("20–40");
+    for (const field of doc.fields) {
+      const parsed = parseField(field.code);
+      expect(
+        parsed.kind === "citation" &&
+          parsed.citation.citationItems[0]?.itemData.page,
+      ).toBe("20–40");
+    }
+  });
+
+  it.each([
+    [defaultTemplate.pattern, "page", "", "第1期。"],
+    [defaultTemplate.pattern, "chapter", "3", "第1期。"],
+    [defaultTemplate.pattern, "page", "23", "第1期第 23 页。"],
+    [defaultTemplate.pattern, "page", "31–32", "第1期第 31–32 页。"],
+    [
+      "{作者}：《{标题}》，《{期刊}》{年}年第{期}期，第 {引文所在页码} 页。",
+      "page",
+      "",
+      "第1期，。",
+    ],
+    ["《{期刊}》{年}年；第 {引文所在页码} 页！", "page", "", "；！"],
+  ])(
+    "formats %s with %s %s without rewriting punctuation",
+    async (pattern, label, locator, ending) => {
+      const engine = await createEngine(CUSTOM_STYLE, "", {
+        name: "学报",
+        pattern,
+      });
+      const cite = citation(chinese);
+      cite.citationID = "one";
+      Object.assign(cite.citationItems[0]!, { label, locator });
+      expect(plainText(engine.format([cite]).citations.get("one")!)).toContain(
+        `《计算机学报》2024年${ending}`,
+      );
+    },
+  );
+  it("omits the whole page phrase for empty and non-page locators, preserving their values", async () => {
+    const engine = await createEngine(CUSTOM_STYLE, "", {
+      name: "学报",
+      pattern: "A & B《{标题}》第 {引文所在页码} 页",
+    });
+    for (const [label, locator, suffix] of [
+      ["page", "", ""],
+      ["chapter", "3", ""],
+      ["section", "4", ""],
+      ["page", "23", "第 23 页"],
+    ]) {
+      const cite = citation(chinese);
+      cite.citationID = "one";
+      Object.assign(cite.citationItems[0]!, { label, locator });
+      expect(plainText(engine.format([cite]).citations.get("one")!)).toBe(
+        `A & B《大语言模型综述》${suffix}`,
+      );
+      expect(cite.citationItems[0]).toMatchObject({ label, locator });
+    }
+  });
+
+  it("preserves previous preferences and bibliography when switching or refreshing", async () => {
+    const doc = new FakeDocument();
+    await new CiteSession(doc, ui(), library).run("addEditCitation");
+    const before = doc.data;
+    const bad = ui({
+      documentPrefs: async () => ({
+        ...journal,
+        template: { name: "错误", pattern: "{不存在}" },
+      }),
+    });
+    await expect(
+      new CiteSession(doc, bad, library).run("setDocPrefs"),
+    ).rejects.toThrow("插入字段");
+    expect(doc.data).toBe(before);
+    await new CiteSession(doc, ui(), library).run("addEditBibliography");
+    const table = { ...doc.fields[1] };
+    const editor = ui({ documentPrefs: async () => journal });
+    await new CiteSession(doc, editor, library).run("setDocPrefs");
+    expect(editor.alert).toHaveBeenCalledWith(
+      expect.stringContaining("参考文献表"),
+    );
+    expect(doc.data).toBe(before);
+    doc.data = JSON.stringify({ ...parseDocumentData(before), prefs: journal });
+    await new CiteSession(doc, ui(), library).run("refresh");
+    expect(doc.fields[1]).toEqual(table);
+  });
+});
 describe("citation session", () => {
   it("refreshes legacy citation and bibliography fields into the new format", async () => {
     const doc = new FakeDocument();

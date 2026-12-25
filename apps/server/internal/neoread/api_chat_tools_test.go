@@ -163,7 +163,7 @@ func TestDeepSeekDocumentAgentOverHTTP(t *testing.T) {
 		t.Fatal("stale source still navigable")
 	}
 }
-func TestAPIToolProbeAndNonAgentRetrieval(t *testing.T) {
+func TestAPIToolProbeAndDocumentToolRequirement(t *testing.T) {
 	calls := 0
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
@@ -182,25 +182,12 @@ func TestAPIToolProbeAndNonAgentRetrieval(t *testing.T) {
 	if e != nil || status != "passed" || calls != 2 {
 		t.Fatalf("probe %s %v calls=%d", status, e, calls)
 	}
-	s, a := originalDocumentFixture(t)
-	var evidence string
-	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var request map[string]any
-		json.NewDecoder(r.Body).Decode(&request)
-		if _, ok := request["tools"]; ok {
-			t.Error("unsupported model received tools")
-		}
-		evidence = jsonText(request)
-		writeAPIReply(w, "Original nonce [S2]")
-	}))
-	defer plain.Close()
+	_, a := originalDocumentFixture(t)
 	in := AIInput{Prompt: "COBALT-19", Chat: &chatInput{Question: "COBALT-19", Agent: a}}
-	var text strings.Builder
-	_, e = streamAPIDocumentChat(t.Context(), APIConnection{URL: plain.URL}, completionRequest{Model: "plain"}, in, func(v ProviderEvent) error { text.WriteString(v.Text); return nil })
-	if e != nil || a.Mode != "retrieval" || !strings.Contains(evidence, "serial transactions") || text.Len() == 0 {
-		t.Fatalf("retrieval: mode=%s %v", a.Mode, e)
+	_, e = streamAPIDocumentChat(t.Context(), APIConnection{URL: upstream.URL}, completionRequest{Model: "plain"}, in, nil)
+	if errorKind(e) != ErrorCapability || calls != 2 || len(a.Traces) != 0 {
+		t.Fatalf("unsupported model received document data: err=%v calls=%d traces=%v", e, calls, a.Traces)
 	}
-	_ = s
 }
 func TestToolDecoderRejectsIncompleteAndAmbiguousCalls(t *testing.T) {
 	for _, body := range []string{
@@ -223,5 +210,24 @@ func TestToolDecoderReportsInvalidArguments(t *testing.T) {
 	result, err = readToolCompletion(context.Background(), strings.NewReader("data: "+chunk+"\n\ndata: [DONE]\n\n"))
 	if err != nil || len(result.Calls) != 1 || !result.Calls[0].InvalidArguments {
 		t.Fatal("oversized arguments should become a tool error", result, err)
+	}
+}
+
+func TestToolDecoderIgnoresEmptyLegacyFunctionCallPlaceholder(t *testing.T) {
+	// DeepSeek streams tool calls with "function_call":{"name":"","arguments":""}
+	// on every chunk and finish_reason "" until the terminal chunk.
+	body := `data: {"choices":[{"index":0,"delta":{"reasoning_content":"need","function_call":{"name":"","arguments":""},"tool_calls":[]},"finish_reason":""}]}` + "\n\n" +
+		`data: {"choices":[{"index":0,"delta":{"content":"","function_call":{"name":"","arguments":""},"tool_calls":[{"id":"call_1","type":"function","function":{"name":"neoread_probe","arguments":""},"index":0}]},"finish_reason":""}]}` + "\n\n" +
+		`data: {"choices":[{"index":0,"delta":{"function_call":{"name":"","arguments":""},"tool_calls":[{"function":{"name":"","arguments":"{}"},"index":0}]},"finish_reason":""}]}` + "\n\n" +
+		`data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"","function_call":{"name":"","arguments":""},"tool_calls":[]},"finish_reason":"tool_calls"}]}` + "\n\n" + "data: [DONE]\n\n"
+	result, err := readToolCompletion(context.Background(), strings.NewReader(body))
+	if err != nil || len(result.Calls) != 1 || result.Calls[0].Function.Name != "neoread_probe" || result.Calls[0].Function.Arguments != "{}" {
+		t.Fatalf("placeholder function_call broke tool parsing: %+v %v", result, err)
+	}
+	for _, call := range []string{`{"name":"lookup","arguments":"{}"}`, `{"name":"","arguments":"{}"}`} {
+		legacy := `data: {"choices":[{"index":0,"delta":{"function_call":` + call + `},"finish_reason":"tool_calls"}]}` + "\n\ndata: [DONE]\n\n"
+		if _, e := readToolCompletion(context.Background(), strings.NewReader(legacy)); e == nil || errorKind(e) != ErrorCapability {
+			t.Fatalf("legacy function_call %s should still be rejected: %v", call, e)
+		}
 	}
 }

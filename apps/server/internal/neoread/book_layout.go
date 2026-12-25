@@ -18,7 +18,20 @@ import (
 )
 
 // The adapter list does not change while the server runs.
-var detectDiscreteGPU = sync.OnceValues(discreteGPU)
+var detectDiscreteGPU = sync.OnceValues(func() (bool, []string) { return recoverGPUDetection(discreteGPU) })
+
+// recoverGPUDetection treats a panic in adapter detection as no discrete GPU:
+// detection talks to graphics drivers through raw COM calls, and a failure
+// there must fall back to CPU instead of taking the server down. Without this,
+// OnceValues would also replay the panic on every later call.
+func recoverGPUDetection(detect func() (bool, []string)) (found bool, adapters []string) {
+	defer func() {
+		if recover() != nil {
+			found, adapters = false, nil
+		}
+	}()
+	return detect()
+}
 
 // Parse long chapters in bounded worker runs, continuing automatically.
 const bookLayoutPages = 30

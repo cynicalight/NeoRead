@@ -231,7 +231,7 @@ func validateWebSearchConfig(c AIConfig) error {
 	if webSearchEnabled(c, c.Primary) {
 		return nil
 	}
-	return generationError(ErrorConfiguration, "请在设置的联网搜索中配置搜索 API")
+	return generationError(ErrorConfiguration, "请在设置中选择自动联网搜索或配置搜索 API")
 }
 func webInstructions(base string, enabled bool) string {
 	if !enabled {
@@ -245,5 +245,10 @@ func webInstructions(base string, enabled bool) string {
 }
 
 func inChatHasWebTools(c *chatInput) bool {
-	return c != nil && c.WebSearch && len(c.toolSnapshot()) > 0
+	if c == nil || !c.WebSearch {
+		return false
+	}
+	c.toolMu.Lock()
+	defer c.toolMu.Unlock()
+	return len(c.Tools) > 0
 }

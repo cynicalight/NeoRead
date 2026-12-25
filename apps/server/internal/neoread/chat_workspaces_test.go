@@ -51,7 +51,7 @@ func TestRegisterChatWorkspaceAndCreateSession(t *testing.T) {
 	send("POST", sessions, `{"provider":"api","workspaceId":"missing"}`, 404)
 	selected := decodeBody[ChatSession](t, send("POST", sessions, jsonText(map[string]string{"provider": "api", "workspaceId": first.ID}), 201))
 	saved, err := s.Store.chatSession("", selected.ID)
-	if err != nil || selected.WorkDirectory != canonical || saved.WorkDirectory != canonical || saved.WorkPermission != workReadOnly {
+	if err != nil || selected.WorkDirectory != canonical || saved.WorkDirectory != canonical || saved.WorkPermission != workDefault || saved.WorkExtensions {
 		t.Fatal(selected, saved, err)
 	}
 	if got := decodeBody[[]chatWorkspace](t, send("GET", registry, "", 200)); len(got) != 1 || got[0] != first {
@@ -62,7 +62,7 @@ func TestRegisterChatWorkspaceAndCreateSession(t *testing.T) {
 	}
 	fallback := decodeBody[ChatSession](t, send("POST", sessions, `{"provider":"api"}`, 201))
 	got := decodeBody[[]chatWorkspace](t, send("GET", registry, "", 200))
-	if len(got) != 2 || !got[0].IsDefault || got[1] != first || fallback.WorkDirectory != got[0].Directory || fallback.WorkPermission != workReadOnly {
+	if len(got) != 2 || !got[0].IsDefault || got[1] != first || fallback.WorkDirectory != got[0].Directory || fallback.WorkPermission != workDefault {
 		t.Fatal(got, fallback)
 	}
 	if duplicate := register(got[0].Directory); duplicate != got[0] {
@@ -76,11 +76,46 @@ func TestRegisterChatWorkspaceAndCreateSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	unavailable := decodeBody[ChatSession](t, send("POST", sessions, `{"provider":"api"}`, 201))
-	if unavailable.WorkDirectory != "" || unavailable.WorkPermission != workReadOnly {
+	if unavailable.WorkDirectory != "" || unavailable.WorkPermission != workDefault || unavailable.WorkExtensions {
 		t.Fatal(unavailable)
 	}
 	if got := decodeBody[[]ChatSession](t, send("GET", sessions, "", 200)); len(got) != 3 {
 		t.Fatalf("unknown and stale workspace IDs must not create sessions: %+v", got)
+	}
+	if err := os.Mkdir(got[0].Directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	s.chatMu.Lock()
+	status, err := s.ensureSessionWorkspace(t.Context(), &unavailable)
+	s.chatMu.Unlock()
+	if err != nil || status != 200 || unavailable.WorkDirectory != got[0].Directory || unavailable.WorkPermission != workDefault {
+		t.Fatal("late assignment changed the permission", unavailable, status, err)
+	}
+}
+
+func TestDefaultDirectoryBeforeWorkbenchConsent(t *testing.T) {
+	s, _ := prepareConversationFixture(t)
+	root := t.TempDir()
+	t.Setenv("NEOREAD_DOCUMENTS_DIRECTORY", root)
+	const path = "/api/chat-workspaces/default-directory"
+	var preview struct{ Directory string }
+	res := request(t, s, "POST", path, nil)
+	want, err := filepath.EvalSymlinks(filepath.Join(root, "NeoRead", "default-workspace"))
+	if err != nil || res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &preview) != nil || preview.Directory != want {
+		t.Fatal(res.Code, res.Body.String(), err)
+	}
+	var count int
+	if err := s.Store.DB.QueryRow("SELECT COUNT(*) FROM chat_sessions WHERE document_id IS NULL").Scan(&count); err != nil || count != 0 {
+		t.Fatal("directory preview created a session", count, err)
+	}
+	if err := os.Remove(want); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(want, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := request(t, s, "POST", path, nil); got.Code != 409 {
+		t.Fatal(got.Code, got.Body.String())
 	}
 }
 
@@ -115,6 +150,9 @@ func TestChatWorkspaceDefaultAndReusableSelection(t *testing.T) {
 		out := patch(session, map[string]string{"mode": "work"})
 		if out.Code != 200 {
 			t.Fatal(out.Code, out.Body.String())
+		}
+		if got := decodeBody[ChatSession](t, out.Body.Bytes()); got.WorkPermission != workDefault || got.WorkExtensions {
+			t.Fatal("unexpected Work settings", got)
 		}
 	}
 	root, err := filepath.EvalSymlinks(root)
@@ -151,7 +189,7 @@ func TestChatWorkspaceDefaultAndReusableSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	active, err := s.Store.chatSession("doc", second.ID)
-	if err != nil || active.Mode != "work" || active.WorkDirectory != project {
+	if err != nil || active.Mode != "work" || active.WorkDirectory != project || active.WorkPermission != workDefault || active.WorkExtensions {
 		t.Fatal(active, err)
 	}
 }

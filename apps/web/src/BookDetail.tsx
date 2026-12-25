@@ -20,7 +20,9 @@ import {
 } from "@neoread/ui/components/dropdown-menu";
 import { addTags, patchPapers, saveSectionPreferences } from "./papers/actions";
 import { hasTag, togglePinned } from "./papers/model";
-import { Field, TagChips } from "./papers/PaperDetail";
+import { Field, MarkReadButton, TagChips } from "./papers/PaperDetail";
+import { RelatedBack, RelatedDocuments } from "./RelatedDocuments";
+import { useDetailScroll } from "./related-navigation";
 import { relativeTime, wasOpened } from "./papers/format";
 import { CategoryDialog } from "./papers/CategoryDialog";
 import { displayTitleTranslation, libraryTags } from "./library";
@@ -62,7 +64,7 @@ export function BookDetail({
   pages?: number;
   onSelectTag?: (tag: string) => void;
 }) {
-  const [descriptionOpen, setDescriptionOpen] = useState(false);
+  const { ref, expanded, setExpanded } = useDetailScroll(doc.id);
   const [editingDescription, setEditingDescription] = useState(false);
   const [tagging, setTagging] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -85,7 +87,12 @@ export function BookDetail({
       : t("添加简介");
   const percent = Math.round(doc.percentage * 100);
   return (
-    <aside className="paper-detail book-detail" aria-label={t("图书详情")}>
+    <aside
+      ref={ref}
+      className="paper-detail book-detail"
+      aria-label={t("图书详情")}
+    >
+      <RelatedBack doc={doc} />
       {exporting && (
         <ExportDocumentDialog
           key={doc.id}
@@ -108,6 +115,7 @@ export function BookDetail({
           }}
         />
       )}
+      <MarkReadButton key={doc.id} doc={doc} />
       <div className="paper-detail-body">
         <div className="book-detail-cover">
           <BookCoverImage doc={doc} />
@@ -255,11 +263,7 @@ export function BookDetail({
             {doc.type.toUpperCase()} · {(doc.size / 1024 / 1024).toFixed(1)} MB
           </dd>
           <dt>{t("进度")}</dt>
-          <dd className="paper-field-static">
-            {doc.percentage > 0
-              ? t("已读 {{percent}}%", { percent })
-              : t("还未开始阅读")}
-          </dd>
+          <dd className="paper-field-static">{percent}%</dd>
           <dt>{t("添加于")}</dt>
           <dd className="paper-field-static">
             {relativeTime(doc.createdAt)}
@@ -305,14 +309,12 @@ export function BookDetail({
             <Field doc={doc} name="abstract" label={t("简介")} multiline />
           ) : m.abstract ? (
             <>
-              <p data-open={descriptionOpen}>{m.abstract}</p>
-              <ExpandToggle
-                open={descriptionOpen}
-                onOpenChange={setDescriptionOpen}
-              />
+              <p data-open={expanded}>{m.abstract}</p>
+              <ExpandToggle open={expanded} onOpenChange={setExpanded} />
             </>
           ) : null}
         </section>
+        <RelatedDocuments doc={doc} />
       </div>
     </aside>
   );

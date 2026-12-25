@@ -11,7 +11,7 @@ import (
 func TestWebBudgetMigrationKeepsToolsAvailable(t *testing.T) {
 	conn := APIConnection{URL: "https://api.deepseek.com", Key: "key"}
 	calls := 0
-	c := &chatInput{WebSearch: true, webTransport: webRoundTrip(func(*http.Request) (*http.Response, error) {
+	c := &chatInput{WebSearch: true, webTransport: fallbackOnlyTransport(func(*http.Request) (*http.Response, error) {
 		calls++
 		return webJSON(200, `{"results":[{"title":"Doc","url":"https://example.com/doc","summary":"source"}]}`), nil
 	})}
@@ -38,7 +38,7 @@ func TestWebBudgetMigrationKeepsToolsAvailable(t *testing.T) {
 }
 func TestWebBudgetMigrationPreservesAllSources(t *testing.T) {
 	calls := 0
-	c := &chatInput{WebSearch: true, webTransport: webRoundTrip(func(*http.Request) (*http.Response, error) {
+	c := &chatInput{WebSearch: true, webTransport: fallbackOnlyTransport(func(*http.Request) (*http.Response, error) {
 		calls++
 		return webJSON(200, `{"results":[{"url":"https://example.com/new","summary":"new body"}]}`), nil
 	})}
@@ -52,7 +52,10 @@ func TestWebBudgetMigrationPreservesAllSources(t *testing.T) {
 }
 
 func TestWebBudgetMigrationKeepsTraceFailureFatal(t *testing.T) {
-	c := &chatInput{WebSearch: true, toolEvent: func(ToolActivity) error { return fmt.Errorf("storage unavailable") }}
+	c := &chatInput{WebSearch: true, toolEvent: func(ToolActivity) error { return fmt.Errorf("storage unavailable") }, webTransport: webRoundTrip(func(*http.Request) (*http.Response, error) {
+		t.Fatal("upstream request before saving the tool trace")
+		return nil, nil
+	})}
 	_, err := c.callWebTool(t.Context(), APIConnection{URL: "https://api.deepseek.com", Key: "key"}, "web_search", json.RawMessage(`{"query":"docs"}`))
 	if errorKind(err) != ErrorSave {
 		t.Fatalf("trace failure was not fatal save error: %v", err)
@@ -67,7 +70,7 @@ func TestWebBudgetMigrationKeepsCompletedTraceFailureFatal(t *testing.T) {
 			return fmt.Errorf("storage unavailable")
 		}
 		return nil
-	}, webTransport: webRoundTrip(func(*http.Request) (*http.Response, error) { return webJSON(200, `{"results":[]}`), nil })}
+	}, webTransport: fallbackOnlyTransport(func(*http.Request) (*http.Response, error) { return webJSON(200, `{"results":[]}`), nil })}
 	_, err := c.callWebTool(t.Context(), APIConnection{URL: "https://api.deepseek.com", Key: "key"}, "web_search", json.RawMessage(`{"query":"docs"}`))
 	if errorKind(err) != ErrorSave || writes != 2 {
 		t.Fatalf("completion trace error swallowed: %v writes=%d", err, writes)

@@ -29,7 +29,7 @@ import {
   wheelZoom,
 } from "./mermaid-zoom";
 
-function IconAction({
+export function IconAction({
   label,
   disabled,
   onClick,
@@ -152,17 +152,23 @@ export function ZoomableDiagram({
 
   useLayoutEffect(() => {
     const scroller = ref.current;
-    const element = scroller?.querySelector("svg");
+    const element = scroller?.querySelector<SVGSVGElement | HTMLImageElement>(
+      "svg, img",
+    );
     const width = Number(
       element
         ?.getAttribute("viewBox")
         ?.trim()
         .split(/[\s,]+/)[2],
     );
-    if (!scroller || !element || !width) return;
-    element.style.maxWidth = "none";
-    element.setAttribute("width", String(Math.ceil(width * zoom)));
-    element.removeAttribute("height");
+    if (!scroller || !element) return;
+    if (element instanceof HTMLImageElement) {
+      element.style.width = `${zoom * 100}%`;
+    } else if (width) {
+      element.style.maxWidth = "none";
+      element.setAttribute("width", String(Math.ceil(width * zoom)));
+      element.removeAttribute("height");
+    }
     const point = anchor.current;
     anchor.current = undefined;
     if (point) {
@@ -190,7 +196,7 @@ export function ZoomableDiagram({
         ? undefined
         : new ResizeObserver(measure);
     observer?.observe(scroller);
-    const content = scroller.querySelector("svg");
+    const content = scroller.querySelector("svg, img");
     if (content) observer?.observe(content);
     const wheel = (event: WheelEvent) => {
       if (!event.ctrlKey && !event.metaKey) return;
@@ -198,7 +204,7 @@ export function ZoomableDiagram({
       const { zoom: current, onZoom: apply } = latest.current;
       const next = wheelZoom(current, event);
       if (next === current) return;
-      const box = scroller.querySelector("svg")?.getBoundingClientRect();
+      const box = scroller.querySelector("svg, img")?.getBoundingClientRect();
       anchor.current =
         box && box.width && box.height
           ? {
@@ -258,13 +264,13 @@ export function ZoomableDiagram({
       scroller.releasePointerCapture(start.pointer);
   }
 
+  const image = svg.startsWith("data:");
   return (
-    // Mermaid's strict security level sanitizes the SVG it returns.
     <div
       ref={ref}
       className={className ? `mermaid-diagram ${className}` : "mermaid-diagram"}
       role="img"
-      aria-label={t("Mermaid 图表")}
+      aria-label={image ? t("SVG 图表") : t("Mermaid 图表")}
       data-pannable={pannable || undefined}
       data-dragging={dragging || undefined}
       onPointerDown={startDrag}
@@ -272,8 +278,14 @@ export function ZoomableDiagram({
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
       onLostPointerCapture={endDrag}
-      dangerouslySetInnerHTML={{ __html: svg }}
-    />
+    >
+      {image ? (
+        <img alt="" draggable={false} src={svg} />
+      ) : (
+        // Only Mermaid's strict renderer supplies inline markup.
+        <div dangerouslySetInnerHTML={{ __html: svg }} />
+      )}
+    </div>
   );
 }
 
@@ -295,7 +307,9 @@ export function MermaidViewer({
     >
       <DialogContent className="mermaid-viewer-dialog">
         <DialogHeader className="mermaid-viewer-header">
-          <DialogTitle>{t("Mermaid 图表")}</DialogTitle>
+          <DialogTitle>
+            {svg.startsWith("data:") ? t("SVG 图表") : t("Mermaid 图表")}
+          </DialogTitle>
           <DialogDescription className="sr-only">
             {t("按住 Ctrl 或 ⌘ 滚动滚轮缩放，拖动平移")}
           </DialogDescription>

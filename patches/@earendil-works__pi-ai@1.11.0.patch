@@ -1,7 +1,7 @@
 diff --git a/dist/auth/oauth/callback-server.js b/dist/auth/oauth/callback-server.js
 --- a/dist/auth/oauth/callback-server.js
 +++ b/dist/auth/oauth/callback-server.js
-@@ -5,6 +5,9 @@
+@@ -6,6 +6,9 @@
   * loaded OAuth flow modules, never from browser-facing entry points.
   */
  import { createServer } from "node:http";
@@ -11,7 +11,7 @@ diff --git a/dist/auth/oauth/callback-server.js b/dist/auth/oauth/callback-serve
  import { oauthErrorHtml, oauthSuccessHtml } from "../../utils/oauth-page.js";
  function sendPage(response, status, html) {
      response.writeHead(status, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
-@@ -12,6 +15,12 @@
+@@ -13,6 +16,12 @@
  }
  export async function startOAuthCallbackServer(options) {
      const { providerName, signal } = options;
@@ -24,8 +24,8 @@ diff --git a/dist/auth/oauth/callback-server.js b/dist/auth/oauth/callback-serve
      if (signal?.aborted)
          throw new Error("Login cancelled");
      let resolveWait = () => { };
-@@ -25,7 +34,10 @@
-     let claimed = false;
+@@ -27,7 +36,10 @@
+     let redirectUri = "";
      let settled = false;
      let timer;
 -    const onAbort = () => finish({ error: new Error("Login cancelled") });
@@ -36,7 +36,7 @@ diff --git a/dist/auth/oauth/callback-server.js b/dist/auth/oauth/callback-serve
      const finish = (result) => {
          if (settled)
              return;
-@@ -41,20 +53,25 @@
+@@ -43,20 +55,25 @@
      const server = createServer((request, response) => {
          void (async () => {
              const url = new URL(request.url ?? "/", "http://localhost");
@@ -62,7 +62,7 @@ diff --git a/dist/auth/oauth/callback-server.js b/dist/auth/oauth/callback-serve
                  const description = url.searchParams.get("error_description") ?? error;
                  sendPage(response, 400, oauthErrorHtml(`${providerName} authorization failed.`, description));
                  finish({ error: new Error(`${providerName} authorization failed: ${description}`) });
-@@ -62,26 +79,35 @@
+@@ -64,26 +81,35 @@
              }
              const code = url.searchParams.get("code");
              if (!code) {
@@ -73,7 +73,7 @@ diff --git a/dist/auth/oauth/callback-server.js b/dist/auth/oauth/callback-serve
 +            report("accepted");
              claimed = true;
              try {
-                 const value = await options.complete(code);
+                 const value = await options.complete(code, redirectUri);
 +                report("completed");
                  sendPage(response, 200, oauthSuccessHtml(`Signed in to ${providerName}. You may now close this page.`));
                  finish({ value });
@@ -100,7 +100,7 @@ diff --git a/dist/auth/oauth/callback-server.js b/dist/auth/oauth/callback-serve
              resolve();
          });
      });
-@@ -90,10 +116,18 @@
+@@ -92,10 +118,18 @@
          server.close();
          throw new Error("OAuth callback server did not bind to TCP");
      }
@@ -120,12 +120,12 @@ diff --git a/dist/auth/oauth/callback-server.js b/dist/auth/oauth/callback-serve
 +        }, options.timeoutMs);
      }
      const redirectHost = options.redirectHost ?? options.host;
-     return {
-@@ -104,6 +138,7 @@
+     redirectUri = `http://${redirectHost.includes(":") ? `[${redirectHost}]` : redirectHost}:${address.port}${options.path}`;
+@@ -107,6 +141,7 @@
                  finish({ value: undefined });
          },
          close: () => {
 +            report("close_requested");
              finish({ error: new Error("OAuth callback server closed") });
              server.close();
-         },
+             // close() only stops accepting new connections. A browser may keep a connection open that has not

@@ -27,9 +27,35 @@ type AgentOptions struct {
 	SearchKeyStdin                                                                                  bool   `json:"-"`
 	SearchKey                                                                                       string `json:"-"`
 	Attachments, Documents, Seeds, Steer                                                            []string
-	AskContinue                                                                                     bool
+	AskContinue, TrustExtensions                                                                    bool
+	ApprovalAnswers                                                                                 []string
 }
-type AgentConfirm func(context.Context, string) bool
+
+type AgentConfirm func(ctx context.Context, message string, canRemember bool) string
+
+// ValidateWorkOptions rejects invalid permissions before the CLI reads credentials.
+func (o AgentOptions) ValidateWorkOptions() error {
+	if !validWorkPermission(o.Permission) {
+		return errors.New("--permission 必须是 default、full-access、read-only 或 workspace-write")
+	}
+	if o.TrustExtensions && o.Permission != workFullAccess {
+		return errors.New("--trust-extensions 仅适用于 --permission full-access")
+	}
+	if (o.Permission == workFullAccess || o.Permission == workWorkspaceWrite) && o.Workspace == "" {
+		return errors.New("full-access 和 workspace-write 需要指定 --workspace")
+	}
+	if o.Approval != "default" && o.Approval != "each" {
+		return errors.New("--approval 必须是 default 或 each")
+	}
+	for _, answer := range o.ApprovalAnswers {
+		switch answer {
+		case "approve", "deny", "session", "cancel":
+		default:
+			return errors.New("--approval-answer 必须是 approve、deny、session 或 cancel")
+		}
+	}
+	return nil
+}
 
 type agentResponse struct {
 	bytes.Buffer
@@ -90,6 +116,7 @@ type agentStream struct {
 	base     string
 	output   *json.Encoder
 	confirm  AgentConfirm
+	answers  []string
 	terminal bool
 	failed   bool
 	seq      int
@@ -145,29 +172,63 @@ func (w *agentStream) Flush() {
 		}
 		w.failure = w.output.Encode(map[string]any{"event": "tool", "id": v.ID, "name": v.Tool, "status": v.Status, "detail": safeToolText(v.Detail), "resources": v.Resources})
 	case "approval":
-		var a struct {
-			ID, Name string
-			Args     json.RawMessage
-			Deadline time.Time
-		}
-		if err := json.Unmarshal([]byte(data), &a); err != nil {
+		w.failure = w.approve([]byte(data))
+	case "approval_end":
+		var end struct{ ID, Decision string }
+		if err := json.Unmarshal([]byte(data), &end); err != nil {
 			w.failure = err
 			return
 		}
-		decision := "deny"
-		ctx, cancel := context.WithDeadline(w.ctx, a.Deadline)
-		defer cancel()
-		if w.confirm != nil && w.confirm(ctx, fmt.Sprintf("本次允许工具 %q，参数 %q？", a.Name, string(a.Args))) {
-			decision = "approve"
-		}
-		if ctx.Err() != nil {
-			decision = "timeout"
-		} else if err := w.client.call(w.ctx, "POST", w.base+"/approvals/"+a.ID, map[string]string{"decision": decision}, nil); err != nil {
-			w.failure = err
-			return
-		}
-		w.failure = w.output.Encode(map[string]string{"event": "approval", "name": a.Name, "decision": decision})
+		w.failure = w.output.Encode(map[string]string{"event": event, "id": end.ID, "decision": end.Decision})
 	}
+}
+
+func (w *agentStream) approve(data []byte) error {
+	var a struct {
+		ID, Name, Reason, Script string
+		Args                     json.RawMessage
+		Deadline                 time.Time
+		CanRemember              bool
+	}
+	if err := json.Unmarshal(data, &a); err != nil {
+		return err
+	}
+	reason := safeToolText(a.Reason)
+	if err := w.output.Encode(map[string]any{"event": "approval", "id": a.ID, "name": a.Name, "deadline": a.Deadline, "reason": reason, "canRemember": a.CanRemember}); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithDeadline(w.ctx, a.Deadline)
+	defer cancel()
+	decision := "deny"
+	switch {
+	case len(w.answers) > 0:
+		decision, w.answers = w.answers[0], w.answers[1:]
+	case w.answers == nil && w.confirm != nil:
+		message := fmt.Sprintf("本次允许工具 %q，参数 %q？", a.Name, toolSecretPattern.ReplaceAll(a.Args, []byte("[redacted]")))
+		if a.Script != "" {
+			message += fmt.Sprintf("\n%q", toolSecretPattern.ReplaceAllString(a.Script, "[redacted]"))
+		}
+		if reason != "" {
+			message = reason + "\n" + message
+		}
+		decision = w.confirm(ctx, message, a.CanRemember)
+	}
+	if ctx.Err() != nil {
+		return w.ctx.Err() // The server reports expiration in approval_end.
+	}
+	if decision == "session" && !a.CanRemember {
+		return errors.New("该工具不允许记住审批，请选择单次批准或拒绝")
+	}
+	// A timeout or cancellation may have won the race. Only approval_end
+	// reports the effective decision; never retry a stale approval.
+	response := &agentResponse{headers: make(http.Header)}
+	if err := w.client.request(w.ctx, "POST", w.base+"/approvals/"+a.ID, map[string]string{"decision": decision}, response); err != nil {
+		return err
+	}
+	if response.code != http.StatusOK && response.code != http.StatusConflict {
+		return fmt.Errorf("无法提交审批结果 HTTP %d", response.code)
+	}
+	return nil
 }
 func (w *agentStream) FlushError() error { w.Flush(); return w.failure }
 
@@ -178,8 +239,8 @@ func RunAgent(ctx context.Context, o AgentOptions, apiKey string, out io.Writer,
 	if strings.TrimSpace(o.Model) == "" || len(o.Model) > 200 || strings.TrimSpace(o.Prompt) == "" || len(o.Prompt) > 16000 {
 		return errors.New("请指定 --model 和 --prompt（最多 16000 字节）")
 	}
-	if !validWorkPermission(o.Permission) || o.Approval != "default" && o.Approval != "each" {
-		return errors.New("权限、审批策略或书库范围无效")
+	if err := o.ValidateWorkOptions(); err != nil {
+		return err
 	}
 	if o.Effort == "" {
 		o.Effort = "medium"
@@ -241,22 +302,30 @@ func RunAgent(ctx context.Context, o AgentOptions, apiKey string, out io.Writer,
 	// OpenStore has one SQLite connection. Keep per-turn trust in memory;
 	// reopening an exported library must not grant native tools or writes.
 	if _, err := store.DB.ExecContext(ctx, `PRAGMA temp_store=MEMORY;
-		CREATE TEMP TABLE chat_work_permissions(session_id TEXT PRIMARY KEY, permission TEXT NOT NULL);
-		CREATE TEMP TABLE chat_work_trust(session_id TEXT PRIMARY KEY, directory TEXT NOT NULL, mode TEXT NOT NULL);`); err != nil {
+		CREATE TEMP TABLE chat_work_permissions(session_id TEXT PRIMARY KEY, permission TEXT NOT NULL, work_extensions INTEGER NOT NULL DEFAULT 0);`); err != nil {
 		return errors.New("无法隔离本轮工作区授权")
+	}
+	dir := o.Workspace
+	if dir == "" {
+		// An exported library must not reference a workspace deleted on exit.
+		if o.LibraryOut != "" {
+			if _, err = store.DB.ExecContext(ctx, `
+				CREATE TEMP TABLE chat_workspaces(session_id TEXT PRIMARY KEY, directory TEXT NOT NULL);
+				CREATE TEMP TABLE chat_workspace_registry(id TEXT PRIMARY KEY, directory TEXT NOT NULL UNIQUE, is_default INTEGER NOT NULL DEFAULT 0);`); err != nil {
+				return errors.New("无法隔离临时工作区")
+			}
+		}
+		dir, err = os.MkdirTemp("", "neoread-agent-workspace-")
+		if err != nil {
+			return errors.New("无法创建临时工作区")
+		}
+		defer os.RemoveAll(dir)
 	}
 	s := NewServer(store, id(), "")
 	defer s.Close()
 	libraries := strings.Split(o.Library, ",")
 	if err = s.validateWorkbenchScope(libraries, nil); err != nil {
 		return err
-	}
-	dir := o.Workspace
-	if dir == "" {
-		if o.Permission != workReadOnly {
-			return errors.New("非只读权限需要指定 --workspace")
-		}
-		dir = filepath.Join(root, "workspace")
 	}
 	if !filepath.IsAbs(dir) {
 		return errors.New("工作区路径无效")
@@ -270,15 +339,13 @@ func RunAgent(ctx context.Context, o AgentOptions, apiKey string, out io.Writer,
 	if err != nil {
 		return err
 	}
-	fields := map[string]string{"workPermission": o.Permission}
-	if grantsNativeTools(o.Permission) {
-		if o.ConfirmWorkspace == "" && confirm != nil && confirm(ctx, fmt.Sprintf("在 %q 启用完全系统权限（非沙箱，允许执行命令和扩展）？", dir)) {
-			o.ConfirmWorkspace = dir
-		}
+	fields := map[string]any{"workPermission": o.Permission}
+	if o.Permission == workFullAccess {
 		if o.ConfirmWorkspace != dir {
-			return errors.New("需要明确确认完全系统权限：--confirm-workspace 必须等于工作区真实绝对路径")
+			return errors.New("完全访问的工作区未指定或真实路径已变化")
 		}
 		fields["trustedDirectory"] = dir
+		fields["workExtensions"] = o.TrustExtensions
 	}
 	client := agentClient{s.Handler(), s.Token}
 	var ws chatWorkspace
@@ -293,7 +360,7 @@ func RunAgent(ctx context.Context, o AgentOptions, apiKey string, out io.Writer,
 	if err = client.call(ctx, "PATCH", path, fields, &session); err != nil {
 		return err
 	}
-	if session.WorkDirectory != dir || session.WorkPermission != o.Permission {
+	if session.WorkDirectory != dir || session.WorkPermission != o.Permission || session.WorkExtensions != o.TrustExtensions {
 		return errors.New("工作目录或权限已变化")
 	}
 	if !grantsNativeTools(o.Permission) {
@@ -321,7 +388,7 @@ func RunAgent(ctx context.Context, o AgentOptions, apiKey string, out io.Writer,
 	base := path + "/runs/" + run.ID
 	enc := json.NewEncoder(out)
 	stream := &agentStream{agentResponse: agentResponse{headers: make(http.Header)}, ctx: ctx, client: client, base: base, output: enc, confirm: confirm}
-	if err = enc.Encode(map[string]any{"event": "started", "sessionId": session.ID, "runId": run.ID, "model": o.Model, "provider": o.Provider, "protocol": protocol, "effort": o.Effort, "webSearch": o.searchEnabled(cfg), "permission": session.WorkPermission, "workspace": dir, "approval": o.Approval, "library": o.Library, "temporary": o.LibraryOut == ""}); err == nil {
+	if err = enc.Encode(map[string]any{"event": "started", "sessionId": session.ID, "runId": run.ID, "model": o.Model, "provider": o.Provider, "protocol": protocol, "effort": o.Effort, "webSearch": o.searchEnabled(cfg), "permission": session.WorkPermission, "workspace": dir, "workExtensions": session.WorkExtensions, "approval": o.Approval, "library": o.Library, "temporary": o.LibraryOut == ""}); err == nil {
 		err = stream.follow(o, store, run)
 	}
 	if err != nil || !stream.terminal || stream.failure != nil {

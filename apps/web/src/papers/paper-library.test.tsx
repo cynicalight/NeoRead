@@ -933,7 +933,6 @@ it("edits authors as capsules", async () => {
   await act(async () => row("Attention Is All You Need").click());
   const detail = host.querySelector(".paper-detail")!;
   expect(detail.textContent).not.toContain("论文详情");
-  expect(detail.querySelector('[aria-label="阅读状态"]')).toBeNull();
   const add = detail.querySelector<HTMLButtonElement>(
     'button[aria-label="添加作者"]',
   )!;
@@ -1153,12 +1152,14 @@ it("shows the reading status and file size under a paper cover", async () => {
         paper({
           id: "read",
           title: "Read paper",
-          percentage: 0.42,
+          readingStatus: "reading",
+          percentage: 1,
           size: 2 * 1024 * 1024,
         }),
         paper({
           id: "new",
           title: "New paper",
+          readingStatus: "done",
           percentage: 0,
           size: 1024 * 1024,
         }),
@@ -1168,10 +1169,10 @@ it("shows the reading status and file size under a paper cover", async () => {
     root.render(<Harness />);
   });
   expect(row("Read paper").querySelector(".book-status")?.textContent).toBe(
-    "已读 42%2.0 MB",
+    "在读 · 100%2.0 MB",
   );
   expect(row("New paper").querySelector(".book-status")?.textContent).toBe(
-    "还未开始阅读1.0 MB",
+    "已读 · 0%1.0 MB",
   );
 });
 const press = (target: Element, type: string, clientX = 0) =>
@@ -1972,6 +1973,49 @@ it("cancels column dragging without saving and supports keyboard moves without s
   expect(usePaperUI.getState().selectedId).toBeNull();
   expect(usePaperUI.getState().picking).toBe(false);
 });
+
+it.each([
+  "th[aria-sort] button span",
+  "th[aria-sort] svg",
+  "thead th:last-child",
+])(
+  "toggles columns from %s without sorting or dismissing the menu",
+  async (selector) => {
+    await act(async () =>
+      savePaperPreferences((p) => ({
+        ...p,
+        layout: "table",
+        columns: ["year"],
+      })),
+    );
+    await act(async () => {
+      usePaperUI.getState().select("a");
+      host
+        .querySelector(selector)!
+        .dispatchEvent(
+          new MouseEvent("contextmenu", {
+            bubbles: true,
+            cancelable: true,
+            button: 2,
+          }),
+        );
+    });
+    const option = (name: string) =>
+      [
+        ...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]'),
+      ].find((item) => item.textContent === name)!;
+    expect(option("标题").getAttribute("aria-checked")).toBe("true");
+    expect(option("作者").getAttribute("aria-checked")).toBe("false");
+    await act(async () => option("标题").click());
+    expect(headerColumns()).toEqual(["year"]);
+    expect(option("标题").getAttribute("aria-checked")).toBe("false");
+    await act(async () => option("作者").click());
+    expect(headerColumns()).toEqual(["year", "authors"]);
+    expect(prefs()).toMatchObject({ showTitle: false, sort: "title" });
+    expect(prefs().sortReverse).toBeFalsy();
+    expect(usePaperUI.getState().selectedId).toBe("a");
+  },
+);
 
 it("preserves column positions when hiding before the first reorder", async () => {
   await act(async () =>

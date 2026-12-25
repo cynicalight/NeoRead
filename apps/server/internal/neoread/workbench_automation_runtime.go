@@ -337,7 +337,8 @@ func (s *Server) dispatchWorkbenchAutomation(parent context.Context, run workben
 		reject("configuration", "所选模型已停用，请重新选择")
 		return
 	}
-	webSearch, err := s.validateChatAdmission(ctx, config, nil, nil, true)
+	allowWeb := backgroundWebSearchEnabled(config)
+	webSearch, err := s.validateChatAdmission(ctx, config, &allowWeb, nil, true)
 	if err != nil {
 		reject("configuration", err.Error())
 		return

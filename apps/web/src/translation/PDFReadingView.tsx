@@ -181,7 +181,9 @@ export function PDFReadingView({
         ? "parallel"
         : readingMode;
   const paneMode = reflow ? "translation" : mode;
-  const [syncEnabled, setSyncEnabled] = useState(true);
+  const [syncEnabled, setSyncEnabled] = useState(
+    theme.pdfSyncScrollByDefault !== false,
+  );
   const layoutRevision = processing?.layoutRevision;
   const {
     translations: streamed,
@@ -385,7 +387,10 @@ export function PDFReadingView({
     blocks,
     translations,
     annotations,
-    !sourceOnly && theme.linkTranslationAnnotations !== false,
+    {
+      linked: !sourceOnly && theme.linkTranslationAnnotations !== false,
+      syncAnnotations: theme.syncTranslationAnnotations,
+    },
     layered ? "levels" : mode,
     events,
     searchQuery,

@@ -65,6 +65,47 @@ it("keeps OCR prose even if a native token overlaps, and suppresses whole native
   expect(unmatched).toBe(header.text);
 });
 
+it("drops OCR lines the native text layer already holds, despite leaders, spacing or splits", () => {
+  const row = { x: 0.1, y: 0.4, width: 0.8, height: 0.03 };
+  const title = { text: "3.2 小结", bounds: { ...row, width: 0.1 } };
+  const leaders = {
+    text: "⋯⋯⋯⋯⋯⋯",
+    bounds: { ...row, x: 0.22, width: 0.6 },
+  };
+  const page = { text: "40", bounds: { ...row, x: 0.85, width: 0.03 } };
+  const whole = { text: "第三章 版面分析 ⋯⋯⋯⋯ 25", bounds: { ...row, y: 0.5 } };
+  const { spans, ocrSpans } = addScanText(
+    [title, leaders, page, whole],
+    [
+      { text: "3.2小结……40", bounds: row },
+      { text: "第三章版面分析", bounds: { ...whole.bounds, width: 0.3 } },
+      { text: "……25", bounds: { ...whole.bounds, x: 0.7, width: 0.2 } },
+    ],
+  );
+  expect(ocrSpans).toBeUndefined();
+  expect(spans).toEqual([title, leaders, page, whole]);
+});
+
+it("keeps the native casing when OCR reads Chapter 3 as CHAPTER 3", () => {
+  const chapter = { ...line, text: "Chapter 3" };
+  expect(addScanText([chapter], [{ ...line, text: "CHAPTER 3" }])).toEqual({
+    spans: [chapter],
+    ocrSpans: undefined,
+  });
+});
+
+it("keeps CJK and symbol-only OCR lines the native text does not hold", () => {
+  const scanned = { text: "供给量与价格", bounds: line.bounds };
+  const symbols = { text: "→ ∑", bounds: { ...line.bounds, y: 0.6 } };
+  const leaders = { text: "……", bounds: { ...line.bounds, y: 0.7 } };
+  const native = { text: "第一章 ⋯⋯", bounds: leaders.bounds };
+  const { ocrSpans } = addScanText(
+    [{ ...line, text: "价格" }, native],
+    [scanned, symbols, leaders],
+  );
+  expect(ocrSpans).toEqual(new Set([scanned, symbols]));
+});
+
 // Minimal PDF whose pages draw the given content streams, with Helvetica
 // available as /F1 and a 2x2 grey image as /Im1.
 function pdf(streams: string[]) {
@@ -161,14 +202,21 @@ it("calls a document a scan only when at least 80% of its pages lack text", asyn
   } finally {
     await task.destroy();
   }
-  // Selectable stamps and page numbers on a scan are not body text.
-  expect(await textless(pdf([stamped, stamped, stamped, prose]))).toEqual({
-    pages: [1, 2, 3],
-    scan: false,
-  });
-  expect((await textless(pdf(Array(5).fill(stamped)))).scan).toBe(true);
   expect(scannedDocument(0, 0)).toBe(false);
   expect(hasBodyText([{ ...number, text: " ·· " }])).toBe(false);
   expect(hasBodyText([number])).toBe(false);
-  expect(hasBodyText([{ ...number, text: "文".repeat(200) }])).toBe(true);
+});
+
+it("counts ten native letters or numbers as body text, including selectable stamps", async () => {
+  const row = (text: string) => `BT /F1 12 Tf 40 350 Td (${text}) Tj ET`;
+  expect(await textless(pdf([row("Chapter .. 12")]))).toEqual({
+    pages: [1],
+    scan: true,
+  });
+  expect(await textless(pdf([row("Chapter .. 123")]))).toEqual({
+    pages: [],
+    scan: false,
+  });
+  expect(hasBodyText([{ ...line, text: "第一章 文字识别与排版" }])).toBe(true);
+  expect(await textless(pdf([stamped]))).toEqual({ pages: [], scan: false });
 });

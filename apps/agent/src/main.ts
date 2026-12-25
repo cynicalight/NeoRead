@@ -13,7 +13,6 @@ import {
   runAgent,
   runTranslation,
   closeKeptSession,
-  modelFetchScope,
   AgentRunError,
   type AgentSteering,
   type WorkSlot,
@@ -53,13 +52,17 @@ const work = resident && process.argv.includes("--work");
 const workSlot: WorkSlot | undefined = work ? {} : undefined;
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
 const nativeFetch = globalThis.fetch;
-const fetchScope = new AsyncLocalStorage<{ request?: typeof fetch }>();
+// OAuth refresh does not use the provider fetch option. Apply redirect
+// protection only to the active connection's authorization endpoint.
+const authScope = new AsyncLocalStorage<string | undefined>();
 globalThis.fetch = (url, init) => {
-  const scope = fetchScope.getStore();
-  if (!scope || (work && !scope.request && !modelFetchScope.getStore()))
-    return nativeFetch(url, init);
-  if (!scope.request) return Promise.reject(new Error("运行已结束"));
-  return scope.request(url, init);
+  const auth = authScope.getStore();
+  if (
+    auth &&
+    new URL(url instanceof Request ? url.url : String(url)).origin === auth
+  )
+    return nativeFetch(url, { ...init, redirect: "error" });
+  return nativeFetch(url, init);
 };
 
 if (work) process.stdout.write = process.stderr.write.bind(process.stderr);
@@ -81,6 +84,16 @@ function runAccountOperation(
       const request = diagnostics
         ? diagnostics.fetch.bind(diagnostics, fetch)
         : fetch;
+      if (input.connection.provider === "kimi-coding") {
+        const target = new URL(url instanceof Request ? url.url : String(url));
+        if (target.origin === authOrigin(input.connection))
+          options = { ...options, redirect: "error" };
+        else if (
+          operationType !== "catalog" ||
+          target.href !== "https://api.kimi.com/coding/v1/models"
+        )
+          throw new Error("授权地址无效");
+      }
       const response = await request(
         url,
         operationType === "quota" ? { ...options, redirect: "error" } : options,
@@ -97,9 +110,7 @@ function runAccountOperation(
     operationType === "quota"
       ? connectionQuota(input.connection, signal).then((quota) => ({ quota }))
       : operationType === "catalog"
-        ? connectionModels(input.connection, signal).then((models) => ({
-            models,
-          }))
+        ? connectionModels(input.connection, signal)
         : loginConnection(
             input.connection,
             input.deviceId,
@@ -154,22 +165,13 @@ function startAgent(
   if (input.endpoint && new URL(input.endpoint).origin !== upstream.origin)
     throw new Error("模型端点不匹配");
   const fetch = nativeFetch;
-  const cwd = workDir ? `\n<cwd>\n${workDir}\n</cwd>` : "";
   const diagnostics = new RunDiagnostics();
   let errorCode = "";
   const fetchModel: typeof fetch = async (url, init) => {
     const target = new URL(url instanceof Request ? url.url : String(url));
-    const auth = authOrigin(input.connection);
-    if (input.workspace && !modelFetchScope.getStore()) {
-      return fetch(
-        url,
-        target.origin === auth ? { ...init, redirect: "error" } : init,
-      );
-    }
-    if (target.origin !== upstream.origin && target.origin !== auth)
-      throw new Error("模型请求目标不匹配");
+    controller.signal.throwIfAborted();
     if (target.origin !== upstream.origin)
-      return fetch(url, { ...init, redirect: "error" });
+      throw new Error("模型请求目标不匹配");
     const headers = new Headers(
       init?.headers ?? (url instanceof Request ? url.headers : undefined),
     );
@@ -178,113 +180,12 @@ function startAgent(
       headers.delete("x-api-key");
       headers.delete("x-goog-api-key");
     }
-    let body = init?.body;
-    if (input.payload && typeof body === "string") {
-      const payload = JSON.parse(body);
-      if (cwd && typeof payload.instructions === "string")
-        payload.instructions = payload.instructions.replace(cwd, "").trimEnd();
-      if (cwd) {
-        for (const item of payload.messages ?? payload.input ?? []) {
-          if (item.role !== "system" && item.role !== "developer") continue;
-          if (typeof item.content === "string")
-            item.content = item.content.replace(cwd, "").trimEnd();
-          else
-            for (const part of item.content ?? []) {
-              if (typeof part.text === "string")
-                part.text = part.text.replace(cwd, "").trimEnd();
-            }
-        }
-        for (const part of Array.isArray(payload.system)
-          ? payload.system
-          : []) {
-          if (typeof part.text === "string")
-            part.text = part.text.replace(cwd, "").trimEnd();
-        }
-        for (const part of Array.isArray(payload.systemInstruction?.parts)
-          ? payload.systemInstruction.parts
-          : []) {
-          if (typeof part.text === "string")
-            part.text = part.text.replace(cwd, "").trimEnd();
-        }
-      }
-      for (const field of [
-        "reasoning_effort",
-        "reasoning",
-        "thinking",
-        "output_config",
-        "reasoning_split",
-        "max_tokens",
-        "max_completion_tokens",
-        "max_output_tokens",
-      ])
-        delete payload[field];
-      if (input.model.api === "google-generative-ai") {
-        const generationConfig =
-          payload.generationConfig &&
-          typeof payload.generationConfig === "object"
-            ? payload.generationConfig
-            : {};
-        delete generationConfig.thinkingConfig;
-        delete generationConfig.maxOutputTokens;
-        Object.assign(payload, input.payload);
-        const overrides = input.payload.generationConfig;
-        if (overrides && typeof overrides === "object")
-          Object.assign(generationConfig, overrides);
-        if (Object.keys(generationConfig).length > 0)
-          payload.generationConfig = generationConfig;
-        else delete payload.generationConfig;
-      } else {
-        Object.assign(payload, input.payload);
-      }
-      if (
-        !input.connection &&
-        input.model.api === "openai-completions" &&
-        Array.isArray(payload.messages)
-      ) {
-        for (const message of payload.messages) {
-          if (
-            message.role !== "user" ||
-            !Array.isArray(message.content) ||
-            message.content.length !== 1
-          )
-            continue;
-          const [part] = message.content;
-          if (part.type === "text" && typeof part.text === "string")
-            message.content = part.text;
-        }
-      }
-      if (input.connection?.provider === "openai") {
-        payload.store = false;
-        payload.stream = true;
-        for (const field of [
-          "background",
-          "conversation",
-          "max_output_tokens",
-          "max_tool_calls",
-          "metadata",
-          "moderation",
-          "multi_agent",
-          "prompt",
-          "prompt_cache_retention",
-          "safety_identifier",
-          "temperature",
-          "top_logprobs",
-          "top_p",
-          "truncation",
-          "user",
-          "previous_response_id",
-        ])
-          delete payload[field];
-      }
-      body = JSON.stringify(payload);
-    }
     if (diagnostics.rejected) throw new Error("模型已拒绝请求");
     diagnostics.request(input.model.api);
     let response: Response;
     try {
       response = await fetch(input.endpoint || url, {
         ...init,
-        body,
         headers,
         redirect: "error",
       });
@@ -297,11 +198,16 @@ function startAgent(
     return diagnostics.observe(response);
   };
   async function execute(): Promise<WireEvent> {
-    const scope: { request?: typeof fetch } = { request: fetchModel };
     try {
-      const result = await fetchScope.run(scope, () =>
+      const result = await authScope.run(authOrigin(input.connection), () =>
         workDir === undefined
-          ? runTranslation(input, send, controller.signal, diagnostics)
+          ? runTranslation(
+              input,
+              send,
+              controller.signal,
+              diagnostics,
+              fetchModel,
+            )
           : runAgent(
               input,
               send,
@@ -330,8 +236,9 @@ function startAgent(
               workDir,
               workSlot,
               steering,
-              input.approvalPolicy === "each"
-                ? async (id, name, args) => {
+              input.approvalPolicy === "each" ||
+                input.workspace?.permission === "default"
+                ? async (id, name, args, parentToolCallId) => {
                     controller.signal.throwIfAborted();
                     send({ type: "started", kind: "approval", id, name });
                     const { decision } = await channel.call("item/approval", {
@@ -339,6 +246,7 @@ function startAgent(
                       id,
                       name,
                       args,
+                      parentToolCallId,
                     });
                     send({
                       type: "completed",
@@ -351,14 +259,24 @@ function startAgent(
                       throw new Error("工具执行未获批准");
                   }
                 : undefined,
+              async (args, signal) => {
+                signal?.throwIfAborted();
+                controller.signal.throwIfAborted();
+                const result = await channel.call("workspace/operation", {
+                  args,
+                });
+                const value = result.content?.[0];
+                if (value?.type !== "text")
+                  throw new Error("工作区文件响应无效");
+                return value.text;
+              },
+              fetchModel,
             ),
       );
       return {
         type: "complete",
         ...result,
-        ...(diagnostics.unknownEventCount && {
-          diagnostics: diagnostics.snapshot(),
-        }),
+        diagnostics: diagnostics.snapshot(),
       };
     } catch (error) {
       const text = error instanceof Error ? error.message : "Agent 运行失败";
@@ -370,8 +288,6 @@ function startAgent(
         message: input.key ? text.split(input.key).join("[redacted]") : text,
       };
     } finally {
-      // Late callbacks must neither retain credentials nor use the next run's transport.
-      scope.request = undefined;
       cancel();
     }
   }
@@ -522,7 +438,9 @@ lines.on("line", (line) => {
       : undefined;
   if (
     (m.method === "turn/start" && !workDir) ||
-    (resident && Boolean(input.workspace) !== work) ||
+    (resident &&
+      (input.workspace?.permission === "default" ||
+        input.workspace?.permission === "full-access") !== work) ||
     (workThread && workThread !== threadId)
   )
     return fail("workspace_isolation_required");

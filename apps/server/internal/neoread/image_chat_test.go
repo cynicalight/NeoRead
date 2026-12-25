@@ -16,6 +16,13 @@ func imageFixture(t *testing.T) (*Server, []byte) {
 	t.Helper()
 	s, _ := processingFixture(t)
 	s.Token = "test-secret"
+	doc, err := s.Store.Document("doc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.Store.File(doc), []byte("fixture original"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	data, _, err := visionProbe()
 	if err != nil {
 		t.Fatal(err)
@@ -53,7 +60,8 @@ func TestBlockImageAuthorizationAndBoundaries(t *testing.T) {
 		t.Fatal("symlink escaped analysis root")
 	}
 }
-func TestImageChatSendsPixelsAndRecordsAttachmentWithFallback(t *testing.T) {
+func TestImageChatSendsPixelsAndRecordsAttachmentWithTools(t *testing.T) {
+	piTestRuntime(t)
 	s, data := imageFixture(t)
 	layout, err := s.readLayout("doc")
 	if err != nil {
@@ -73,8 +81,13 @@ func TestImageChatSendsPixelsAndRecordsAttachmentWithFallback(t *testing.T) {
 
 	calls := 0
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" {
+			respond(w, 200, map[string]any{"data": []any{map[string]string{"id": "vision"}}})
+			return
+		}
 		calls++
 		var body struct {
+			Tools    json.RawMessage `json:"tools"`
 			Messages []struct {
 				Content json.RawMessage `json:"content"`
 			} `json:"messages"`
@@ -89,8 +102,8 @@ func TestImageChatSendsPixelsAndRecordsAttachmentWithFallback(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		if len(body.Messages) != 2 {
-			t.Error("expected system and user messages")
+		if len(body.Messages) != 2 || !strings.Contains(string(body.Tools), "read_pdf_pages") {
+			t.Error("expected document messages and page tools")
 			return
 		}
 		if err := json.Unmarshal(body.Messages[1].Content, &content); err != nil {
@@ -109,13 +122,13 @@ func TestImageChatSendsPixelsAndRecordsAttachmentWithFallback(t *testing.T) {
 		writeAPIReply(w, "Image explanation")
 	}))
 	defer api.Close()
-	config := AIConfig{Primary: "codex", Models: map[string]string{}, ImageAPI: APIConnection{URL: api.URL, Model: "vision"}, Capabilities: map[string]Capability{}}
-	config.Capabilities["image-api"] = Capability{Text: true, Vision: true, Fingerprint: configPrint(config, "image-api")}
+	config := AIConfig{Primary: "api", API: APIConnection{URL: api.URL}, Models: map[string]string{"api": "vision"}, VisionModels: map[string]string{"api": "vision"}}
+	passDocumentModel(&config, "vision", true)
 	if err := s.writeAIConfig(config); err != nil {
 		t.Fatal(err)
 	}
-	res := request(t, s, "POST", "/api/documents/doc/chat", strings.NewReader(`{"provider":"codex","prompt":"Explain","context":"source","attachments":["p1-b1","p1-b1"]}`))
-	if res.Code != 200 || !strings.Contains(res.Body.String(), "event: fallback") || !strings.Contains(res.Body.String(), "event: done") || calls != 1 {
+	res := request(t, s, "POST", "/api/documents/doc/chat", strings.NewReader(`{"provider":"api","prompt":"Explain","context":"source","attachments":["p1-b1","p1-b1"]}`))
+	if res.Code != 200 || strings.Contains(res.Body.String(), "event: fallback") || !strings.Contains(res.Body.String(), "event: done") || calls != 1 {
 		t.Fatalf("chat failed: %d %s", res.Code, res.Body.String())
 	}
 	messages := request(t, s, "GET", "/api/documents/doc/messages", nil)
@@ -123,7 +136,7 @@ func TestImageChatSendsPixelsAndRecordsAttachmentWithFallback(t *testing.T) {
 	if err := json.Unmarshal(messages.Body.Bytes(), &stored); err != nil {
 		t.Fatal(err)
 	}
-	if len(stored) != 2 || len(stored[0].Attachments) != 1 || stored[0].Attachments[0].ID != "p1-b1" || stored[1].Content != "Image explanation" {
+	if len(stored) != 2 || len(stored[0].Attachments) != 1 || stored[0].Attachments[0].ID != "p1-b1" || !strings.HasPrefix(stored[1].Content, "Image explanation\n\n阅读范围：") {
 		t.Fatalf("attachment not persisted: %+v", stored)
 	}
 	for _, want := range []string{"PREVIOUS: experimental conditions", "FOLLOWING: Figure 5 caption"} {

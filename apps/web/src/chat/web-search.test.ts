@@ -2,27 +2,32 @@ import { expect, it } from "vitest";
 import type { WebSearchConfig } from "@neoread/core";
 import { webSearchEnabled } from "./web-search";
 
-it("uses saved search permissions independently of the chat model connection", () => {
-  const config: WebSearchConfig = {
-    provider: "deepseek",
-    url: "https://search.example/v1",
-    hasKey: true,
-  };
-  const keenable: WebSearchConfig = {
-    provider: "keenable",
-    url: "https://api.keenable.ai",
-    hasKey: false,
-  };
-  for (const provider of ["api", "codex", "claude", "kimi"]) {
+it.each(["api", "codex", "claude", "kimi"])(
+  "enables public search for %s unless explicitly turned off after upgrade",
+  (provider) => {
+    const config: WebSearchConfig = {
+      provider: "deepseek",
+      url: "https://search.example/v1",
+      hasKey: true,
+    };
+    expect(webSearchEnabled(provider)).toBe(true);
     expect(webSearchEnabled(provider, config)).toBe(true);
-    expect(webSearchEnabled(provider, { ...config, provider: "" })).toBe(false);
-    expect(webSearchEnabled(provider, { ...config, hasKey: false })).toBe(
+    expect(webSearchEnabled(provider, { ...config, provider: "" })).toBe(true);
+    for (const fallback of ["auto", "deepseek", "keenable"] as const) {
+      expect(
+        webSearchEnabled(provider, {
+          provider: fallback,
+          url: "",
+          hasKey: false,
+        }),
+      ).toBe(true);
+    }
+    expect(webSearchEnabled(provider, { ...config, provider: "off" })).toBe(
       false,
     );
-    expect(webSearchEnabled(provider, keenable)).toBe(true);
-    expect(webSearchEnabled(provider, { ...keenable, provider: "" })).toBe(
-      false,
-    );
-    expect(webSearchEnabled(provider)).toBe(false);
-  }
+  },
+);
+
+it("does not enable web tools without a chat provider", () => {
+  expect(webSearchEnabled("")).toBe(false);
 });

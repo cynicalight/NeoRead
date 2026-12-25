@@ -223,6 +223,33 @@ func TestForkWorkbenchChatSessionReplaysAppliedSteering(t *testing.T) {
 	}
 }
 
+func TestForkWorkbenchChatSessionDoesNotInheritTrust(t *testing.T) {
+	s := testServer(t)
+	workspace := registerWorkspaceTest(t, s, t.TempDir())
+	source := createWorkspaceSessionTest(t, s, workspaceGlobalChatsPath, workspace.ID)
+	path := workspaceGlobalChatsPath + "/" + source.ID
+	if err := s.Store.saveMessage(Message{ID: "answer", SessionID: source.ID, Role: "assistant", Content: "回答"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Store.DB.Exec(`DELETE FROM chat_work_permissions WHERE session_id=?`, source.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ mode, want string }{{"", workReadOnly}, {workDefault, workDefault}, {workFullAccess, workReadOnly}} {
+		if tc.mode != "" {
+			workspaceRequest(t, s, "PATCH", path, jsonText(map[string]any{
+				"workPermission": tc.mode, "trustedDirectory": workspace.Directory, "workExtensions": tc.mode == workFullAccess,
+			}), 200)
+		}
+		fork := decodeBody[ChatSession](t, workspaceRequest(t, s, "POST", path+"/fork", "", 201))
+		if fork.WorkPermission != tc.want || fork.WorkExtensions || fork.WorkDirectory != workspace.Directory {
+			t.Fatalf("fork must keep the directory without inherited grants: %+v", fork)
+		}
+		if saved, err := s.Store.chatSession("", fork.ID); err != nil || saved != fork {
+			t.Fatalf("unexpected saved fork: %+v, %v", saved, err)
+		}
+	}
+}
+
 func TestForkWorkbenchChatSessionRejectsMissingCompletedAnswerAndDocumentScope(t *testing.T) {
 	s, _ := prepareConversationFixture(t)
 	t.Setenv("NEOREAD_DOCUMENTS_DIRECTORY", t.TempDir())

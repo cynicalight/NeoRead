@@ -2,6 +2,8 @@
 
 ## 内置 Pi 与模型连接
 
+Kimi Code 登录后自动读取当前账号的[模型目录](https://github.com/MoonshotAI/kimi-cli/blob/main/src/kimi_cli/auth/platforms.py)。在「设置 → Agent 连接 → Kimi Code」点「重新拉取模型列表」可立即刷新问答、工作区和翻译的可选模型。可用性以账号返回为准，空列表不会补入内置模型。旧选择不再可用时请重新选择；不会自动替换已指定的模型。临时网络故障优先沿用本次登录上次成功获取的目录，没有快照时使用内置目录。授权失效请重新登录；切换或断开账号会清除旧目录。Kimi 开放平台 API Key 连接不受影响。
+
 当前模型生成由内置 Pi worker 执行。设置中的 ChatGPT、Claude 和 Kimi Code 账号使用 Pi SDK 授权。OpenAI、Anthropic、Kimi 开放平台及兼容服务通过同一个 API 入口填写地址、协议和 Key。桌面 Go 服务启动后在后台拉起常驻 worker，通过版本化 JSONL 交换请求、模型事件、工具调用与会话进度。普通会话在同一 Pi Agent Server 中并行，原生工作区独立运行。继续时以 Go 保存的状态为准。参见[无界面验收及逐次审批](agent-server.md)。模型侧读取工具仍由 Go 校验文档、会话、权限及预算。前端继续订阅同一 SSE 事件，保存以模型完成和本地事务提交为准。
 
 `POST /api/ai/auth/{provider}` 通过 NDJSON 返回浏览器授权链接、设备验证码、`progress` 阶段（`authorizing` / `exchanging`）或终态。点击未连接卡片即发起登录，SDK 自动接收浏览器回调，不再暴露手动授权输入接口；浏览器成功页不代表本地连接已完成，只有换码、凭据保存和激活全部成功后才发送 `complete`。凭据以 NeoRead 连接为单位保存在本机。账号授权与 API Key 连接可并存，更换或断开连接会使旧能力结果失效，重新登录失败不替换旧连接。旧会话从已保存的消息和引用接续。
@@ -308,7 +310,7 @@ pi 原生 entries 保留工具调用配对、推理协议字段及压缩记录�
 
 ## 2026-10-23：联网授权与工具执行记录
 
-两个聊天 POST 入口接受可选 `webSearch: boolean`，默认 false。该值保存在用户消息，重新生成必须与原问题一致。支持范围和请求边界见 [联网搜索](web-search.md)。
+聊天 POST 入口接受可选 `webSearch: boolean`。省略时跟随已保存的联网配置，未配置时默认自动搜索；显式 false 关闭本轮。该值保存在用户消息，重新生成必须与原问题一致。支持范围和请求边界见 [联网搜索](web-search.md)。
 
 增加 `event: tool`，`data` 为统一的 `ToolActivity`：`id`、`kind`（search/web/tool）、`tool`、`title`、可选 `target`/`url`/`detail`、`status`（running/completed/failed/cancelled/unavailable/deferred）、`startedAt` 和可选 `finishedAt`。同一个 id 更新同一步；正文、思考、done 或错误不删除已有步骤。执行记录不再设固定数量上限，记录独立于回答正文，不作为 delta 追加。
 
@@ -322,9 +324,11 @@ pi 原生 entries 保留工具调用配对、推理协议字段及压缩记录�
 
 临时 `activity` 直接显示为 Trace 行，不推断历史执行记录或工具结果。实际执行步骤仍来自 `tool` 事件并按 id 更新，来源快照仍来自已保存的 `webSources`。渲染组件沿用现有 SSE、持久化、来源校验和取消语义。运行中标题、折叠高度和箭头动画尊重减少动态效果设置。开发预览位于 `/__web-search`，可切换运行中、完成、失败、取消和明暗主题，也可拖窄预览区。
 
+默认和完全权限共用 Pi 工具。默认权限的敏感调用通过 `approval` 等待决定；拒绝或请求过期不得执行，恢复历史记录不会重复授权。只有单独信任项目扩展时才加载扩展和 MCP。只读和仅编辑工作区模式使用 Pi 的文件工具，由 Go 校验每次文件操作。
+
 Work 执行记录在 `tool` 事件里增加可选的 `work` 对象。它标明工具由 Pi 或 NeoRead 执行，包含经过脱敏并限制大小的请求参数、文本输出、结构化结果、文件变更及可用的退出码和耗时。Go 宿主的文档、书库、网页和受限工作区工具与 Pi 工具共用运行 ID 和调用 ID。只有工具实际提供进度时才流式更新。取消保留已经展示的输出，迟到的进度不会覆盖终态。
 
-Work 按流中顺序交错显示提供方可见的思考、普通过程说明和工具卡。`status.workTimeline` 标识 Work 并带回已保存续跑的过程，`draft.reset=true, keep=true` 把工具回合的候选正文转成过程说明，正式回答仍只从 `delta` 提交。工具由首次出现的 `tool` 事件定位，同一调用后续事件只更新卡片。成功后按同样顺序保存到 `Message.workTimeline`。旧 Work 记录可从已保存的运行事件恢复思考和工具位置。
+Work 按流中顺序交错显示提供方可见的思考、普通过程说明和工具卡。`status.workTimeline` 标识 Work 并带回已保存续跑的过程，`draft.reset=true, keep=true` 把工具回合或插话前已正常结束的候选正文转成过程说明，正式回答仍只从 `delta` 提交。工具由首次出现的 `tool` 事件定位，同一调用后续事件只更新卡片。成功后按同样顺序保存到 `Message.workTimeline`。旧 Work 记录可从已保存的运行事件恢复思考和工具位置。
 
 普通 Chat 继续使用折叠摘要。过程文字、参数与输出留在本地对话记录中，不写入诊断日志。页面 `/__work-trace` 可切换 Work/Chat、运行中、完成、失败和取消。
 

@@ -105,6 +105,8 @@ export function getChatSession(
         if (!signal.aborted) void refreshAIConfig().catch(() => {});
       }
     },
+    resolveApproval: (active, id, decision, signal) =>
+      api.resolveChatApproval(documentId, sessionId, active.id, id, decision, signal),
     steer: (active, instruction, signal) =>
       api.steerChatRun(documentId, sessionId, active.id, instruction, signal),
     cancel: async () => {

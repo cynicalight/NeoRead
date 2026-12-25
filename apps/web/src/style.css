@@ -1416,9 +1416,16 @@ body[data-resizing] .library-sidebar {
   z-index: 1;
 }
 /* Native PDF.js highlight blending must brighten dark paper rather than
-   multiply it toward black. NeoRead annotations use the same dark-mode rule. */
+   multiply it toward black, but darken pages that keep light paper (scans).
+   NeoRead annotations and sentence hover follow the same page rule. */
 .pdf-container[data-theme="dark"] .canvasWrapper > svg.highlight {
   --blend-mode: screen;
+}
+.pdf-container[data-theme="dark"]
+  .page[data-light-paper]
+  .canvasWrapper
+  > svg.highlight {
+  --blend-mode: multiply;
 }
 .pdfViewer {
   --page-margin: 20px auto;
@@ -1453,6 +1460,11 @@ body[data-resizing] .library-sidebar {
 }
 .neoread-stage[data-theme="dark"] [class~="neoread-annotation"] {
   mix-blend-mode: screen;
+}
+.neoread-stage[data-theme="dark"]
+  .page[data-light-paper]
+  > [class~="neoread-annotation"] {
+  mix-blend-mode: multiply;
 }
 .neoread-highlight {
   position: absolute;
@@ -1704,6 +1716,22 @@ body[data-resizing] .library-sidebar {
 }
 .ai-panel .chat-messages {
   padding-top: 48px;
+}
+.chat-thread:has(> .chat-rail) .chat-messages {
+  padding-right: 40px;
+}
+.chat-thread > .chat-rail {
+  top: var(--sidebar-header-height, 48px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-rail * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+:root[data-reduced-motion="true"] .chat-rail * {
+  transition: none !important;
+  animation: none !important;
 }
 .ai-panel > [role="alert"] {
   margin-top: 48px;
@@ -2961,7 +2989,7 @@ body[data-resizing] .library-sidebar {
 /* The traffic lights are wider than the collapsed rail. */
 .app[data-platform="darwin"]
   .library-sidebar[data-collapsed]
-  + .library-main
+  + .library-trays
   .library-topbar {
   padding-left: 44px;
 }
@@ -3036,16 +3064,13 @@ body[data-resizing] .library-sidebar {
   right: -1px;
   bottom: 100%;
   display: flex;
-  gap: 2px;
-  /* Bottom padding bridges the gap so the pointer can reach the buttons. */
-  padding: 2px 3px 6px;
+  gap: 1px;
+  /* Bottom padding bridges the gap so the pointer can reach the buttons.
+     Fixed size at every page zoom: 0.7× the annotation tool dock
+     (28px buttons, 16px icons, 3px padding). */
+  padding: 2px 2px 6px;
   pointer-events: auto;
   z-index: 1;
-}
-/* On a zoomed-out PDF page the capsule shrinks with the page (PDF.js sets
-   --scale-factor to the zoom × 96/72), but never grows past its normal size. */
-.neoread-block-hover > .block-actions {
-  zoom: min(1, calc(var(--scale-factor, 1.3333) * 0.75));
 }
 /* Translucent capsule behind the buttons, excluding the pointer bridge. */
 .block-actions::before {
@@ -3060,9 +3085,15 @@ body[data-resizing] .library-sidebar {
   box-shadow: 0 2px 8px #0002;
 }
 .block-actions [data-block-action] {
+  width: 20px;
+  height: 20px;
   border-radius: 999px;
   color: var(--foreground);
   background: transparent;
+}
+.block-actions [data-block-action] svg {
+  width: 11px;
+  height: 11px;
 }
 .block-actions [data-block-action]:hover,
 .block-actions [data-block-action]:focus-visible {
@@ -3343,8 +3374,14 @@ body[data-resizing] .library-sidebar {
     transition: none;
   }
 }
-.book-detail-cover:not(:has(> .book-cover-image[data-loaded="true"])) {
+/* Reserve the PDF page before decode so the title and actions stay put. */
+.book-detail-cover:not(
+  :has(> .book-cover-image:is([data-pdf], [data-loaded="true"]))
+) {
   display: none;
+}
+.book-detail-cover > .book-cover-image[data-loaded="false"] {
+  visibility: hidden;
 }
 .book-detail-cover {
   display: flex;
@@ -4238,7 +4275,22 @@ body[data-resizing] * {
   border-left: 1px solid var(--border);
   scrollbar-width: thin;
 }
-/* Details float over the library in a sheet instead of taking list width. */
+.library-trays {
+  /* Keep the two shadows inside their half of the tray gap. */
+  --content-tray-shadow: 0 1px 3px rgb(0 0 0 / 4%), 0 0 0 1px rgb(0 0 0 / 2%);
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  container: library-trays / inline-size;
+}
+.dark .library-trays {
+  --content-tray-shadow:
+    0 1px 3px rgb(0 0 0 / 12%), 0 0 0 1px rgb(255 255 255 / 4%);
+}
+.library-trays > [data-base-ui-portal]:has(> .detail-sheet) {
+  display: contents;
+}
 .paper-library-body,
 .book-library-body {
   position: relative;
@@ -4268,18 +4320,56 @@ body[data-resizing] * {
 }
 .detail-sheet {
   position: absolute;
-  inset: 8px 8px 8px auto;
+  inset: var(--tray-gap) var(--tray-gap) var(--tray-gap) auto;
   z-index: 20;
   width: var(--paper-detail-width, 360px);
-  max-width: calc(100% - 16px);
+  max-width: calc(100% - 2 * var(--tray-gap));
   height: auto;
   gap: 0;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  box-shadow:
-    0 16px 40px -16px rgb(0 0 0 / 0.28),
-    0 2px 6px rgb(0 0 0 / 0.06);
+  overflow: clip;
+  border: 0;
+  border-radius: var(--tray-radius);
+  background: var(--background);
+  box-shadow: var(--content-tray-shadow);
+  transition: none;
+  transform-origin: right center;
+}
+.detail-sheet:is([data-starting-style], [data-ending-style]) {
+  translate: none;
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-motion="true"])
+    body:not([data-resizing])
+    .detail-sheet {
+    transition-property: opacity, scale, margin-right;
+    transition-duration: 220ms;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+    &:is([data-starting-style], [data-ending-style]) {
+      opacity: 0;
+      scale: 0.96;
+      /* In a docked row the list expands into exactly the space vacated
+         by the sheet. The sheet's text width stays fixed on reversal. */
+      margin-right: calc(-1 * var(--docked-width, 0px));
+    }
+  }
+}
+@container library-trays (min-width: 900px) {
+  .detail-sheet {
+    position: relative;
+    inset: auto;
+    flex: none;
+    --docked-width: min(var(--paper-detail-width, 360px), 100cqi - 600px);
+    width: var(--docked-width);
+    margin: var(--tray-gap) var(--tray-gap) var(--tray-gap) 0;
+    transform-origin: left center;
+  }
+  .app[data-has-tabs] .detail-sheet {
+    margin-top: 0;
+  }
+  .library-trays:has(.detail-sheet) .paper-search {
+    width: clamp(140px, 100cqi - 800px, 280px);
+  }
 }
 .detail-sheet > .paper-detail {
   flex: 1;
@@ -4294,9 +4384,25 @@ body[data-resizing] * {
   left: 0;
   margin: 0;
 }
-/* Leave the top-right corner to the sheet's close button. */
-.detail-sheet .paper-detail-body > :first-child:not(.book-detail-cover) {
-  margin-right: 24px;
+/* Keep titles clear of both corner buttons when there is no cover. */
+.detail-sheet
+  .paper-detail-body:not(
+    :has(.book-cover-image:is([data-pdf], [data-loaded="true"]))
+  ) {
+  padding-top: 44px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduced-motion="true"]) .detail-mark-read {
+    svg {
+      transition: transform 160ms ease-out;
+    }
+    &[aria-pressed="true"] svg {
+      transform: scale(1.16);
+    }
+    &:active svg {
+      transform: scale(0.9);
+    }
+  }
 }
 .paper-detail-body {
   display: flex;
@@ -4315,6 +4421,15 @@ body[data-resizing] * {
   margin-top: -8px;
   border-radius: 8px;
   background: color-mix(in oklch, var(--foreground) 6%, transparent);
+}
+.related-suggestions .paper-title-suggestion {
+  align-items: center;
+  width: 100%;
+  margin-top: 0;
+}
+.related-suggestions .paper-title-suggestion-dismiss {
+  inset-block: 0;
+  margin-block: auto;
 }
 .paper-title-suggestion-apply.paper-title-suggestion-apply {
   min-width: 0;

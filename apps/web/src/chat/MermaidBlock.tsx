@@ -2,12 +2,14 @@ import {
   memo,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
   type RefObject,
 } from "react";
-import { CodeXml, Workflow } from "lucide-react";
+import { CodeXml, Download, Workflow } from "lucide-react";
+import { staticSvg, svgPalette } from "./static-svg";
 import { Button } from "@neoread/ui/components/button";
 import {
   Tooltip,
@@ -27,6 +29,7 @@ import {
 import { t } from "../i18n";
 import {
   FullscreenButton,
+  IconAction,
   MermaidViewer,
   ZoomableDiagram,
   ZoomControls,
@@ -79,37 +82,33 @@ function ViewToggle({
  * The font the surrounding message uses. The Agent panel sets its own font on
  * an ancestor, so read it from the block and follow ancestor style changes.
  */
-function useInheritedFont(ref: RefObject<HTMLElement | null>) {
+function useDiagramStyle(ref: RefObject<HTMLElement | null>, image: boolean) {
   const [font, setFont] = useState<string>();
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
-    const read = () => setFont(getComputedStyle(element).fontFamily);
+    const read = () => {
+      const style = getComputedStyle(element);
+      setFont(image ? svgPalette(style) : style.fontFamily);
+    };
     read();
     const observer = new MutationObserver(read);
     for (let node = element.parentElement; node; node = node.parentElement)
       observer.observe(node, {
         attributes: true,
-        attributeFilter: ["style", "class"],
+        attributeFilter: ["style", "class", "data-theme"],
       });
     return () => observer.disconnect();
-  }, [ref]);
+  }, [ref, image]);
   return font;
 }
 
-/** A closed ```mermaid fence: renders the diagram, falling back to its source. */
-export default memo(function MermaidBlock({ content }: { content: string }) {
-  const source = content.replace(/\n$/, "");
+function useMermaid(source: string, font: string | undefined) {
   const theme = useSyncExternalStore(subscribeTheme, documentTheme);
-  const host = useRef<HTMLDivElement>(null);
-  const font = useInheritedFont(host);
   const [result, setResult] = useState<{
     key: string;
     value: MermaidResult;
   }>();
-  const [showCode, setShowCode] = useState(false);
-  const [zoom, setZoom] = useState(1);
-  const [fullscreen, setFullscreen] = useState(false);
   const key = mermaidKey(source, theme, font ?? "");
   const current =
     font === undefined
@@ -129,12 +128,34 @@ export default memo(function MermaidBlock({ content }: { content: string }) {
       alive = false;
     };
   }, [source, theme, font]);
+  return current;
+}
+
+export default memo(function DiagramBlock({
+  content,
+  language,
+}: {
+  content: string;
+  language: "mermaid" | "svg";
+}) {
+  const source = content.replace(/\n$/, "");
+  const host = useRef<HTMLDivElement>(null);
+  const image = language === "svg";
+  const style = useDiagramStyle(host, image);
+  const mermaid = useMermaid(source, image ? undefined : style);
+  const current = useMemo(
+    () => (image && style ? staticSvg(source, style) : mermaid),
+    [image, source, style, mermaid],
+  );
+  const [showCode, setShowCode] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const [fullscreen, setFullscreen] = useState(false);
   let body;
   if (current && !current.ok)
     body = (
       <CodeBlock
         content={content}
-        language="mermaid"
+        language={language}
         notice={
           current.reason === "too-large"
             ? t("图表过大，已显示源码")
@@ -147,7 +168,7 @@ export default memo(function MermaidBlock({ content }: { content: string }) {
     body = (
       <CodeBlock
         content={content}
-        language="mermaid"
+        language={language}
         actions={
           current && <ViewToggle showCode onToggle={() => setShowCode(false)} />
         }
@@ -157,11 +178,24 @@ export default memo(function MermaidBlock({ content }: { content: string }) {
     body = (
       <div className="markdown-code markdown-mermaid">
         <div className="code-toolbar">
-          <span>mermaid</span>
+          <span>{language}</span>
           <span className="code-toolbar-actions">
             <ZoomControls zoom={zoom} onZoom={setZoom} />
             <FullscreenButton onOpen={() => setFullscreen(true)} />
             <ViewToggle showCode={false} onToggle={() => setShowCode(true)} />
+            {image && (
+              <IconAction
+                label={t("下载 SVG")}
+                onClick={() => {
+                  const link = document.createElement("a");
+                  link.href = current.svg;
+                  link.download = "diagram.svg";
+                  link.click();
+                }}
+              >
+                <Download aria-hidden="true" />
+              </IconAction>
+            )}
             <CopyButton label={t("复制代码")} onCopy={() => copyText(source)} />
           </span>
         </div>

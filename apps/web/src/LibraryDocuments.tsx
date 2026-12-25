@@ -29,7 +29,7 @@ import { ExportDocumentDialog } from "./ExportDocumentDialog";
 import { DocumentBatchBar } from "./DocumentBatchBar";
 import { CategoryDialog } from "./papers/CategoryDialog";
 import { addTags } from "./papers/actions";
-import { hasTag, paperCategories, paperTags } from "./papers/model";
+import { hasTag, paperCategories, paperTags, statusLabels } from "./papers/model";
 import { useBookUI } from "./papers/state";
 import { useClickIntent } from "./DetailSheet";
 import { useReaderStore } from "./store";
@@ -434,11 +434,7 @@ export function LibraryDocuments({
                 />
               </div>
               <p className="book-status">
-                {doc.percentage > 0
-                  ? t("已读 {{percent}}%", {
-                      percent: Math.round(doc.percentage * 100),
-                    })
-                  : t("还未开始阅读")}
+                {statusLabels[doc.readingStatus]} · {Math.round(doc.percentage * 100)}%
                 <span>{(doc.size / 1024 / 1024).toFixed(1)} MB</span>
               </p>
             </ContextMenuTrigger>

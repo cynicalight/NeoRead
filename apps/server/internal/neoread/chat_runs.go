@@ -65,6 +65,19 @@ type chatRun struct {
 	steerQueue    chan chatRunInstruction
 }
 
+// Keep replay cursors stable, but an approval dialog and its unredacted
+// arguments belong only to the live run, never to a persisted event stream.
+func (r *chatRun) savedEvents() []chatRunEvent {
+	out := make([]chatRunEvent, 0, len(r.events)+1)
+	for _, e := range r.events {
+		if e.Event == "approval" {
+			e = chatRunEvent{"item", json.RawMessage(`{"kind":"approval","phase":"expired"}`)}
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
 func (r *chatRun) Header() http.Header { return r.header }
 func (r *chatRun) WriteHeader(int)     {}
 func (r *chatRun) Write([]byte) (int, error) {
@@ -259,7 +272,7 @@ func (s *Server) startManagedSessionChat(admission, parent context.Context, sess
 	}
 	s.chatRuns[sessionID] = run
 	s.logSkillAttachment(ctx, skill)
-	chat := &chatInput{WebAPI: searchAPIConnection(config), WebSearch: user.WebSearch, server: s, SessionID: sessionID, WorkDirectory: session.WorkDirectory, WorkPermission: session.WorkPermission, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: text, History: history, ReadingLocation: user.ReadingLocation, Skill: skill}
+	chat := &chatInput{WebAPI: searchAPIConnection(config), WebSearch: user.WebSearch, server: s, SessionID: sessionID, WorkDirectory: session.WorkDirectory, WorkPermission: session.WorkPermission, WorkExtensions: session.WorkExtensions, AutomationSession: session.Automation, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: text, History: history, ReadingLocation: user.ReadingLocation, Skill: skill}
 	chat.appliedInstructions = appliedInstructions
 	chat.Libraries, chat.DocumentIDs = user.Libraries, user.DocumentIDs
 	chat.libraryResourceIDs = libraryIDs
@@ -332,7 +345,7 @@ func (s *Server) finishChatRun(ctx context.Context, run *chatRun) {
 	}
 	run.record.FinishedAt = now()
 	run.finishInstructions()
-	run.record.Events = append(append([]chatRunEvent{}, run.events...), *terminal)
+	run.record.Events = append(run.savedEvents(), *terminal)
 	// Publish the terminal frame after the transcript save and worker cleanup.
 	var err error
 	if run.record.AutomationRunID != "" {
@@ -388,6 +401,12 @@ func (s *Server) sessionRunEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		events = record.Events
 		prior = record.Prior
+		if len(record.Instructions) != 0 {
+			var boundary steerBoundary
+			for i := range events {
+				boundary.restore(&events[i])
+			}
+		}
 		if len(events) == 0 || (events[len(events)-1].Event != "done" && events[len(events)-1].Event != "error") {
 			event := "error"
 			message := "运行已中断，可重新生成"
@@ -410,7 +429,7 @@ func (s *Server) sessionRunEvents(w http.ResponseWriter, r *http.Request) {
 	controller := http.NewResponseController(w)
 	seq := 0
 	send := func(e chatRunEvent) error {
-		if !items && (e.Event == "item" || e.Event == "approval") {
+		if !items && e.Event == "item" {
 			return nil
 		}
 		seq++

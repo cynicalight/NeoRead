@@ -26,9 +26,11 @@ func TestAgentCLIWorkbenchParity(t *testing.T) {
 	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 	for _, tc := range []struct {
 		permission, library string
-		web                 bool
+		web, extensions     bool
 	}{
-		{workReadOnly, "papers", true}, {workWorkspaceWrite, "books", false}, {"workspace-native", "papers,books", true}, {workFullAccess, "papers", true}, {workFullAccess, "books", false},
+		{workReadOnly, "papers", true, false}, {workWorkspaceWrite, "books", false, false},
+		{workDefault, "papers,books", true, false}, {workFullAccess, "papers", true, false},
+		{workFullAccess, "books", false, true},
 	} {
 		t.Run(tc.permission+"-"+tc.library, func(t *testing.T) {
 			payloads := make(chan map[string]any, 2)
@@ -74,10 +76,12 @@ func TestAgentCLIWorkbenchParity(t *testing.T) {
 			ws := registerWorkspaceTest(t, s, o.Workspace)
 			session := createWorkspaceSessionTest(t, s, workspaceGlobalChatsPath, ws.ID)
 			path := workspaceGlobalChatsPath + "/" + session.ID
-			fields := map[string]string{"workPermission": tc.permission}
-			if grantsNativeTools(tc.permission) {
+			fields := map[string]any{"workPermission": tc.permission}
+			if tc.permission == workFullAccess {
 				fields["trustedDirectory"] = ws.Directory
+				fields["workExtensions"] = tc.extensions
 				o.ConfirmWorkspace = ws.Directory
+				o.TrustExtensions = tc.extensions
 			}
 			workspaceRequest(t, s, "PATCH", path, jsonText(fields), 200)
 			input := map[string]any{"provider": "api", "context": "", "prompt": o.Prompt, "libraries": strings.Split(o.Library, ","), "webSearch": tc.web}
@@ -108,7 +112,7 @@ func TestAgentCLIWorkbenchParity(t *testing.T) {
 			}
 			t.Logf("web=%t tools=%v", tc.web, names)
 			for _, name := range []string{"fixture_extension", "mcp__fixture__ping"} {
-				if slices.Contains(names, name) != grantsNativeTools(o.Permission) {
+				if slices.Contains(names, name) != tc.extensions {
 					t.Errorf("unexpected dynamic tool policy: %s", name)
 				}
 			}
@@ -146,6 +150,7 @@ func TestAgentCLIWebImport(t *testing.T) {
 		t.Skip("POSIX shell fixture")
 	}
 	piTestRuntime(t)
+	failPublicWebRequests(t)
 	const modelKey, searchKey = "model-only", "search-only"
 	var calls, web atomic.Int32
 	var o AgentOptions
@@ -216,7 +221,13 @@ func TestAgentCLIWebImport(t *testing.T) {
 	o.SearchKey = searchKey
 	var out bytes.Buffer
 	approvals := 0
-	if err := RunAgent(t.Context(), o, modelKey, &out, func(_ context.Context, q string) bool { approvals++; return strings.Contains(q, "本次允许工具") }); err != nil {
+	if err := RunAgent(t.Context(), o, modelKey, &out, func(_ context.Context, q string, _ bool) string {
+		approvals++
+		if !strings.Contains(q, "本次允许工具") {
+			t.Fatal("unexpected confirmation")
+		}
+		return "approve"
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if approvals != 5 || web.Load() != 2 || calls.Load() != 6 || strings.Contains(out.String(), searchKey) || strings.Contains(out.String(), modelKey) {
@@ -236,8 +247,8 @@ func TestAgentCLIWebImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopened, err := store.chatSession("", sessionID)
-	if err != nil || reopened.WorkPermission != workReadOnly {
-		t.Fatal("retained library inherited native access", err)
+	if err != nil || reopened.WorkPermission != workReadOnly || reopened.WorkExtensions || reopened.WorkDirectory != o.Workspace {
+		t.Fatal("retained library inherited native access or lost the selected directory", err)
 	}
 	actual, err := os.ReadFile(store.File(docs[0]))
 	if err != nil {
@@ -255,7 +266,7 @@ func TestAgentCLIWorkbenchInputs(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		sent.Add(1)
-		for _, expected := range []string{"skill-proof", "attachment-proof", "data:image/png;base64,", "workspace_read", "library_status", "指定文档 ID"} {
+		for _, expected := range []string{"skill-proof", "attachment-proof", "data:image/png;base64,", `"read"`, "library_status", "指定文档 ID"} {
 			if !bytes.Contains(raw, []byte(expected)) {
 				t.Errorf("missing %q", expected)
 			}
@@ -269,6 +280,7 @@ func TestAgentCLIWorkbenchInputs(t *testing.T) {
 	}))
 	defer server.Close()
 	o := agentAPIOptions(t, server.URL)
+	o.WebSearch = new(false)
 	o.Seeds = []string{"paper.pdf"}
 	o.Documents = []string{"paper.pdf"}
 	o.Attachments = []string{"note.md", "image.png"}
@@ -327,7 +339,7 @@ func TestAgentCLICheckpointAndProbe(t *testing.T) {
 		case 2:
 			writeAPIReply(w, fmt.Sprint(last.Content))
 		case 3:
-			writeToolReply(w, "workspace_read", `{"path":"proof.txt"}`)
+			writeToolReply(w, "read", `{"path":"proof.txt"}`)
 		case 4:
 			if !strings.Contains(jsonText(body), "saved-tool-result") {
 				t.Error("missing tool result")
@@ -354,8 +366,11 @@ func TestAgentCLICheckpointAndProbe(t *testing.T) {
 	}
 	var out bytes.Buffer
 	var questions []string
-	err := RunAgent(t.Context(), o, "", &out, func(_ context.Context, question string) bool { questions = append(questions, question); return true })
-	if err != nil || calls.Load() != 5 || len(questions) != 2 || !strings.Contains(questions[0], "workspace_read") || !strings.Contains(questions[1], "检查点") || !strings.Contains(out.String(), `"event":"continued"`) {
+	err := RunAgent(t.Context(), o, "", &out, func(_ context.Context, question string, _ bool) string {
+		questions = append(questions, question)
+		return "approve"
+	})
+	if err != nil || calls.Load() != 5 || len(questions) != 2 || !strings.Contains(questions[0], `"read"`) || !strings.Contains(questions[1], "检查点") || !strings.Contains(out.String(), `"event":"continued"`) {
 		t.Fatalf("resume: %v, calls=%d questions=%d", err, calls.Load(), len(questions))
 	}
 }
@@ -388,6 +403,7 @@ func TestAgentCLISteer(t *testing.T) {
 }
 func TestAgentCLIWebCancellation(t *testing.T) {
 	piTestRuntime(t)
+	failPublicWebRequests(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var model, search atomic.Int32
@@ -416,15 +432,25 @@ func TestAgentCLIWebCancellation(t *testing.T) {
 		t.Fatalf("unexpected cancellation %v model=%d search=%d", err, model.Load(), search.Load())
 	}
 }
-func TestAgentCLIWebRequiresConfig(t *testing.T) {
-	yes := true
+func TestAgentCLIWebWithoutSearchKey(t *testing.T) {
+	piTestRuntime(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		if !bytes.Contains(raw, []byte(`"name":"web_search"`)) || !bytes.Contains(raw, []byte(`"name":"web_fetch"`)) || bytes.Contains(raw, []byte(`"ori_question"`)) {
+			t.Error("expected query-only web tools")
+		}
+		writeAPIReply(w, "ok")
+	}))
+	defer server.Close()
 	for _, p := range []string{workReadOnly, workFullAccess} {
-		o := agentAPIOptions(t, "http://127.0.0.1:1")
-		o.WebSearch = &yes
+		o := agentAPIOptions(t, server.URL)
 		o.Permission = p
 		o.ConfirmWorkspace = o.Workspace
-		if err := RunAgent(t.Context(), o, "", io.Discard, nil); err == nil || !strings.Contains(err.Error(), "搜索 API") {
-			t.Fatal("missing search config", err)
+		if p == workFullAccess {
+			o.WebSearch = new(true)
+		}
+		if err := RunAgent(t.Context(), o, "", io.Discard, nil); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

@@ -135,6 +135,7 @@ func TestConferenceMatcherOnlyTrustsMainConferenceNames(t *testing.T) {
 		{"Annual Meeting of the Association for Computational Linguistics", "ACL"},
 		{"Conference on Empirical Methods in Natural Language Processing", "EMNLP"},
 		{"IEEE/CVF Conference on Computer Vision and Pattern Recognition", "CVPR"},
+		{"IEEE/CVF Conference on Computer Vision &amp; Pattern Recognition", "CVPR"},
 		{"IEEE International Conference on Computer Vision", "ICCV"},
 		{"European Conference on Computer Vision", "ECCV"},
 		{"ICLR Workshop", ""},
@@ -148,6 +149,18 @@ func TestConferenceMatcherOnlyTrustsMainConferenceNames(t *testing.T) {
 		conference, ok := matchConference(tc.venue)
 		if ok != (tc.abbreviation != "") || conference.Abbreviation != tc.abbreviation {
 			t.Errorf("%q: %+v %v", tc.venue, conference, ok)
+		}
+	}
+}
+
+func TestConferenceNameDecodesOnlyTerminatedEntities(t *testing.T) {
+	for in, want := range map[string]string{
+		"Computer Vision &amp; Pattern Recognition": "computer vision and pattern recognition",
+		"AT&T Labs R&D":   "at and t labs r and d",
+		"&notation &copy": "and notation and copy",
+	} {
+		if got := normalizeConferenceName(in); got != want {
+			t.Errorf("normalizeConferenceName(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

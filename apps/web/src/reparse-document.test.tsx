@@ -42,10 +42,7 @@ vi.mock("pdfjs-dist", () => ({
 }));
 import { BookCoverImage } from "./book-cover";
 import { AssistanceControls } from "./translation/AssistanceControls";
-import {
-  observeReparsedLayouts,
-  reparseDocument,
-} from "./reparse-document";
+import { observeReparsedLayouts, reparseDocument } from "./reparse-document";
 
 const acceptedAt = "2026-11-14T00:00:00Z";
 function job(documentId: string, patch: Partial<Processing> = {}): Processing {
@@ -183,6 +180,28 @@ it("reloads a missing EPUB cover once the reparse publishes", async () => {
   observeReparsedLayouts([published(doc.id)]);
   await settle();
   expect(cover()).toBeDefined();
+});
+
+it("ignores a late prefetch error after publishing a new PDF thumbnail", async () => {
+  const doc = { id: "late-cover", type: "pdf", title: "PDF" } as Document;
+  const { getPage } = renderablePDF();
+  const stale = document.createElement("img");
+  const create = vi.spyOn(window, "Image").mockImplementation(function () {
+    return stale;
+  });
+  try {
+    BookCoverImage.preload(doc);
+    await act(async () => reparseDocument(doc));
+    observeReparsedLayouts([published(doc.id)]);
+    await settle();
+    stale.dispatchEvent(new Event("error"));
+    await settle();
+    expect(getPage).toHaveBeenCalledOnce();
+    await act(async () => root.render(<BookCoverImage doc={doc} />));
+    expect(cover()).toMatch(/late-cover\?v=[1-9]\d+$/);
+  } finally {
+    create.mockRestore();
+  }
 });
 
 it("renders and saves a fresh PDF first page after publication", async () => {

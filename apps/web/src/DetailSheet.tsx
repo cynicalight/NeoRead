@@ -45,6 +45,14 @@ export function useClickIntent(current: string | null | undefined) {
   }, [pending, cancel]);
   const defer = useCallback((id: string, run: () => void) => {
     window.clearTimeout(timer.current);
+    // A still-visible sheet can reverse its exit like an in-place switch.
+    if (
+      document.querySelector("[data-neoread-library-detail][data-ending-style]")
+    ) {
+      setPending(null);
+      run();
+      return;
+    }
     setPending(id);
     timer.current = window.setTimeout(() => {
       setPending(null);
@@ -55,8 +63,8 @@ export function useClickIntent(current: string | null | undefined) {
 }
 
 /**
- * Library details float over the list in a non-modal sheet: opening one never
- * reflows the list, and rows stay clickable to switch the item shown.
+ * Dock beside the list when there is room. The non-modal sheet keeps the
+ * list interactive in both docked and floating layouts.
  */
 export function DetailSheet({
   open,
@@ -69,7 +77,7 @@ export function DetailSheet({
 }: {
   open: boolean;
   onClose: () => void;
-  /** The library body the sheet floats over. */
+  /** Library body used to locate the active tray group. */
   container: HTMLElement | null;
   label: string;
   width?: number;
@@ -114,7 +122,9 @@ export function DetailSheet({
       disablePointerDismissal
     >
       <SheetContent
-        container={container}
+        container={
+          container.closest<HTMLElement>(".library-trays") ?? container
+        }
         showOverlay={false}
         // Focus stays in the list so arrow keys keep moving between items.
         initialFocus={false}

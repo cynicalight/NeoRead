@@ -68,7 +68,7 @@ func (s *Store) migrateOrganization() error {
 		}
 	}
 	if !columns["reading_status"] {
-		if _, err = tx.Exec("UPDATE documents SET reading_status=CASE WHEN percentage>=0.98 THEN 'done' WHEN percentage>0 THEN 'reading' ELSE 'unread' END"); err != nil {
+		if _, err = tx.Exec("UPDATE documents SET reading_status='reading' WHERE percentage>0"); err != nil {
 			return err
 		}
 	}

@@ -2,6 +2,7 @@
 import { useReaderStore } from "../store";
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
 import { PDFSentenceHover } from "./pdf-sentence-hover";
+import { pdfPaperChange } from "../readers/pdf-paper";
 let host: HTMLDivElement, hover: PDFSentenceHover;
 const animations: { finish: () => void; cancel: ReturnType<typeof vi.fn> }[] =
   [];
@@ -92,4 +93,41 @@ it("clips highlights to the visible reader, honors reduced motion, and cleans up
   expect(Element.prototype.animate).not.toHaveBeenCalled();
   hover.destroy();
   expect(layers()).toHaveLength(0);
+});
+it("blends each pane by its own paper and follows a page sampled during hover", () => {
+  host.innerHTML =
+    '<div class="pdf-container"><div class="page">original</div></div>' +
+    '<div class="translation-document"><p>translation</p></div>';
+  for (const pane of host.querySelectorAll<HTMLElement>(
+    ".pdf-container, .translation-document",
+  ))
+    pane.getBoundingClientRect = () => new DOMRect(0, 0, 300, 100);
+  const page = host.querySelector(".page")!;
+  const rangeOf = (selector: string) => {
+    const r = document.createRange();
+    r.selectNodeContents(host.querySelector(selector)!.firstChild!);
+    return r;
+  };
+  const blends = () =>
+    [...layers()].map((layer) => (layer as HTMLElement).style.mixBlendMode);
+  host.dataset.theme = "dark";
+  // Linked hover: recolored original and dark translation both brighten.
+  hover.show("linked", [rangeOf(".page"), rangeOf(".translation-document p")]);
+  expect(blends()).toEqual(["screen"]);
+  // Sampling marks a scan mid-hover: the same sentence repaints, and the
+  // translation keeps brightening its dark pane in a layer of its own.
+  page.setAttribute("data-light-paper", "");
+  hover.show("linked", [rangeOf(".page"), rangeOf(".translation-document p")]);
+  expect(blends()).toEqual(["multiply", "screen"]);
+  // A mark elsewhere leaves the hover alone; one under it repaints at once.
+  const current = layers()[0];
+  host.dispatchEvent(new Event(pdfPaperChange, { bubbles: true }));
+  expect(layers()[0]).toBe(current);
+  page.removeAttribute("data-light-paper");
+  page.dispatchEvent(new Event(pdfPaperChange, { bubbles: true }));
+  expect(blends()).toEqual(["screen"]);
+  // Light theme darkens every pane.
+  host.dataset.theme = "light";
+  hover.show("light", [rangeOf(".page"), rangeOf(".translation-document p")]);
+  expect(blends().slice(-1)).toEqual(["multiply"]);
 });

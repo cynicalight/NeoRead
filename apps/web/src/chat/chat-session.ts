@@ -3,6 +3,8 @@ import {
   api,
   chat,
   RequestError,
+  type ChatApproval,
+  type ChatApprovalDecision,
   type ChatStreamEvent,
 } from "@neoread/api";
 import type {
@@ -24,6 +26,7 @@ import {
 import { t } from "../i18n";
 export type ChatInput = {
   webSearch?: boolean;
+  approvalPolicy?: ChatRun["approvalPolicy"];
   skill?: string;
   libraries?: LibraryMode[];
   documentIds?: string[];
@@ -36,6 +39,25 @@ export type ChatInput = {
   references: SourceReference[];
   attachments: (ImageAttachment & { file?: File })[];
 };
+
+function savedQuestionInput(question: Message, provider: string): ChatInput {
+  return {
+    userMessageId: question.id,
+    provider,
+    prompt: question.content,
+    context: question.context ?? "",
+    references: question.references ?? [],
+    attachments: question.attachments ?? [],
+    readingLocation: question.readingLocation,
+    // Go omits false in history; omitting it on a request would opt into defaults.
+    webSearch: question.webSearch ?? false,
+    approvalPolicy: question.chatRun?.approvalPolicy,
+    skill: question.skill,
+    libraries: question.libraries,
+    documentIds: question.documentIds,
+  };
+}
+
 /**
  * Passages the current attempt of an unsaved answer has actually read. `keys`
  * keeps its identity until it changes, so renderers can memoize on it.
@@ -47,7 +69,21 @@ export type LiveReadSources = {
 };
 type LiveWorkPart = WorkTimelinePart | { kind: "draft"; text: string };
 
+type PendingApproval = {
+  request: ChatApproval;
+  cancelExpiry: () => void;
+  submitting?: boolean;
+  error?: string;
+};
+
+function clearApprovals(pending: PendingAnswer) {
+  if (!pending.approvals) return;
+  for (const approval of pending.approvals) approval.cancelExpiry();
+  pending.approvals = undefined;
+}
+
 export type PendingAnswer = {
+  approvals?: PendingApproval[];
   tools?: ToolActivity[];
   workTimeline?: LiveWorkPart[];
   reasoning?: string;
@@ -115,6 +151,7 @@ function mergeRun(previous: ChatRun | undefined, run: ChatRun) {
 }
 
 function stopPendingAnswer(pending: PendingAnswer) {
+  clearApprovals(pending);
   pending.phase = "cancelled";
   pending.notice = "";
   pending.activity = undefined;
@@ -167,6 +204,12 @@ export interface ChatTransport {
   ) => Promise<void>;
   replay?: ChatTransport["resume"];
   cancel?: () => Promise<unknown>;
+  resolveApproval?: (
+    run: ChatRun,
+    id: string,
+    decision: ChatApprovalDecision,
+    signal: AbortSignal,
+  ) => Promise<unknown>;
   steer?: (
     run: ChatRun,
     instruction: Pick<ChatRunInstruction, "id" | "text">,
@@ -299,19 +342,7 @@ export class ChatSession {
             run: last.chatRun,
             notice: t("上一轮回答未完成，可重新生成。"),
             fallback: "",
-            input: {
-              userMessageId: last.id,
-              provider: "",
-              prompt: last.content,
-              context: last.context ?? "",
-              references: last.references ?? [],
-              attachments: last.attachments ?? [],
-              readingLocation: last.readingLocation,
-              webSearch: last.webSearch,
-              skill: last.skill,
-              libraries: last.libraries,
-              documentIds: last.documentIds,
-            },
+            input: savedQuestionInput(last, ""),
             controller: new AbortController(),
           };
           messageKeys[last.id] = `${this.active.key}-user`;
@@ -334,19 +365,7 @@ export class ChatSession {
           const question = messages.find((m) => m.id === run.userMessageId);
           if (question)
             void this.generate(
-              {
-                userMessageId: question.id,
-                provider: run.provider,
-                prompt: question.content,
-                context: question.context ?? "",
-                references: question.references ?? [],
-                attachments: question.attachments ?? [],
-                readingLocation: question.readingLocation,
-                webSearch: question.webSearch,
-                skill: question.skill,
-                libraries: question.libraries,
-                documentIds: question.documentIds,
-              },
+              savedQuestionInput(question, run.provider),
               this.active,
               run,
             );
@@ -401,6 +420,7 @@ export class ChatSession {
   dispose() {
     this.alive = false;
     this.serial++;
+    if (this.active) clearApprovals(this.active);
     this.active?.controller.abort();
     this.query?.abort();
     if (this.frame) cancelAnimationFrame(this.frame);
@@ -416,6 +436,44 @@ export class ChatSession {
       ...structuredClone(input),
       userMessageId: randomUUID().replaceAll("-", ""),
     });
+  }
+  private endApproval(pending: PendingAnswer, id: string) {
+    const item = pending.approvals?.find((entry) => entry.request.id === id);
+    if (!item) return;
+    item.cancelExpiry();
+    pending.approvals = pending.approvals?.filter((entry) => entry !== item);
+    this.flush();
+  }
+  async resolveApproval(request: ChatApproval, decision: ChatApprovalDecision) {
+    const pending = this.active;
+    const run = pending?.run;
+    const item = pending?.approvals?.find((entry) => entry.request === request);
+    if (
+      !this.alive || pending?.phase !== "generating" ||
+      run?.status !== "running" || !this.io.resolveApproval ||
+      !item || item.submitting || (decision === "session" && !request.canRemember)
+    ) return;
+    if (Date.parse(request.deadline) <= Date.now()) {
+      this.endApproval(pending, request.id);
+      return;
+    }
+    const submitting = { ...item, submitting: true, error: undefined };
+    pending.approvals = pending.approvals?.map((entry) => entry === item ? submitting : entry);
+    this.flush();
+    try {
+      await this.io.resolveApproval(run, request.id, decision, pending.controller.signal);
+    } catch (error) {
+      // Another viewer, cancellation or the deadline can settle the request first.
+      if (!pending.approvals?.includes(submitting)) return;
+      if (!(error instanceof RequestError && error.status === 409)) {
+        pending.approvals = pending.approvals.map((entry) => entry === submitting
+          ? { ...item, error: t("未能确认审批结果，请重试。") }
+          : entry);
+        this.flush();
+        return;
+      }
+    }
+    this.endApproval(pending, request.id);
   }
   async sendInstruction(text: string): Promise<void> {
     const pending = this.active;
@@ -505,6 +563,7 @@ export class ChatSession {
           : this.state.archived,
     });
     const streamState = { terminal: false, received: false };
+    let seenApprovals: Set<string> | undefined;
     let nextWorkBlock = false;
     const journal = this.io.steer ? new InstructionJournal() : undefined;
     const accepted = (run: ChatRun) => {
@@ -530,11 +589,39 @@ export class ChatSession {
           },
         };
       }
+      if (event.event === "approval_end") {
+        (seenApprovals ??= new Set()).add(event.data.id);
+        this.endApproval(pending, event.data.id);
+        return;
+      }
+      if (event.event === "approval") {
+        const request = event.data;
+        const run = pending.run;
+        if (
+          !this.io.resolveApproval || !this.sessionId ||
+          !this.acceptsRun(run, pending) || run.status !== "running" ||
+          request.threadId !== this.sessionId || request.turnId !== run.id ||
+          seenApprovals?.has(request.id)
+        ) return;
+        (seenApprovals ??= new Set()).add(request.id);
+        const remaining = Date.parse(request.deadline) - Date.now();
+        if (remaining <= 0) return;
+        // The session outlives either viewer. Expire even while its panel is closed.
+        const timer = setTimeout(() => this.endApproval(pending, request.id), remaining);
+        pending.approvals = [
+          ...(pending.approvals ?? []),
+          { request, cancelExpiry: () => clearTimeout(timer) },
+        ];
+        this.flush();
+        return;
+      }
       if (event.event === "run_instruction") {
         if (this.receiveInstruction(pending, event.data) || placed)
           this.flush();
         return;
       }
+      if (event.event === "done" || event.event === "error" || event.event === "fallback")
+        clearApprovals(pending);
       if (event.event === "fallback") pending.readSources = undefined;
       if (event.event === "read_sources") {
         const { runId, attemptId, keys } = event.data;
@@ -714,6 +801,7 @@ export class ChatSession {
       }
     } finally {
       if (this.current(serial)) {
+        clearApprovals(pending);
         if (replacing && !streamState.received) {
           pending.content = replacing.content;
           pending.draft = replacing.draft;
@@ -1008,6 +1096,9 @@ export class ChatSession {
       const messageKeys = { ...this.state.messageKeys };
       if (sameUser) {
         messageKeys[user.id] = `${pending.key}-user`;
+        const webSearch = user.webSearch ?? false;
+        if (pending.input.webSearch !== webSearch)
+          pending.input = { ...pending.input, webSearch };
         if (
           this.acceptsRun(user.chatRun, pending) &&
           (!pending.run || pending.run.id === user.chatRun.id)

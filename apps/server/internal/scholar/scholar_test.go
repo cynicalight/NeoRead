@@ -69,6 +69,12 @@ func newFixture(t *testing.T) (*Client, *fixture) {
 			http.NotFound(w, r)
 			return
 		}
+		if strings.Contains(r.URL.Path, "entities") {
+			w.Write([]byte(`{"message":{"type":"journal-article","title":["Q&amp;A &lt;Retrieval&gt; at AT&T"],
+ "container-title":["Information Processing &amp; Management"],"publisher":"Elsevier &amp; Co",
+ "author":[{"given":"Pat","family":"O&#39;Brien"},{"name":"R&amp;D Group"}]}}`))
+			return
+		}
 		w.Write([]byte(crossref))
 	})
 	mux.HandleFunc("/s2/", func(w http.ResponseWriter, r *http.Request) {
@@ -150,6 +156,30 @@ func TestResolveDOIFindsOpenAccessPDF(t *testing.T) {
 	}
 	if string(r.PDF) != pdfBytes || r.Metadata.DOI != "10.1000/oa" || r.Metadata.Abstract != "Published & reviewed." || r.Metadata.Creators[1].Name != "Google Brain" || r.Metadata.Date != "2017-12" {
 		t.Fatalf("%+v", r.Metadata)
+	}
+}
+
+func TestCrossrefDecodesHTMLEntities(t *testing.T) {
+	c, _ := newFixture(t)
+	m, err := c.crossref(context.Background(), "10.1000/entities")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Title != "Q&A <Retrieval> at AT&T" || m.Venue != "Information Processing & Management" || m.Publisher != "Elsevier & Co" || m.Creators[0].Family != "O'Brien" || m.Creators[1].Name != "R&D Group" {
+		t.Fatalf("%+v", m)
+	}
+}
+
+func TestCleanDecodesOnlyTerminatedEntities(t *testing.T) {
+	for in, want := range map[string]string{
+		"Information  Processing &amp; Management": "Information Processing & Management",
+		"&lt;b&gt; &quot;x&quot; &#39;y&#x27;":     `<b> "x" 'y'`,
+		"AT&T Labs R&D":                            "AT&T Labs R&D",
+		"&notation and Law &copy Econ":             "&notation and Law &copy Econ",
+	} {
+		if got := clean(in); got != want {
+			t.Errorf("clean(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 

@@ -460,10 +460,11 @@ func (s *Server) requestTranslation(w http.ResponseWriter, r *http.Request) {
 }
 
 func parseTranslation(raw, source string) ([]TranslationSentence, error) {
-	return parseTranslationSource(raw, source, true)
+	return parseTranslationSource(raw, translationParagraph{Source: source}, true)
 }
 
-func parseTranslationSource(raw, source string, repairPDF bool) ([]TranslationSentence, error) {
+func parseTranslationSource(raw string, paragraph translationParagraph, repairPDF bool) ([]TranslationSentence, error) {
+	source := paragraph.Source
 	raw = strings.TrimSpace(raw)
 	if strings.HasPrefix(raw, "```") {
 		if i := strings.IndexByte(raw, '\n'); i >= 0 {
@@ -476,6 +477,9 @@ func parseTranslationSource(raw, source string, repairPDF bool) ([]TranslationSe
 	}
 	if json.Unmarshal([]byte(raw), &out) != nil || len(out.Sentences) == 0 {
 		return nil, errors.New("译文格式不完整，请重试此段")
+	}
+	if repairPDF && !paragraph.restoreCitations(out.Sentences) {
+		return nil, errors.New("上标引用与原文不符，请重试此段")
 	}
 	var joined strings.Builder
 	for i, sentence := range out.Sentences {

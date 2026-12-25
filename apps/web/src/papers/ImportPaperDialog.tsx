@@ -19,6 +19,7 @@ import {
 } from "@neoread/ui/components/dialog";
 import { toast } from "sonner";
 import { libraryModes } from "../LibraryModeSwitcher";
+import { WorkbenchLogo } from "../LibraryWorkbenchButton";
 import { importReference } from "./actions";
 import { paperCategories } from "./model";
 import { usePaperUI } from "./state";
@@ -30,10 +31,12 @@ export function ImportPaperDialog({
   open,
   onOpenChange,
   onChooseFiles,
+  onSearch,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onChooseFiles: (folder: string) => void;
+  onSearch: (prompt: string) => void;
 }) {
   const [migration, setMigration] = useState<"zotero" | "endnote" | null>(null);
   const [ref, setRef] = useState("");
@@ -94,7 +97,11 @@ export function ImportPaperDialog({
     );
   return (
     <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
-      <DialogContent data-tour="import-dialog" className="sm:max-w-md">
+      <DialogContent
+        data-tour="import-dialog"
+        className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md"
+        finalFocus={() => !useReaderStore.getState().workbench?.active}
+      >
         <DialogHeader>
           <DialogTitle>{t("导入论文")}</DialogTitle>
           <DialogDescription className="sr-only">
@@ -175,6 +182,28 @@ export function ImportPaperDialog({
               </SelectContent>
             </Select>
           </div>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-auto min-h-8 whitespace-normal"
+            disabled={busy}
+            onClick={() => {
+              const category = smart
+                ? t("{{name}}（智能标签）", { name: smart.name })
+                : folder.startsWith("folder:") && folder.slice(7);
+              const prefix = category
+                ? t("请帮我搜索这篇论文，导入时请放入「{{category}}」：", {
+                    category,
+                  })
+                : t("请帮我搜索这篇论文：");
+              onOpenChange(false);
+              onSearch(prefix + (ref.trim() ? ref : ""));
+              setRef("");
+            }}
+          >
+            <WorkbenchLogo className="size-4" />
+            {t("去工作台用 Agent 搜索")}
+          </Button>
         </section>
         <Separator />
         <section className="grid gap-2">

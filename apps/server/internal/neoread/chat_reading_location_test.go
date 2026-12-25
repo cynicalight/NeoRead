@@ -55,7 +55,7 @@ func TestDocumentReadingLocationIsNavigationUntilToolRead(t *testing.T) {
 	}
 }
 
-func TestAPIReadingPositionPersistsAndKeepsToollessFallback(t *testing.T) {
+func TestAPIReadingPositionRequiresDocumentTools(t *testing.T) {
 	for _, tools := range []bool{true, false} {
 		t.Run(map[bool]string{true: "agent", false: "text-only"}[tools], func(t *testing.T) {
 			s, _ := prepareConversationFixture(t)
@@ -77,8 +77,8 @@ func TestAPIReadingPositionPersistsAndKeepsToollessFallback(t *testing.T) {
 				if !strings.Contains(text, "导航信息") || !strings.Contains(text, `b.xhtml`) {
 					t.Error("sending position missing")
 				}
-				if strings.Contains(text, "37 transactions") == tools {
-					t.Error("agent auto-attached source or text-only fallback lost current chapter")
+				if strings.Contains(text, "37 transactions") {
+					t.Error("agent auto-attached source")
 				}
 				writeConversationReply(w, "已收到问题", "")
 			}))
@@ -94,6 +94,16 @@ func TestAPIReadingPositionPersistsAndKeepsToollessFallback(t *testing.T) {
 				}
 			}
 			out := request(t, s, "POST", "/api/documents/doc/chat", strings.NewReader(`{"provider":"api","prompt":"这里讲了什么","context":"","readingLocation":{"type":"epub","href":"b.xhtml#end","progression":0.7}}`))
+			if !tools {
+				body := out.Body.String()
+				if !strings.Contains(body, "event: error") || !strings.Contains(body, "文档问答需要工具调用") || strings.Contains(body, "event: done") || calls != 0 {
+					t.Fatal("unsupported model received question", calls, body)
+				}
+				if history := chatMessages(t, s); len(history) != 1 || history[0].Role != "user" || len(history[0].ReadingLocation) == 0 {
+					t.Fatal("question was not preserved for retry", history)
+				}
+				return
+			}
 			if strings.Count(out.Body.String(), "event: done") != 1 || calls != 1 {
 				t.Fatal("request failed", out.Body.String(), calls)
 			}

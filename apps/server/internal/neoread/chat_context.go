@@ -52,6 +52,7 @@ type chatInput struct {
 	libraryResourceIDs     libraryResourceIDs
 	piConversation         *documentConversation
 	piProvider             string
+	AutomationSession      bool
 	AutomationID           string
 	AutomationRunID        string
 	artifactDrafts         []workbenchArtifactDraft
@@ -61,6 +62,7 @@ type chatInput struct {
 	Libraries              []string
 	DocumentIDs            []string
 	WorkPermission         string
+	WorkExtensions         bool
 	server                 *Server
 	ReadingLocation        json.RawMessage
 	Skill                  *chatSkill

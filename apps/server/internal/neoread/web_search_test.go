@@ -19,10 +19,50 @@ func (f webRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) { retur
 func webJSON(status int, body string) *http.Response {
 	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}}
 }
+
+func rejectWebRequest(r *http.Request) (*http.Response, error) {
+	if r.Body != nil {
+		r.Body.Close()
+	}
+	return webJSON(http.StatusForbidden, "{}"), nil
+}
+
+// Simulate an outage of the public chain without counting those attempts as
+// requests to the configured provider or interfering with local test servers.
+func fallbackOnlyTransport(next webRoundTrip) webRoundTrip {
+	return func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Hostname() {
+		case "mcp.parallel.ai", "mcp.exa.ai", "api.firecrawl.dev", "html.duckduckgo.com":
+			return rejectWebRequest(r)
+		case "api.keenable.ai":
+			if r.URL.Path != "/v1/search" && r.URL.Path != "/v1/fetch" {
+				return rejectWebRequest(r)
+			}
+		}
+		return next(r)
+	}
+}
+
+func publicKeenableTransport(next webRoundTrip) webRoundTrip {
+	return func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "api.keenable.ai" && (r.URL.Path == "/v1/search/public" || r.URL.Path == "/v1/fetch/public") {
+			return next(r)
+		}
+		return rejectWebRequest(r)
+	}
+}
+
+func failPublicWebRequests(t *testing.T) {
+	t.Helper()
+	previous := http.DefaultTransport
+	http.DefaultTransport = fallbackOnlyTransport(previous.RoundTrip)
+	t.Cleanup(func() { http.DefaultTransport = previous })
+}
+
 func TestDeepSeekWebPermissionSourcesAndFailure(t *testing.T) {
 	conn := APIConnection{URL: "https://api.deepseek.com/v1", Key: "test-secret"}
 	calls := 0
-	c := &chatInput{WebSearch: true, webTransport: webRoundTrip(func(r *http.Request) (*http.Response, error) {
+	c := &chatInput{WebSearch: true, webTransport: fallbackOnlyTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
 		if r.URL.String() != "https://api.deepseek.com/v1/tools/search" || r.Header.Get("Authorization") != "Bearer test-secret" {
 			t.Fatal("wrong destination or credential")
@@ -45,7 +85,7 @@ func TestDeepSeekWebPermissionSourcesAndFailure(t *testing.T) {
 		t.Fatal("disabled tool made a request", err)
 	}
 	c.WebSearch = true
-	c.webTransport = webRoundTrip(func(*http.Request) (*http.Response, error) { return webJSON(429, `{"error":"PRIVATE_SECRET"}`), nil })
+	c.webTransport = fallbackOnlyTransport(func(*http.Request) (*http.Response, error) { return webJSON(429, `{"error":"PRIVATE_SECRET"}`), nil })
 	raw, err = c.callWebTool(t.Context(), conn, "web_search", json.RawMessage(`{"query":"x"}`))
 	if err != nil || !strings.Contains(string(raw), "temporarily_unavailable") || strings.Contains(string(raw), "PRIVATE_SECRET") || c.Tools[1].Status != "deferred" {
 		t.Fatal(string(raw), err, c.Tools)
@@ -57,7 +97,7 @@ func TestDeepSeekWebPermissionSourcesAndFailure(t *testing.T) {
 }
 func TestDeepSeekWebFetchBoundsAndCancel(t *testing.T) {
 	conn := APIConnection{URL: "https://api.deepseek.com", Key: "test"}
-	c := &chatInput{WebSearch: true, webTransport: webRoundTrip(func(r *http.Request) (*http.Response, error) {
+	c := &chatInput{WebSearch: true, webTransport: fallbackOnlyTransport(func(r *http.Request) (*http.Response, error) {
 		return webJSON(200, jsonText(map[string]string{"title": "Page", "content": strings.Repeat("a", 9000)})), nil
 	})}
 	raw, err := c.callWebTool(t.Context(), conn, "web_fetch", json.RawMessage(`{"url":"https://1.1.1.1/page"}`))
@@ -71,7 +111,7 @@ func TestDeepSeekWebFetchBoundsAndCancel(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	c.webTransport = webRoundTrip(func(r *http.Request) (*http.Response, error) { return nil, r.Context().Err() })
+	c.webTransport = fallbackOnlyTransport(func(r *http.Request) (*http.Response, error) { return nil, r.Context().Err() })
 	if _, err = c.callWebTool(ctx, conn, "web_search", json.RawMessage(`{"query":"x"}`)); err == nil || c.Tools[len(c.Tools)-1].Status != "cancelled" {
 		t.Fatal(err, c.Tools)
 	}
@@ -81,7 +121,7 @@ func TestWebFetchURLCharacterLimit(t *testing.T) {
 	atLimit := base + strings.Repeat("文", webURLMaxLength-len(base))
 	calls := 0
 	conn := APIConnection{URL: "https://api.deepseek.com", Key: "test"}
-	chat := &chatInput{WebSearch: true, webTransport: webRoundTrip(func(r *http.Request) (*http.Response, error) {
+	chat := &chatInput{WebSearch: true, webTransport: fallbackOnlyTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
 		var payload struct{ URL string }
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.URL != atLimit {
@@ -103,7 +143,7 @@ func TestWebFetchURLCharacterLimit(t *testing.T) {
 func TestKeenableWebSearchKeylessAndKeyed(t *testing.T) {
 	conn := APIConnection{Protocol: "keenable", URL: keenableSearchURL}
 	requests := []string{}
-	c := &chatInput{WebSearch: true, webTransport: webRoundTrip(func(r *http.Request) (*http.Response, error) {
+	transport := webRoundTrip(func(r *http.Request) (*http.Response, error) {
 		requests = append(requests, r.Method+" "+r.URL.String())
 		if r.Header.Get("X-Keenable-Title") != "NeoRead" || r.Header.Get("Authorization") != "" || r.Header.Get("X-API-Key") != conn.Key {
 			t.Fatal("wrong Keenable headers", r.Header)
@@ -116,7 +156,8 @@ func TestKeenableWebSearchKeylessAndKeyed(t *testing.T) {
 			t.Fatal("unexpected search payload", string(data))
 		}
 		return webJSON(200, `{"results":[{"title":"Official","url":"https://example.com/article","description":"","snippet":"Search snippet","published_at":"2026-10-23T00:00:00Z"},{"title":"No date","url":"https://example.com/other","snippet":"Other","published_at":null}]}`), nil
-	})}
+	})
+	c := &chatInput{WebSearch: true, webTransport: publicKeenableTransport(transport)}
 	raw, err := c.callWebTool(t.Context(), conn, "web_search", json.RawMessage(`{"query":"official documentation"}`))
 	if err != nil || !strings.Contains(string(raw), "search_summaries") || len(c.WebSources) != 2 || c.WebSources[0].Text != "Search snippet" || c.WebSources[0].PublishedAt != "2026-10-23T00:00:00Z" {
 		t.Fatal(string(raw), err, c.WebSources)
@@ -125,6 +166,7 @@ func TestKeenableWebSearchKeylessAndKeyed(t *testing.T) {
 		t.Fatal(string(raw), err, c.WebSources)
 	}
 	conn.Key = "keenable-secret"
+	c.webTransport = fallbackOnlyTransport(transport)
 	if _, err = c.callWebTool(t.Context(), conn, "web_search", json.RawMessage(`{"query":"official documentation"}`)); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +178,7 @@ func TestKeenableWebSearchKeylessAndKeyed(t *testing.T) {
 	if strings.Join(requests, "\n") != strings.Join(want, "\n") {
 		t.Fatal(requests)
 	}
-	c.webTransport = webRoundTrip(func(*http.Request) (*http.Response, error) { return webJSON(401, `{"error":"PRIVATE_SECRET"}`), nil })
+	c.webTransport = fallbackOnlyTransport(func(*http.Request) (*http.Response, error) { return webJSON(401, `{"error":"PRIVATE_SECRET"}`), nil })
 	if raw, err = c.callWebTool(t.Context(), conn, "web_search", json.RawMessage(`{"query":"x"}`)); err != nil || !strings.Contains(string(raw), "Keenable Key 无效") || strings.Contains(string(raw), "PRIVATE_SECRET") || c.Tools[len(c.Tools)-1].Status != "failed" {
 		t.Fatal(string(raw), err)
 	}
@@ -189,7 +231,7 @@ globalThis.fetch=async function(url,init){
 	}
 	t.Setenv("NODE_OPTIONS", "--require="+preload)
 	calls := []string{}
-	chat := &chatInput{server: s, DocumentID: "doc", SessionID: "", Question: "Find official docs", Agent: a, WebSearch: true, WebAPI: APIConnection{URL: "https://search.example/gateway/v1", Key: "search-secret"}, webTransport: webRoundTrip(func(r *http.Request) (*http.Response, error) {
+	chat := &chatInput{server: s, DocumentID: "doc", SessionID: "", Question: "Find official docs", Agent: a, WebSearch: true, WebAPI: APIConnection{URL: "https://search.example/gateway/v1", Key: "search-secret"}, webTransport: fallbackOnlyTransport(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Host != "search.example" || !strings.HasPrefix(r.URL.Path, "/gateway/v1/tools/") || r.Header.Get("Authorization") != "Bearer search-secret" {
 			t.Fatal("search connection was mixed with the model connection")
 		}
@@ -286,7 +328,7 @@ func TestWebSourcesBeyondFormerLimitDoNotBlockNewRequests(t *testing.T) {
 		c.addWebSource(WebSource{URL: fmt.Sprintf("https://example.com/%d", i), Title: "Existing", Kind: "search"})
 	}
 	count := 0
-	c.webTransport = webRoundTrip(func(*http.Request) (*http.Response, error) {
+	c.webTransport = fallbackOnlyTransport(func(*http.Request) (*http.Response, error) {
 		count++
 		return webJSON(200, `{"results":[{"title":"A","url":"https://example.com/a"},{"title":"B","url":"https://example.com/b"}]}`), nil
 	})
@@ -322,7 +364,7 @@ func TestPiWebBudgetLetsModelFinish(t *testing.T) {
 	}
 	t.Setenv("NODE_OPTIONS", "--require="+preload)
 	calls := []string{}
-	chat := &chatInput{server: s, DocumentID: "doc", SessionID: "", Question: "Find official docs", Agent: a, WebSearch: true, webCalls: 200, WebAPI: APIConnection{URL: "https://search.example/gateway/v1", Key: "search-secret"}, webTransport: webRoundTrip(func(r *http.Request) (*http.Response, error) {
+	chat := &chatInput{server: s, DocumentID: "doc", SessionID: "", Question: "Find official docs", Agent: a, WebSearch: true, webCalls: 200, WebAPI: APIConnection{URL: "https://search.example/gateway/v1", Key: "search-secret"}, webTransport: fallbackOnlyTransport(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Host != "search.example" || !strings.HasPrefix(r.URL.Path, "/gateway/v1/tools/") || r.Header.Get("Authorization") != "Bearer search-secret" {
 			t.Fatal("search connection was mixed with the model connection")
 		}
@@ -347,7 +389,7 @@ func TestPiWebBudgetLetsModelFinish(t *testing.T) {
 
 func TestWebBudgetAllows200Requests(t *testing.T) {
 	requests := 0
-	c := &chatInput{WebSearch: true, webTransport: webRoundTrip(func(*http.Request) (*http.Response, error) {
+	c := &chatInput{WebSearch: true, webTransport: fallbackOnlyTransport(func(*http.Request) (*http.Response, error) {
 		requests++
 		return webJSON(200, `{"results":[{"title":"A","url":"https://example.com/a"}]}`), nil
 	})}
@@ -404,7 +446,7 @@ func TestPiToolRoundsFinishWithoutInterruption(t *testing.T) {
 	}
 	t.Setenv("NODE_OPTIONS", "--require="+preload)
 	calls := []string{}
-	chat := &chatInput{server: s, DocumentID: "doc", SessionID: "", Question: "Find official docs", Agent: a, WebSearch: true, WebAPI: APIConnection{URL: "https://search.example/gateway/v1", Key: "search-secret"}, webTransport: webRoundTrip(func(r *http.Request) (*http.Response, error) {
+	chat := &chatInput{server: s, DocumentID: "doc", SessionID: "", Question: "Find official docs", Agent: a, WebSearch: true, WebAPI: APIConnection{URL: "https://search.example/gateway/v1", Key: "search-secret"}, webTransport: fallbackOnlyTransport(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Host != "search.example" || !strings.HasPrefix(r.URL.Path, "/gateway/v1/tools/") || r.Header.Get("Authorization") != "Bearer search-secret" {
 			t.Fatal("search connection was mixed with the model connection")
 		}
@@ -446,7 +488,7 @@ func TestPiRoundBudgetWarnsWithoutDisablingTools(t *testing.T) {
 	}
 	t.Setenv("NODE_OPTIONS", "--require="+preload)
 	calls := []string{}
-	chat := &chatInput{server: s, DocumentID: "doc", SessionID: "", Question: "Find official docs", Agent: a, WebSearch: true, WebAPI: APIConnection{URL: "https://search.example/gateway/v1", Key: "search-secret"}, webTransport: webRoundTrip(func(r *http.Request) (*http.Response, error) {
+	chat := &chatInput{server: s, DocumentID: "doc", SessionID: "", Question: "Find official docs", Agent: a, WebSearch: true, WebAPI: APIConnection{URL: "https://search.example/gateway/v1", Key: "search-secret"}, webTransport: fallbackOnlyTransport(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Host != "search.example" || !strings.HasPrefix(r.URL.Path, "/gateway/v1/tools/") || r.Header.Get("Authorization") != "Bearer search-secret" {
 			t.Fatal("search connection was mixed with the model connection")
 		}
@@ -489,7 +531,7 @@ func TestPiWebProtocolErrorLetsModelFinish(t *testing.T) {
 	}
 	t.Setenv("NODE_OPTIONS", "--require="+preload)
 	calls := []string{}
-	chat := &chatInput{server: s, DocumentID: "doc", SessionID: "", Question: "Find official docs", Agent: a, WebSearch: true, WebAPI: APIConnection{URL: "https://search.example/gateway/v1", Key: "search-secret"}, webTransport: webRoundTrip(func(r *http.Request) (*http.Response, error) {
+	chat := &chatInput{server: s, DocumentID: "doc", SessionID: "", Question: "Find official docs", Agent: a, WebSearch: true, WebAPI: APIConnection{URL: "https://search.example/gateway/v1", Key: "search-secret"}, webTransport: fallbackOnlyTransport(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Host != "search.example" || !strings.HasPrefix(r.URL.Path, "/gateway/v1/tools/") || r.Header.Get("Authorization") != "Bearer search-secret" {
 			t.Fatal("search connection was mixed with the model connection")
 		}
@@ -513,7 +555,7 @@ func TestPiWebProtocolErrorLetsModelFinish(t *testing.T) {
 }
 
 func TestWebToolUsesExtendedDeadline(t *testing.T) {
-	c := &chatInput{WebSearch: true, webTransport: webRoundTrip(func(r *http.Request) (*http.Response, error) {
+	c := &chatInput{WebSearch: true, webTransport: fallbackOnlyTransport(func(r *http.Request) (*http.Response, error) {
 		deadline, ok := r.Context().Deadline()
 		if !ok || time.Until(deadline) < 119*time.Second || time.Until(deadline) > 2*time.Minute {
 			t.Errorf("unexpected web deadline %v", deadline)

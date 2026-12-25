@@ -147,7 +147,7 @@
    the nearest positioned ancestor (the whole reader). */
 .translation-inline-tools .block-actions {
   position: relative;
-  padding: 2px 3px;
+  padding: 2px;
 }
 .translation-inline-tools .block-actions::before {
   inset: 0;

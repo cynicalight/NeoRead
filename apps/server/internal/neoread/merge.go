@@ -200,8 +200,10 @@ func (s *Server) mergeDocuments(w http.ResponseWriter, r *http.Request) {
 			if rel == id || seen[rel] {
 				continue
 			}
-			a, b := relationPair(id, rel)
-			if _, err = tx.Exec("INSERT OR IGNORE INTO document_relations VALUES(?,?,?)", a, b, now()); err != nil {
+			if err = insertRelation(tx, id, rel); errors.Is(err, errRelationLimit) {
+				fail(w, 400, err.Error())
+				return
+			} else if err != nil {
 				fail(w, 500, "合并失败")
 				return
 			}

@@ -43,6 +43,7 @@ import { selectSentence } from "./sentence-selection";
 import { installPDFExternalLinks } from "./pdf-external-links";
 import { resolvePDFCitation } from "./pdf-citations";
 import { pdfObjectColors } from "./pdf-dark-mode";
+import { PDFPaperProbe } from "./pdf-paper";
 import { defaultTheme, installPDFMathFontText } from "@neoread/core";
 import { pdfCanvasDocument } from "../pdf-canvas-options";
 import { t } from "../i18n";
@@ -141,6 +142,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
   private textScale: PDFTextLayerScale;
   private figureLinks: PDFFigureLinks;
   private ocrText: PDFOCRText;
+  private paper = new PDFPaperProbe(() => this.theme.mode === "dark");
   constructor(
     private container: HTMLElement,
     private events: ReaderEvents,
@@ -219,6 +221,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
     );
     this.bus.on("scalechanging", () => {
       if (this.disposed) return;
+      this.announceZoom();
       this.textScale.update();
       if (!this.resizingViewport) this.viewport.scaleChanged();
     });
@@ -260,6 +263,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
     this.bus.on(
       "pagerendered",
       (event: {
+        cssTransform?: boolean;
         error?: unknown;
         isDetailView?: boolean;
         source?: { div?: HTMLElement };
@@ -276,6 +280,9 @@ export class PDFReaderAdapter implements ReaderAdapter {
         // A detail canvas sharpens part of a page already laid out; overlays
         // are positioned relative to the page and need no repaint.
         if (event?.isDetailView) return;
+        // A CSS-only rescale (zoom steps) redraws nothing: keep the sample.
+        if (event.source?.div && !event.error && !event.cssTransform)
+          this.paper.sample(event.source.div);
         this.paintHighlights();
         this.locationHighlight.paint();
         this.navigation.repaint();
@@ -640,6 +647,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
     if (!Number.isFinite(target)) return;
     let page: HTMLElement | undefined;
     if (!this.zoomPreview.active) {
+      this.announceZoom();
       this.navigation.stop();
       this.clearSelection();
       this.fitWidth = false;
@@ -660,6 +668,14 @@ export class PDFReaderAdapter implements ReaderAdapter {
     );
     clearTimeout(this.zoomSettling);
     this.zoomSettling = setTimeout(this.settleZoom, zoomSettle);
+  }
+  /**
+   * Tells overlays placed in client coordinates (the sentence hover) that the
+   * pages are about to move under them: at a gesture's first step and at
+   * every layout scale change.
+   */
+  private announceZoom() {
+    this.container.dispatchEvent(new Event("neoread:zoom", { bubbles: true }));
   }
   private pageAt(x: number, y: number) {
     const hit = document
@@ -855,6 +871,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
     }
     this.container.dataset.theme = theme.mode;
     this.container.dataset.darkContrast = theme.pdfDarkContrast ?? "soft";
+    if (theme.mode !== "dark") this.paper.clear(this.container);
     if (this.pdf && colorsChanged) {
       // PDF.js keeps completed canvases until the recolored render is ready.
       this.viewer.refresh(false, { pageColors } as Parameters<

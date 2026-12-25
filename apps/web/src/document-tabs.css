@@ -330,7 +330,7 @@
 /* The traffic lights sit in the tab bar, so the rail needs no extra room. */
 .app[data-platform="darwin"][data-has-tabs]
   .library-sidebar[data-collapsed]
-  + .library-main
+  + .library-trays
   .library-topbar {
   padding-left: 32px;
 }

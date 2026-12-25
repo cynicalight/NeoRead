@@ -37,6 +37,7 @@
   "关闭浮动图片": "Close floating image",
   "按比例缩放图片，可使用方向键": "Scale image proportionally (arrow keys supported)",
   "拖动缩放，方向键调整大小": "Drag to scale, arrow keys to resize",
+  "PDF 同步滚动": "PDF synced scrolling",
   "阅读模式仅显示图标": "Show reading modes as icons only",
   "GPU 加速": "GPU acceleration",
   "您没有独立显卡，不支持开启": "Unavailable without a dedicated graphics card",

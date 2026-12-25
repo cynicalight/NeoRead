@@ -29,11 +29,9 @@ export function missingScanText(regions: Region[], native: TextSpan[]) {
   );
 }
 
-// A page has body text when PDF.js finds at least a few lines' worth of
-// letters and digits on it. Text drawn as vector outlines or as an image has
-// none; a selectable page number, running header or download stamp around a
-// scanned body is too short to count.
-const bodyCharacters = 200;
+// Count native text even on short title and contents pages. Long selectable
+// stamps on scanned images also count, since this check uses no layout data.
+const bodyCharacters = 10;
 export function hasBodyText(native: TextSpan[]) {
   let count = 0;
   for (const span of native) {
@@ -79,8 +77,15 @@ export async function textlessPages(
   return pages;
 }
 
-// Match an entire OCR line, not a substring: a selectable page number or
-// fragment can overlap a longer scanned line whose remaining prose is needed.
+// Letters and digits only: OCR reads dot leaders, spacing and punctuation
+// differently from the PDF's own text.
+const textKey = (text: string) =>
+  text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
+// An OCR line is dropped when the native text it overlaps already contains
+// it, so a page's own text layer wins wherever it exists. A selectable page
+// number or fragment inside a longer scanned line does not contain that
+// line, and the line's remaining prose is kept.
 export function addScanText(native: TextSpan[], ocr: TextSpan[]) {
   if (!ocr.length) return { spans: native, ocrSpans: undefined };
   if (!native.length) return { spans: ocr, ocrSpans: new Set(ocr) };
@@ -88,33 +93,27 @@ export function addScanText(native: TextSpan[], ocr: TextSpan[]) {
   const nativeLines = native
     .map((span) => ({
       bounds: span.bounds,
-      text: span.text.normalize("NFKC").replace(/\s/g, ""),
+      text: textKey(span.text),
       area: span.bounds.width * span.bounds.height,
     }))
     .sort((a, b) => a.bounds.x - b.bounds.x);
   const ocrSpans = new Set<TextSpan>();
   let spans = native;
   for (const line of ocr) {
-    const text = line.text.normalize("NFKC").replace(/\s/g, "");
-    if (!text) continue;
+    if (!line.text.trim()) continue;
+    const text = textKey(line.text);
     const area = line.bounds.width * line.bounds.height;
-    let joined = "";
-    let duplicate = false;
+    // PDF.js may split one native line across several text items.
+    let joined: string | undefined;
     for (const span of nativeLines) {
       if (span.bounds.x >= line.bounds.x + line.bounds.width) break;
       if (
-        intersection(span.bounds, line.bounds) <=
+        intersection(span.bounds, line.bounds) >
         0.5 * Math.min(span.area, area)
       )
-        continue;
-      // PDF.js may split the native header across multiple text items.
-      if (span.text === text) {
-        duplicate = true;
-        break;
-      }
-      joined += span.text;
+        joined = (joined ?? "") + span.text;
     }
-    if (duplicate || joined === text) continue;
+    if (joined?.includes(text)) continue;
     if (!ocrSpans.size) spans = native.slice();
     spans.push(line);
     ocrSpans.add(line);
