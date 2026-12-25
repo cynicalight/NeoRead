@@ -98,11 +98,32 @@ export class PDFSentenceHover {
         ) ?? this.host;
       if (!clips.has(pane)) clips.set(pane, pane.getBoundingClientRect());
       const clip = clips.get(pane)!;
+      const viewport = start?.closest(
+        '.pdf-footnote-panel > [data-slot="scroll-area-viewport"]',
+      );
+      if (viewport && !clips.has(viewport))
+        clips.set(viewport, viewport.getBoundingClientRect());
+      const bounds = (viewport && clips.get(viewport)) ?? hostBounds;
       return formulaAwareRects([range], formulas).flatMap((rect) => {
-        const left = Math.max(rect.left, clip.left, hostBounds.left),
-          top = Math.max(rect.top, clip.top, hostBounds.top);
-        const right = Math.min(rect.right, clip.right, hostBounds.right),
-          bottom = Math.min(rect.bottom, clip.bottom, hostBounds.bottom);
+        const left = Math.max(
+            rect.left,
+            clip.left,
+            hostBounds.left,
+            bounds.left,
+          ),
+          top = Math.max(rect.top, clip.top, hostBounds.top, bounds.top);
+        const right = Math.min(
+            rect.right,
+            clip.right,
+            hostBounds.right,
+            bounds.right,
+          ),
+          bottom = Math.min(
+            rect.bottom,
+            clip.bottom,
+            hostBounds.bottom,
+            bounds.bottom,
+          );
         return right > left && bottom > top
           ? [{ left, top, width: right - left, height: bottom - top, blend }]
           : [];

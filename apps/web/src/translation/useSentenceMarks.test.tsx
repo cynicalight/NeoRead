@@ -381,6 +381,63 @@ it("keeps legacy translated marks single-sided regardless of hover association",
     [...registry.keys()].some((name) => name.includes("-underline-")),
   ).toBe(false);
 });
+it("only hovers and opens the visible portion of a clipped footnote mark", async () => {
+  const annotation: Annotation = {
+    id: "note",
+    documentId: "doc",
+    kind: "highlight",
+    quote: "翻译",
+    note: "note",
+    color: "#5b9fe8",
+    createdAt: "",
+    location: {
+      type: "pdf",
+      page: 1,
+      translation: {
+        blockId: t.blockId,
+        sourceHash: t.sourceHash,
+        sentenceIndexes: [0],
+        start: 0,
+        end: 2,
+      },
+    },
+  };
+  await act(async () =>
+    root.render(<App reflow pdfSurface annotations={[annotation]} />),
+  );
+  const pane = host.querySelector<HTMLElement>(".translation-document")!;
+  pane.classList.add("pdf-footnote-panel");
+  const viewport = pane.querySelector<HTMLElement>("section")!;
+  viewport.dataset.slot = "scroll-area-viewport";
+  const note = viewport.querySelector<HTMLElement>("[data-translation-block]")!;
+  note.classList.add("pdf-footnote-text");
+  await act(async () =>
+    root.render(<App reflow pdfSurface annotations={[annotation]} />),
+  );
+  expect(note.querySelector(".neoread-note-marker")).toBeTruthy();
+  expect(pane.querySelector(":scope > .neoread-note-layer")).toBeNull();
+  await act(async () => vi.advanceTimersByTimeAsync(50));
+  const marker = note.querySelector(".neoread-note-marker");
+  await act(async () => vi.advanceTimersByTimeAsync(100));
+  expect(note.querySelector(".neoread-note-marker")).toBe(marker);
+  viewport.getBoundingClientRect = () => new DOMRect(220, 0, 80, 20);
+  await pointer("[data-source-sentence]", "pointermove", 210);
+  expect(events.annotationHover).not.toHaveBeenCalledWith(
+    expect.objectContaining({ ids: ["note"] }),
+  );
+  await pointer("[data-source-sentence]", "pointerdown", 210, 1);
+  await pointer("[data-source-sentence]", "click", 210);
+  expect(events.annotation).not.toHaveBeenCalled();
+  await pointer("[data-sentence]", "pointermove", 230);
+  expect(events.annotationHover).toHaveBeenCalledWith(
+    expect.objectContaining({ ids: ["note"] }),
+  );
+  await pointer("[data-sentence]", "pointerdown", 230, 1);
+  await pointer("[data-sentence]", "click", 230);
+  expect(events.annotation).toHaveBeenCalledWith(
+    expect.objectContaining({ ids: ["note"] }),
+  );
+});
 it("does not project legacy source notes onto translated sentences", async () => {
   const a: Annotation = {
     id: "a",
@@ -1018,6 +1075,18 @@ it("anchors noted reflow highlights above their paragraph's right edge", async (
   expect(found.scale).toBe(1);
   expect(found.container.parentElement).toBe(pane);
   expect(found.container.className).toBe("neoread-card-layer");
+  const viewport = pane.querySelector<HTMLElement>("section")!;
+  pane.classList.add("pdf-footnote-panel");
+  viewport.dataset.slot = "scroll-area-viewport";
+  viewport
+    .querySelector("[data-reflow-source]")!
+    .classList.add("pdf-footnote-text");
+  viewport.getBoundingClientRect = () => new DOMRect(0, 25, 100, 20);
+  expect(noteAnchor("noted")).toBeUndefined();
+  viewport.getBoundingClientRect = () => new DOMRect(0, 5, 100, 20);
+  expect(noteAnchor("noted")?.rect).toMatchObject({ top: 5, height: 15 });
+  expect(found.topRight!.getBoundingClientRect().y).toBe(5);
+  viewport.getBoundingClientRect = () => box(0);
   // The paragraph is 100px wide; its first line starts at y = 0.
   expect(found.topRight!.getBoundingClientRect()).toMatchObject({
     x: 100,
