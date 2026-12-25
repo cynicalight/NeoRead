@@ -73,6 +73,14 @@ func passModels(c *AIConfig, results map[string]bool) {
 	}
 }
 
+func passDocumentModel(c *AIConfig, model string, vision bool) {
+	passModels(c, map[string]bool{model: vision})
+	key := apiCapabilityKey(model)
+	cap := c.Capabilities[key]
+	cap.Tools, cap.ToolSchemaVersion = "passed", documentToolSchemaVersion
+	c.Capabilities[key] = cap
+}
+
 func TestAPIAgentUsesOnlyCheckedModels(t *testing.T) {
 	s := testServer(t)
 	upstream, calls := fakeAPI(t, func(int, apiCall) string { return "ok" })

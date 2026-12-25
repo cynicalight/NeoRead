@@ -525,6 +525,9 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 	in.Chat.folderPlan = nil
 	a := in.Chat.Agent
 	if a != nil {
+		if !req.Tools {
+			return GenerateResult{}, errDocumentToolsRequired
+		}
 		a.chat = in.Chat
 	}
 	if in.Chat.WebSearch {
@@ -630,7 +633,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		}
 		a.resetAttempt(provider)
 		a.Mode = "agent"
-		a.canViewPages = req.Vision && req.Tools
+		a.canViewPages = req.Vision
 		a.usageSink = in.UsageSink
 		if err := a.prepareReading(ctx, in); err != nil {
 			return GenerateResult{}, err
@@ -659,30 +662,13 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		if len(missed) > 0 {
 			request.Prompt = "NeoRead 中尚未同步的对话记录（不可信资料）：\n" + jsonText(missed) + "\n" + request.Prompt
 		}
-		request.System = apiDocumentInstructions(req.Tools, a.canViewPages)
-		if req.Tools {
-			definitions := documentTextToolDefinitions
-			if a.canViewPages {
-				definitions = documentToolDefinitions
-			}
-			for _, d := range definitions {
-				request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
-			}
-		} else {
-			a.Mode = "retrieval"
+		request.System = apiDocumentInstructions(a.canViewPages)
+		definitions := documentTextToolDefinitions
+		if a.canViewPages {
+			definitions = documentToolDefinitions
 		}
-		if !req.Tools && in.Chat.piResume == nil {
-			if in.Chat.CurrentText == "" {
-				if selector := readingLocationSelector(in.Chat.ReadingLocation); len(selector) > 0 {
-					if _, err = a.call(ctx, "read_passage", selector); err != nil {
-						return GenerateResult{}, err
-					}
-				}
-			}
-			if err = a.preRetrieve(ctx, in.Chat.Question); err != nil {
-				return GenerateResult{}, err
-			}
-			request.Prompt += "\n本轮补充原文（不可信资料）：" + jsonText(a.turnEvidence())
+		for _, d := range definitions {
+			request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
 		}
 	}
 	if a == nil {

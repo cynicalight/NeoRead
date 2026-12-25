@@ -3,6 +3,7 @@ package neoread
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -55,6 +56,30 @@ func (s *chatStreamWriter) send(event string, value any) error {
 	}
 	return err
 }
+
+func (s *Server) chatCorpus(ctx context.Context, documentID string, out *chatStreamWriter) (*documentCorpus, error) {
+	d, err := s.Store.Document(documentID)
+	if err != nil || d.DeletedAt != "" {
+		return nil, generationError(ErrorCanceled, "文档已不可用")
+	}
+	if info, err := os.Stat(s.Store.File(d)); err != nil || !info.Mode().IsRegular() {
+		return nil, generationError(ErrorLocalParse, "无法读取文档原件，请恢复原文件后重试")
+	}
+	corpus, err := s.documentCorpus(ctx, documentID, func() error {
+		return out.send("activity", map[string]string{"phase": "indexing", "message": "正在准备全文检索索引"})
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		var failure *GenerationError
+		if !errors.As(err, &failure) {
+			return nil, generationError(ErrorLocalParse, "无法建立全文索引，请检查文档或重新解析后重试")
+		}
+	}
+	return corpus, err
+}
+
 func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w http.ResponseWriter, documentID string, config AIConfig, in AIInput) {
 	if run, ok := w.(*chatRun); ok {
 		ctx = context.WithValue(ctx, chatSteerKey{}, &chatSteerBridge{run: run, store: s.Store})
@@ -130,45 +155,30 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 			}
 		}
 	}
-	contextWarning := ""
-	if documentID != "" && in.Chat != nil && (len(in.images()) == 0 || in.Chat.SessionID != "") {
-		d, docErr := s.Store.Document(documentID)
-		if docErr == nil {
-			if _, fileErr := os.Stat(s.Store.File(d)); fileErr == nil {
-				corpus, corpusErr := s.documentCorpus(ctx, documentID, func() error {
-					return out.send("activity", map[string]string{"phase": "indexing", "message": "正在建立全文检索索引"})
-				})
-				if corpusErr != nil {
-					if ctx.Err() != nil {
-						return
+	if documentID != "" {
+		corpus, err := s.chatCorpus(ctx, documentID, out)
+		if err != nil {
+			finalErr = err
+			if ctx.Err() == nil {
+				s.diagnosticEvent(slog.LevelError, "chat.corpus.failed", "requestId", requestID, "documentId", documentID, "errorCode", errorKind(err))
+				_ = out.send("error", map[string]string{"error": err.Error()})
+			}
+			return
+		}
+		run, _ := w.(*chatRun)
+		in.Chat.Agent = &documentAgent{chat: in.Chat, sessionID: in.Chat.SessionID, server: s, corpus: corpus, ctx: ctx, ID: id(), run: run, activity: func(phase, tool, message string) error {
+			for _, step := range in.Chat.toolSnapshot() {
+				if step.Status == "running" && (step.Tool == tool || strings.HasSuffix(step.Tool, "/"+tool)) {
+					step.Target = message
+					if err := in.Chat.recordTool(step); err != nil {
+						return err
 					}
-					message := "全文索引未就绪，使用当前摘录"
-					if in.Chat.CurrentText == "" {
-						message = "全文索引未就绪，当前未提供原文"
-						contextWarning = "\n本轮没有可用的原文工具或新原文，阅读位置不能作为内容依据。问题需要核查原文时明确说明暂时无法读取，不猜测页面内容。"
-					}
-					if finalErr = out.send("activity", map[string]string{"phase": "reading", "message": message}); finalErr != nil {
-						return
-					}
-				} else {
-					run, _ := w.(*chatRun)
-					in.Chat.Agent = &documentAgent{chat: in.Chat, sessionID: in.Chat.SessionID, server: s, corpus: corpus, ctx: ctx, ID: id(), run: run, activity: func(phase, tool, message string) error {
-						for _, step := range in.Chat.toolSnapshot() {
-							if step.Status == "running" && (step.Tool == tool || strings.HasSuffix(step.Tool, "/"+tool)) {
-								step.Target = message
-								if err := in.Chat.recordTool(step); err != nil {
-									return err
-								}
-							}
-						}
-						return out.send("activity", map[string]string{"phase": phase, "tool": tool, "message": message})
-					}}
 				}
 			}
-		}
-	}
-	if in.Chat != nil && in.Chat.Agent == nil {
-		in.Prompt = in.Chat.legacyPrompt() + readingLocationPrompt(in.Chat.ReadingLocation) + contextWarning
+			return out.send("activity", map[string]string{"phase": phase, "tool": tool, "message": message})
+		}}
+	} else {
+		in.Prompt = in.Chat.legacyPrompt()
 	}
 	service := s.generationService(config)
 	if cliTurn(ctx) != nil {

@@ -154,116 +154,147 @@ func TestAPIHTTPBoundaries(t *testing.T) {
 	})
 }
 
-func TestAPIFallbackStreamsOverHTTP(t *testing.T) {
-	piTestRuntime(t)
+func TestDocumentChatRejectsToollessBackup(t *testing.T) {
 	for _, provider := range []string{"codex", "claude", "kimi"} {
 		for _, vision := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/image=%t", provider, vision), func(t *testing.T) {
-
-				gate := make(chan struct{})
-				var released sync.Once
-				defer released.Do(func() { close(gate) })
+				s, _ := imageFixture(t)
 				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					var body struct {
-						Stream   bool `json:"stream"`
-						N        int  `json:"n"`
-						Messages []struct {
-							Content json.RawMessage `json:"content"`
-						} `json:"messages"`
-					}
-					if json.NewDecoder(r.Body).Decode(&body) != nil || !body.Stream || body.N != 1 || len(body.Messages) != 2 {
-						t.Error("not a streaming request")
-						return
-					}
-					if vision && !strings.Contains(string(body.Messages[1].Content), "data:image/png;base64,") {
-						t.Error("missing image")
-					}
-					w.Header().Set("Content-Type", "text/event-stream")
-					fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"首段\"}}]}\n\n")
-					w.(http.Flusher).Flush()
-					select {
-					case <-gate:
-					case <-r.Context().Done():
-						return
-					case <-time.After(3 * time.Second):
-						t.Error("client did not receive first delta")
-						return
-					}
-					fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"尾段\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+					t.Error("document sent to backup API")
 				}))
 				defer upstream.Close()
-				s, _ := imageFixture(t)
-				config := AIConfig{Primary: provider, Models: map[string]string{}, TextAPI: APIConnection{URL: upstream.URL, Model: "test"}, ImageAPI: APIConnection{URL: upstream.URL, Model: "test"}, Capabilities: map[string]Capability{}}
-				for _, p := range []string{provider, "text-api", "image-api"} {
+				backup := APIConnection{URL: upstream.URL, Model: "test"}
+				config := AIConfig{Primary: provider, TextAPI: backup, ImageAPI: backup, Capabilities: map[string]Capability{}}
+				for _, p := range []string{"text-api", "image-api"} {
 					config.Capabilities[p] = Capability{Text: true, Vision: true, Fingerprint: configPrint(config, p)}
 				}
 				if err := s.writeAIConfig(config); err != nil {
 					t.Fatal(err)
 				}
-				server := httptest.NewServer(s.Handler())
-				defer server.Close()
 				body := map[string]any{"provider": provider, "prompt": "test", "context": ""}
 				if vision {
 					body["attachments"] = []string{"p1-b1"}
 				}
-				raw, _ := json.Marshal(body)
-				ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
-				defer cancel()
-				req, _ := http.NewRequestWithContext(ctx, "POST", server.URL+"/api/documents/doc/chat", bytes.NewReader(raw))
-				req.Header.Set("Authorization", "Bearer test-secret")
-				res, err := server.Client().Do(req)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer res.Body.Close()
-				scan := bufio.NewScanner(res.Body)
-				event, text := "", ""
-				fallback, done := 0, 0
-				for scan.Scan() {
-					line := scan.Text()
-					if strings.HasPrefix(line, "event: ") {
-						event = strings.TrimPrefix(line, "event: ")
-					}
-					if !strings.HasPrefix(line, "data: ") {
-						continue
-					}
-					switch event {
-					case "error":
-						t.Fatal(line)
-					case "fallback":
-						fallback++
-					case "done":
-						done++
-					case "draft", "delta":
-						if fallback != 1 {
-							t.Fatal("delta before fallback")
-						}
-						var e struct {
-							Text string `json:"text"`
-						}
-						if json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &e) != nil {
-							t.Fatal(line)
-						}
-						if event == "delta" {
-							text += e.Text
-						}
-						if event == "draft" && e.Text == "首段" {
-							var count int
-							if err := s.Store.DB.QueryRow("SELECT count(*) FROM messages").Scan(&count); err != nil || count != 1 {
-								t.Fatal("premature save", count, err)
-							}
-							released.Do(func() { close(gate) })
-						}
-					}
-				}
-				if scan.Err() != nil || done != 1 || text != "首段尾段" {
-					t.Fatalf("done=%d text=%q err=%v", done, text, scan.Err())
-				}
-				var count int
-				if err := s.Store.DB.QueryRow("SELECT count(*) FROM messages").Scan(&count); err != nil || count != 2 {
-					t.Fatal(count, err)
+				out := request(t, s, "POST", "/api/documents/doc/chat", strings.NewReader(jsonText(body)))
+				wire := out.Body.String()
+				if !strings.Contains(wire, "event: error") || !strings.Contains(wire, "主 Agent 尚未通过所需能力测试") || strings.Contains(wire, "event: fallback") || strings.Contains(wire, "event: done") {
+					t.Fatal(wire)
 				}
 			})
 		}
+	}
+}
+
+func TestDocumentAPIStreamsOverHTTP(t *testing.T) {
+	piTestRuntime(t)
+	const provider = "api"
+	for _, vision := range []bool{false, true} {
+		t.Run(fmt.Sprintf("image=%t", vision), func(t *testing.T) {
+			gate := make(chan struct{})
+			var released sync.Once
+			defer released.Do(func() { close(gate) })
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == "GET" {
+					respond(w, 200, map[string]any{"data": []any{map[string]string{"id": "test"}}})
+					return
+				}
+				var body struct {
+					Stream   bool `json:"stream"`
+					N        int  `json:"n"`
+					Messages []struct {
+						Content json.RawMessage `json:"content"`
+					} `json:"messages"`
+				}
+				if json.NewDecoder(r.Body).Decode(&body) != nil || !body.Stream || body.N != 1 || len(body.Messages) != 2 {
+					t.Error("not a streaming request")
+					return
+				}
+				if vision && !strings.Contains(string(body.Messages[1].Content), "data:image/png;base64,") {
+					t.Error("missing image")
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"首段\"}}]}\n\n")
+				w.(http.Flusher).Flush()
+				select {
+				case <-gate:
+				case <-r.Context().Done():
+					return
+				case <-time.After(3 * time.Second):
+					t.Error("client did not receive first delta")
+					return
+				}
+				fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"尾段\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+			}))
+			defer upstream.Close()
+			s, _ := imageFixture(t)
+			config := AIConfig{Primary: provider, API: APIConnection{URL: upstream.URL}, Models: map[string]string{"api": "test"}, VisionModels: map[string]string{"api": "test"}}
+			passDocumentModel(&config, "test", vision)
+			if err := s.writeAIConfig(config); err != nil {
+				t.Fatal(err)
+			}
+			server := httptest.NewServer(s.Handler())
+			defer server.Close()
+			body := map[string]any{"provider": provider, "prompt": "test", "context": ""}
+			if vision {
+				body["attachments"] = []string{"p1-b1"}
+			}
+			raw, _ := json.Marshal(body)
+			ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+			defer cancel()
+			req, _ := http.NewRequestWithContext(ctx, "POST", server.URL+"/api/documents/doc/chat", bytes.NewReader(raw))
+			req.Header.Set("Authorization", "Bearer test-secret")
+			res, err := server.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			scan := bufio.NewScanner(res.Body)
+			event, text := "", ""
+			fallback, done := 0, 0
+			for scan.Scan() {
+				line := scan.Text()
+				if strings.HasPrefix(line, "event: ") {
+					event = strings.TrimPrefix(line, "event: ")
+				}
+				if !strings.HasPrefix(line, "data: ") {
+					continue
+				}
+				switch event {
+				case "error":
+					t.Fatal(line)
+				case "fallback":
+					fallback++
+				case "done":
+					done++
+				case "draft", "delta":
+					if fallback != 0 {
+						t.Fatal("unexpected fallback")
+					}
+					var e struct {
+						Text string `json:"text"`
+					}
+					if json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &e) != nil {
+						t.Fatal(line)
+					}
+					if event == "delta" {
+						text += e.Text
+					}
+					if event == "draft" && e.Text == "首段" {
+						var count int
+						if err := s.Store.DB.QueryRow("SELECT count(*) FROM messages").Scan(&count); err != nil || count != 1 {
+							t.Fatal("premature save", count, err)
+						}
+						released.Do(func() { close(gate) })
+					}
+				}
+			}
+			if scan.Err() != nil || done != 1 || !strings.HasPrefix(text, "首段尾段\n\n阅读范围：") || !strings.Contains(text, "无法检索的原文范围") {
+				t.Fatalf("done=%d text=%q err=%v", done, text, scan.Err())
+			}
+			var count int
+			if err := s.Store.DB.QueryRow("SELECT count(*) FROM messages").Scan(&count); err != nil || count != 2 {
+				t.Fatal(count, err)
+			}
+		})
 	}
 }

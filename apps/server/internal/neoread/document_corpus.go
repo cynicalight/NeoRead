@@ -93,6 +93,18 @@ func (s *Server) corpusFingerprintAt(d Document, logicalRoot string) (string, er
 	}
 	return sourceKey(version + "\n" + strings.Join(parts, "\n")), nil
 }
+
+func (s *Server) cachedCorpus(ctx context.Context, documentID, fingerprint string) *documentCorpus {
+	var body []byte
+	var c documentCorpus
+	if s.Store.DB.QueryRowContext(ctx, "SELECT body FROM document_corpora WHERE document_id=? AND fingerprint=?", documentID, fingerprint).Scan(&body) != nil || json.Unmarshal(body, &c) != nil {
+		return nil
+	}
+	c.DocumentID = documentID
+	c.Fingerprint = fingerprint
+	return &c
+}
+
 func (s *Server) documentCorpus(ctx context.Context, documentID string, preparing func() error) (*documentCorpus, error) {
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -105,22 +117,33 @@ func (s *Server) documentCorpus(ctx context.Context, documentID string, preparin
 	if err != nil {
 		return nil, err
 	}
-	var body string
-	if err = s.Store.DB.QueryRowContext(ctx, "SELECT body FROM document_corpora WHERE document_id=? AND fingerprint=?", d.ID, fingerprint).Scan(&body); err == nil {
-		var c documentCorpus
-		if json.Unmarshal([]byte(body), &c) == nil {
-			c.DocumentID = d.ID
-			c.Fingerprint = fingerprint
-			return &c, nil
-		}
+	if cached := s.cachedCorpus(ctx, d.ID, fingerprint); cached != nil {
+		return cached, nil
 	}
-	if !s.corpusMu.TryLock() {
-		return nil, errCorpusBusy
-	}
-	defer s.corpusMu.Unlock()
+	// Background jobs reschedule on contention. A reader waits cancellably
+	// and reuses the index if another task just prepared this document.
 	if preparing != nil {
 		if err = preparing(); err != nil {
 			return nil, err
+		}
+	}
+	wait := !s.corpusGate.TryAcquire(1)
+	if wait {
+		if preparing == nil {
+			return nil, errCorpusBusy
+		}
+		if err = s.corpusGate.Acquire(ctx, 1); err != nil {
+			return nil, err
+		}
+	}
+	defer s.corpusGate.Release(1)
+	if wait {
+		fingerprint, err = s.corpusFingerprint(d)
+		if err != nil {
+			return nil, err
+		}
+		if cached := s.cachedCorpus(ctx, d.ID, fingerprint); cached != nil {
+			return cached, nil
 		}
 	}
 	c := &documentCorpus{DocumentID: d.ID, Fingerprint: fingerprint, Coverage: corpusCoverage{Status: "ready", Missing: []string{}, Warnings: []string{}}}
