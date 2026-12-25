@@ -8,7 +8,11 @@ import {
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { APIProfile } from "@neoread/core";
-import { APIAgentForm, isInsecureHTTPURL } from "./APIAgentForm";
+import {
+  APIAgentForm,
+  isInsecureHTTPURL,
+  isInvalidAPIURL,
+} from "./APIAgentForm";
 
 vi.mock("@neoread/api", () => ({ randomUUID: () => "test-id" }));
 vi.mock("./i18n", () => ({ t: (key: string) => key }));
@@ -125,6 +129,17 @@ it("detects non-loopback plain HTTP addresses", () => {
   expect(isInsecureHTTPURL("not a url")).toBe(false);
 });
 
+it("detects addresses the server rejects", () => {
+  expect(isInvalidAPIURL("https://api.example.com/v1")).toBe(false);
+  expect(isInvalidAPIURL("http://192.168.1.5:8080/v1")).toBe(false);
+  expect(isInvalidAPIURL("")).toBe(false);
+  expect(isInvalidAPIURL("http://user:pass@192.168.1.5:8080/v1")).toBe(true);
+  expect(isInvalidAPIURL("http://192.168.1.5:8080/v1?token=1")).toBe(true);
+  expect(isInvalidAPIURL("https://api.example.com/v1#frag")).toBe(true);
+  expect(isInvalidAPIURL("api.example.com/v1")).toBe(true);
+  expect(isInsecureHTTPURL("http://user:pass@192.168.1.5:8080/v1")).toBe(false);
+});
+
 it("requires explicit confirmation before saving a plain-HTTP address", async () => {
   const onSave = vi.fn(async () => true);
   await act(async () =>
@@ -171,4 +186,28 @@ it("does not carry a saved confirmation to a different address", async () => {
   await typeURL("https://api.example.com/v1");
   expect(checkbox()).toBeNull();
   expect(saveButton().disabled).toBe(false);
+});
+
+it("flags invalid addresses before asking for plain-HTTP confirmation", async () => {
+  const onSave = vi.fn(async () => true);
+  await act(async () =>
+    root.render(
+      <APIAgentForm profile={profile()} disabled={false} onSave={onSave} />,
+    ),
+  );
+  for (const url of [
+    "http://user:pass@192.168.1.5:8080/v1",
+    "http://192.168.1.5:8080/v1?token=1",
+    "https://api.example.com/v1#frag",
+  ]) {
+    await typeURL(url);
+    expect(checkbox()).toBeNull();
+    expect(saveButton().disabled).toBe(true);
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+      "API 地址无效",
+    );
+  }
+  await typeURL("http://192.168.1.5:8080/v1");
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(checkbox()).not.toBeNull();
 });
