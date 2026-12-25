@@ -24,7 +24,8 @@ import type {
   TranslationBlock,
 } from "@neoread/core";
 import { translatedAnnotationRanges } from "./annotations";
-import { sourcePassage, translatedSentenceRanges } from "./sentence-links";
+import { pairedMarks } from "./paired-marks";
+import { sentencePassages, translatedSentenceRanges } from "./sentence-links";
 import { blockRange } from "../readers/epub-web-location";
 import { epubSentenceSlice } from "./epub-links";
 import { searchRanges } from "./search-ranges";
@@ -52,14 +53,17 @@ type Mark = { annotation: Annotation; range: Range };
 const hit = (range: Range, x: number, y: number) =>
   Array.from(range.getClientRects()).some((r) => inside(r, x, y));
 
-/** Saved marks stay on their origin side; hover may still link sentences. */
+/** Project saved ranges only while both sides are shown. Hover is independent. */
 export function useSentenceMarks(
   root: RefObject<HTMLDivElement | null>,
   engine: ReaderAdapter | undefined,
   blocks: (PDFBlock | EPUBReadingBlock)[],
   translations: TranslationBlock[],
   annotations: Annotation[],
-  linked: boolean,
+  {
+    linked,
+    syncAnnotations = true,
+  }: { linked: boolean; syncAnnotations?: boolean },
   mode: string,
   events: ReaderEvents,
   searchQuery = "",
@@ -135,7 +139,7 @@ export function useSentenceMarks(
             : undefined;
           cache.set(key, range ? [range] : []);
         } else {
-          cache.set(key, engine.sentenceRanges?.([sourcePassage(t, i)]) ?? []);
+          cache.set(key, engine.sentenceRanges?.(sentencePassages(t, i)) ?? []);
         }
       }
       return cache.get(key)!;
@@ -217,8 +221,27 @@ export function useSentenceMarks(
           annotation,
           blocks,
           engine,
+          translations,
         ))
           marks.push({ annotation, range });
+      const originals = marks.length;
+      if (
+        syncAnnotations &&
+        mode === "parallel" &&
+        annotations.length &&
+        translations.length
+      )
+        marks.push(
+          ...pairedMarks(
+            annotations,
+            marks,
+            blocks,
+            translations,
+            engine,
+            sourceRanges,
+            targetRanges,
+          ),
+        );
       const groups = new Map<string, Range[]>();
       const rules: string[] = [];
       for (const mark of marks) {
@@ -334,8 +357,10 @@ export function useSentenceMarks(
       // reflow and translation panes are marked here.
       const layers = new Map<Element, HTMLElement>();
       const noted = new Map<string, { annotation: Annotation; range: Range }>();
-      for (const mark of marks)
+      for (let i = 0; i < originals; i++) {
+        const mark = marks[i];
         if (mark.annotation.note?.trim()) noted.set(mark.annotation.id, mark);
+      }
       for (const { annotation, range } of noted.values()) {
         const node = range.endContainer;
         const pane = (
@@ -485,7 +510,11 @@ export function useSentenceMarks(
               y <= b.bounds.y + b.bounds.height,
         );
         t = translations.find(
-          (t) => t.blockId === block?.id && t.status === "complete",
+          (t) =>
+            t.status === "complete" &&
+            t.sentences.length &&
+            (t.blockId === block?.id ||
+              (!!block && t.group?.members.includes(block.id))),
         );
         if (!t && block?.text && !block.image) {
           t = {
@@ -645,6 +674,7 @@ export function useSentenceMarks(
       childList: true,
       subtree: true,
       characterData: true,
+      attributeFilter: ["data-preview", "data-sentence"],
     });
     const resize = new ResizeObserver(schedule);
     resize.observe(host);
@@ -860,7 +890,7 @@ export function useSentenceMarks(
       style.remove();
       delete host.dataset.sentenceMarks;
     };
-  }, [root, engine, linked, mode, prefix]);
+  }, [root, engine, linked, syncAnnotations, mode, prefix]);
   useEffect(() => {
     repaint.current?.();
   }, [blocks, translations, annotations, searchQuery, searchResults]);

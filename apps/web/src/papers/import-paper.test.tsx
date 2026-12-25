@@ -19,7 +19,20 @@ vi.mock("sonner", () => ({
 }));
 let root: Root, host: HTMLDivElement;
 const close = vi.fn(),
-  choose = vi.fn();
+  choose = vi.fn(),
+  search = vi.fn();
+const dialog = (open: boolean) => (
+  <ImportPaperDialog
+    open={open}
+    onOpenChange={close}
+    onChooseFiles={choose}
+    onSearch={search}
+  />
+);
+const searchButton = () =>
+  Array.from(document.querySelectorAll("button")).find(
+    (button) => button.textContent === "去工作台用 Agent 搜索",
+  )!;
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.clearAllMocks();
@@ -33,11 +46,7 @@ beforeEach(async () => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  await act(async () =>
-    root.render(
-      <ImportPaperDialog open onOpenChange={close} onChooseFiles={choose} />,
-    ),
-  );
+  await act(async () => root.render(dialog(true)));
 });
 it("uses the current paper category for file and reference imports", async () => {
   useReaderStore.setState({
@@ -45,24 +54,14 @@ it("uses the current paper category for file and reference imports", async () =>
     libraryPreferences: { papers: { categories: ["Security/Web"] } },
   });
   usePaperUI.getState().setView("folder:Security/Web");
-  await act(async () =>
-    root.render(
-      <ImportPaperDialog
-        open={false}
-        onOpenChange={close}
-        onChooseFiles={choose}
-      />,
-    ),
-  );
-  await act(async () =>
-    root.render(
-      <ImportPaperDialog open onOpenChange={close} onChooseFiles={choose} />,
-    ),
-  );
+  await act(async () => root.render(dialog(false)));
+  await act(async () => root.render(dialog(true)));
   const folder = document.querySelector<HTMLButtonElement>(
     '[aria-labelledby="import-paper-folder-label"]',
   );
   expect(folder?.textContent).toContain("Security / Web");
+  await act(async () => searchButton().click());
+  expect(search).toHaveBeenCalledWith(expect.stringContaining("Security/Web"));
   const fileButton = Array.from(document.querySelectorAll("button")).find(
     (button) => button.textContent?.includes("选择 PDF 文件"),
   )!;
@@ -105,23 +104,15 @@ it("defaults to the current smart category and passes its ID to both import path
       },
     });
     usePaperUI.getState().setView("smart:web");
-    root.render(
-      <ImportPaperDialog
-        open={false}
-        onOpenChange={close}
-        onChooseFiles={choose}
-      />,
-    );
+    root.render(dialog(false));
   });
-  await act(async () =>
-    root.render(
-      <ImportPaperDialog open onOpenChange={close} onChooseFiles={choose} />,
-    ),
-  );
+  await act(async () => root.render(dialog(true)));
   expect(
     document.querySelector('[aria-labelledby="import-paper-folder-label"]')
       ?.textContent,
   ).toContain("Web Security（智能标签）");
+  await act(async () => searchButton().click());
+  expect(search).toHaveBeenCalledWith(expect.stringContaining("Web Security（智能标签）"));
   const fileButton = Array.from(document.querySelectorAll("button")).find(
     (button) => button.textContent?.includes("选择 PDF 文件"),
   )!;
@@ -153,6 +144,23 @@ const type = (input: HTMLInputElement, value: string) => {
   )!.set!.call(input, value);
   input.dispatchEvent(new Event("input", { bubbles: true }));
 };
+it.each([
+  "",
+  "  Attention Is All You Need  ",
+  "doi:10.1000/Mixed.Case",
+  "https://example.org/paper?id=a&version=2",
+  "arXiv:1706.03762v5",
+])("opens an editable paper search without resolving %j", async (ref) => {
+  const input = document.querySelector<HTMLInputElement>(
+    '[aria-label="论文标识或链接"]',
+  )!;
+  await act(async () => type(input, ref));
+  await act(async () => searchButton().click());
+  expect(search).toHaveBeenCalledExactlyOnceWith(`请帮我搜索这篇论文：${ref}`);
+  expect(close).toHaveBeenCalledWith(false);
+  expect(api.resolveDocument).not.toHaveBeenCalled();
+  expect(choose).not.toHaveBeenCalled();
+});
 it("recognizes pasted identifiers but not arbitrary text", () => {
   for (const ref of [
     "2401.01234",
@@ -203,6 +211,9 @@ it("keeps the dialog open and reports a failed lookup", async () => {
   );
   expect(toast.error).toHaveBeenCalledWith("找到了《X》，但没有公开的 PDF");
   expect(close).not.toHaveBeenCalled();
+  await act(async () => searchButton().click());
+  expect(search).toHaveBeenCalledWith(expect.stringContaining("10.1000/closed"));
+  expect(api.resolveDocument).toHaveBeenCalledTimes(1);
 });
 
 it.each(["papers", "books"] as const)(

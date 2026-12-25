@@ -1943,6 +1943,11 @@
                                                   "other",
                                                 ],
                                             },
+                                          "dismissedRelated":
+                                            {
+                                              "type": "array",
+                                              "items": { "type": "string", "pattern": "^[a-zA-Z0-9_-]{1,128}$" },
+                                            },
                                           "suggestedTitle":
                                             {
                                               "type": "string",
@@ -2086,6 +2091,12 @@
               "description": "Undo the latest annotation mutation from this window and document. Restores merged/deleted marks and original IDs atomically; rejects changes superseded by another client. History is in-memory, bounded to the latest 100 operations and 16 MiB across the server.",
               "parameters":
                 [
+                  {
+                    "name": "kind",
+                    "in": "query",
+                    "description": "Restrict undo to the latest added PDF stroke.",
+                    "schema": { "enum": ["ink"] },
+                  },
                   {
                     "name": "id",
                     "in": "path",
@@ -2269,6 +2280,7 @@
                                         [
                                           "highlight",
                                           "underline",
+                                          "ink",
                                           "note",
                                           "bookmark",
                                         ],
@@ -3739,6 +3751,12 @@
                   },
                   {
                     "in": "query",
+                    "name": "force",
+                    "description": "Refetch the signed-in Kimi Code catalog even when fresh. Ignored for other providers and cached reads.",
+                    "schema": { "type": "boolean", "default": false },
+                  },
+                  {
+                    "in": "query",
                     "name": "cached",
                     "description": "Read the existing snapshot, including expired data, without starting discovery.",
                     "schema": { "type": "boolean", "default": false },
@@ -4618,7 +4636,7 @@
         {
           "get":
             {
-              "description": "Authenticated translation subscription. Sends a snapshot on connection, then flushes each persisted translation block immediately. Reconnect obtains a new snapshot. Does not start or cancel generation.",
+              "description": "Authenticated translation subscription. Sends a snapshot on connection, then persisted translation updates. With preview=1 a PDF batch committed together arrives as one `window` event. Without preview=1 each block arrives as a `translation` event. Reconnect obtains a new snapshot. Does not start or cancel generation.",
               "parameters":
                 [
                   {
@@ -4640,14 +4658,14 @@
                     "in": "query",
                     "name": "preview",
                     "schema": { "type": "integer", "enum": [1] },
-                    "description": "Opt into transient preview events (blockId, sourceHash, sentences; empty sentences withdraw). Both preview and translation carry a per-connection sequence. A saved translation replaces its preview unless conversionOnly is true. Discard previews on disconnect; active ones replay separately after the snapshot.",
+                    "description": "Opt into transient preview events (blockId, sourceHash, sentences; empty sentences withdraw). Both preview and translation carry a per-connection sequence. A saved translation replaces its preview unless conversionOnly is true. Apply all rows of a window atomically and clear their previews together. Discard previews on disconnect; active ones replay separately after the snapshot.",
                   },
                 ],
               "responses":
                 {
                   "200":
                     {
-                      "description": "SSE: snapshot with TranslationBlock[], translation with TranslationBlock. Comment heartbeats; error closes subscription.",
+                      "description": "SSE: snapshot with TranslationBlock[], translation with TranslationBlock, window with TranslationBlock[] for preview=1. Comment heartbeats; error closes subscription.",
                       "content":
                         {
                           "text/event-stream":
@@ -4918,7 +4936,7 @@
                     "in": "path",
                     "name": "key",
                     "required": true,
-                    "schema": { "enum": ["library", "guide", "shortcuts", "fonts", "chat-prompts"] },
+                    "schema": { "enum": ["library", "guide", "shortcuts", "fonts", "chat-prompts", "footnote-templates"] },
                   },
                 ],
               "responses":
@@ -4960,7 +4978,7 @@
                     "in": "path",
                     "name": "key",
                     "required": true,
-                    "schema": { "enum": ["library", "guide", "shortcuts", "fonts", "chat-prompts"] },
+                    "schema": { "enum": ["library", "guide", "shortcuts", "fonts", "chat-prompts", "footnote-templates"] },
                   },
                 ],
               "requestBody":
@@ -5942,6 +5960,21 @@
                 },
             },
         },
+      "/api/chat-workspaces/default-directory": {
+        "post": {
+          "summary": "Prepare the default directory for confirmation without creating a session or granting access",
+          "responses": {
+            "200": {
+              "description": "Resolved default workspace directory",
+              "content": { "application/json": { "schema": {
+                "type": "object", "required": ["directory"],
+                "properties": { "directory": { "type": "string" } }
+              } } }
+            },
+            "409": { "description": "Default workspace unavailable" }
+          }
+        }
+      },
       "/api/chat-workspaces/choose-directory":
         {
           "post":
@@ -6334,7 +6367,7 @@
                                       "description": "Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, references, attachments, reading location and skill. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients.",
                                     },
                                   "prompt": { "type": "string" },
-                                  "approvalPolicy":{"type":"string","enum":["each"]},
+                                  "approvalPolicy": { "$ref": "#/components/schemas/ChatApprovalPolicy" },
                                   "skill":
                                     {
                                       "type": "string",
@@ -6526,36 +6559,11 @@
               }
             }
           ],
-          "requestBody": {
-            "required": true,
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "decision"
-                  ],
-                  "properties": {
-                    "decision": {
-                      "type": "string",
-                      "enum": [
-                        "approve",
-                        "deny",
-                        "cancel"
-                      ]
-                    }
-                  }
-                }
-              }
-            }
-          },
+          "requestBody": { "$ref": "#/components/requestBodies/ChatApproval" },
           "responses": {
-            "200": {
-              "description": "Accepted once"
-            },
-            "409": {
-              "description": "Expired or wrong session"
-            }
+            "200": { "$ref": "#/components/responses/ChatApproval" },
+            "409": { "description": "Expired, already resolved or wrong session" },
+            "default": { "$ref": "#/components/responses/WorkbenchError" }
           }
         }
       },
@@ -6591,7 +6599,7 @@
                 {
                   "200":
                     {
-                      "description": "Incremental ChatStream SSE; done follows successful persistence",
+                      "description": "Incremental ChatStream SSE; approval and approval_end are included without items=1. Only respond to unexpired, unresolved requests matching this running session and turn. done follows successful persistence.",
                       "content":
                         {
                           "text/event-stream":
@@ -7679,7 +7687,7 @@
                         "api"
                       ]
                     },
-                    "approvalPolicy": {"type":"string","enum":["each"]},
+                    "approvalPolicy": { "$ref": "#/components/schemas/ChatApprovalPolicy" },
                     "prompt": {
                       "type": "string"
                     },
@@ -7772,36 +7780,11 @@
               }
             }
           ],
-          "requestBody": {
-            "required": true,
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "decision"
-                  ],
-                  "properties": {
-                    "decision": {
-                      "type": "string",
-                      "enum": [
-                        "approve",
-                        "deny",
-                        "cancel"
-                      ]
-                    }
-                  }
-                }
-              }
-            }
-          },
+          "requestBody": { "$ref": "#/components/requestBodies/ChatApproval" },
           "responses": {
-            "200": {
-              "description": "Accepted once"
-            },
-            "409": {
-              "description": "Expired or wrong session"
-            }
+            "200": { "$ref": "#/components/responses/ChatApproval" },
+            "409": { "description": "Expired, already resolved or wrong session" },
+            "default": { "$ref": "#/components/responses/WorkbenchError" }
           }
         }
       },
@@ -7830,7 +7813,7 @@
           ],
           "responses": {
             "200": {
-              "description": "Incremental ChatStream SSE; done follows successful persistence",
+              "description": "Incremental ChatStream SSE; approval and approval_end are included without items=1. Only respond to unexpired, unresolved requests matching this running session and turn. done follows successful persistence.",
               "content": {
                 "text/event-stream": {
                   "schema": {
@@ -8054,6 +8037,12 @@
             }
           }
         },
+        "ChatApproval": {
+          "description": "Decision accepted for this pending request.",
+          "content": { "application/json": { "schema": {
+            "type": "object", "required": ["ok"], "properties": { "ok": { "const": true } }
+          } } }
+        },
         "ChatRunInstruction": {
           "description": "Instruction accepted into this run; delivery is reported on the existing event stream.",
           "content": {
@@ -8066,6 +8055,13 @@
         }
       },
       "requestBodies": {
+        "ChatApproval": {
+          "required": true,
+          "content": { "application/json": { "schema": {
+            "type": "object", "additionalProperties": false, "required": ["decision"],
+            "properties": { "decision": { "$ref": "#/components/schemas/ChatApprovalDecision" } }
+          } } }
+        },
         "ChatRunInstruction": {
           "required": true,
           "content": {
@@ -8645,9 +8641,10 @@
               "workPermission": {
                 "$ref": "#/components/schemas/WorkPermission"
               },
+              "workExtensions": { "type": "boolean", "description": "Independently trust project extensions and MCP in this full-access Work session only. Enabling requires explicit directory confirmation." },
               "trustedDirectory": {
                 "type": "string",
-                "description": "Canonical directory confirmed by the user for workspace-native or full-access."
+                "description": "Canonical workspace directory explicitly confirmed by the user when granting full-access or enabling workExtensions."
               },
               "workspaceId": {
                 "type": "string",
@@ -9068,6 +9065,18 @@
                     "properties":
                       {
                         "type": { "const": "pdf" },
+                        "ink": {
+                          "type": "object",
+                          "required": ["points", "width"],
+                          "properties": {
+                            "points": {
+                              "description": "Alternating x,y fractions of the displayed PDF page.",
+                              "type": "array", "minItems": 4, "maxItems": 8192,
+                              "items": { "type": "number", "minimum": 0, "maximum": 1 }
+                            },
+                            "width": { "type": "number", "minimum": 0.5, "maximum": 12, "description": "Stroke width in points." }
+                          }
+                        },
                         "sourceAnchors":
                           {
                             "type": "array",
@@ -9244,6 +9253,7 @@
                         [
                           "highlight",
                           "underline",
+                          "ink",
                           "note",
                           "question",
                           "bookmark",
@@ -9752,11 +9762,57 @@
               "properties": { "action": { "type": "string", "enum": ["enable", "disable", "dismiss"] } },
             },
           "Settings": { "type": "object", "additionalProperties": true },
+          "ChatApprovalPolicy": {
+            "type": "string", "enum": ["each"],
+            "description": "Omit to use the session permission policy. Use each to require approval for every tool call."
+          },
+          "ChatApprovalDecision": {
+            "type": "string", "enum": ["approve", "session", "deny", "cancel"],
+            "description": "approve allows one call. session remembers this grant only when canRemember is true."
+          },
+          "ChatApproval": {
+            "type": "object",
+            "required": ["id", "threadId", "turnId", "attemptId", "itemId", "name", "args", "deadline"],
+            "properties": {
+              "id": { "type": "string" },
+              "threadId": { "type": "string", "description": "Chat session ID." },
+              "turnId": { "type": "string", "description": "Chat run ID." },
+              "attemptId": { "type": "string" },
+              "itemId": { "type": "string" },
+              "name": { "type": "string" },
+              "args": { "type": "object", "additionalProperties": true, "description": "Exact tool arguments. Display as untrusted plain text." },
+              "deadline": { "type": "string", "format": "date-time" },
+              "reason": { "type": "string" },
+              "script": { "type": "string", "description": "Local script being reviewed, if applicable; plain text, never executable UI." },
+              "canRemember": { "type": "boolean" }
+            }
+          },
+          "ChatApprovalEnd": {
+            "type": "object", "required": ["id", "decision"],
+            "properties": {
+              "id": { "type": "string" },
+              "decision": { "oneOf": [{ "$ref": "#/components/schemas/ChatApprovalDecision" }, { "const": "timeout" }] }
+            }
+          },
           "ChatStreamEvent":
             {
               "description": "Decoded SSE event union for documentation and generated types only. Wire uses event: NAME and data: JSON lines; no envelope is transmitted. Append delta text verbatim. Only done confirms successful persistence. EOF is not completion. After error/done ignore late data. No automatic POST replay.",
               "oneOf":
                 [
+                  {
+                    "type": "object", "required": ["event", "data"],
+                    "properties": {
+                      "event": { "const": "approval" },
+                      "data": { "$ref": "#/components/schemas/ChatApproval" }
+                    }
+                  },
+                  {
+                    "type": "object", "required": ["event", "data"],
+                    "properties": {
+                      "event": { "const": "approval_end" },
+                      "data": { "$ref": "#/components/schemas/ChatApprovalEnd" }
+                    }
+                  },
                   {
                     "type": "object",
                     "required": ["event", "data"],
@@ -10424,6 +10480,33 @@
               "required": ["source", "target"],
               "properties":
                 {
+                  "paragraphStart": { "type": "boolean" },
+                  "parts":
+                    {
+                      "type": "array",
+                      "items":
+                        {
+                          "type": "object",
+                          "required":
+                            [
+                              "blockId",
+                              "sourceHash",
+                              "page",
+                              "text",
+                              "start",
+                              "end",
+                            ],
+                          "properties":
+                            {
+                              "blockId": { "type": "string" },
+                              "sourceHash": { "type": "string" },
+                              "page": { "type": "integer" },
+                              "text": { "type": "string" },
+                              "start": { "type": "integer" },
+                              "end": { "type": "integer" },
+                            },
+                        },
+                    },
                   "source":
                     {
                       "type": "string",
@@ -10443,6 +10526,17 @@
               "required": ["blockId", "sourceHash", "status", "sentences"],
               "properties":
                 {
+                  "group":
+                    {
+                      "type": "object",
+                      "required": ["generation", "members"],
+                      "properties":
+                        {
+                          "generation": { "type": "string" },
+                          "members":
+                            { "type": "array", "items": { "type": "string" } },
+                        },
+                    },
                   "blockId": { "type": "string" },
                   "sourceHash": { "type": "string" },
                   "status":
@@ -10704,6 +10798,11 @@
                         ],
                     },
                   "suggestedTitle": { "type": "string", "maxLength": 300 },
+                  "dismissedRelated":
+                    {
+                      "type": "array",
+                      "items": { "type": "string", "pattern": "^[a-zA-Z0-9_-]{1,128}$" },
+                    },
                   "translatedTitle": { "type": "string" },
                   "shortTitle": { "type": "string" },
                   "creators":
@@ -11000,7 +11099,7 @@
                   "sessionId": { "type": "string" },
                   "documentId": { "type": "string" },
                   "userMessageId": { "type": "string" },
-                  "approvalPolicy": {"type":"string","enum":["each"]},
+                  "approvalPolicy": { "$ref": "#/components/schemas/ChatApprovalPolicy" },
                   "provider": { "type": "string" },
                   "status":
                     {
@@ -11031,7 +11130,10 @@
                   "isDefault": { "type": "boolean" },
                 },
             },
-          "WorkPermission": { "enum": ["read-only", "workspace-write", "workspace-native", "full-access"] },
+          "WorkPermission": {
+            "enum": ["default", "full-access", "read-only", "workspace-write"],
+            "description": "New manual Work sessions use default (approval for sensitive operations, not a sandbox). Full access skips per-operation confirmation. read-only and workspace-write preserve restricted sessions. Chat mode does not enable workspace tools."
+          },
           "UpdateDocumentChatSession":
             {
               "type": "object",
@@ -11042,9 +11144,10 @@
                   "provider": { "enum": ["api", "codex", "claude", "kimi"] },
                   "mode": { "enum": ["chat", "work"] },
                   "workPermission": { "$ref": "#/components/schemas/WorkPermission" },
+                  "workExtensions": { "type": "boolean", "description": "Independently trust project extensions and MCP in this full-access Work session only. Enabling requires explicit directory confirmation." },
                   "trustedDirectory": {
                     "type": "string",
-                    "description": "Canonical directory confirmed by the user for workspace-native or full-access."
+                    "description": "Canonical workspace directory explicitly confirmed by the user when granting full-access or enabling workExtensions."
                   },
                   "workspaceId":
                     {
@@ -11093,6 +11196,7 @@
                   "mode": { "enum": ["chat", "work"] },
                   "workDirectory": { "type": "string" },
                   "workPermission": { "$ref": "#/components/schemas/WorkPermission" },
+                  "workExtensions": { "type": "boolean", "description": "Project extensions and MCP trusted for this workspace. False when omitted, after changing directory, leaving full access or forking." },
                   "createdAt": { "type": "string" },
                   "updatedAt": { "type": "string" },
                   "latestRun": { "$ref": "#/components/schemas/ChatRun" },
@@ -11117,10 +11221,9 @@
           "WorkToolTrace":
             {
               "type": "object",
-              "required": ["engine"],
               "properties":
                 {
-                  "engine": { "enum": ["pi", "go"] },
+                  "engine": { "enum": ["pi", "go"], "description": "Optional historical trace metadata; not a tool or permission mode." },
                   "request": { "type": "string" },
                   "output": { "type": "string" },
                   "result": { "type": "string" },

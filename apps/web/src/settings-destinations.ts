@@ -116,7 +116,7 @@ export const settingsDestinations: SettingsDestination[] = [
       return t("外观");
     },
     keywords:
-      "主题 theme 深浅色 配色 颜色 主题色 brand 动态效果 animation motion",
+      "主题 theme 深浅色 配色 颜色 主题色 brand 阅读悬停高亮色 hover highlight 动态效果 animation motion",
   },
   {
     id: "settings-primary-language",
@@ -167,7 +167,8 @@ export const settingsDestinations: SettingsDestination[] = [
     get title() {
       return t("阅读界面");
     },
-    keywords: "阅读交互 阅读模式 图标 icon 重排 reflow 点击聚焦 focus",
+    keywords:
+      "阅读交互 阅读模式 图标 icon 重排 reflow 点击聚焦 focus PDF 同步滚动 synced scrolling",
   },
   {
     id: "settings-translation-display",

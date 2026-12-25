@@ -110,13 +110,14 @@ it("scroll pauses on upward intent, ignores resizes until resumed and cleans obs
     return id;
   });
   vi.stubGlobal("cancelAnimationFrame", (key: number) => frames.delete(key));
-  function Probe() {
-    const scroll = useChatScroll("request");
+  function Probe({ settled = false }) {
+    const scroll = useChatScroll(settled ? undefined : "request");
     return (
       <>
         <div ref={scroll.viewportRef}>
           <div ref={scroll.contentRef}>text</div>
         </div>
+        <button onClick={() => scroll.jumpTo(890)}>jump</button>
         <button onClick={scroll.bottom}>
           {scroll.following ? "follow" : "paused"}
         </button>
@@ -137,13 +138,26 @@ it("scroll pauses on upward intent, ignores resizes until resumed and cleans obs
     });
   flush();
   expect(viewport.scrollTop).toBe(900);
-  act(() => viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -1 })));
+  act(() => {
+    viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -1 }));
+  });
   viewport.scrollTop = 500;
   act(() => resize());
   flush();
   expect(viewport.scrollTop).toBe(500);
   expect(host.textContent).toContain("paused");
   act(() => (host.querySelector("button") as HTMLButtonElement).click());
+  act(() => {
+    viewport.dispatchEvent(new Event("scroll"));
+  });
+  act(() => resize());
+  flush();
+  act(() => root.render(<Probe settled />));
+  expect(viewport.scrollTop).toBe(890);
+  expect(host.textContent).toContain("paused");
+  act(() =>
+    (host.querySelector("button:last-child") as HTMLButtonElement).click(),
+  );
   expect(viewport.scrollTop).toBe(900);
   act(() => root.unmount());
   root = createRoot(host);

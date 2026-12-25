@@ -68,6 +68,8 @@ const engine = {
 } as unknown as ReaderAdapter;
 function App({
   linked = true,
+  syncAnnotations,
+  mode = "parallel",
   epub = false,
   reflow = false,
   pdfSurface = false,
@@ -77,6 +79,8 @@ function App({
   searchResults = [],
 }: {
   linked?: boolean;
+  syncAnnotations?: boolean;
+  mode?: string;
   epub?: boolean;
   /** Reflowed PDF text: source and translation share one paragraph. */
   reflow?: boolean;
@@ -93,8 +97,8 @@ function App({
     epub ? epubBlocks : blocks,
     translations,
     annotations,
-    linked,
-    "parallel",
+    { linked, syncAnnotations },
+    mode,
     events,
     searchQuery,
     searchResults,
@@ -779,9 +783,24 @@ it("hit-tests the EPUB adapter's source marks without drawing them again", async
   };
   try {
     await act(async () => root.render(<App epub annotations={[a]} />));
-    expect(
-      [...registry.keys()].filter((name) => name.includes("-highlight-")),
-    ).toEqual([]);
+    const paired = [...registry.entries()].find(([key]) =>
+      key.endsWith("-highlight-6cc58c"),
+    );
+    expect(texts(paired?.[1])).toEqual(["翻译句子。"]);
+    await pointer("[data-sentence]", "pointerdown", 205, 1);
+    await pointer("[data-sentence]", "click", 205);
+    expect(events.annotation).toHaveBeenCalledWith(
+      expect.objectContaining({ ids: [a.id] }),
+    );
+    await act(async () =>
+      root.render(<App epub syncAnnotations={false} annotations={[a]} />),
+    );
+    await pointer("[data-sentence]", "pointermove", 205);
+    expect(texts(hover())).toEqual(["Original sentence.", "翻译句子。"]);
+    expect(events.annotationHover).toHaveBeenLastCalledWith(null);
+    await pointer("[data-sentence]", "pointerdown", 205, 1);
+    await pointer("[data-sentence]", "click", 205);
+    expect(events.annotation).toHaveBeenCalledTimes(1);
     await pointer("[data-epub-run]", "pointermove", 5);
     expect(events.annotationHover).toHaveBeenLastCalledWith(
       expect.objectContaining({ ids: ["epub-source"] }),
@@ -790,6 +809,98 @@ it("hit-tests the EPUB adapter's source marks without drawing them again", async
     delete engine.annotationRanges;
   }
 });
+
+it.each(["epub", "pdf", "reflow"])(
+  "projects only a validated translated quote in %s",
+  async (format) => {
+    const a: Annotation = {
+      id: "same-id",
+      documentId: "doc",
+      kind: "highlight",
+      quote: "译句",
+      note: "",
+      color: "#5b9fe8",
+      createdAt: "",
+      location: {
+        ...(format === "epub"
+          ? { type: "epub" as const, href: "chapter.xhtml" }
+          : { type: "pdf" as const, page: 1 }),
+        translation: {
+          blockId: t.blockId,
+          sourceHash: t.sourceHash,
+          sentenceIndexes: [0],
+          start: 1,
+          end: 3,
+          targetText: "翻译句子。",
+        },
+      },
+    };
+    const draw = async (
+      item: TranslationBlock,
+      mode = "parallel",
+      syncAnnotations?: boolean,
+    ) => {
+      await act(async () =>
+        root.render(
+          <App
+            mode={mode}
+            epub={format === "epub"}
+            reflow={format === "reflow"}
+            linked={false}
+            syncAnnotations={syncAnnotations}
+            annotations={[a]}
+            translations={[item]}
+          />,
+        ),
+      );
+      return texts(
+        [...registry.entries()].find(([name]) =>
+          name.endsWith("highlight-5b9fe8"),
+        )?.[1],
+      );
+    };
+    expect(await draw(t, "translation")).toEqual(["译句"]);
+    expect(await draw(t)).toEqual(["译句", "Original sentence."]);
+    const selector =
+      format === "epub"
+        ? "[data-epub-run]"
+        : format === "pdf"
+          ? "[data-source]"
+          : "[data-source-sentence]";
+    for (const [node, x] of [
+      [selector, 10],
+      ["[data-sentence]", 210],
+    ] as const) {
+      await pointer(node, "pointerdown", x, 1);
+      await pointer(node, "click", x);
+      expect(events.annotation).toHaveBeenLastCalledWith(
+        expect.objectContaining({ ids: [a.id] }),
+      );
+    }
+    expect(events.annotation).toHaveBeenCalledTimes(2);
+    expect(await draw(t, "parallel", false)).toEqual(["译句"]);
+    await pointer(selector, "pointerdown", 10, 1);
+    await pointer(selector, "click", 10);
+    expect(events.annotation).toHaveBeenCalledTimes(2);
+    expect(await draw(t, "parallel", true)).toEqual([
+      "译句",
+      "Original sentence.",
+    ]);
+    expect(await draw({ ...t, status: "failed" })).toEqual(["译句"]);
+    expect(await draw({ ...t, status: "running" })).toEqual([]);
+    expect(
+      await draw({
+        ...t,
+        sentences: [{ source: "Original sentence.", target: "新译句子。" }],
+      }),
+    ).toEqual([]);
+    const row = host.querySelector("[data-translation-block]")!;
+    row.setAttribute("data-preview", "true");
+    expect(await draw(t)).toEqual([]);
+    row.removeAttribute("data-preview");
+    expect(await draw(t)).toEqual(["译句", "Original sentence."]);
+  },
+);
 
 it("links reflowed PDF source sentences with their translations", async () => {
   await act(async () => root.render(<App reflow />));

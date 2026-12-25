@@ -27,6 +27,35 @@ func scopedAnnotationFixture(t *testing.T, s *Server, m layoutManifest) Annotati
 	}
 	return a
 }
+func TestRetranslationKeepsSecondOccurrenceAfterSentenceSplit(t *testing.T) {
+	s, _, m := completedTranslationFixture(t)
+	b := m.Blocks[0]
+	b.Text = "Same. Next. Same."
+	old := newTranslation(b)
+	old.Status = "complete"
+	old.Sentences = []TranslationSentence{{Source: "Same. Next.", Target: "甲乙"}, {Source: "Same.", Target: "丙"}}
+	if err := s.saveTranslation("doc", old); err != nil {
+		t.Fatal(err)
+	}
+	part := translationMarkRange{BlockID: b.ID, SourceHash: old.SourceHash, SentenceIndexes: []int{1}, SourceText: "Same.", TargetText: "甲乙丙", Start: 2, End: 3, WholeSentence: true}
+	a := Annotation{ID: "repeat", DocumentID: "doc", Kind: "highlight", Quote: "丙", Note: "keep", Location: json.RawMessage(jsonText(map[string]any{"type": "pdf", "page": b.Page, "translation": part}))}
+	if _, err := s.Store.DB.Exec("INSERT INTO annotations VALUES(?,?,?)", a.ID, a.DocumentID, jsonText(a)); err != nil {
+		t.Fatal(err)
+	}
+	next := old
+	next.Sentences = []TranslationSentence{{Source: "Same.", Target: "一"}, {Source: "Next.", Target: "二"}, {Source: "Same.", Target: "三"}}
+	if err := s.saveTranslation("doc", next); err != nil {
+		t.Fatal(err)
+	}
+	var saved Annotation
+	if err := json.Unmarshal([]byte(storedAnnotationBody(t, s, a.ID)), &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.Note != a.Note || !equalIndexes(recoveredMark(t, saved).SentenceIndexes, []int{2}) {
+		t.Fatalf("wrong occurrence: %s", saved.Location)
+	}
+}
+
 func TestRetranslationRecoversOnlyCompletedParagraphRanges(t *testing.T) {
 	s, p, m := completedTranslationFixture(t)
 	a := scopedAnnotationFixture(t, s, m)

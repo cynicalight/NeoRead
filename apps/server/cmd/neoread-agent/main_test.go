@@ -27,9 +27,60 @@ func TestWorkbenchFlags(t *testing.T) {
 		t.Fatal("raw search key on argv")
 	}
 }
+
+func TestPromptSequence(t *testing.T) {
+	args := []string{"--model", "test", "--prompt", "first", "--attach", "note.txt", "--prompt"}
+	for _, invalid := range []string{"", "  ", strings.Repeat("x", 16001)} {
+		if _, _, err := parse(append(args, invalid)); err == nil {
+			t.Fatal("invalid follow-up accepted before starting the session")
+		}
+	}
+	last := strings.Repeat("x", 16000)
+	o, _, err := parse(append(args, last))
+	if err != nil || len(o.Prompts) != 2 || o.Prompts[0] != "first" || o.Prompts[1] != last {
+		t.Fatal("lost prompt order or rejected the byte limit", err)
+	}
+	o, _, err = parse([]string{"--model", "test", "--attach", "note.txt"})
+	if err != nil || len(o.Prompts) != 1 || o.Prompts[0] == "" {
+		t.Fatal("attachment-only invocation needs a single question", err)
+	}
+}
+
+func TestCLIWorkspaceScope(t *testing.T) {
+	dir := t.TempDir()
+	canonical, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := []string{"--provider", "api", "--model", "test", "--prompt", "q"}
+	for _, bad := range [][]string{
+		{"--permission", "full-access"},
+		{"--permission", "workspace-write"},
+		{"--permission", "workspace-native", "--workspace", dir},
+		{"--trust-extensions", "--workspace", dir},
+		{"--permission", "workspace-write", "--trust-extensions", "--workspace", dir},
+		{"--approval", "always"},
+		{"--approval-answer", "yes"},
+	} {
+		if _, _, err := parse(append(base, bad...)); err == nil {
+			t.Fatalf("unsafe or invalid flags accepted: %v", bad)
+		}
+	}
+	for _, leaf := range []string{".", "new"} {
+		o, _, err := parse(append(base, "--permission", "full-access", "--workspace", filepath.Join(dir, leaf), "--trust-extensions"))
+		if err != nil || o.ConfirmWorkspace != filepath.Join(canonical, leaf) || !o.TrustExtensions {
+			t.Fatal("extension trust not bound to the chosen workspace", err)
+		}
+	}
+	o, _, err := parse(append(base, "--workspace", dir, "--approval", "each", "--approval-answer", "deny", "--approval-answer", "approve"))
+	if err != nil || o.ConfirmWorkspace != "" || o.TrustExtensions || o.Permission != "default" || o.Approval != "each" || strings.Join(o.ApprovalAnswers, ",") != "deny,approve" {
+		t.Fatal("incorrect default permissions or approval order", err)
+	}
+}
+
 func TestAPITerminalOptions(t *testing.T) {
 	o, viaPipe, err := parse([]string{"--provider", "api", "--model", "test", "--workspace", "./test-workspace", "--prompt", "a whole question", "--api-key-stdin"})
-	if err != nil || !viaPipe || o.Prompt != "a whole question" || !filepath.IsAbs(o.Workspace) || o.Permission != "read-only" || o.ConfirmWorkspace != "" || o.Library != "papers" {
+	if err != nil || !viaPipe || len(o.Prompts) != 1 || o.Prompts[0] != "a whole question" || !filepath.IsAbs(o.Workspace) || o.Permission != "default" || o.Approval != "default" || o.ConfirmWorkspace != "" || o.Library != "papers" {
 		t.Fatal("unexpected API defaults")
 	}
 	for _, flags := range [][]string{{"--api-key", "must-not-be-echoed"}, {"--access-token=must-not-be-echoed"}, {"--prompt", "split", "argument"}} {

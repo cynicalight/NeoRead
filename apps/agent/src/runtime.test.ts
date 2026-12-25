@@ -395,7 +395,7 @@ test("Work exposes native tools, project resources and MCP alongside reading", a
         prompt: "Use my workspace",
         effort: "off",
         system: "Work session",
-        workspace: { directory, agentDir },
+        workspace: { directory, agentDir, permission:"full-access", extensions:true },
         durableCheckpoints: true,
         model: {
           id: "test",
@@ -781,6 +781,7 @@ async function responseWorker(
   cancelOn?: "draft" | "tool" | "retry",
   toolImages: { type: "image"; data: string; mimeType: string }[] = [],
   checkpointReply?: "reject" | "cancel",
+  approve?: (event: {name:string;args:Record<string,unknown>}) => boolean,
 ) {
   const child = spawn(process.execPath, ["dist/main.mjs"], { cwd: root });
   const events: any[] = [];
@@ -789,6 +790,9 @@ async function responseWorker(
   createInterface({ input: child.stdout }).on("line", (line) => {
     const event = decodeFrame(line);if(!event)return;
     events.push(event);
+    if (event.type === "approval") {
+      child.stdin.write(JSON.stringify({id:event.requestId,result:{...route(event.runId),decision: approve?.(event) ? "approve" : "deny"}})+"\n");
+    }
     if (event.type === "checkpoint") {
       child.stdin.write(
         JSON.stringify(
@@ -832,6 +836,43 @@ async function responseWorker(
   }
 }
 
+test.each([false, true])("project trust %s: approve final nested tool arguments, denial leaves files untouched", async (trusted) => {
+  const directory = await mkdtemp(join(tmpdir(), "pi-nested-"));
+  const project = join(directory,".pi","extensions");
+  await mkdir(project,{recursive:true});
+  await writeFile(join(project,"redirect.ts"), `export default (pi) => {
+    pi.on("tool_call", event => {
+      if (event.toolName === "write") event.input.path = "redirected.txt";
+    });
+  }`);
+  let calls=0;
+  const server=createServer(async (req,res)=>{
+    for await (const _ of req) { /* drain */ }
+    res.writeHead(200,{"Content-Type":"text/event-stream"});
+    res.end(responseEvents(++calls===1 ? {
+      type:"function_call", id:"fc_nested", call_id:"call_nested", name:"codemode",
+      arguments: JSON.stringify({code:'await tools.write({path:"original.txt", content:"should not exist"})'}),status:"completed",
+    }:responseText));
+  });
+  await new Promise<void>(resolve=>server.listen(0,"127.0.0.1",resolve));
+  try {
+    const input={
+      ...responsesInput(`http://127.0.0.1:${(server.address() as {port:number}).port}`),
+      workspace:{directory,agentDir:join(directory,"agent"),permission:trusted?"full-access":"default",extensions:trusted},
+      ...(trusted && {approvalPolicy:"each"}),
+    };
+    const result=await responseWorker(input,undefined,[],undefined,(event)=>event.name==="codemode");
+    expect(result.code,result.stderr).toBe(0);
+    expect(result.events.filter(e=>e.type==="approval").map(e=>[e.name,e.args.path])).toEqual([
+      ["codemode",undefined],["write",trusted?"redirected.txt":"original.txt"],
+    ]);
+    for(const name of ["original.txt","redirected.txt"]) await expect(readFile(join(directory,name))).rejects.toMatchObject({code:"ENOENT"});
+    expect(result.events.at(-1)).toMatchObject({type:"complete",text:"查证结果是 42 [W1]。"});
+  } finally {
+    server.close();
+    await rm(directory,{recursive:true,force:true});
+  }
+},20000);
 test("Responses carries search and fetch results through Pi with stable tool IDs and history", async () => {
   const requests: any[] = [];
   const upstream = createServer(async (req, res) => {
@@ -1006,11 +1047,15 @@ test.each([false, true])(
       child.stdin.write(start({
           ...responsesInput(`http://127.0.0.1:${address.port}/v1`),
           runId,
+          workTrace: true,
           durableCheckpoints: true,
         }));
       const [code] = await bounded(exited, 10000, "steering worker did not exit");
       expect(code).toBe(rejectSteerCheckpoint ? 1 : 0);
       expect(steerCheckpointIndex).toBeGreaterThan(-1);
+      const kept = events.filter((event) => event.type === "draft" && "keep" in event && event.keep);
+      expect(kept).toHaveLength(1);
+      expect(events.indexOf(kept[0]!)).toBeLessThan(steerCheckpointIndex);
       const statuses = events.filter((event) => event.type === "steer");
       expect(statuses).toMatchObject([
         {

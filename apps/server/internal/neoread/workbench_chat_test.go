@@ -154,7 +154,7 @@ func TestWorkbenchChatSessionsShareManagedRuntime(t *testing.T) {
 		case 2:
 			writeAPIReply(w, "书库回答")
 		case 3:
-			writeToolReply(w, "workspace_read", `{"path":"note.txt"}`)
+			writeToolReply(w, "read", `{"path":"note.txt"}`)
 		case 4:
 			if !strings.Contains(string(raw), "workspace proof") {
 				t.Error("model did not receive the actual workspace tool result")
@@ -196,7 +196,7 @@ func TestWorkbenchChatSessionsShareManagedRuntime(t *testing.T) {
 	}
 	var session ChatSession
 	read("POST", collection, `{"provider":"api"}`, 201, &session)
-	if session.DocumentID != "" || session.WorkPermission != workReadOnly {
+	if session.DocumentID != "" || session.WorkPermission != workDefault {
 		t.Fatalf("unexpected global session: %+v", session)
 	}
 	path := collection + "/" + session.ID

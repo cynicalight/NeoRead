@@ -15,8 +15,10 @@ import {
   type NoteAnchorElement,
 } from "./note-anchors";
 
+import { paintInk, PDFInk } from "./pdf-ink";
 // Observe the text layer without intercepting text selection or PDF links.
 export class PDFAnnotationLayer {
+  readonly ink: PDFInk;
   private annotations: Annotation[] = [];
   private blocks: PDFBlock[] = [];
   /** Annotations on image blocks: a corner badge, without a tint over the image. */
@@ -51,6 +53,7 @@ export class PDFAnnotationLayer {
     private activate: (target: ReaderAnnotationTarget) => void,
     private hover: (target: ReaderAnnotationTarget | null) => void = () => {},
   ) {
+    this.ink = new PDFInk(host);
     host.addEventListener("pointermove", this.move);
     host.addEventListener("pointerleave", this.clear);
     host.addEventListener("pointerdown", this.press);
@@ -147,12 +150,14 @@ export class PDFAnnotationLayer {
   paint = () => {
     const figures = this.figureBlocks;
     const byPage = new Map<number, Annotation[]>();
+    const strokes = new Map<number, Annotation[]>();
     for (const annotation of this.annotations) {
       if (annotation.location.type !== "pdf" || annotation.kind === "bookmark")
         continue;
-      const annotations = byPage.get(annotation.location.page) ?? [];
+      const pages = annotation.kind === "ink" ? strokes : byPage;
+      const annotations = pages.get(annotation.location.page) ?? [];
       annotations.push(annotation);
-      byPage.set(annotation.location.page, annotations);
+      pages.set(annotation.location.page, annotations);
     }
 
     // Reconcile against the current page DOM, so page resets/replacements need
@@ -160,6 +165,7 @@ export class PDFAnnotationLayer {
     for (const page of this.host.querySelectorAll<HTMLElement>(
       ".page[data-page-number]",
     )) {
+      paintInk(page, strokes.get(Number(page.dataset.pageNumber)));
       const remaining = new Map<string, HTMLElement>();
       for (const child of Array.from(page.children)) {
         if (
@@ -341,6 +347,7 @@ export class PDFAnnotationLayer {
       // Figures open from their badge; the image itself keeps block actions.
       if (
         annotation.kind === "bookmark" ||
+        annotation.kind === "ink" ||
         annotation.location.type !== "pdf" ||
         annotation.location.page !== Number(page.dataset.pageNumber) ||
         this.figures.has(annotation.id)
@@ -412,6 +419,7 @@ export class PDFAnnotationLayer {
     this.activate(hit);
   };
   destroy() {
+    this.ink.setTool();
     this.removeNoteAnchors();
     this.cardLayer.remove();
     this.clear();

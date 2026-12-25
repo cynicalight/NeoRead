@@ -197,7 +197,6 @@ async function processPages() {
     // the render draws outlined glyphs as well as scanned images.
     const scanned =
       scannedPDF && (!hasBodyText(spans) || missingScanText(regions, spans));
-    let recognized = false;
     let ocrSpans: ReadonlySet<TextSpan> | undefined;
     if (scanned && (engine === "system" || engine === "paddle")) {
       stage("page_ocr", number);
@@ -219,7 +218,6 @@ async function processPages() {
         stage("page_ocr", number);
       }
       const lines = await recognizer.recognize(pixels);
-      recognized = lines.length > 0;
       const merged = addScanText(spans, lines);
       spans = merged.spans;
       ocrSpans = merged.ocrSpans;
@@ -231,7 +229,9 @@ async function processPages() {
     );
     const pageBlocks: Block[] = composed.map((region, i) => ({
       ...region,
-      ...(recognized && region.text
+      // Only blocks holding recognized lines are OCR text; native blocks on
+      // the same page keep their text layer and spacing.
+      ...(region.ocrLines?.length && region.text
         ? {
             ocr: true,
             text: region.text.replace(
@@ -323,7 +323,7 @@ async function processPages() {
   stage("manifest_write");
   const manifest = {
     schemaVersion: 1,
-    scanDetectionVersion: 2,
+    scanDetectionVersion: 3,
     textExtractionVersion: 2,
     inputSHA256: await digest(input),
     model,

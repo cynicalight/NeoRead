@@ -78,7 +78,7 @@ func (s *Server) translationExportMarks(documentID string) (*translationExportMa
 			rows.Close()
 			return nil, err
 		}
-		if json.Unmarshal([]byte(body), &a) == nil && a.Kind != "bookmark" {
+		if json.Unmarshal([]byte(body), &a) == nil && a.Kind != "bookmark" && a.Kind != "ink" {
 			items = append(items, a)
 		}
 	}

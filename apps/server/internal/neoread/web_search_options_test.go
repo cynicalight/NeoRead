@@ -203,7 +203,7 @@ func TestWebSearchWorkbenchAndCLI(t *testing.T) {
 	ws := registerWorkspaceTest(t, s, o.Workspace)
 	session := createWorkspaceSessionTest(t, s, workspaceGlobalChatsPath, ws.ID)
 	path := workspaceGlobalChatsPath + "/" + session.ID
-	input := map[string]any{"provider": "api", "context": "", "prompt": o.Prompt, "libraries": []string{"papers"}, "webSearch": true}
+	input := map[string]any{"provider": "api", "context": "", "prompt": o.Prompts[0], "libraries": []string{"papers"}, "webSearch": true}
 	run := decodeBody[ChatRun](t, workspaceRequest(t, s, "POST", path+"/chat", jsonText(input), 202))
 	events := workspaceRequest(t, s, "GET", path+"/runs/"+run.ID+"/events", "", 200)
 	if !bytes.Contains(events, []byte("event: done")) || searches.Load() != 1 {

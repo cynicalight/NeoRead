@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi, type Mock } from "vitest";
 import type {
   Annotation,
   Document,
@@ -81,6 +81,7 @@ let reader: EPUBReaderAdapter;
 let host: HTMLDivElement;
 let hostWidth: number;
 let events: {
+  internalLink: Mock<(origin: unknown) => void>;
   location: ReturnType<typeof vi.fn<(...args: unknown[]) => void>>;
   selection: ReturnType<typeof vi.fn<(...args: unknown[]) => void>>;
   annotation: ReturnType<typeof vi.fn<(...args: unknown[]) => void>>;
@@ -190,6 +191,7 @@ beforeEach(() => {
   );
   events = {
     location: vi.fn(),
+    internalLink: vi.fn(),
     selection: vi.fn(),
     annotation: vi.fn(),
     annotationHover: vi.fn(),
@@ -449,6 +451,23 @@ it("restores a block location, reports progress, and returns the current chapter
   await vi.waitFor(() => expect(events.location).toHaveBeenCalled());
   expect(events.location.mock.calls.at(-1)![1]).toBeGreaterThan(0.5);
   expect(await reader.getContext()).toBe(c.text);
+});
+it("commits an EPUB link origin only after a successful jump", async () => {
+  vi.mocked(api.epubChapter).mockImplementation(async (_id, href) => ({
+    html:
+      html(chapters.find((chapter) => chapter.href === href)!.blocks) +
+      '<a href="b.xhtml#missing">缺失</a><a href="b.xhtml#note-c">跨章</a>',
+  }));
+  await open();
+  const origin = reader.getLocation();
+  host.querySelector<HTMLElement>('a[href="b.xhtml#missing"]')!.click();
+  await vi.waitFor(() => expect(toast.error).toHaveBeenCalled());
+  expect(events.internalLink).not.toHaveBeenCalled();
+  host.querySelector<HTMLElement>('a[href="b.xhtml#note-c"]')!.click();
+  await vi.waitFor(() =>
+    expect(events.internalLink).toHaveBeenCalledWith(origin),
+  );
+  expect(reader.getLocation().href).toBe("b.xhtml");
 });
 it("uses TOC and internal fragment links and delegates external URLs", async () => {
   vi.mocked(api.epubChapter).mockImplementation(async (_id, href) => ({

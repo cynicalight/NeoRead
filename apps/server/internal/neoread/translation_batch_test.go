@@ -64,7 +64,7 @@ func readTranslationInput(t *testing.T, r *http.Request) translationTestInput {
 }
 func TestTranslationBatchBoundariesAndContext(t *testing.T) {
 	m := layoutManifest{}
-	for i, source := range []string{"一二三四五六七", "八九十甲乙丙丁", "第三段", "第四段", "第五段"} {
+	for i, source := range []string{"一二三四五六七", "八九十甲乙丙。", "第三段", "第四段", "第五段"} {
 		m.Blocks = append(m.Blocks, PDFBlock{ID: fmt.Sprintf("p1-b%d", i+1), Page: 1, Label: "text", Text: source})
 	}
 	items := []TranslationBlock{}
@@ -72,7 +72,7 @@ func TestTranslationBatchBoundariesAndContext(t *testing.T) {
 		items = append(items, newTranslation(b))
 	}
 	batches := translationBatches(m, items, 10)
-	if len(batches) != 2 || len(batches[0].Paragraphs) != 2 || batches[0].Paragraphs[1].Source != "八九十甲乙丙丁" {
+	if len(batches) != 2 || len(batches[0].Paragraphs) != 2 || batches[0].Paragraphs[1].Source != "八九十甲乙丙。" {
 		t.Fatalf("split paragraph or counted UTF-8 bytes: %+v", batches)
 	}
 	if len(batches[0].After) != 2 || len(batches[1].Before) != 2 {
@@ -253,7 +253,7 @@ func TestTranslationSubscriptionSnapshotAndLiveLine(t *testing.T) {
 		t.Fatal("reconnect lost committed paragraph")
 	}
 }
-func TestTranslationTruncatedBatchRetainsRowsAndRetriesOnlyMissing(t *testing.T) {
+func TestTranslationTruncatedWindowRetriesBothSides(t *testing.T) {
 	s, p, m := translationFixture(t)
 	var calls atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -265,10 +265,12 @@ func TestTranslationTruncatedBatchRetainsRowsAndRetriesOnlyMissing(t *testing.T)
 			sendTranslationDelta(w, tail[:len(tail)/2])
 			return // Upstream disconnects without a successful terminal event.
 		}
-		if len(batch.Paragraphs) != 1 || batch.Paragraphs[0].BlockID != m.Blocks[1].ID {
-			t.Errorf("regenerated completed row: %+v", batch.Paragraphs)
+		if len(batch.Paragraphs) != 2 || batch.Paragraphs[0].BlockID != m.Blocks[0].ID || batch.Paragraphs[1].BlockID != m.Blocks[1].ID {
+			t.Errorf("split retry window: %+v", batch.Paragraphs)
 		}
-		sendTranslationDelta(w, translationParagraphLine(batch.Paragraphs[0]))
+		for _, p := range batch.Paragraphs {
+			sendTranslationDelta(w, translationParagraphLine(p))
+		}
 		finishTranslationStream(w)
 	}))
 	defer provider.Close()
@@ -277,7 +279,7 @@ func TestTranslationTruncatedBatchRetainsRowsAndRetriesOnlyMissing(t *testing.T)
 	if err := s.settleTranslations(context.Background(), &p, m); err != nil {
 		t.Fatalf("individual failure interrupted processing: %v", err)
 	}
-	// The disconnect is retried automatically for the unfinished row only.
+	// The network retry must retain both sides of the possible continuation.
 	items, _ := s.translations("doc", m)
 	if calls.Load() != 2 || items[0].Status != "complete" || items[1].Status != "complete" {
 		t.Fatalf("truncated row not retried: calls=%d %+v", calls.Load(), items)
@@ -310,14 +312,14 @@ func TestTranslateBatchUsesBatchDeadline(t *testing.T) {
 	}
 }
 
-func TestTranslationDeadlineDoesNotChangeChatDeadline(t *testing.T) {
+func TestGenerationRetainsBackgroundDeadlines(t *testing.T) {
 	for _, timeout := range []time.Duration{0, translationBatchTimeout} {
 		service := &GenerationService{primary: "codex", timeout: timeout, connections: map[string]generationConnection{}}
 		service.connections["codex"] = generationConnection{VerifiedText: true, Adapter: adapterFunc(func(ctx context.Context, _ GenerateRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
 			deadline, ok := ctx.Deadline()
 			want := timeout
 			if want == 0 {
-				want = 15 * time.Minute
+				want = 3 * time.Minute
 			}
 			if !ok || time.Until(deadline) > want || time.Until(deadline) < want-time.Second {
 				t.Errorf("unexpected timeout: %v", time.Until(deadline))
@@ -394,15 +396,118 @@ func TestTranslationJSONLNamesStructurallyBrokenLines(t *testing.T) {
 		t.Fatalf("broken lines not attributed: %+v %d %q", d.invalid, d.malformed, d.firstMalformed)
 	}
 }
+func TestPDFRetryAcrossSidebar(t *testing.T) {
+	s, p, original := translationFixture(t)
+	m := continuationFixture()
+	m.Blocks[1].Label = "aside_text"
+	for i := range m.Blocks {
+		m.Blocks[i].Bounds = original.Blocks[0].Bounds
+	}
+	if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), []byte(jsonText(m)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct{ Messages []struct{ Content string } }
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+			return
+		}
+		prompt := request.Messages[len(request.Messages)-1].Content
+		if strings.Contains(prompt, "mayContinueFrom") || strings.Contains(prompt, "A note.") || strings.Contains(prompt, `"segments"`) {
+			t.Error("cross-page sentence was constrained or included sidebar text")
+		}
+		if calls.Add(1) == 1 {
+			writeAPIReply(w, `{}`)
+			return
+		}
+		writeAPIReply(w, continuationLine)
+	}))
+	defer provider.Close()
+	configureTranslationTest(t, s, provider.URL)
+	if err := s.settleTranslations(t.Context(), &p, m); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.translations("doc", m)
+	if err != nil || calls.Load() != 2 || len(rows) != 2 || rows[1].Group == nil || rows[0].Status != "complete" {
+		t.Fatal(err, rows)
+	}
+}
+
+func TestPDFRetryOnlyInvalidFirstParagraph(t *testing.T) {
+	s, p, m := translationFixture(t)
+	var calls atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		batch := readTranslationInput(t, r).Batch
+		if calls.Add(1) == 1 {
+			writeAPIReply(w, fmt.Sprintf(`{"blockId":%q,"sentences":[{"source":%q,"target":""}]}`, m.Blocks[0].ID, m.Blocks[0].Text)+"\n"+translationLine(m.Blocks[1]))
+			return
+		}
+		if len(batch.Paragraphs) != 1 || batch.Paragraphs[0].BlockID != m.Blocks[0].ID {
+			t.Errorf("retried valid paragraph: %+v", batch.Paragraphs)
+		}
+		writeAPIReply(w, translationLine(m.Blocks[0]))
+	}))
+	defer provider.Close()
+	configureTranslationTest(t, s, provider.URL)
+	if err := s.settleTranslations(t.Context(), &p, m); err != nil {
+		t.Fatal(err)
+	}
+	items, err := s.translations("doc", m)
+	if err != nil || calls.Load() != 2 || len(items) != 2 || items[0].Status != "complete" || items[1].Status != "complete" {
+		t.Fatal(err, items)
+	}
+}
+
+func TestPDFRetryReusesNormalMergeProtocol(t *testing.T) {
+	s, p, original := translationFixture(t)
+	m := layoutManifest{Pages: 1, Blocks: []PDFBlock{
+		{ID: "p1-b1", Page: 1, Label: "text", Text: "We study users’", Bounds: original.Blocks[0].Bounds},
+		{ID: "p1-b2", Page: 1, Label: "text", Text: "epistemic activity. Next.", Bounds: original.Blocks[0].Bounds},
+	}}
+	if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), []byte(jsonText(m)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct{ Messages []struct{ Content string } }
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+			return
+		}
+		prompt := request.Messages[len(request.Messages)-1].Content
+		if strings.Contains(prompt, `"segments"`) {
+			t.Error("follow-up retry used per-block segments protocol instead of normal merge protocol")
+		}
+		if calls.Add(1) == 1 {
+			writeAPIReply(w, `{}`)
+			return
+		}
+		writeAPIReply(w, strings.ReplaceAll(continuationLine, "p2-b2", "p1-b2")+"\n")
+	}))
+	defer provider.Close()
+	configureTranslationTest(t, s, provider.URL)
+	if err := s.settleTranslations(t.Context(), &p, m); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.translations("doc", m)
+	if err != nil || calls.Load() != 2 || len(rows) != 2 || rows[0].Status != "complete" || rows[1].Group == nil {
+		t.Fatalf("calls=%d err=%v rows=%+v", calls.Load(), err, rows)
+	}
+}
+
 func TestTranslationAsksOnceMoreForParagraphsTheModelSkipped(t *testing.T) {
 	s, p, m := translationFixture(t)
 	var calls atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		batch := readTranslationInput(t, r).Batch
-		if calls.Add(1) == 2 && (len(batch.Paragraphs) != 1 || batch.Paragraphs[0].BlockID != m.Blocks[1].ID) {
-			t.Errorf("follow-up did not ask for the skipped paragraph only: %+v", batch.Paragraphs)
+		if calls.Add(1) == 2 {
+			if len(batch.Paragraphs) != 1 || batch.Paragraphs[0].BlockID != m.Blocks[1].ID {
+				t.Errorf("expected just the skipped paragraph: %+v", batch.Paragraphs)
+			}
+			writeAPIReply(w, translationLine(m.Blocks[1]))
+			return
 		}
-		// The model ends normally after the first paragraph it was given.
 		writeAPIReply(w, translationParagraphLine(batch.Paragraphs[0]))
 	}))
 	defer provider.Close()
@@ -418,13 +523,15 @@ func TestTranslationAsksOnceMoreForParagraphsTheModelSkipped(t *testing.T) {
 		t.Fatal("recorded a failure for a recovered batch")
 	}
 }
+
 func TestTranslationFailureNamesTheCauseWithoutSavingOutput(t *testing.T) {
 	s, p, m := translationFixture(t)
 	const malformed = "not json at all"
+	var calls atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		batch := readTranslationInput(t, r).Batch
 		text := malformed + "\n"
-		if len(batch.Paragraphs) == 2 {
+		if calls.Add(1) == 1 {
 			text = translationParagraphLine(batch.Paragraphs[0])
 		}
 		writeAPIReply(w, text)

@@ -47,11 +47,12 @@ func (o AgentOptions) searchEnabled(cfg AIConfig) bool {
 type agentForm struct {
 	bytes.Buffer
 	contentType string
+	writer      *multipart.Writer
 }
 
-// Use the same JSON / multipart request as the renderer. Explicit input files
-// are confined to the selected workspace, including on the socket path.
-func (s *Server) agentQuestion(ctx context.Context, turn *agentTurn, o AgentOptions, dir string, libraries []string) (any, error) {
+// Import the selected scope once. Only the first question needs multipart;
+// follow-ups keep the same document IDs and read attachments from history.
+func (s *Server) prepareAgentInputs(ctx context.Context, turn *agentTurn, o AgentOptions, dir string, q *chatRequest) (*agentForm, error) {
 	if o.searchEnabled(turn.config) {
 		if err := validateWebSearchConfig(turn.config); err != nil {
 			return nil, err
@@ -68,12 +69,8 @@ func (s *Server) agentQuestion(ctx context.Context, turn *agentTurn, o AgentOpti
 			return nil, errors.New("补充指令无效或过长")
 		}
 	}
-	q := chatRequest{Provider: o.Provider, Prompt: strings.TrimSpace(o.Prompt), Context: new(string), Libraries: libraries, WebSearch: o.WebSearch, Skill: o.Skill}
-	if o.Approval == "each" {
-		q.ApprovalPolicy = "each"
-	}
 	if len(o.Attachments)+len(o.Documents)+len(o.Seeds) == 0 && o.Skill == "" {
-		return q, nil
+		return nil, nil
 	}
 	if o.Workspace == "" {
 		return nil, errors.New("附件、文档和技能需要 --workspace")
@@ -103,6 +100,7 @@ func (s *Server) agentQuestion(ctx context.Context, turn *agentTurn, o AgentOpti
 			return nil, errors.New("工作区没有对应的有效 SKILL.md")
 		}
 	}
+	libraries := q.Libraries
 	for group, paths := range [][]string{o.Seeds, o.Documents} {
 		for _, path := range paths {
 			library := libraries[0]
@@ -127,14 +125,12 @@ func (s *Server) agentQuestion(ctx context.Context, turn *agentTurn, o AgentOpti
 		}
 	}
 	if len(o.Attachments) == 0 {
-		return q, nil
+		return nil, nil
 	}
 	form := &agentForm{}
 	w := multipart.NewWriter(form)
+	form.writer = w
 	form.contentType = w.FormDataContentType()
-	if err := w.WriteField("input", jsonText(q)); err != nil {
-		return nil, err
-	}
 	total := 0
 	for _, name := range o.Attachments {
 		data, err := agentReadFile(root, name, 16<<20)
@@ -169,9 +165,6 @@ func (s *Server) agentQuestion(ctx context.Context, turn *agentTurn, o AgentOpti
 		if _, err = part.Write(data); err != nil {
 			return nil, err
 		}
-	}
-	if err := w.Close(); err != nil {
-		return nil, err
 	}
 	return form, nil
 }
@@ -230,6 +223,7 @@ func (s *Server) agentImport(ctx context.Context, root *os.Root, name, library s
 
 func (w *agentStream) follow(o AgentOptions, store *Store, run ChatRun) error {
 	w.steer = o.Steer
+	w.answers = o.ApprovalAnswers
 	for {
 		path := fmt.Sprintf("%s/events?items=1&after=%d", w.base, w.seq)
 		if err := w.client.request(w.ctx, "GET", path, nil, w); err != nil {
@@ -242,7 +236,7 @@ func (w *agentStream) follow(o AgentOptions, store *Store, run ChatRun) error {
 			return w.failure
 		}
 		latest, err := store.latestChatRun(run.SessionID)
-		if err != nil || latest.ID != run.ID || !latest.Resumable || !w.confirm(w.ctx, "本轮已中断，从已确认的检查点继续（可能产生额外费用）？") {
+		if err != nil || latest.ID != run.ID || !latest.Resumable || w.confirm(w.ctx, "本轮已中断，从已确认的检查点继续（可能产生额外费用）？", false) != "approve" {
 			return w.failure
 		}
 		if err := w.client.call(w.ctx, "POST", w.base+"/continue", nil, nil); err != nil {
@@ -250,7 +244,7 @@ func (w *agentStream) follow(o AgentOptions, store *Store, run ChatRun) error {
 		}
 		w.failure = nil
 		w.failed = false
-		if err := w.output.Encode(map[string]string{"event": "continued", "runId": run.ID}); err != nil {
+		if err := w.output(map[string]any{"event": "continued", "runId": run.ID}); err != nil {
 			return err
 		}
 	}

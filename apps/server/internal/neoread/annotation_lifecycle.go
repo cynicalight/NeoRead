@@ -107,7 +107,7 @@ func reconcileRetranslatedAnnotations(tx *sql.Tx, document string, current Trans
 			}
 			local["translation"] = json.RawMessage(jsonText(translationMark{translationMarkRange: part, Ranges: []translationMarkRange{part}}))
 			single.Location = json.RawMessage(jsonText(local))
-			recovered, keep, ready := recoverTranslationAnnotation(ctx, single, input, []TranslationBlock{current})
+			recovered, keep, ready := recoverTranslationAnnotation(ctx, single, input, []TranslationBlock{current}, previous...)
 			if err := ctx.Err(); err != nil {
 				return 0, err
 			}

@@ -45,6 +45,26 @@ it("applies the saved desktop appearance before React mounts, even when the OS d
   expect(document.documentElement.dataset.theme).toBe("sepia");
   expect(document.documentElement.dataset.darkContrast).toBeUndefined();
 });
+it("isolates reader hover colors from accents and clears absent or invalid overrides", () => {
+  const theme = {
+    ...defaultTheme,
+    brandColors: { light: "#113355" },
+    hoverColors: { light: "#ee3300", dark: "red", black: "#55ff00" },
+  };
+  const root = document.documentElement;
+  applyDocumentTheme(resolveTheme(theme, false));
+  expect(root.style.getPropertyValue("--reader-hover")).toBe("#ee3300");
+  expect(root.style.getPropertyValue("--brand")).toBe("#113355");
+  applyDocumentTheme(resolveTheme(theme, true));
+  expect(root.hasAttribute("data-custom-hover")).toBe(false);
+  applyDocumentTheme(
+    resolveTheme({ ...theme, systemDarkContrast: "high" }, true),
+  );
+  expect(root.style.getPropertyValue("--reader-hover")).toBe("#55ff00");
+  applyDocumentTheme({ ...theme, hoverColors: {} });
+  expect(root.style.getPropertyValue("--reader-hover")).toBe("");
+  expect(root.hasAttribute("data-custom-hover")).toBe(false);
+});
 it("applies and clears the custom accent for each resolved palette", () => {
   const theme: ReaderTheme = {
     ...defaultTheme,
@@ -59,7 +79,11 @@ it("applies and clears the custom accent for each resolved palette", () => {
   };
   const style = document.documentElement.style;
   for (const [resolved, expectedColor, expectedForeground] of [
-    [resolveTheme({ ...theme, appearance: "light" }, true), "#757575", "#ffffff"],
+    [
+      resolveTheme({ ...theme, appearance: "light" }, true),
+      "#757575",
+      "#ffffff",
+    ],
     [resolveTheme(theme, false), "#757575", "#000000"],
     [
       resolveTheme({ ...theme, systemDarkContrast: "soft" }, true),

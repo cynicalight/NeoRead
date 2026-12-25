@@ -239,8 +239,6 @@ func readAnthropicStream(ctx context.Context, r io.Reader, c APIConnection, emit
 	return GenerateResult{Text: text.String(), FinishReason: "stop"}, nil
 }
 
-// The Messages adapter currently supports text generation, so document chat
-// uses the shared pre-retrieval path and persists the same active window.
 func anthropicDocumentCompletion(ctx context.Context, c APIConnection, payload map[string]any, messages []toolCompletionMessage, callbacks ...toolStreamCallbacks) (toolCompletionResult, error) {
 	system, history, err := textDocumentMessages(messages, "Messages API")
 	if err != nil {

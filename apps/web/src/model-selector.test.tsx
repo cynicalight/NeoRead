@@ -184,9 +184,30 @@ async function effortKey(key: string) {
     slider.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true }));
   });
 }
+it("does not invent effort levels for a newly discovered Kimi ID", async () => {
+  config = { ...config, primary: "kimi", models: { kimi: "model-a" } };
+  useReaderStore.setState({ aiConfig: config });
+  await render();
+  await openEffort();
+  expect(document.querySelector(".effort-title")?.textContent).toBe("自动");
+  expect(
+    document.querySelector<HTMLInputElement>('input[type="range"]')?.disabled,
+  ).toBe(true);
+});
 it.each(["codex", "claude", "kimi"])(
-  "always offers four effort levels for %s",
+  "offers four effort choices for tunable %s models",
   async (provider) => {
+    if (provider === "kimi")
+      vi.mocked(api.agentModels).mockResolvedValue(
+        models.map((model) => ({
+          ...model,
+          effortInfo: {
+            mode: "levels",
+            note: "",
+            mappings: { low: "low", medium: "high", high: "high", max: "max" },
+          },
+        })),
+      );
     config = {
       ...config,
       primary: provider,

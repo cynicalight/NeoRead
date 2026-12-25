@@ -54,13 +54,18 @@ func TestTranslationRejectsMissingUnrelatedOrEmptySentences(t *testing.T) {
 }
 func TestTranslationPartialFailureAndRetryPreservesCompletedBlocks(t *testing.T) {
 	s, p, m := translationFixture(t)
+	// Independent units still checkpoint separately across a structural boundary.
+	m.Blocks[0].Label = "paragraph_title"
+	if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), []byte(jsonText(m)), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if p.Phase != "translating" {
 		t.Fatal("text-only paper skipped translation")
 	}
 	var calls atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := calls.Add(1)
-		mismatched := strings.Replace(translationLine(m.Blocks[1]), "Another paragraph.", "Unrelated words here.", 1)
+		mismatched := strings.Replace(translationLine(m.Blocks[1]), "译文。", "", 1)
 		text := translationLine(m.Blocks[1])
 		switch n {
 		case 1:

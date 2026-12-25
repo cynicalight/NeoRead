@@ -1,5 +1,6 @@
 import { t } from "./i18n";
-import { useEffect, useRef, useState } from "react";
+import { use, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { RelatedNavigationContext } from "./related-navigation";
 import {
   ArrowLeft,
   LayoutGrid,
@@ -83,10 +84,19 @@ export function TagBoards({
   const [boards, setBoards] = useState<TagBoard[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [tags, setTags] = useState<string[]>([]);
-  const [match, setMatch] = useState<TagBoard["match"]>("all");
-  const [view, setView] = useState<"grid" | "list">("grid");
+  const navigation = use(RelatedNavigationContext);
+  const saved = navigation?.returning?.panel.board;
+  const [activeId, setActiveId] = useState<string | null>(
+    saved?.activeId ?? null,
+  );
+  const [tags, setTags] = useState<string[]>(saved?.tags ?? []);
+  const [match, setMatch] = useState<TagBoard["match"]>(saved?.match ?? "all");
+  const [view, setView] = useState<"grid" | "list">(saved?.view ?? "grid");
+  const registerPanel = navigation?.registerPanel;
+  useLayoutEffect(
+    () => registerPanel?.(() => ({ board: { activeId, tags, match, view } })),
+    [registerPanel, activeId, tags, match, view],
+  );
   const [editor, setEditor] = useState<{
     id?: string;
     name: string;

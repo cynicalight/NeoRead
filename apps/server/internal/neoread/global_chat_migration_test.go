@@ -120,6 +120,51 @@ func TestGlobalChatMigrationPreservesLegacyRowsAndCascades(t *testing.T) {
 	assertChatMigrationValue(t, db, `SELECT count(*) FROM chat_session_conversations`, "0")
 }
 
+func TestChatWorkPermissionMigrationRequiresMatchingLegacyTrust(t *testing.T) {
+	root := t.TempDir()
+	db := legacyChatMigrationDB(t, root)
+	chatMigrationExec(t, db, `
+		CREATE TABLE chat_work_trust(session_id TEXT PRIMARY KEY REFERENCES chat_workspaces(session_id) ON DELETE CASCADE,directory TEXT NOT NULL,mode TEXT NOT NULL CHECK(mode IN ('workspace-native','full-access')));
+		INSERT INTO chat_sessions VALUES
+			('native','doc','Native','api','c','u'),('stale','doc','Stale','api','c','u'),
+			('full','doc','Full','api','c','u'),('read','doc','Read','api','c','u'),
+			('untrusted','doc','Untrusted','api','c','u'),('missing','doc','Missing','api','c','u'),
+			('unassigned','doc','Unassigned','api','c','u');
+		INSERT INTO chat_work_permissions VALUES
+			('native','full-access'),('stale','full-access'),('full','full-access'),
+			('untrusted','full-access'),('unassigned','full-access'),('read','read-only');
+		INSERT INTO chat_workspaces VALUES
+			('native','/example/work'),('stale','/example/work'),('full','/example/work'),
+			('untrusted','/example/work'),('read','/example/work'),('missing','/example/work');
+		INSERT INTO chat_work_trust VALUES
+			('native','/example/work','workspace-native'),('stale','/other','full-access'),
+			('full','/example/work','full-access'),('read','/example/work','full-access'),
+			('session','/example/work','workspace-native'),('missing','/example/work','workspace-native');
+		INSERT INTO chat_runs VALUES ('native-run','native','{"status":"failed","piCheckpoint":{"canContinue":true},"resumable":true}');`)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		store, err := OpenStore(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for session, want := range map[string]string{
+			"session": workWorkspaceWrite, "native": workFullAccess, "stale": workReadOnly, "full": workFullAccess,
+			"read": workReadOnly, "untrusted": workReadOnly, "missing": workReadOnly, "unassigned": workReadOnly,
+		} {
+			got, err := store.chatSession("doc", session)
+			if err != nil || got.WorkPermission != want || got.WorkExtensions {
+				t.Errorf("%s after migration: %+v, want %s without extensions, err=%v", session, got, want, err)
+			}
+		}
+		assertChatMigrationValue(t, store.DB, `SELECT json_type(body,'$.piCheckpoint') IS NULL AND json_type(body,'$.resumable') IS NULL FROM chat_runs WHERE id='native-run'`, "1")
+		if err := store.DB.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestGlobalChatMigrationRollsBackOnReferencingTableViolation(t *testing.T) {
 	db := legacyChatMigrationDB(t, t.TempDir())
 	chatMigrationExec(t, db, `PRAGMA foreign_keys=OFF;

@@ -57,7 +57,13 @@ test("translation cannot inherit a session, native directory or tools", () => {
     { tools: input.tools },
     { entries: [{ type: "session" }] },
     { mode: "continue" },
-    { workspace: { directory: "/tmp", agentDir: "/tmp/config" } },
+    {
+      workspace: {
+        directory: "/tmp",
+        agentDir: "/tmp/config",
+        permission: "default",
+      },
+    },
     { approvalPolicy: "each" },
     { durableCheckpoints: true },
     { connection: { provider: "openai", authPath: "/unused" } },

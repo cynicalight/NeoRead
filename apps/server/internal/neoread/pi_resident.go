@@ -28,7 +28,7 @@ func (s *Server) StartPiWorker(ctx context.Context) {
 }
 
 func (s *Server) runPiGeneration(ctx context.Context, request piRequest, event func(piEvent) error, tool piToolHandler) (piEvent, error) {
-	if request.Workspace != nil {
+	if request.Workspace != nil && request.scopedRoot == nil {
 		// Work can load project code and launch MCP servers. Keep it out of the shared process.
 		if request.workSession != "" {
 			return s.runWorkGeneration(ctx, request, event, tool)

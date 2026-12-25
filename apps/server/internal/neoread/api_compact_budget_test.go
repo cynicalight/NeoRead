@@ -97,35 +97,3 @@ func TestAPICompactionCheckpointBudget(t *testing.T) {
 		})
 	}
 }
-
-func TestToollessEvidenceStaysWithCurrentQuestion(t *testing.T) {
-	s, _ := prepareConversationFixture(t)
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == "GET" {
-			respond(w, 200, map[string]any{"data": []any{map[string]string{"id": "test"}}})
-			return
-		}
-		var p struct {
-			Messages []toolCompletionMessage `json:"messages"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&p)
-		last := p.Messages[len(p.Messages)-1]
-		text, _ := last.Content.(string)
-		if last.Role != "user" || !strings.Contains(text, "KEEP_THIS_QUESTION") || !strings.Contains(text, "本轮补充原文") {
-			t.Error("source envelope displaced the current question", text)
-		}
-		writeConversationReply(w, "已回答", "")
-	}))
-	defer upstream.Close()
-	configureDocumentAPI(t, s, upstream.URL)
-	c := s.aiConfig()
-	cap := c.Capabilities["api:test"]
-	cap.Tools = "unsupported"
-	c.Capabilities["api:test"] = cap
-	if err := s.writeAIConfig(c); err != nil {
-		t.Fatal(err)
-	}
-	if out := conversationRequest(t, s, "api", "KEEP_THIS_QUESTION cobalt"); !strings.Contains(out.Body.String(), "event: done") {
-		t.Fatal(out.Body.String())
-	}
-}

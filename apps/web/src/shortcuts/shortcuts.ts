@@ -29,6 +29,14 @@ export const shortcutActions = [
     key: "[",
   },
   {
+    id: "forwardLocation",
+    get name() {
+      return t("阅读模式－下一处");
+    },
+    scope: "reader",
+    key: "]",
+  },
+  {
     id: "libraryLeft",
     get name() {
       return t("主界面－左侧栏");
@@ -101,6 +109,17 @@ export function normalizeBindings(saved: unknown): Bindings {
         typeof value.shift === "boolean"
       )
         result[id] = value;
+    }
+  }
+  // Older profiles could already use ] for another reader or global action.
+  if (bindingError("forwardLocation", result.forwardLocation, result)) {
+    for (const key of ["]", "[", "j", "l"]) {
+      for (const shift of [false, true]) {
+        if (!bindingError("forwardLocation", { key, shift }, result)) {
+          result.forwardLocation = { key, shift };
+          return result;
+        }
+      }
     }
   }
   return result;
@@ -234,6 +253,7 @@ export function forwardReaderShortcut(event: KeyboardEvent) {
       "readerLeft",
       "readerRight",
       "returnLocation",
+      "forwardLocation",
       "search",
       "primaryLibrary",
       "secondaryLibrary",

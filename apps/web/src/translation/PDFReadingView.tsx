@@ -18,7 +18,8 @@ import {
 } from "react";
 import { useTranslations } from "./useTranslations";
 import { createPortal } from "react-dom";
-import { Crosshair } from "lucide-react";
+import { Crosshair, Move } from "lucide-react";
+import { usePDFMiddleScroll } from "./usePDFMiddleScroll";
 import type {
   Annotation,
   Document as ReaderDocument,
@@ -152,7 +153,9 @@ export function PDFReadingView({
     reflow ? node.dataset.reflowBlock : node.dataset.translationBlock;
   const mode = readingMode === "reflow" ? "parallel" : readingMode;
   const paneMode = reflow ? "translation" : mode;
-  const [syncEnabled, setSyncEnabled] = useState(true);
+  const [syncEnabled, setSyncEnabled] = useState(
+    theme.pdfSyncScrollByDefault !== false,
+  );
   const layoutRevision = processing?.layoutRevision;
   const {
     translations: streamed,
@@ -215,6 +218,12 @@ export function PDFReadingView({
     control = useRef(new ReadingSync()),
     side = useRef<"source" | "translation">("source"),
     reading = useRef<PDFReadingAnchor | undefined>(undefined);
+  const scrollOrigin = usePDFMiddleScroll(
+    root,
+    active ? doc.id : undefined,
+    mode,
+    reflow,
+  );
   const settled = useSettledSourceFollow(
     active && mode === "parallel" && !reflow && syncEnabled
       ? doc.id
@@ -356,7 +365,10 @@ export function PDFReadingView({
     blocks,
     translations,
     annotations,
-    !sourceOnly && theme.linkTranslationAnnotations !== false,
+    {
+      linked: !sourceOnly && theme.linkTranslationAnnotations !== false,
+      syncAnnotations: theme.syncTranslationAnnotations,
+    },
     mode,
     events,
     searchQuery,
@@ -387,8 +399,33 @@ export function PDFReadingView({
   const blockImages =
     imageCache?.theme === imageTheme ? imageCache.cache : undefined;
   const imageKey = `${imageTheme}:${blockImages ? "ready" : "pending"}`;
+  const owners = useMemo(() => {
+    const result = new Map<string, string>();
+    for (const row of translations) {
+      const group = row.group;
+      if (
+        group &&
+        group.members[0] === row.blockId &&
+        row.sentences.length &&
+        group.members.every(
+          (id) => byId.get(id)?.group?.generation === group.generation,
+        )
+      ) {
+        for (const id of group.members.slice(1)) result.set(id, row.blockId);
+      }
+    }
+    if (!reflow)
+      for (const [owner, sentences] of previews)
+        for (const sentence of sentences)
+          for (const part of sentence.parts ?? [])
+            if (part.blockId !== owner) result.set(part.blockId, owner);
+    return result;
+  }, [translations, byId, previews, reflow]);
   const visibleBlocks = blocks.filter(
-    (b) => !isPDFPageDecoration(b) && !equationNumbers.pairedIds.has(b.id),
+    (b) =>
+      !owners.has(b.id) &&
+      !isPDFPageDecoration(b) &&
+      !equationNumbers.pairedIds.has(b.id),
   );
   const searchBlockIds = useMemo(
     () => [
@@ -422,7 +459,40 @@ export function PDFReadingView({
   const targetNode = (id: string) =>
     Array.from(
       pane.current?.querySelectorAll<HTMLElement>(blockSelector) ?? [],
-    ).find((n) => nodeBlockId(n) === id);
+    ).find((n) => nodeBlockId(n) === (owners.get(id) ?? id));
+  const joinedPosition = (node: HTMLElement, anchor: PDFReadingAnchor) => {
+    const row = byId.get(nodeBlockId(node)!);
+    if (!row?.group) return;
+    const block = blocks.find((b) => b.id === anchor.blockId);
+    if (!block) return;
+    const offset = anchor.fraction * block.text.length;
+    let closest: { index: number; fraction: number } | undefined;
+    let distance = Infinity;
+    for (const [index, sentence] of row.sentences.entries()) {
+      const parts = sentence.parts;
+      if (!parts) continue;
+      let preceding = 0;
+      for (const part of parts) {
+        if (part.blockId === block.id) {
+          // Whitespace between sentences belongs to the nearest endpoint.
+          const at = Math.max(part.start, Math.min(part.end, offset));
+          const gap = Math.abs(at - offset);
+          if (gap < distance) {
+            const total = parts.reduce((n, p) => n + p.end - p.start, 0);
+            if (!total) continue;
+            closest = {
+              index,
+              fraction: (preceding + at - part.start) / total,
+            };
+            if (!gap) return closest;
+            distance = gap;
+          }
+        }
+        preceding += part.end - part.start;
+      }
+    }
+    return closest;
+  };
   const followTranslation = (
     anchor: PDFReadingAnchor,
     sentenceIndex?: number,
@@ -432,12 +502,17 @@ export function PDFReadingView({
       host = pane.current;
     if (!node || !host) return;
     control.current.following("translation");
+    const position =
+      sentenceIndex === undefined ? joinedPosition(node, anchor) : undefined;
+    const index = sentenceIndex ?? position?.index;
     const target =
-      sentenceIndex === undefined
+      index === undefined
         ? node
         : (node.querySelector<HTMLElement>(
-            `[data-sentence="${sentenceIndex}"]`,
+            `[data-sentence="${index}"], [data-source-sentence="${index}"]`,
           ) ?? node);
+    const fraction =
+      target === node ? anchor.fraction : (position?.fraction ?? 0);
     const r = target.getBoundingClientRect(),
       v = host.getBoundingClientRect();
     const top =
@@ -446,8 +521,7 @@ export function PDFReadingView({
       v.top -
       (options.center
         ? Math.max(0, (v.height - r.height) / 2)
-        : v.height * 0.5 -
-          (sentenceIndex === undefined ? r.height * anchor.fraction : 0));
+        : v.height * 0.5 - r.height * fraction);
     if (
       translationMotion.current.moving &&
       translationMotion.current.blockId === anchor.blockId &&
@@ -515,8 +589,13 @@ export function PDFReadingView({
     );
     return completed;
   };
-  const focusTranslation = (block: PDFBlock) => {
-    void focusBlock(block, "translation");
+  const sentenceBlock = (id: string, index: number) =>
+    state.current.translations.find((t) => t.blockId === id)?.sentences[index]
+      ?.parts?.[0]?.blockId;
+  const focusTranslation = (block: PDFBlock, index?: number) => {
+    const id = index === undefined ? undefined : sentenceBlock(block.id, index);
+    const member = id && state.current.blocks.find((b) => b.id === id);
+    void focusBlock(member || block, "translation");
   };
   const locationBlock = (location: DocumentLocation) => {
     if (location.type !== "pdf") return;
@@ -528,6 +607,12 @@ export function PDFReadingView({
         ? location.reflowPosition.blockId
         : undefined) ??
       location.reflowBlockId ??
+      (location.translation?.sentenceIndexes.length
+        ? sentenceBlock(
+            location.translation.blockId,
+            location.translation.sentenceIndexes[0],
+          )
+        : undefined) ??
       location.translation?.blockId ??
       location.sourceAnchors?.[0]?.blockId ??
       location.sentenceLink?.parts[0]?.blockId;
@@ -1138,7 +1223,7 @@ export function PDFReadingView({
       return;
     const range = selected.getRangeAt(0);
     if (reflow) {
-      const source = reflowSourceSelection(pane.current, range, blocks);
+      const source = reflowSourceSelection(pane.current, range, blocks, byId);
       const target = sourceOnly
         ? undefined
         : captureTranslationSelection(pane.current, range, blocks, translations)
@@ -1205,6 +1290,50 @@ export function PDFReadingView({
         blockId: nodeBlockId(node)!,
         fraction: Math.max(0, Math.min(1, (y - r.top) / (r.height || 1))),
       };
+    const row = byId.get(anchor.blockId);
+    if (row?.group) {
+      // The section can extend beyond the last inline sentence's box.
+      let rect: DOMRect | undefined;
+      let index = -1;
+      for (const element of node.querySelectorAll<HTMLElement>(
+        "[data-sentence], [data-source-sentence]",
+      )) {
+        const bounds = element.getBoundingClientRect();
+        if (!bounds.height) continue;
+        rect = bounds;
+        index = Number(
+          element.dataset.sentence ?? element.dataset.sourceSentence,
+        );
+        if (bounds.bottom > y) break;
+      }
+      const parts = row.sentences[index]?.parts;
+      if (rect && parts?.length) {
+        const fraction = Math.max(0, Math.min(1, (y - rect.top) / rect.height));
+        const total = parts.reduce(
+          (sum, part) => sum + part.end - part.start,
+          0,
+        );
+        let offset = fraction * total;
+        for (const part of parts) {
+          const length = part.end - part.start;
+          if (offset <= length) {
+            const block = blocks.find((b) => b.id === part.blockId);
+            if (
+              block?.text.length &&
+              (block.id === row.blockId || owners.get(block.id) === row.blockId)
+            ) {
+              anchor.blockId = block.id;
+              anchor.fraction = Math.min(
+                1,
+                (part.start + offset) / block.text.length,
+              );
+            }
+            break;
+          }
+          offset -= length;
+        }
+      }
+    }
     recordReading(anchor);
     return anchor;
   };
@@ -1398,11 +1527,19 @@ export function PDFReadingView({
               5))
       )
         return;
-      if (theme.blockFocus !== false)
+      if (theme.blockFocus !== false) {
+        const span = (event.target as Element).closest<HTMLElement>(
+          "[data-sentence], [data-source-sentence]",
+        );
+        const index = span?.dataset.sentence ?? span?.dataset.sourceSentence;
         deferredFocus.schedule(event.detail, () => {
           if (!window.getSelection()?.toString().trim())
-            focusTranslation(block);
+            focusTranslation(
+              block,
+              index === undefined ? undefined : Number(index),
+            );
         });
+      }
     },
     keyDown: (event: ReactKeyboardEvent<HTMLElement>, block: PDFBlock) => {
       if (
@@ -1444,6 +1581,13 @@ export function PDFReadingView({
       data-theme={theme.mode}
       data-dark-contrast={theme.pdfDarkContrast ?? "soft"}
     >
+      {scrollOrigin && (
+        <Move
+          aria-hidden="true"
+          className="pdf-scroll-origin"
+          style={scrollOrigin}
+        />
+      )}
       {autoCenterHost && createPortal(autoCenterButton, autoCenterHost)}
       {toolbarHost ? createPortal(toolbar, toolbarHost) : toolbar}
       {(mode === "translation" || reflow) && (

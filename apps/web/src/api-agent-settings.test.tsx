@@ -304,6 +304,15 @@ it("groups proxy settings and log export under diagnostics without a network tab
   expect(panel.getAttribute("aria-labelledby")).toBe(diagnostics.id);
   expect(panel.textContent).toContain("chatgpt.com/robots.txt");
   expect(panel.textContent).toContain("刷新论文信息");
+  const details = panel.querySelector<HTMLButtonElement>(
+    '[role="switch"][aria-label="保存翻译失败详情"]',
+  )!;
+  expect(details.getAttribute("aria-checked")).toBe("false");
+  for (const enabled of [true, false]) {
+    await act(async () => details.click());
+    expect(useReaderStore.getState().theme.translationFailureDetails).toBe(enabled);
+    expect(details.getAttribute("aria-checked")).toBe(String(enabled));
+  }
   const startButton = Array.from(
     panel.querySelectorAll<HTMLButtonElement>("button"),
   ).find((button) => button.textContent === "开始")!;
@@ -723,6 +732,7 @@ it("saves the last navigated ready agent when the previous save is still running
 it.each([
   ["自动复制选中文字", "autoCopySelection"],
   ["悬停时对照原文和译文", "linkTranslationAnnotations"],
+  ["同步显示原文与译文批注", "syncTranslationAnnotations"],
   ["点击段落聚焦", "blockFocus"],
 ] as const)("changes %s only when its switch is clicked", async (name, key) => {
   const theme = useReaderStore.getState().theme;
