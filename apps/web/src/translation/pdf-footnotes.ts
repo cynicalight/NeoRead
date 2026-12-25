@@ -80,7 +80,15 @@ export function pdfFootnotes(
     );
     if (!number) continue;
     const key = `${b.page}:${normalize(number[0].replace(/[^\p{N}]/gu, ""))}`;
-    notes.set(key, notes.has(key) || b.image || previews.has(b.id) ? null : b);
+    notes.set(
+      key,
+      notes.has(key) ||
+        b.image ||
+        previews.has(b.id) ||
+        translations.get(b.id)?.group
+        ? null
+        : b,
+    );
   }
   if (notes.size && (reflow || translated)) {
     const refs: { block: PDFBlock; numbers: string; keys: string[] }[] = [];
@@ -111,7 +119,12 @@ export function pdfFootnotes(
         .map((k) => notes.get(k))
         .filter((n): n is PDFBlock => !!n);
       const translation = translations.get(block.id);
-      if (!group[0] || group.length !== keys.length || previews.has(block.id))
+      if (
+        !group[0] ||
+        group.length !== keys.length ||
+        previews.has(block.id) ||
+        translation?.group
+      )
         continue;
       const parts = reflowSourceParts(block.text, translation);
       const source = locate(
