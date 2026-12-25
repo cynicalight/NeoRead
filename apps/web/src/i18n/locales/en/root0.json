@@ -199,6 +199,8 @@
   "暂无额度信息": "No quota information",
   "主题色": "Accent color",
   "恢复默认主题色": "Reset accent color",
+  "阅读悬停高亮色": "Reader hover highlight color",
+  "恢复默认阅读悬停高亮色": "Reset reader hover highlight color",
   "此 API Key 不符合图片理解要求：拉取到的模型都没有通过图片理解检测。": "This API key doesn’t meet the image understanding requirement: none of the fetched models passed the image understanding check.",
   "文本": "Text",
   "图片": "Image",

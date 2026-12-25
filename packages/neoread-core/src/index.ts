@@ -463,6 +463,7 @@ export interface ReaderTheme {
   systemDarkContrast?: "high" | "soft";
   /** Custom #rrggbb accents, keyed by the resolved appearance. */
   brandColors?: Partial<Record<"light" | "sepia" | "dark" | "black", string>>;
+  hoverColors?: ReaderTheme["brandColors"];
   mode: "light" | "sepia" | "dark";
   fontSize: number;
   /** "sans-serif", "serif" or an installed font family name. */
