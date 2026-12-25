@@ -20,7 +20,9 @@ type chatTerminal struct {
 	editor    *term.Terminal
 	model     string
 	out       io.Writer
-	streaming bool
+	tty       bool
+	visible   strings.Builder
+	confirmed int
 }
 
 func newChatTerminal(model string) *chatTerminal {
@@ -28,7 +30,7 @@ func newChatTerminal(model string) *chatTerminal {
 		io.Reader
 		io.Writer
 	}{os.Stdin, os.Stderr}
-	return &chatTerminal{editor: term.NewTerminal(rw, "You> "), model: model, out: os.Stdout}
+	return &chatTerminal{editor: term.NewTerminal(rw, "You> "), model: model, out: os.Stdout, tty: term.IsTerminal(int(os.Stdout.Fd()))}
 }
 
 func (t *chatTerminal) Prompt(ctx context.Context) (prompt string, err error) {
@@ -88,32 +90,104 @@ func terminalText(s string) string {
 	}, s)
 }
 
+func (t *chatTerminal) appendText(text string) error {
+	if text == "" {
+		return nil
+	}
+	if t.visible.Len() == 0 {
+		prefix := "Agent> "
+		if t.tty {
+			// Save the block origin; counting newlines misses wrapped and wide text.
+			prefix = "\x1b7" + prefix
+		}
+		if _, err := io.WriteString(t.out, prefix); err != nil {
+			return err
+		}
+	}
+	t.visible.WriteString(text)
+	_, err := io.WriteString(t.out, text)
+	return err
+}
+
+// Tool commentary remains on its own line. A superseded draft must not
+// become part of the next answer, even when stdout is an append-only file.
+func (t *chatTerminal) resetDraft(keep bool) error {
+	if t.visible.Len() == 0 {
+		return nil
+	}
+	separator := "\n"
+	if !keep {
+		separator = "\n[草稿已撤回]\n"
+		if t.tty {
+			separator = "\x1b8\x1b[J"
+		}
+	}
+	t.visible.Reset()
+	t.confirmed = 0
+	_, err := io.WriteString(t.out, separator)
+	return err
+}
+
+// Pi previews text as draft, then commits it again as one or more deltas.
+// Consume the matching prefix across frame boundaries without printing it twice.
+func (t *chatTerminal) commitText(text string) error {
+	preview := t.visible.String()[t.confirmed:]
+	n := min(len(preview), len(text))
+	if preview[:n] != text[:n] {
+		// The final answer may contain normalized citations.
+		prefix := t.visible.String()[:t.confirmed]
+		if err := t.resetDraft(false); err != nil {
+			return err
+		}
+		if err := t.appendText(prefix); err != nil {
+			return err
+		}
+		t.confirmed = len(prefix)
+		n = 0
+	}
+	t.confirmed += len(text)
+	return t.appendText(text[n:])
+}
+
 func (t *chatTerminal) Event(e map[string]any) error {
 	switch e["event"] {
 	case "started":
-		t.streaming = false
+		t.visible.Reset()
+		t.confirmed = 0
 	case "tool":
 		if e["status"] == "running" {
 			fmt.Fprintf(os.Stderr, "工具 · %s\n", terminalText(fmt.Sprint(e["name"])))
 		}
-	case "delta":
-		var delta struct{ Text string }
-		if err := json.Unmarshal(e["data"].(json.RawMessage), &delta); err != nil {
+	case "draft", "delta":
+		var frame struct {
+			Text        string
+			Reset, Keep bool
+		}
+		if err := json.Unmarshal(e["data"].(json.RawMessage), &frame); err != nil {
 			return err
 		}
-		if delta.Text != "" {
-			if !t.streaming {
-				fmt.Fprint(t.out, "Agent> ")
-				t.streaming = true
+		if e["event"] == "delta" {
+			return t.commitText(terminalText(frame.Text))
+		}
+		if frame.Reset {
+			if err := t.resetDraft(frame.Keep); err != nil {
+				return err
 			}
-			_, err := io.WriteString(t.out, terminalText(delta.Text))
+		}
+		return t.appendText(terminalText(frame.Text))
+	case "done":
+		final := terminalText(e["text"].(string))
+		if !strings.HasPrefix(final, t.visible.String()) {
+			if err := t.resetDraft(false); err != nil {
+				return err
+			}
+		}
+		if err := t.appendText(final[t.visible.Len():]); err != nil {
 			return err
 		}
-	case "done":
-		if !t.streaming {
-			fmt.Fprint(t.out, "Agent> ", terminalText(e["text"].(string)))
+		if err := t.resetDraft(true); err != nil {
+			return err
 		}
-		fmt.Fprintln(t.out)
 		if u, _ := e["tokens"].(*neoread.TokenCounts); u != nil {
 			rate := "未报告"
 			if hit, _ := e["cacheHitRate"].(*float64); hit != nil {
@@ -122,7 +196,10 @@ func (t *chatTerminal) Event(e map[string]any) error {
 			fmt.Fprintf(os.Stderr, "输入 %d · 输出 %d · 缓存命中 %s\n", u.InputTokens, u.OutputTokens, rate)
 		}
 	case "error":
-		fmt.Fprintln(os.Stderr, "\n本轮失败："+terminalText(fmt.Sprint(e["error"])))
+		if err := t.resetDraft(true); err != nil {
+			return err
+		}
+		fmt.Fprintln(os.Stderr, "本轮失败："+terminalText(fmt.Sprint(e["error"])))
 	}
 	return nil
 }
