@@ -416,6 +416,10 @@ it("only hovers and opens the visible portion of a clipped footnote mark", async
   );
   expect(note.querySelector(".neoread-note-marker")).toBeTruthy();
   expect(pane.querySelector(":scope > .neoread-note-layer")).toBeNull();
+  await act(async () => vi.advanceTimersByTimeAsync(50));
+  const marker = note.querySelector(".neoread-note-marker");
+  await act(async () => vi.advanceTimersByTimeAsync(100));
+  expect(note.querySelector(".neoread-note-marker")).toBe(marker);
   viewport.getBoundingClientRect = () => new DOMRect(220, 0, 80, 20);
   await pointer("[data-source-sentence]", "pointermove", 210);
   expect(events.annotationHover).not.toHaveBeenCalledWith(

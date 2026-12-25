@@ -682,6 +682,9 @@ export function useSentenceMarks(
             record.target instanceof Element
               ? record.target
               : record.target.parentElement;
+          // A footnote owns its bubble layer inside the observed text block.
+          // Painting that layer must not schedule another paint.
+          if (element?.closest(".neoread-note-layer")) return false;
           if (element?.closest(textSelector)) return true;
           return [...record.addedNodes, ...record.removedNodes].some(
             containsText,
