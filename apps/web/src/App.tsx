@@ -268,14 +268,16 @@ export function App() {
     mode: themeMode,
     pdfDarkContrast: themeContrast,
     brandColors,
+    hoverColors,
   } = resolvedTheme;
   useEffect(() => {
     applyDocumentTheme({
       mode: themeMode,
       pdfDarkContrast: themeContrast,
       brandColors,
+      hoverColors,
     });
-  }, [themeMode, themeContrast, brandColors]);
+  }, [themeMode, themeContrast, brandColors, hoverColors]);
   useEffect(() => {
     void window.neoreadDesktop
       ?.setAppearance(theme.appearance ?? "system", {

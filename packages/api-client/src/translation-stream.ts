@@ -13,6 +13,7 @@ type Update = TranslationBlock & {
 
 export type TranslationEvent =
   | { event: "snapshot"; data: TranslationBlock[] }
+  | { event: "window"; data: TranslationBlock[] }
   | { event: "translation"; data: Update }
   | { event: "preview"; data: Preview };
 function isRow(
@@ -83,7 +84,7 @@ export async function consumeTranslationStream(
         if (event === "error")
           throw new Error("译文订阅不可用，请重新打开文档");
         if (
-          event === "snapshot" &&
+          (event === "snapshot" || event === "window") &&
           Array.isArray(value) &&
           value.every(isBlock)
         )

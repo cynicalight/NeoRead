@@ -276,6 +276,9 @@ export function ReflowSource({
             key={i}
             className="reflow-sentence"
             data-source-sentence={i}
+            data-paragraph-start={
+              translation?.sentences[i]?.paragraphStart || undefined
+            }
             data-anchor={display ? part : undefined}
           >
             {renderSentence(display ?? part, i, "source", footnotes, (text) =>
@@ -488,6 +491,7 @@ function TranslationContent({
                 key={i}
                 className="translation-sentence"
                 data-sentence={preview ? undefined : i}
+                data-paragraph-start={sentence.paragraphStart || undefined}
                 data-linked={(!preview && linked.includes(i)) || undefined}
               >
                 {renderSentence(

@@ -624,8 +624,14 @@ function retainOcrLines(
     if (ocr.has(span)) (block.ocrLines ??= []).push(span);
   }
 }
-const mainCaption = /^(?:figure|fig\.?|table)\s*\d+[\s:.]/i;
+const mainCaption =
+  /^(?:(?:[Ff]ig(?:ure|\.)?|[Tt]able|FIG(?:URE|\.)?|TABLE)\s*(?:\d+|[IVXLCDM]+)|[图表]\s*\d+)(?:[\s:.：]|$)/;
+const bareCaption =
+  /^(?:(?:[Ff]ig(?:ure|\.)?|[Tt]able|FIG(?:URE|\.)?|TABLE)\s*(?:\d+|[IVXLCDM]+)|[图表]\s*\d+)[.:：]?\s*$/;
+const tableCaption = /^(?:table|表)/i;
 const legendLine = /^\([A-Za-z]\)/;
+const horizontalOverlap = (a: Box, b: Box) =>
+  Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x));
 function union(boxes: Box[]): Box {
   const x = Math.min(...boxes.map((b) => b.x)),
     y = Math.min(...boxes.map((b) => b.y));
@@ -935,14 +941,47 @@ export function readingRegions(
   // model calls them titles, footnotes or figure labels. Captions often come
   // out as footnotes; they become figure titles here.
   const absorbed = new Set<Region>();
+  const droppedBare = new Set<Region>();
   const captionBoxes = new Map<Region, Box>();
   kept.forEach((caption, i) => {
+    const captionText = texts[i] ?? "";
     if (
       (caption.label !== "figure_title" && caption.label !== "footnote") ||
-      !mainCaption.test(texts[i] ?? "")
+      !mainCaption.test(captionText)
     )
       return;
     let box = caption.bounds;
+    // Two-line centered captions (e.g. IEEE "Table I" above its title line)
+    // arrive as a bare label followed by an unnumbered figure_title. Merge the
+    // title line; drop a truly bare label that has no description below it.
+    if (bareCaption.test(captionText)) {
+      const titleLine = kept
+        .map((r, j) => ({ r, text: texts[j] ?? "" }))
+        .filter(({ r, text }) => {
+          if (
+            r === caption ||
+            absorbed.has(r) ||
+            r.label !== "figure_title" ||
+            !text ||
+            mainCaption.test(text)
+          )
+            return false;
+          const gap = r.bounds.y - (box.y + box.height);
+          return (
+            gap >= -0.005 &&
+            gap <= 0.015 &&
+            horizontalOverlap(r.bounds, box) >=
+              0.5 * Math.min(r.bounds.width, box.width)
+          );
+        })
+        .sort((a, b) => a.r.bounds.y - b.r.bounds.y)[0];
+      if (!titleLine) {
+        droppedBare.add(caption);
+        return;
+      }
+      box = union([box, titleLine.r.bounds]);
+      absorbed.add(titleLine.r);
+    }
     for (let grown = true; grown;) {
       grown = false;
       kept.forEach((r, j) => {
@@ -956,8 +995,7 @@ export function readingRegions(
           (r.label !== "footnote" && !legendLine.test(texts[j] ?? "")) ||
           b.y < box.y ||
           b.y > box.y + box.height + 0.015 ||
-          Math.min(b.x + b.width, box.x + box.width) - Math.max(b.x, box.x) <
-            0.5 * b.width
+          horizontalOverlap(b, box) < 0.5 * b.width
         )
           return;
         box = union([box, b]);
@@ -969,7 +1007,7 @@ export function readingRegions(
   });
   const regions: (Region & { members?: number[] })[] = mergeFigurePanels(
     kept.flatMap((r): Region[] => {
-      if (absorbed.has(r)) return [];
+      if (absorbed.has(r) || droppedBare.has(r)) return [];
       const box = captionBoxes.get(r);
       if (box) return [{ ...r, label: "figure_title", bounds: box }];
       // Weak caption boxes outside a numbered caption are panel letters or noise.
@@ -987,7 +1025,8 @@ export function readingRegions(
   const captions = entries.filter(
     (r) => r.label === "figure_title" && mainCaption.test(r.text),
   );
-  // Two-column captions continue in an unnumbered title on the same row.
+  // Two-column captions continue in an unnumbered title on the same row in
+  // another column, never in a subfigure label sitting above the caption.
   const continuations = new Map(
     captions.map((c) => [
       c,
@@ -995,7 +1034,9 @@ export function readingRegions(
         (r) =>
           r.label === "figure_title" &&
           !mainCaption.test(r.text) &&
-          Math.abs(r.bounds.y - c.bounds.y) < 0.02,
+          r.bounds.y >= c.bounds.y - 0.005 &&
+          r.bounds.y <= c.bounds.y + 0.015 &&
+          horizontalOverlap(r.bounds, c.bounds) <= 0.01,
       ),
     ]),
   );
@@ -1020,7 +1061,8 @@ export function readingRegions(
     const b = asset.bounds;
     const eligible = captions
       .filter((c) => {
-        if ((asset.label === "table") !== /^table/i.test(c.text)) return false;
+        if ((asset.label === "table") !== tableCaption.test(c.text))
+          return false;
         const cb = c.bounds;
         const gap =
           asset.label === "table"
@@ -1093,25 +1135,73 @@ export function readingRegions(
     groups.set(caption, [...(groups.get(caption) ?? []), asset]);
   const consumed = new Set<ReadingRegion>();
   const merged: (ReadingRegion & { members: number[] })[] = [];
-  for (const [caption, assets] of groups) {
-    let bounds = union([caption.bounds, ...assets.map((a) => a.bounds)]);
-    // Subfigure captions inside the figure, not the caption's next column.
-    const parts = entries.filter(
-      (r) =>
-        r.label === "figure_title" &&
-        !mainCaption.test(r.text) &&
-        !continuations.get(caption)!.includes(r) &&
-        intersection(r.bounds, bounds) / (r.bounds.width * r.bounds.height) >
-          0.8,
+  const allContinuations = new Set([...continuations.values()].flat());
+  const isSubfigureLabel = (
+    r: ReadingRegion,
+    figureBounds: Box,
+    captionBounds?: Box,
+  ) => {
+    if (
+      consumed.has(r) ||
+      r.label !== "figure_title" ||
+      mainCaption.test(r.text) ||
+      allContinuations.has(r)
+    )
+      return false;
+    const area = r.bounds.width * r.bounds.height;
+    if (area <= 0) return false;
+    // Between the figure and its same-page caption.
+    if (
+      captionBounds &&
+      intersection(r.bounds, captionBounds) / area > 0.8
+    )
+      return true;
+    // Inside or straddling an edge of the figure (works without a same-page caption).
+    if (intersection(r.bounds, figureBounds) / area >= 0.3) return true;
+    // Narrow single-line sub-label sitting directly above the figure (e.g. "(a)", "(b)").
+    const gapAbove = figureBounds.y - (r.bounds.y + r.bounds.height);
+    return (
+      gapAbove >= -0.005 &&
+      gapAbove <= 0.015 &&
+      r.bounds.x >= figureBounds.x - 0.02 &&
+      r.bounds.x + r.bounds.width <=
+        figureBounds.x + figureBounds.width + 0.02 &&
+      r.bounds.height <= 0.025 &&
+      r.bounds.width < figureBounds.width * 0.5
     );
+  };
+  for (const [caption, assets] of groups) {
+    const figureBounds = union(assets.map((a) => a.bounds));
+    const captionBounds = union([caption.bounds, figureBounds]);
+    // Subfigure labels belong to chart/image figures, not tables (a table box
+    // can accidentally enclose a multi-line table caption continuation).
+    const parts = assets.some((a) => isPanel(a.label))
+      ? entries.filter((r) => isSubfigureLabel(r, figureBounds, captionBounds))
+      : [];
     const members = [...assets, ...parts];
-    bounds = union(members.map((r) => r.bounds));
+    const bounds = union(members.map((r) => r.bounds));
     members.forEach((r) => consumed.add(r));
     merged.push({
       ...assets[0],
       bounds,
       order: Math.min(...members.map((r) => r.order)),
-      confidence: Math.min(...assets.map((r) => r.confidence)),
+      confidence: Math.min(...members.map((r) => r.confidence)),
+      members: members.flatMap((r) => r.members ?? [r.order]),
+    });
+  }
+  // Captionless figures (e.g. full-page figures with "legend on next page")
+  // still absorb panel letters and edge subfigure labels.
+  for (const asset of panels) {
+    if (consumed.has(asset)) continue;
+    const parts = entries.filter((r) => isSubfigureLabel(r, asset.bounds));
+    if (!parts.length) continue;
+    const members = [asset, ...parts];
+    members.forEach((r) => consumed.add(r));
+    merged.push({
+      ...asset,
+      bounds: union(members.map((r) => r.bounds)),
+      order: Math.min(...members.map((r) => r.order)),
+      confidence: Math.min(...members.map((r) => r.confidence)),
       members: members.flatMap((r) => r.members ?? [r.order]),
     });
   }

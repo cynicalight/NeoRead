@@ -183,6 +183,9 @@ it("exports all retained sessions and levels without any running server, excludi
     join(legacy, "old.txt"),
     "failed p1-b1\n--- raw output ---\nPRIVATE MODEL TEXT",
   );
+  const debug = join(legacy, "..", "translation-debug");
+  mkdirSync(debug);
+  writeFileSync(join(debug, "attempt.txt"), "PRIVATE TRANSLATION ATTEMPT");
   writeFileSync(join(root, "library", "library.sqlite"), "PRIVATE DATABASE");
   const output = join(root, "report.zip");
   const report = await logs.export(
@@ -214,6 +217,8 @@ it("exports all retained sessions and levels without any running server, excludi
     "session-secret",
     "OUTSIDE-SECRET",
     "PRIVATE MODEL TEXT",
+    "PRIVATE TRANSLATION ATTEMPT",
+    "translation-debug",
     "PRIVATE DATABASE",
     "PRIVATE KEY",
     "PRIVATE PROMPT",

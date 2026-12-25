@@ -84,7 +84,7 @@ func TestAgentCLIWorkbenchParity(t *testing.T) {
 				o.TrustExtensions = tc.extensions
 			}
 			workspaceRequest(t, s, "PATCH", path, jsonText(fields), 200)
-			input := map[string]any{"provider": "api", "context": "", "prompt": o.Prompt, "libraries": strings.Split(o.Library, ","), "webSearch": tc.web}
+			input := map[string]any{"provider": "api", "context": "", "prompt": o.Prompts[0], "libraries": strings.Split(o.Library, ","), "webSearch": tc.web}
 			run := decodeBody[ChatRun](t, workspaceRequest(t, s, "POST", path+"/chat", jsonText(input), 202))
 			events := workspaceRequest(t, s, "GET", path+"/runs/"+run.ID+"/events", "", 200)
 			if !bytes.Contains(events, []byte("event: done")) {
@@ -305,10 +305,23 @@ func TestAgentCLIWorkbenchInputs(t *testing.T) {
 		t.Fatal("undeclared image capability")
 	}
 	o.APIVision = true
+	o.Prompts = []string{"first question", "follow up"}
+	o.LibraryOut = filepath.Join(t.TempDir(), "conversation")
 	var out bytes.Buffer
 	if err := RunAgent(t.Context(), o, "", &out, nil); err != nil {
 		t.Fatal(err)
 	}
+	store, err := OpenStore(o.LibraryOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.DB.Close()
+	history, err := store.chatHistory("")
+	if err != nil || len(history) != 4 || len(history[0].Attachments) != 2 || len(history[0].DocumentIDs) != 1 ||
+		len(history[2].Attachments) != 0 || history[2].Skill != "" || !slices.Equal(history[0].DocumentIDs, history[2].DocumentIDs) {
+		t.Fatal("follow-up repeated attachments or changed document scope", err)
+	}
+	o.LibraryOut = ""
 	o.Seeds = nil
 	for _, bad := range []string{"../note.md", "/outside.md", "missing.md"} {
 		o.Attachments = []string{bad}
@@ -317,7 +330,7 @@ func TestAgentCLIWorkbenchInputs(t *testing.T) {
 			t.Fatal("accepted out-of-scope file")
 		}
 	}
-	if sent.Load() != 1 {
+	if sent.Load() != 2 {
 		t.Fatalf("unexpected requests: %d", sent.Load())
 	}
 }
@@ -388,6 +401,11 @@ func TestAgentCLISteer(t *testing.T) {
 				t.Error("supplement missing")
 			}
 			writeAPIReply(w, "ok")
+		case 3:
+			if bytes.Count(data, []byte("steer-proof")) != 1 {
+				t.Error("follow-up lost or duplicated the applied instruction")
+			}
+			writeAPIReply(w, "followed")
 		default:
 			t.Error("unexpected replay")
 			w.WriteHeader(400)
@@ -396,8 +414,9 @@ func TestAgentCLISteer(t *testing.T) {
 	defer endpoint.Close()
 	o := agentAPIOptions(t, endpoint.URL)
 	o.Steer = []string{"steer-proof"}
+	o.Prompts = []string{"first", "next"}
 	var out bytes.Buffer
-	if err := RunAgent(t.Context(), o, "", &out, nil); err != nil || !strings.Contains(out.String(), `"status":"applied"`) || calls.Load() != 2 {
+	if err := RunAgent(t.Context(), o, "", &out, nil); err != nil || !strings.Contains(out.String(), `"status":"applied"`) || calls.Load() != 3 {
 		t.Fatalf("steer: %v calls=%d", err, calls.Load())
 	}
 }

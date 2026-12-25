@@ -4636,7 +4636,7 @@
         {
           "get":
             {
-              "description": "Authenticated translation subscription. Sends a snapshot on connection, then flushes each persisted translation block immediately. Reconnect obtains a new snapshot. Does not start or cancel generation.",
+              "description": "Authenticated translation subscription. Sends a snapshot on connection, then persisted translation updates. With preview=1 a PDF batch committed together arrives as one `window` event. Without preview=1 each block arrives as a `translation` event. Reconnect obtains a new snapshot. Does not start or cancel generation.",
               "parameters":
                 [
                   {
@@ -4658,14 +4658,14 @@
                     "in": "query",
                     "name": "preview",
                     "schema": { "type": "integer", "enum": [1] },
-                    "description": "Opt into transient preview events (blockId, sourceHash, sentences; empty sentences withdraw). Both preview and translation carry a per-connection sequence. A saved translation replaces its preview unless conversionOnly is true. Discard previews on disconnect; active ones replay separately after the snapshot.",
+                    "description": "Opt into transient preview events (blockId, sourceHash, sentences; empty sentences withdraw). Both preview and translation carry a per-connection sequence. A saved translation replaces its preview unless conversionOnly is true. Apply all rows of a window atomically and clear their previews together. Discard previews on disconnect; active ones replay separately after the snapshot.",
                   },
                 ],
               "responses":
                 {
                   "200":
                     {
-                      "description": "SSE: snapshot with TranslationBlock[], translation with TranslationBlock. Comment heartbeats; error closes subscription.",
+                      "description": "SSE: snapshot with TranslationBlock[], translation with TranslationBlock, window with TranslationBlock[] for preview=1. Comment heartbeats; error closes subscription.",
                       "content":
                         {
                           "text/event-stream":
@@ -10470,6 +10470,33 @@
               "required": ["source", "target"],
               "properties":
                 {
+                  "paragraphStart": { "type": "boolean" },
+                  "parts":
+                    {
+                      "type": "array",
+                      "items":
+                        {
+                          "type": "object",
+                          "required":
+                            [
+                              "blockId",
+                              "sourceHash",
+                              "page",
+                              "text",
+                              "start",
+                              "end",
+                            ],
+                          "properties":
+                            {
+                              "blockId": { "type": "string" },
+                              "sourceHash": { "type": "string" },
+                              "page": { "type": "integer" },
+                              "text": { "type": "string" },
+                              "start": { "type": "integer" },
+                              "end": { "type": "integer" },
+                            },
+                        },
+                    },
                   "source":
                     {
                       "type": "string",
@@ -10489,6 +10516,17 @@
               "required": ["blockId", "sourceHash", "status", "sentences"],
               "properties":
                 {
+                  "group":
+                    {
+                      "type": "object",
+                      "required": ["generation", "members"],
+                      "properties":
+                        {
+                          "generation": { "type": "string" },
+                          "members":
+                            { "type": "array", "items": { "type": "string" } },
+                        },
+                    },
                   "blockId": { "type": "string" },
                   "sourceHash": { "type": "string" },
                   "status":

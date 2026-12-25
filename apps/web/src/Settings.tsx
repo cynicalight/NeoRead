@@ -856,6 +856,27 @@ export function Settings({
                   "导出最近 7 天的本地日志，用于排查问题。不含你的文档、对话和批注，密钥等隐私信息会自动隐去。",
                 )}
               </p>
+              <label className="mt-4 flex items-center justify-between gap-4 text-sm">
+                <span className="min-w-0">
+                  {t("保存翻译失败详情")}
+                  <span
+                    id="translation-failure-details-description"
+                    className="block break-words text-xs leading-5 text-muted-foreground"
+                  >
+                    {t(
+                      "开启后，仅在翻译尝试失败时将原文和模型回复保存在本机。这些内容可能包含敏感信息，不会随诊断包导出。每份文档在书库/cache/<文档 ID>/translation-debug 中只保留最新的 10 个文件。",
+                    )}
+                  </span>
+                </span>
+                <Switch
+                  aria-label={t("保存翻译失败详情")}
+                  aria-describedby="translation-failure-details-description"
+                  checked={theme.translationFailureDetails === true}
+                  onCheckedChange={(checked) =>
+                    setTheme({ translationFailureDetails: checked })
+                  }
+                />
+              </label>
             </section>
           </TabsContent>
           <TabsContent value="display" className="settings-panel" keepMounted>

@@ -452,8 +452,12 @@ export interface ReaderTheme {
   autoTranslateMaxPages?: number;
   /** Concurrent formula and table image conversions, 1–5. */
   formulaConcurrency?: number;
-  /** Concurrent text translation batches, 1–5. */
+  /** Concurrent documents in the translation queue, 1–5. */
+  documentTranslationConcurrency?: number;
+  /** Concurrent text translation batches per document, 1–5. */
   textTranslationConcurrency?: number;
+  /** Opt in to local capture of source text and model replies on failed translation attempts. */
+  translationFailureDetails?: boolean;
   /** How figures and embedded images are displayed when a PDF uses dark mode. */
   pdfDarkImageMode?: "preserve" | "invert" | "adaptive";
   /** Contrast used for PDF text and paper while the dark reading appearance is active. */
@@ -466,6 +470,7 @@ export interface ReaderTheme {
   systemDarkContrast?: "high" | "soft";
   /** Custom #rrggbb accents, keyed by the resolved appearance. */
   brandColors?: Partial<Record<"light" | "sepia" | "dark" | "black", string>>;
+  hoverColors?: ReaderTheme["brandColors"];
   mode: "light" | "sepia" | "dark";
   fontSize: number;
   /** "sans-serif", "serif" or an installed font family name. */
@@ -1012,6 +1017,16 @@ export interface EPUBReadingBlock {
   location: EPUBLocation;
 }
 export interface TranslationSentence {
+  paragraphStart?: boolean;
+  /** Ordered slices of the extracted PDF text. Offsets are UTF-16, end exclusive. */
+  parts?: {
+    blockId: string;
+    sourceHash: string;
+    page: number;
+    text: string;
+    start: number;
+    end: number;
+  }[];
   /** The model's sentence; it may repair PDF extraction errors. */
   source: string;
   target: string;
@@ -1023,6 +1038,7 @@ export function sentenceAnchor(sentence: TranslationSentence): string {
   return sentence.anchor || sentence.source;
 }
 export interface TranslationBlock {
+  group?: { generation: string; members: string[] };
   blockId: string;
   sourceHash: string;
   /** idle: a book paragraph nobody has requested yet. */
