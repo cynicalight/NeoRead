@@ -1075,6 +1075,18 @@ it("anchors noted reflow highlights above their paragraph's right edge", async (
   expect(found.scale).toBe(1);
   expect(found.container.parentElement).toBe(pane);
   expect(found.container.className).toBe("neoread-card-layer");
+  const viewport = pane.querySelector<HTMLElement>("section")!;
+  pane.classList.add("pdf-footnote-panel");
+  viewport.dataset.slot = "scroll-area-viewport";
+  viewport
+    .querySelector("[data-reflow-source]")!
+    .classList.add("pdf-footnote-text");
+  viewport.getBoundingClientRect = () => new DOMRect(0, 25, 100, 20);
+  expect(noteAnchor("noted")).toBeUndefined();
+  viewport.getBoundingClientRect = () => new DOMRect(0, 5, 100, 20);
+  expect(noteAnchor("noted")?.rect).toMatchObject({ top: 5, height: 15 });
+  expect(found.topRight!.getBoundingClientRect().y).toBe(5);
+  viewport.getBoundingClientRect = () => box(0);
   // The paragraph is 100px wide; its first line starts at y = 0.
   expect(found.topRight!.getBoundingClientRect()).toMatchObject({
     x: 100,

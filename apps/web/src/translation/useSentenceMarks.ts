@@ -709,9 +709,9 @@ export function useSentenceMarks(
     const elementOf = (node: Node) =>
       node instanceof Element ? node : node.parentElement;
     const paintedRects = (range: Range | undefined) =>
-      Array.from(range?.getClientRects() ?? []).filter(
-        (r) => r.width > 0 && r.height > 0,
-      );
+      range
+        ? visibleRects(range).filter((r) => r.width > 0 && r.height > 0)
+        : [];
     const lastRect = (range: Range | undefined) => paintedRects(range).at(-1);
     const firstRect = (range: Range | undefined) => paintedRects(range)[0];
     const live = (
@@ -767,8 +767,11 @@ export function useSentenceMarks(
         // A card placed beside another paragraph stays mounted while either
         // its annotation or that paragraph is near the view.
         const placed = page ? undefined : storedCard(annotation.card).text;
+        const line = lastRect(last);
+        // A saved card position cannot make clipped footnote text visible.
+        if (!line && node.closest(".pdf-footnote-text")) continue;
         const visible =
-          visibleIn(pane, lastRect(last)) ??
+          visibleIn(pane, line) ??
           (placed && visibleIn(pane, resolveCardBlock(pane, placed)?.rect()));
         if (!visible) continue;
         let end = ends.get(id);
