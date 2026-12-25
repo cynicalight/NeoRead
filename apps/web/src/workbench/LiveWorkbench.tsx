@@ -11,7 +11,6 @@ import {
 } from "react";
 import {
   Archive,
-  BookOpen,
   CalendarClock,
   FileText,
   Filter,
@@ -63,7 +62,6 @@ import { WorkbenchLogo } from "../LibraryWorkbenchButton";
 import {
   libraryMode,
   refreshAIConfig,
-  openChatDocument,
   useReaderStore,
 } from "../store";
 import { ChatView } from "../chat/ChatView";
@@ -1144,9 +1142,6 @@ export function LiveWorkbench({
                   {current.title}
                 </h2>
                 <div className="flex shrink-0 items-center gap-1">
-                  <ChatDocumentPicker documents={documents} title={t("在阅读器中打开会话")}
-                    onPick={(id) => void openChatDocument(id, current.id).catch((error: unknown) => toast.error(errorMessage(error)))}
-                    trigger={<Button variant="ghost" size="icon-sm" title={t("在阅读器中打开会话")} aria-label={t("在阅读器中打开会话")}><BookOpen /></Button>} />
                   <Button
                     variant="ghost"
                     size="icon-sm"
