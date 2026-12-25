@@ -296,7 +296,7 @@ func streamAPIDocumentChat(ctx context.Context, c APIConnection, req completionR
 	if req.Vision {
 		key += "\nvision"
 	}
-	missed, err := a.beginConversation(ctx, in, sourceKey(key))
+	missed, err := a.beginConversation(ctx, in, sourceKey(key+in.Chat.scopeKey()))
 	if err != nil {
 		return GenerateResult{}, err
 	}

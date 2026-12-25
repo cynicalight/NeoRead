@@ -109,7 +109,7 @@ func TestChatSessionMigrationPreservesEvidence(t *testing.T) {
 	if err != nil || len(messages) != 1 || messages[0].ID != original.ID || string(messages[0].References) != string(original.References) || string(messages[0].ReadingLocation) != string(original.ReadingLocation) {
 		t.Fatal(messages, err)
 	}
-	state, err := s.Store.documentConversation(t.Context(), "doc", conversationProvider(sessions[0].ID, "codex"), "key")
+	state, err := s.Store.conversation(t.Context(), "doc", sessions[0].ID, "codex", "key")
 	if err != nil || state.LastMessageID != "existing-message" {
 		t.Fatal(state, err)
 	}
@@ -120,16 +120,17 @@ func TestChatSessionMigrationPreservesEvidence(t *testing.T) {
 		t.Fatal("migration not idempotent", count)
 	}
 }
-func TestChatWorkspaceModeIsLocalToSessionAndClearsResume(t *testing.T) {
+func TestChatSessionWorkspaceIsLocalToSessionAndClearsResume(t *testing.T) {
+	t.Setenv("NEOREAD_DOCUMENTS_DIRECTORY", t.TempDir())
 	s, _ := prepareConversationFixture(t)
 	a, b := createSessionTest(t, s), createSessionTest(t, s)
-	if a.Mode != "chat" || b.Mode != "chat" {
-		t.Fatalf("new sessions should use Chat: %s, %s", a.Mode, b.Mode)
+	if a.WorkDirectory == "" || a.WorkDirectory != b.WorkDirectory || a.WorkPermission != workDefault || b.WorkPermission != workDefault {
+		t.Fatalf("new sessions should share the default workspace: %+v, %+v", a, b)
 	}
 	patch := func(p any) *httptest.ResponseRecorder {
 		return request(t, s, "PATCH", "/api/documents/doc/chat-sessions/"+a.ID, strings.NewReader(jsonText(p)))
 	}
-	if out := patch(map[string]string{"mode": "work", "workDirectory": "relative"}); out.Code != 400 {
+	if out := patch(map[string]string{"workDirectory": "relative"}); out.Code != 400 {
 		t.Fatal(out.Code, out.Body.String())
 	}
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -140,15 +141,15 @@ func TestChatWorkspaceModeIsLocalToSessionAndClearsResume(t *testing.T) {
 	if _, err = s.Store.DB.Exec("INSERT INTO chat_runs(id,session_id,body) VALUES(?,?,?)", run.ID, a.ID, jsonText(run)); err != nil {
 		t.Fatal(err)
 	}
-	if out := patch(map[string]string{"mode": "work", "workDirectory": dir}); out.Code != 200 {
+	if out := patch(map[string]string{"workDirectory": dir}); out.Code != 200 {
 		t.Fatal(out.Code, out.Body.String())
 	}
 	saved, err := s.Store.chatSession("doc", a.ID)
-	if err != nil || saved.Mode != "work" || saved.WorkDirectory != dir {
+	if err != nil || saved.WorkDirectory != dir {
 		t.Fatal(saved, err)
 	}
 	other, err := s.Store.chatSession("doc", b.ID)
-	if err != nil || other.Mode != "chat" || other.WorkDirectory != "" {
+	if err != nil || other.WorkDirectory != b.WorkDirectory || other.WorkPermission != b.WorkPermission {
 		t.Fatal(other, err)
 	}
 	latest, err := s.Store.latestChatRun(a.ID)
@@ -156,16 +157,32 @@ func TestChatWorkspaceModeIsLocalToSessionAndClearsResume(t *testing.T) {
 		t.Fatal(latest, err)
 	}
 	s.chatReservations = map[string]bool{a.ID: true}
-	if out := patch(map[string]string{"mode": "chat"}); out.Code != 409 {
+	if out := patch(map[string]string{"workPermission": workReadOnly}); out.Code != 409 {
 		t.Fatal(out.Code, out.Body.String())
 	}
 	delete(s.chatReservations, a.ID)
-	if out := patch(map[string]string{"mode": "chat"}); out.Code != 200 {
+	if out := patch(map[string]string{"workPermission": workReadOnly}); out.Code != 200 {
 		t.Fatal(out.Code, out.Body.String())
 	}
 	saved, err = s.Store.chatSession("doc", a.ID)
-	if err != nil || saved.Mode != "chat" || saved.WorkDirectory != "" {
+	if err != nil || saved.WorkDirectory != dir || saved.WorkPermission != workReadOnly {
 		t.Fatal(saved, err)
+	}
+}
+
+func TestContinueWithoutWorkspaceIsRejected(t *testing.T) {
+	s, _ := prepareConversationFixture(t)
+	sessionID := id()
+	if _, err := s.Store.DB.Exec("INSERT INTO chat_sessions(id,document_id,title,provider,created_at,updated_at) VALUES(?,?,?,?,?,?)", sessionID, "doc", "旧会话", "api", now(), now()); err != nil {
+		t.Fatal(err)
+	}
+	run := chatRunRecord{ChatRun: ChatRun{ID: "old-run", SessionID: sessionID, DocumentID: "doc", Provider: "api", Status: "failed"}, Checkpoint: &piCheckpoint{CanContinue: true}, Input: &chatRunInput{}}
+	if _, err := s.Store.DB.Exec("INSERT INTO chat_runs(id,session_id,body) VALUES(?,?,?)", run.ID, sessionID, jsonText(run)); err != nil {
+		t.Fatal(err)
+	}
+	out := request(t, s, "POST", "/api/documents/doc/chat-sessions/"+sessionID+"/runs/old-run/continue", strings.NewReader(`{}`))
+	if out.Code != 409 || !strings.Contains(out.Body.String(), "此运行没有可继续的位置") {
+		t.Fatal(out.Code, out.Body.String())
 	}
 }
 
@@ -212,6 +229,7 @@ func TestPiSessionsConcurrentCancelAndDetachedSubscriber(t *testing.T) {
 			t.Fatal("sessions did not run concurrently")
 		}
 	}
+	assertAgentRunHasNoDeadline(t, s, b.ID, runB.ID)
 	conflict := request(t, s, "POST", "/api/documents/doc/chat-sessions/"+a.ID+"/chat", strings.NewReader(`{"provider":"api","prompt":"again","context":""}`))
 	if conflict.Code != 409 {
 		t.Fatal(conflict.Code, conflict.Body.String())
@@ -258,7 +276,7 @@ func TestPiSessionsConcurrentCancelAndDetachedSubscriber(t *testing.T) {
 	}
 	var state documentConversation
 	var raw string
-	if err = s.Store.DB.QueryRow("SELECT body FROM document_conversations WHERE provider=?", conversationProvider(b.ID, "api")).Scan(&raw); err != nil {
+	if err = s.Store.DB.QueryRow("SELECT body FROM chat_session_conversations WHERE session_id=? AND provider='api'", b.ID).Scan(&raw); err != nil {
 		t.Fatal(err)
 	}
 	_ = json.Unmarshal([]byte(raw), &state)
@@ -284,7 +302,10 @@ func TestPiSaveFailureKeepsAcceptedState(t *testing.T) {
 		t.Fatal(first.Error)
 	}
 	var before, after string
-	_ = s.Store.DB.QueryRow("SELECT body FROM document_conversations WHERE provider=?", conversationProvider(session.ID, "api")).Scan(&before)
+	const query = "SELECT body FROM chat_session_conversations WHERE session_id=? AND provider='api'"
+	if err := s.Store.DB.QueryRow(query, session.ID).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
 	_, err := s.Store.DB.Exec(`CREATE TRIGGER fail_chat_save BEFORE INSERT ON messages WHEN json_extract(NEW.body,'$.role')='assistant' BEGIN SELECT RAISE(FAIL,'save blocked'); END;`)
 	if err != nil {
 		t.Fatal(err)
@@ -293,7 +314,9 @@ func TestPiSaveFailureKeepsAcceptedState(t *testing.T) {
 	if failed.Status != "failed" {
 		t.Fatal(failed.Status)
 	}
-	_ = s.Store.DB.QueryRow("SELECT body FROM document_conversations WHERE provider=?", conversationProvider(session.ID, "api")).Scan(&after)
+	if err := s.Store.DB.QueryRow(query, session.ID).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
 	if before != after {
 		t.Fatal("unsaved turn changed accepted state")
 	}
@@ -311,9 +334,6 @@ func TestPiSaveFailureKeepsAcceptedState(t *testing.T) {
 func TestPiReadingToolsAndAcceptedContinuation(t *testing.T) {
 	piTestRuntime(t)
 	s, _ := prepareConversationFixture(t)
-	s.StartPiWorker(t.Context())
-	t.Cleanup(s.piWorker.close)
-	worker := awaitResidentPi(t, &s.piWorker, nil)
 	requests := 0
 	toolRead := false
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -331,7 +351,7 @@ func TestPiReadingToolsAndAcceptedContinuation(t *testing.T) {
 		}
 		requests++
 		tools := jsonText(payload.Tools)
-		for _, name := range []string{"read_passage", "library_list", "web_search", "web_fetch"} {
+		for _, name := range []string{"read_passage", "library_list", "web_search", "web_fetch", "read", "library_import"} {
 			if !strings.Contains(tools, `"name":"`+name+`"`) {
 				t.Errorf("missing %s in reading session", name)
 			}
@@ -358,12 +378,18 @@ func TestPiReadingToolsAndAcceptedContinuation(t *testing.T) {
 	if first.Status != "completed" {
 		t.Fatal(first.Error, jsonText(first.Events))
 	}
-	// The resident worker rebuilds the session from accepted entries, including the tool pair.
+	resident := func() *piWorkWorker {
+		s.workWorkers.mu.Lock()
+		defer s.workWorkers.mu.Unlock()
+		return s.workWorkers.workers[session.ID]
+	}
+	worker := resident()
+	// The resident worker reuses accepted entries, including the tool pair.
 	second := awaitRunTest(t, s, startSessionTest(t, s, session, "Continue"))
 	if second.Status != "completed" {
 		t.Fatal(second.Error, jsonText(second.Events))
 	}
-	if p := s.piWorker.acquire(); p != worker {
+	if worker == nil || resident() != worker {
 		t.Fatal("the second document turn did not reuse the worker")
 	}
 	if requests != 3 || !toolRead {

@@ -261,7 +261,8 @@ func TestDraftSkillRequestValidation(t *testing.T) {
 		name, body string
 		status     int
 	}{
-		{"missing document id", `{"request":"draft"}`, 400},
+		{"missing request", `{}`, 400},
+		{"missing unfocused session", `{"sessionId":"unknown","request":"draft"}`, 404},
 		{"bad id", `{"documentId":"doc ","request":"draft"}`, 400},
 		{"bad session id", `{"documentId":"doc","sessionId":"\n","request":"draft"}`, 400},
 		{"blank request", `{"documentId":"doc","request":" \n "}`, 400},
@@ -306,7 +307,9 @@ func TestDraftSkillUsesCurrentAgentAndBoundedSession(t *testing.T) {
 		add(fmt.Sprintf("selected-%d", i), selected.ID, "user", fmt.Sprintf("问题%d", i), "")
 	}
 	long := strings.Repeat("文", maxSkillDraftMessageRunes)
-	add("latest", selected.ID, "assistant", long+"TRUNCATED", "PRIVATE-REASONING")
+	if err := s.Store.saveMessage(Message{ID: "latest", SessionID: selected.ID, Role: "assistant", Content: long + "TRUNCATED", Reasoning: "PRIVATE-REASONING"}); err != nil {
+		t.Fatal(err)
+	}
 	add("tool", selected.ID, "tool", "PRIVATE-TOOL", "")
 
 	wantDraft := skillDraft{"drafted", "技能描述", "# 草稿正文"}
@@ -344,9 +347,9 @@ func TestDraftSkillUsesCurrentAgentAndBoundedSession(t *testing.T) {
 	}))
 	defer api.Close()
 	configureDocumentAPI(t, s, api.URL)
-	for _, sid := range []string{selected.ID, ""} {
+	for _, selection := range []struct{ doc, sid string }{{"doc", selected.ID}, {"", selected.ID}, {"doc", ""}, {"", ""}} {
 		out := request(t, s, "POST", "/api/skills/draft", strings.NewReader(jsonText(map[string]string{
-			"documentId": "doc", "sessionId": sid, "request": " 提炼成技能 ",
+			"documentId": selection.doc, "sessionId": selection.sid, "request": " 提炼成技能 ",
 		})))
 		var got skillDraft
 		if out.Code != 200 || json.Unmarshal(out.Body.Bytes(), &got) != nil || got != wantDraft {
@@ -356,7 +359,11 @@ func TestDraftSkillUsesCurrentAgentAndBoundedSession(t *testing.T) {
 		if in.Request != "提炼成技能" {
 			t.Fatalf("wrong draft request: %q", in.Request)
 		}
-		if sid == "" {
+		if selection.sid == "" && selection.doc == "" {
+			if in.Conversation == nil || len(in.Conversation) != 0 {
+				t.Fatal("a new draft must not borrow another conversation")
+			}
+		} else if selection.sid == "" {
 			if len(in.Conversation) != 1 || in.Conversation[0].Content != "默认会话" {
 				t.Fatalf("did not use default session: %+v", in.Conversation)
 			}

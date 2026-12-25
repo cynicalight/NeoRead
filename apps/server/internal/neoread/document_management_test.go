@@ -37,7 +37,8 @@ func TestDeleteDocumentCancelsWorkAndCleansOwnedData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.Store.DB.Exec(`INSERT INTO messages VALUES('message', ?, '{}', 'now')`, d.ID)
+	chatMigrationExec(t, s.Store.DB, `INSERT INTO chat_sessions VALUES('chat',?,'Reader','api','created','updated')`, d.ID)
+	_, err = s.Store.DB.Exec(`INSERT INTO messages VALUES('message', ?, '{"sessionId":"chat","role":"user","content":"keep"}', 'now')`, d.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +71,9 @@ func TestDeleteDocumentCancelsWorkAndCleansOwnedData(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("did not join document task")
 	}
-	for _, table := range []string{"documents", "annotations", "messages", "translations", "document_processing", "search_index"} {
+	assertChatMigrationValue(t, s.Store.DB, `SELECT json_extract(body,'$.content') FROM messages WHERE id='message' AND document_id IS NULL`, "keep")
+	assertChatMigrationValue(t, s.Store.DB, `SELECT id FROM chat_sessions WHERE document_id IS NULL`, "chat")
+	for _, table := range []string{"documents", "annotations", "chat_session_documents", "translations", "document_processing", "search_index"} {
 		var count int
 		if err := s.Store.DB.QueryRow("SELECT count(*) FROM " + table).Scan(&count); err != nil || count != 0 {
 			t.Fatalf("%s: count=%d err=%v", table, count, err)
@@ -88,6 +91,70 @@ func TestDeleteDocumentCancelsWorkAndCleansOwnedData(t *testing.T) {
 		t.Fatal("retry must be idempotent")
 	}
 }
+
+func TestDeleteDocumentOptionalFocusedHistoryIsAtomic(t *testing.T) {
+	s := testServer(t)
+	d := organizationDoc(t, s)
+	db := s.Store.DB
+	chatMigrationExec(t, db, `INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at) VALUES('other','pdf','Other','',1,'c','o')`)
+	chatMigrationExec(t, db, `INSERT INTO chat_sessions VALUES('shared',?,'Shared','api','created','updated')`, d.ID)
+	chatMigrationExec(t, db, `INSERT INTO messages VALUES
+		('focused',?1,json_object('sessionId','shared','role','user','documentId',?1),'asked'),
+		('answer',?1,json_object('sessionId','shared','role','assistant','documentId',?1),'answered'),
+		('unfocused',NULL,json_object('sessionId','shared','role','user','documentIds',json_array(?1)),'asked'),
+		('refocused','other','{"sessionId":"shared","role":"user","documentId":"other"}','asked')`, d.ID)
+	chatMigrationExec(t, db, `INSERT INTO chat_runs VALUES
+		('first','shared',json_object('documentId',?,'userMessageId','focused')),
+		('second','shared','{"documentId":"other","userMessageId":"refocused"}')`, d.ID)
+	chatMigrationExec(t, db, `CREATE TRIGGER reject_purge BEFORE DELETE ON documents BEGIN SELECT RAISE(ABORT,'blocked'); END`)
+	path := "/api/documents/" + d.ID + "?clearChat=true"
+	if w := request(t, s, "DELETE", path, nil); w.Code != 500 {
+		t.Fatal(w.Code)
+	}
+	assertChatMigrationValue(t, db, `SELECT count(*) FROM messages WHERE json_extract(body,'$.sessionId')='shared'`, "4")
+	assertChatMigrationValue(t, db, `SELECT count(*) FROM chat_runs WHERE session_id='shared'`, "2")
+	chatMigrationExec(t, db, `DROP TRIGGER reject_purge`)
+	if w := request(t, s, "DELETE", path, nil); w.Code != 204 {
+		t.Fatalf("%d: %s", w.Code, w.Body.String())
+	}
+	assertChatMigrationValue(t, db, `SELECT document_id IS NULL FROM chat_sessions WHERE id='shared'`, "1")
+	assertChatMigrationValue(t, db, `SELECT group_concat(id,',' ORDER BY rowid) FROM messages WHERE json_extract(body,'$.sessionId')='shared'`, "unfocused,refocused")
+	assertChatMigrationValue(t, db, `SELECT id FROM chat_runs WHERE session_id='shared'`, "second")
+	assertChatMigrationValue(t, db, `SELECT document_id FROM chat_session_documents WHERE session_id='shared'`, "other")
+}
+
+func TestPurgeDocumentJoinsAndInvalidatesLaterUnfocusedRun(t *testing.T) {
+	s := testServer(t)
+	d := organizationDoc(t, s)
+	chatMigrationExec(t, s.Store.DB, `INSERT INTO chat_sessions VALUES('chat',?,'Reader','api','created','updated')`, d.ID)
+	ctx, finish, err := s.beginSessionChatTask(t.Context(), "", "chat", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		defer finish()
+		<-ctx.Done()
+		// A model can save its last checkpoint while winding down.
+		if _, err := s.Store.DB.Exec(`INSERT INTO chat_runs VALUES('run','chat','{"status":"interrupted","piCheckpoint":{"canContinue":true}}')`); err != nil {
+			t.Error(err)
+		}
+	}()
+	timeout, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if status, message := s.purgeDocument(timeout, d.ID); status != 204 {
+		t.Fatalf("purge: %d %s", status, message)
+	}
+	assertChatMigrationValue(t, s.Store.DB, `SELECT json_type(body,'$.piCheckpoint') IS NULL FROM chat_runs WHERE id='run'`, "1")
+	next, done, err := s.beginSessionChatTask(t.Context(), "", "chat", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	if next.Err() != nil {
+		t.Fatalf("surviving session cannot run: %v", next.Err())
+	}
+}
+
 func TestDeleteDocumentRollsBackOnDatabaseFailure(t *testing.T) {
 	s := testServer(t)
 	d := organizationDoc(t, s)

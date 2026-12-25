@@ -108,7 +108,7 @@ func TestWorkToolTraceGoDocumentBridge(t *testing.T) {
 	configureDocumentAPI(t, s, upstream.URL)
 	session := createSessionTest(t, s)
 	path := "/api/documents/doc/chat-sessions/" + session.ID
-	update := jsonText(map[string]string{"mode": "work", "workDirectory": t.TempDir(), "workPermission": "read-only"})
+	update := jsonText(map[string]string{"workDirectory": t.TempDir(), "workPermission": "read-only"})
 	if res := request(t, s, "PATCH", path, strings.NewReader(update)); res.Code != http.StatusOK {
 		t.Fatal(res.Code, res.Body.String())
 	}

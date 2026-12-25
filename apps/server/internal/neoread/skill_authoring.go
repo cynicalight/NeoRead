@@ -212,24 +212,35 @@ func (s *Server) draftSkill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.Request = strings.TrimSpace(in.Request)
-	if !validSkillDraftID(in.DocumentID) || (in.SessionID != "" && !validSkillDraftID(in.SessionID)) || in.Request == "" || len(in.Request) > maxSkillDraftRequestBytes {
-		fail(w, 400, "请提供文档、有效的会话编号和不超过 4 KiB 的技能需求")
+	if in.DocumentID != "" && !validSkillDraftID(in.DocumentID) || in.SessionID != "" && !validSkillDraftID(in.SessionID) ||
+		in.Request == "" || len(in.Request) > maxSkillDraftRequestBytes {
+		fail(w, 400, "请检查会话或文档编号，并提供不超过 4 KiB 的技能需求")
 		return
 	}
 
 	ctx := r.Context()
-	var exists int
-	err := s.Store.DB.QueryRowContext(ctx, "SELECT 1 FROM documents WHERE id=? AND deleted_at=''", in.DocumentID).Scan(&exists)
-	if errors.Is(err, sql.ErrNoRows) {
-		fail(w, 404, "文档不存在")
-		return
-	}
-	if err != nil {
-		fail(w, 500, "无法读取文档")
-		return
+	if in.DocumentID != "" {
+		var exists int
+		err := s.Store.DB.QueryRowContext(ctx, "SELECT 1 FROM documents WHERE id=? AND deleted_at=''", in.DocumentID).Scan(&exists)
+		if errors.Is(err, sql.ErrNoRows) {
+			fail(w, 404, "文档不存在")
+			return
+		}
+		if err != nil {
+			fail(w, 500, "无法读取文档")
+			return
+		}
 	}
 	var sessionID string
-	err = s.Store.DB.QueryRowContext(ctx, "SELECT id FROM chat_sessions WHERE document_id=? AND (?='' OR id=?) ORDER BY rowid LIMIT 1", in.DocumentID, in.SessionID, in.SessionID).Scan(&sessionID)
+	var err error
+	if in.SessionID != "" {
+		sessionID = in.SessionID
+		_, err = s.Store.chatSession(in.DocumentID, sessionID)
+	} else if in.DocumentID != "" {
+		err = s.Store.DB.QueryRowContext(ctx, `SELECT s.id FROM chat_sessions s
+			JOIN chat_session_documents sd ON sd.session_id=s.id WHERE sd.document_id=?
+			ORDER BY s.rowid LIMIT 1`, in.DocumentID).Scan(&sessionID)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		if in.SessionID != "" {
 			fail(w, 404, "会话不存在")
@@ -262,12 +273,19 @@ func (s *Server) draftSkill(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Store) skillDraftConversation(ctx context.Context, documentID, sessionID string) ([]skillDraftMessage, error) {
+	if documentID == "" && sessionID == "" {
+		return []skillDraftMessage{}, nil
+	}
 	// Clip in SQLite so large answers and other message fields never enter the
 	// prompt builder. Only the newest selected conversation messages are read.
-	rows, err := s.DB.QueryContext(ctx, `SELECT json_extract(body,'$.role'),substr(COALESCE(json_extract(body,'$.content'),''),1,?)
-		FROM messages WHERE document_id=? AND COALESCE(json_extract(body,'$.sessionId'),'')=?
-		AND json_extract(body,'$.role') IN ('user','assistant') ORDER BY rowid DESC LIMIT ?`,
-		maxSkillDraftMessageRunes, documentID, sessionID, maxSkillDraftMessages)
+	const fields = `SELECT json_extract(body,'$.role'),substr(COALESCE(json_extract(body,'$.content'),''),1,?)
+		FROM messages WHERE `
+	const recent = ` AND json_extract(body,'$.role') IN ('user','assistant') ORDER BY rowid DESC LIMIT ?`
+	query, arg := fields+`json_extract(body,'$.sessionId')=?`+recent, sessionID
+	if sessionID == "" {
+		query, arg = fields+`document_id=? AND COALESCE(json_extract(body,'$.sessionId'),'')=''`+recent, documentID
+	}
+	rows, err := s.DB.QueryContext(ctx, query, maxSkillDraftMessageRunes, arg, maxSkillDraftMessages)
 	if err != nil {
 		return nil, err
 	}

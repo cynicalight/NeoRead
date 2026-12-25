@@ -28,6 +28,33 @@ func TestWorkbenchFlags(t *testing.T) {
 	}
 }
 
+func TestAgentCLIFocusFlags(t *testing.T) {
+	args := []string{"--model", "test", "--prompt", "here", "--workspace", t.TempDir()}
+	o, _, err := parse(append(args, "--focus-document", "paper.pdf", "--page", "8", "--seed", "other.pdf"))
+	if err != nil || o.FocusDocument != "paper.pdf" || o.Page != 8 || len(o.Documents) != 0 || len(o.Seeds) != 1 {
+		t.Fatal("focus should not create an allowlist", err)
+	}
+	o, _, err = parse(append(args, "--library", "books", "--focus-document=book.epub", "--href", "text/chapter.xhtml#part"))
+	if err != nil || o.Href != "text/chapter.xhtml#part" || o.Page != 0 {
+		t.Fatal("EPUB chapter lost", err)
+	}
+	for _, bad := range [][]string{
+		{"--page", "8"},
+		{"--href", "chapter.xhtml"},
+		{"--focus-document", ""},
+		{"--focus-document", "a.pdf", "--focus-document", "b.pdf"},
+		{"--focus-document", "a.pdf", "--page", "0"},
+		{"--focus-document", "a.pdf", "--page", "-1"},
+		{"--focus-document", "a.pdf", "--href", "chapter.xhtml"},
+		{"--focus-document", "b.epub", "--page", "8"},
+		{"--focus-document", "b.epub", "--href", "../outside"},
+	} {
+		if _, _, err := parse(append(args, bad...)); err == nil {
+			t.Fatalf("invalid reading position accepted: %v", bad)
+		}
+	}
+}
+
 func TestCLIWorkspaceScope(t *testing.T) {
 	dir := t.TempDir()
 	canonical, err := filepath.EvalSymlinks(dir)
@@ -38,6 +65,7 @@ func TestCLIWorkspaceScope(t *testing.T) {
 	for _, bad := range [][]string{
 		{"--permission", "full-access"},
 		{"--permission", "workspace-write"},
+		{"--focus-document", "paper.pdf"},
 		{"--permission", "workspace-native", "--workspace", dir},
 		{"--trust-extensions", "--workspace", dir},
 		{"--permission", "workspace-write", "--trust-extensions", "--workspace", dir},

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -83,6 +84,25 @@ func parse(args []string) (neoread.AgentOptions, bool, error) {
 	f.BoolVar(&o.TrustExtensions, "trust-extensions", false, "信任并加载项目扩展和 MCP（可在加载时执行代码，仅限 full-access）")
 	f.StringVar(&o.Library, "library", "papers", "papers | books | papers,books")
 	f.StringVar(&o.LibraryOut, "library-out", "", "将本次书库保留在指定的新目录")
+	single := func(dest *string) func(string) error {
+		return func(value string) error {
+			if *dest != "" || strings.TrimSpace(value) == "" {
+				return errors.New("empty or repeated argument")
+			}
+			*dest = value
+			return nil
+		}
+	}
+	f.Func("focus-document", "导入并优先阅读工作区内的 PDF 或 EPUB，不限制书库范围", single(&o.FocusDocument))
+	f.Func("page", "聚焦 PDF 的阅读页码，从 1 开始", func(value string) error {
+		page, err := strconv.Atoi(value)
+		if err != nil || page < 1 || o.Page != 0 {
+			return errors.New("invalid page")
+		}
+		o.Page = page
+		return nil
+	})
+	f.Func("href", "聚焦 EPUB 的章节路径，可带 #片段", single(&o.Href))
 	f.StringVar(&o.APIURL, "api-url", "", "API 根地址，不含密钥或查询参数")
 	f.StringVar(&o.Protocol, "protocol", "", "openai | responses | anthropic | gemini")
 	f.BoolVar(&o.APITools, "api-tools", false, "声明模型支持流式文本和工具，不发送能力探测请求")
@@ -98,8 +118,13 @@ func parse(args []string) (neoread.AgentOptions, bool, error) {
 	f.BoolVar(&o.AskContinue, "ask-continue", false, "运行中断后询问是否从检查点继续")
 	for name, dest := range map[string]*[]string{"attach": &o.Attachments, "document": &o.Documents, "seed": &o.Seeds, "steer": &o.Steer} {
 		description := "工作区内的相对文件路径，可重复"
-		if name == "steer" {
+		switch name {
+		case "steer":
 			description = "本轮开始后追加的指令，可重复"
+		case "document":
+			description = "导入工作区文件，并严格限定本轮书库仅可访问这些文档，可重复"
+		case "seed":
+			description = "导入工作区文件，不限制书库范围，可重复"
 		}
 		f.Func(name, description, func(value string) error {
 			if value == "" {
@@ -114,6 +139,7 @@ func parse(args []string) (neoread.AgentOptions, bool, error) {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(os.Stdout, `离线自测：pnpm -s agent:run --smoke（需 Python 3）
 自配模型：pnpm -s agent:run --provider api --api-url http://127.0.0.1:8080/v1 --model ID --api-tools --prompt '你好'
+聚焦文档：pnpm -s agent:run --api-url http://127.0.0.1:8080/v1 --model ID --api-tools --workspace ./work --focus-document paper.pdf --page 8 --prompt '解释这一页'
 默认仅在需要时询问；非交互时没有明确回答就拒绝。模型密钥请用 --api-key-stdin，勿写入参数。`)
 			f.SetOutput(os.Stdout)
 			f.PrintDefaults()

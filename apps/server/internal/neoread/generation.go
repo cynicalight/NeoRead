@@ -243,7 +243,7 @@ func (g *GenerationService) generate(ctx context.Context, in AIInput, interactiv
 	if in.Chat != nil {
 		timeout = time.Hour
 	}
-	if in.Chat != nil && (in.Chat.globalLibraryTurn() || in.Chat.AutomationID != "") {
+	if in.Chat != nil && (in.Chat.SessionID != "" || in.Chat.AutomationID != "") {
 		timeout = 0 // The interactive run or the automation scheduler owns its lifetime.
 	}
 	var cancel context.CancelFunc
@@ -299,7 +299,7 @@ func (g *GenerationService) generate(ctx context.Context, in AIInput, interactiv
 	}
 	// Backup APIs have no document tools. Work tools can have side effects
 	// before the first visible answer.
-	if visible || in.Chat != nil && (in.Chat.Agent != nil || in.Chat.AutomationID != "" || inChatHasWebTools(in.Chat) || in.Chat.WorkDirectory != "" || in.Chat.globalLibraryTurn()) {
+	if visible || in.Chat != nil && (in.Chat.SessionID != "" || in.Chat.Agent != nil || in.Chat.AutomationID != "" || inChatHasWebTools(in.Chat) || in.Chat.WorkDirectory != "") {
 		return AIResult{}, err
 	}
 	if steering, _ := ctx.Value(chatSteerKey{}).(*chatSteerBridge); steering != nil && steering.hasInstructions() {

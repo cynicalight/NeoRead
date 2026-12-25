@@ -34,15 +34,21 @@ type documentTask struct {
 // Register before reading/writing document files. Deletion cancels and joins all
 // registered work, and prevents a queued task from starting during cleanup.
 func (s *Server) beginDocumentTask(parent context.Context, id string) (context.Context, func(), error) {
-	return s.beginLibraryTask(parent, id, true)
+	return s.beginLibraryTask(parent, id, true, "", nil)
 }
 
 func (s *Server) beginChatTask(parent context.Context, documentID string) (context.Context, func(), error) {
-	return s.beginLibraryTask(parent, documentID, documentID != "")
+	return s.beginLibraryTask(parent, documentID, documentID != "", "", nil)
 }
 
-// Workbench runs are registered for shutdown under an empty document key.
-func (s *Server) beginLibraryTask(parent context.Context, id string, documentBound bool) (context.Context, func(), error) {
+// A later turn can reuse opaque model context from earlier turns. Join it on
+// purge too, or a final checkpoint write could resurrect the deleted context.
+// Historical links are cancellation keys, not an access check on the next turn.
+func (s *Server) beginSessionChatTask(parent context.Context, focus, sessionID string, scope []string) (context.Context, func(), error) {
+	return s.beginLibraryTask(parent, focus, focus != "", sessionID, scope)
+}
+
+func (s *Server) beginLibraryTask(parent context.Context, id string, documentBound bool, sessionID string, scope []string) (context.Context, func(), error) {
 	s.documentMu.Lock()
 	defer s.documentMu.Unlock()
 	if s.documentClosed || s.deletingDocuments[id] {
@@ -57,22 +63,50 @@ func (s *Server) beginLibraryTask(parent context.Context, id string, documentBou
 			return nil, nil, errors.New("document is in the trash")
 		}
 	}
+	keys := []string{id}
+	if sessionID != "" {
+		rows, err := s.Store.DB.QueryContext(parent, "SELECT document_id FROM chat_session_documents WHERE session_id=? AND document_id<>?", sessionID, id)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var related string
+			if err := rows.Scan(&related); err != nil {
+				return nil, nil, err
+			}
+			keys = append(keys, related)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, nil, err
+		}
+		keys = append(keys, scope...)
+		for _, key := range keys[1:] {
+			if s.deletingDocuments[key] {
+				return nil, nil, errors.New("document is being deleted")
+			}
+		}
+	}
 	if s.documentTasks == nil {
 		s.documentTasks = make(map[string]map[*documentTask]struct{})
 	}
-	if s.documentTasks[id] == nil {
-		s.documentTasks[id] = make(map[*documentTask]struct{})
-	}
 	ctx, cancel := context.WithCancel(parent)
 	task := &documentTask{cancel, make(chan struct{})}
-	s.documentTasks[id][task] = struct{}{}
+	for _, key := range keys {
+		if s.documentTasks[key] == nil {
+			s.documentTasks[key] = make(map[*documentTask]struct{})
+		}
+		s.documentTasks[key][task] = struct{}{}
+	}
 	return ctx, func() {
 		cancel()
 		s.documentMu.Lock()
 		defer s.documentMu.Unlock()
-		delete(s.documentTasks[id], task)
-		if len(s.documentTasks[id]) == 0 {
-			delete(s.documentTasks, id)
+		for _, key := range keys {
+			delete(s.documentTasks[key], task)
+			if len(s.documentTasks[key]) == 0 {
+				delete(s.documentTasks, key)
+			}
 		}
 		close(task.done)
 	}, nil
@@ -83,7 +117,7 @@ func (s *Server) deleteDocument(w http.ResponseWriter, r *http.Request) {
 	s.importMu.Lock()
 	defer s.importMu.Unlock()
 	defer s.Store.drainAttachmentCleanup()
-	if status, message := s.purgeDocument(r.Context(), r.PathValue("id")); message != "" {
+	if status, message := s.purgeDocumentWithChat(r.Context(), r.PathValue("id"), r.URL.Query().Get("clearChat") == "true"); message != "" {
 		fail(w, status, message)
 		return
 	}
@@ -93,6 +127,10 @@ func (s *Server) deleteDocument(w http.ResponseWriter, r *http.Request) {
 // purgeDocument permanently removes a document and its library-owned files.
 // The caller holds importMu. It returns a status and message on failure.
 func (s *Server) purgeDocument(ctx context.Context, id string) (int, string) {
+	return s.purgeDocumentWithChat(ctx, id, false)
+}
+
+func (s *Server) purgeDocumentWithChat(ctx context.Context, id string, clearChat bool) (int, string) {
 	s.documentMu.Lock()
 	if s.deletingDocuments[id] {
 		s.documentMu.Unlock()
@@ -133,6 +171,9 @@ func (s *Server) purgeDocument(ctx context.Context, id string) (int, string) {
 	// FTS virtual tables have no foreign-key cascade.
 	if _, err = tx.Exec("DELETE FROM search_index WHERE document_id=?", id); err == nil {
 		_, err = tx.Exec("DELETE FROM document_passages_fts WHERE document_id=?", id)
+	}
+	if err == nil && clearChat {
+		err = removeFocusedTurns(ctx, tx, id)
 	}
 	if err == nil {
 		_, err = tx.Exec("DELETE FROM documents WHERE id=?", id)

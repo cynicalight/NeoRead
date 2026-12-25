@@ -118,7 +118,7 @@ func (s *Server) listWorkbenchArtifacts(w http.ResponseWriter, r *http.Request) 
 	// Keep the stored names when the original records are gone.
 	rows, err := s.Store.DB.QueryContext(r.Context(), `SELECT a.metadata,coalesce(c.title,''),coalesce(n.name,'')
 	 FROM workbench_artifacts a
-	 LEFT JOIN chat_sessions c ON c.id=a.session_id AND c.document_id IS NULL
+	 LEFT JOIN chat_sessions c ON c.id=a.session_id
 	 LEFT JOIN chat_workspace_names n ON n.workspace_id=json_extract(a.metadata,'$.workspaceId')
 	 ORDER BY a.created_at DESC,a.id DESC`)
 	if err != nil {
@@ -307,10 +307,10 @@ func (s *Store) publishWorkbenchReport(ctx context.Context, sessionID, messageID
 	// Only a later persisted assistant draft supersedes a proposal. Ordinary
 	// chat messages and drafts in other conversations leave it reviewable.
 	if err := tx.QueryRowContext(ctx, `SELECT m.body, EXISTS(
-	 SELECT 1 FROM messages n WHERE n.document_id IS NULL AND json_extract(n.body,'$.sessionId')=c.id
+	 SELECT 1 FROM messages n WHERE json_extract(n.body,'$.sessionId')=c.id
 	 AND n.rowid>m.rowid AND json_extract(n.body,'$.role')='assistant' AND json_type(n.body,'$.workbenchReportDraft')='object'
-	 ) FROM messages m JOIN chat_sessions c ON c.id=? AND c.document_id IS NULL
-	 WHERE m.id=? AND m.document_id IS NULL AND json_extract(m.body,'$.sessionId')=c.id
+	 ) FROM messages m JOIN chat_sessions c ON c.id=?
+	 WHERE m.id=? AND json_extract(m.body,'$.sessionId')=c.id
 	 AND json_extract(m.body,'$.role')='assistant' AND json_type(m.body,'$.workbenchReportDraft')='object'`,
 		sessionID, messageID).Scan(&raw, &superseded); err != nil {
 		return workbenchArtifactDetail{}, err
@@ -386,7 +386,7 @@ func newWorkbenchReport(message Message, origin workbenchArtifactOrigin, source,
 
 func insertWorkbenchArtifact(ctx context.Context, tx *sql.Tx, a *storedWorkbenchArtifact, snapshot bool) error {
 	if snapshot {
-		err := tx.QueryRowContext(ctx, "SELECT title FROM chat_sessions WHERE id=? AND document_id IS NULL", a.SessionID).Scan(&a.SessionTitle)
+		err := tx.QueryRowContext(ctx, "SELECT title FROM chat_sessions WHERE id=?", a.SessionID).Scan(&a.SessionTitle)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
@@ -463,8 +463,9 @@ func completedWorkbenchArtifactRefs(chat *chatInput, message Message, content st
 		}
 	}
 	add(message.Tools)
-	for i := len(chat.History) - 1; refs.remaining > 0 && i >= 0; i-- {
-		if m := chat.History[i]; m.Role == "assistant" {
+	history := chat.replayHistory(chat.History)
+	for i := len(history) - 1; refs.remaining > 0 && i >= 0; i-- {
+		if m := history[i]; m.Role == "assistant" {
 			add(m.Tools)
 		}
 	}

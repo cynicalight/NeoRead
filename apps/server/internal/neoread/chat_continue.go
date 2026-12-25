@@ -1,6 +1,7 @@
 package neoread
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 )
@@ -120,17 +121,7 @@ func (s *Server) invalidateChatCheckpoint(run *chatRun) {
 func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 	s.chatMu.Lock()
 	defer s.chatMu.Unlock()
-	var document Document
-	documentID := r.PathValue("id")
-	if documentID != "" {
-		var err error
-		document, err = s.Store.Document(documentID)
-		if err != nil || document.DeletedAt != "" {
-			fail(w, 404, "文档不存在")
-			return
-		}
-	}
-	session, err := s.Store.chatSession(documentID, r.PathValue("session"))
+	session, err := s.Store.chatSession(r.PathValue("id"), r.PathValue("session"))
 	if err != nil {
 		fail(w, 404, "会话不存在")
 		return
@@ -144,7 +135,7 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	record, err := s.Store.readChatRun(session.ID, r.PathValue("run"))
-	if err != nil {
+	if err != nil || !matchesRunDocument(r, record.DocumentID) {
 		fail(w, 404, "运行不存在")
 		return
 	}
@@ -157,7 +148,7 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "此运行没有可继续的位置，请重新生成")
 		return
 	}
-	if documentID == "" && session.WorkDirectory == "" && !session.Automation {
+	if session.WorkDirectory == "" && !session.Automation {
 		fail(w, 409, "此运行没有可继续的位置，请重新生成")
 		return
 	}
@@ -173,7 +164,7 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "API 配置或模型已改变，无法继续此运行")
 		return
 	}
-	history, err := s.Store.chatHistory(document.ID, session.ID)
+	history, err := s.Store.chatHistory(record.DocumentID, session.ID)
 	if err != nil {
 		fail(w, 500, "无法读取会话历史")
 		return
@@ -183,6 +174,16 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user := history[len(history)-1]
+	if user.DocumentID != record.DocumentID {
+		fail(w, 409, "原问题文档已改变，无法继续")
+		return
+	}
+	document, _, err := s.validateTurnScope(record.DocumentID, user.Libraries, user.DocumentIDs)
+	if err != nil {
+		fail(w, 409, "原问题资料范围已改变，无法继续")
+		return
+	}
+	documentID := document.ID
 	if user.Skill != record.Input.Skill {
 		fail(w, 409, "原问题技能不一致，无法继续")
 		return
@@ -216,9 +217,8 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 	} else {
 		config.Models[record.Provider] = record.Checkpoint.Model
 	}
-	parent := chatRunParent(r.Context())
-	ctx, cancel := chatRunContext(parent, documentID)
-	ctx, finish, err := s.beginChatTask(ctx, documentID)
+	ctx, cancel := context.WithCancel(chatRunParent(r.Context()))
+	ctx, finish, err := s.beginSessionChatTask(ctx, documentID, session.ID, user.DocumentIDs)
 	if err != nil {
 		cancel()
 		fail(w, 409, "文档不可用")
@@ -235,10 +235,18 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 	}
 	record.Events = []chatRunEvent{}
 	record.ReadSourceScope = nil
-	if _, err := s.Store.DB.Exec("UPDATE chat_runs SET body=? WHERE id=? AND session_id=?", jsonText(record), record.ID, session.ID); err != nil {
+	updated, err := s.Store.DB.ExecContext(ctx, `UPDATE chat_runs SET body=? WHERE id=? AND session_id=?
+		AND json_extract(body,'$.piCheckpoint.canContinue')=1`, jsonText(record), record.ID, session.ID)
+	if err != nil {
 		cancel()
 		finish()
 		fail(w, 500, "无法保存继续运行状态")
+		return
+	}
+	if n, err := updated.RowsAffected(); err != nil || n != 1 {
+		cancel()
+		finish()
+		fail(w, 409, "继续位置已失效，请重新生成")
 		return
 	}
 	run := &chatRun{ctx: ctx, record: record, changed: make(chan struct{}), done: make(chan struct{}), cancel: cancel, header: http.Header{}}

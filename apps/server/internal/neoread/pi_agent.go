@@ -541,10 +541,10 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 	}
 
 	workDirectory, workPermission := in.Chat.WorkDirectory, in.Chat.WorkPermission
-	workbench := in.Chat.globalLibraryTurn()
+	noFocus := in.Chat.SessionID != "" && in.Chat.DocumentID == ""
 	automation := in.Chat.AutomationID != ""
 	restricted := automation || in.Chat.AutomationSession
-	if restricted && (!workbench || automation && in.Chat.piResume != nil || workDirectory != "" && workPermission != workReadOnly) {
+	if automation && (!noFocus || in.Chat.piResume != nil) || restricted && workDirectory != "" && workPermission != workReadOnly {
 		return GenerateResult{}, generationError(ErrorPermission, "自动化仅可在工作台的只读权限下运行")
 	}
 	var scopedWorkspace *os.Root
@@ -573,7 +573,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 	endpoint := resolveAPIEndpoint(c)
 	request, _, window := newPiRequest(c, req)
 	request.Prompt, request.System = in.Prompt, chatInstructions+diagramInstructions
-	if workbench {
+	if noFocus {
 		request.System = workbenchInstructions + diagramInstructions
 	}
 	request.host = in.Chat.server
@@ -594,9 +594,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 	if workDirectory != "" {
 		workspaceKey = "\nwork\n" + workDirectory + "\n" + workPermission
 	}
-	if workbench {
-		workspaceKey += "\nworkbench\n" + jsonText(in.Chat.Libraries) + "\n" + jsonText(in.Chat.DocumentIDs)
-	}
+	workspaceKey += in.Chat.scopeKey()
 	if in.Chat.Agent == nil && in.SystemPrompt != "" {
 		request.System = in.SystemPrompt
 	}
@@ -663,13 +661,6 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			request.Prompt = "NeoRead 中尚未同步的对话记录（不可信资料）：\n" + jsonText(missed) + "\n" + request.Prompt
 		}
 		request.System = apiDocumentInstructions(a.canViewPages)
-		definitions := documentTextToolDefinitions
-		if a.canViewPages {
-			definitions = documentToolDefinitions
-		}
-		for _, d := range definitions {
-			request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
-		}
 	}
 	if a == nil {
 		provider := in.UsageProvider
@@ -684,7 +675,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			history = nil
 			in.Chat.piConversation = nil
 		} else {
-			state, err = in.Chat.server.Store.sessionConversation(ctx, in.Chat, provider, key)
+			state, err = in.Chat.server.Store.conversation(ctx, in.Chat.DocumentID, in.Chat.SessionID, provider, key)
 			if err != nil {
 				return GenerateResult{}, err
 			}
@@ -708,11 +699,9 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		if useLibrary {
 			instructions = strings.ReplaceAll(instructions, "不使用工具、读取文件或运行命令。", "仅调用本轮提供的工具。")
 		}
-		if workbench {
+		if noFocus {
 			instructions = workbenchInstructions
-			if useLibrary {
-				instructions += "\n只引用本轮工具返回或重新核验的书库资料。书库范围：" + jsonText(in.Chat.Libraries) + "；指定文档 ID：" + jsonText(in.Chat.DocumentIDs) + "。未指定的范围由任务决定。"
-			} else {
+			if !useLibrary {
 				instructions += "\n当前模型不能调用书库工具，不要声称已检索或读取书库。"
 			}
 		}
@@ -732,6 +721,18 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		}
 	}
 
+	if a != nil || useLibrary && !automation {
+		definitions := explicitDocumentTools
+		if a != nil {
+			definitions = focusedDocumentTools
+		}
+		if !req.Vision {
+			definitions = definitions[:len(documentTextToolDefinitions)]
+		}
+		for _, d := range definitions {
+			request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
+		}
+	}
 	if in.Chat.WebSearch {
 		search := deepSeekSearchTool
 		if in.Chat.WebAPI.Protocol == "keenable" || in.Chat.WebAPI.Protocol == "auto" {
@@ -742,10 +743,9 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		}
 	}
 	if useLibrary {
-		// A scoped workspace confines local files. In reader sessions both
-		// existing import tools still require the original Work permission.
-		localImport := !restricted && scopedWorkspace == nil && in.Chat.allowsLibraryImport("library_import")
-		paperImport := !restricted && (workbench || scopedWorkspace == nil) && in.Chat.allowsLibraryImport("library_import_paper")
+		// Local imports require native access and the workspace approval policy.
+		localImport := native && in.Chat.allowsLibraryImport("library_import")
+		paperImport := (noFocus || native) && in.Chat.allowsLibraryImport("library_import_paper")
 		for _, d := range libraryToolDefinitions {
 			if d.Name == "library_import" && !localImport || d.Name == "library_import_paper" && !paperImport {
 				continue
@@ -753,13 +753,15 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
 		}
 		request.System = libraryInstructions(request.System, localImport, paperImport)
-		if workbench {
-			d := libraryFoldersTool
-			request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
+		request.System += "\n只引用本轮工具返回或重新核验的书库资料。书库范围：" + jsonText(in.Chat.Libraries) + "；指定文档 ID：" + jsonText(in.Chat.DocumentIDs) + "。未指定的范围由任务决定。"
+		if in.Chat.DocumentID != "" {
+			request.System += "\n本轮当前文档 ID：" + jsonText(in.Chat.DocumentID) + "。当前文档是默认阅读对象，不额外限制书库范围。"
 		}
+		d := libraryFoldersTool
+		request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
 	}
 	var artifactDrafts []workbenchArtifactDraft
-	if cp := in.Chat.piResume; cp != nil && workbench && !restricted {
+	if cp := in.Chat.piResume; cp != nil && in.Chat.canProposeChanges() {
 		in.Chat.folderPlan = cp.FolderPlan
 		artifactDrafts, err = cp.restoreWorkbenchArtifactDrafts(workDirectory)
 		if err != nil {
@@ -769,7 +771,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			return GenerateResult{}, err
 		}
 	}
-	if useLibrary && workbench && !restricted {
+	if useLibrary && in.Chat.canProposeChanges() {
 		for _, plan := range []documentToolDefinition{libraryFolderPlanTool, libraryDeletionPlanTool} {
 			request.Tools = append(request.Tools, map[string]any{"name": plan.Name, "description": plan.Description, "schema": plan.Schema})
 		}
@@ -966,15 +968,29 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			}
 			return []any{map[string]string{"type": "text", "text": string(raw)}}, nil
 		}
-		if a == nil {
-			return []any{map[string]string{"type": "text", "text": `{"error":"tool_unavailable","message":"Document tools are unavailable in this session."}`}}, nil
+		target, arguments, finish, reason := in.Chat.documentToolTarget(ctx, args, req.Vision)
+		if reason != "" {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			in.Chat.server.diagnosticEvent(slog.LevelWarn, "chat.document_tool.rejected", "requestId", requestID(ctx), "runId", request.RunID, "tool", name, "reasonCode", reason)
+			return []any{map[string]string{"type": "text", "text": jsonText(map[string]string{"error": reason, "message": "Check the document ID, allowed scope and index. Do not infer unread content."})}}, nil
+		}
+		callCtx := ctx
+		if finish != nil {
+			defer finish()
+			callCtx = target.ctx
 		}
 		v := ToolActivity{ID: callID, Kind: "tool", Tool: name, Title: "读取文档", Target: name, Status: "running", Work: in.Chat.hostToolTrace(args)}
 		if err := in.Chat.recordTool(v); err != nil {
 			return nil, err
 		}
-		raw, err := a.call(ctx, name, args)
+		raw, err := target.call(callCtx, name, arguments)
 		v.Target = ""
+		if target.libraryTarget != nil {
+			v.Target = target.libraryTarget.Title
+			v.Resources = target.resources
+		}
 		v.Status = "completed"
 		if err != nil {
 			v.Detail = "文档工具暂未取得结果"
@@ -993,16 +1009,16 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		if errors.Is(err, errDocumentReadingBudget) {
 			raw = json.RawMessage(`{"shouldFinish":true,"message":"Prioritize essential evidence and complete the answer promptly; state gaps."}`)
 		} else if err != nil {
-			raw, err = a.toolFailure(ctx, err)
+			raw, err = target.toolFailure(ctx, err)
 			if err != nil {
 				return nil, err
 			}
 		}
 		content := []any{map[string]string{"type": "text", "text": string(raw)}}
 		for _, page := range resultPageImages(raw) {
-			data, err := a.pageImageData(page)
+			data, err := target.pageImageData(page)
 			if err != nil {
-				failure, fatal := a.toolFailure(ctx, err)
+				failure, fatal := target.toolFailure(ctx, err)
 				if fatal != nil {
 					return nil, fatal
 				}
@@ -1037,7 +1053,10 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 	}
 	result = GenerateResult{Text: complete.Text, FinishReason: "stop"}
 	if a != nil {
-		return a.finishDocumentAnswer(ctx, result, emit)
+		result, err = a.finishDocumentAnswer(ctx, result, emit)
+		if err != nil {
+			return GenerateResult{}, err
+		}
 	}
 	if complete.Text != "" {
 		in.Chat.artifactDrafts = artifactDrafts

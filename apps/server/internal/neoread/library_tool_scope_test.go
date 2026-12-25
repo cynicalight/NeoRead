@@ -97,7 +97,8 @@ func TestGlobalLibraryScopeFiltersQueriesAndCounts(t *testing.T) {
 		{name: "documents", ids: []string{"abcd-book", "doc"}, want: []string{"abcd-book", "doc"}, books: 1},
 		{name: "intersection", libraries: []string{"papers"}, ids: []string{"abcd-book", "abcd-paper"}, want: []string{"abcd-paper"}},
 		{name: "empty intersection", libraries: []string{"papers"}, ids: []string{"abcd-book"}},
-		{name: "document work", current: "doc", libraries: []string{"books"}, ids: []string{"abcd-book"}, want: []string{"abcd-book", "abcd-paper", "doc"}, books: 1},
+		{name: "reader with implicit current document", current: "doc", want: []string{"abcd-book", "abcd-paper", "doc"}, books: 1},
+		{name: "explicit scope with current document", current: "abcd-book", libraries: []string{"books"}, ids: []string{"abcd-book"}, want: []string{"abcd-book"}, books: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			chat := &chatInput{server: s, SessionID: "session", DocumentID: tc.current, Libraries: tc.libraries, DocumentIDs: tc.ids}

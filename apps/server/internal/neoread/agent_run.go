@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// AgentOptions describes one isolated workbench turn. Secrets never cross
+// AgentOptions describes one isolated chat turn. Secrets never cross
 // the JSON boundary or get saved as desktop settings.
 type AgentOptions struct {
 	Provider, Model, Prompt, Workspace, Permission, ConfirmWorkspace, Approval, Library, LibraryOut string
@@ -27,6 +27,8 @@ type AgentOptions struct {
 	SearchKeyStdin                                                                                  bool   `json:"-"`
 	SearchKey                                                                                       string `json:"-"`
 	Attachments, Documents, Seeds, Steer                                                            []string
+	FocusDocument, Href                                                                             string
+	Page                                                                                            int
 	AskContinue, TrustExtensions                                                                    bool
 	ApprovalAnswers                                                                                 []string
 }
@@ -43,6 +45,18 @@ func (o AgentOptions) ValidateWorkOptions() error {
 	}
 	if (o.Permission == workFullAccess || o.Permission == workWorkspaceWrite) && o.Workspace == "" {
 		return errors.New("full-access 和 workspace-write 需要指定 --workspace")
+	}
+	if o.FocusDocument != "" && o.Workspace == "" {
+		return errors.New("--focus-document 需要指定 --workspace")
+	}
+	ext := strings.ToLower(filepath.Ext(o.FocusDocument))
+	if o.Page < 0 || o.Page != 0 && ext != ".pdf" {
+		return errors.New("--page 需要用 --focus-document 指定 PDF，页码从 1 开始")
+	}
+	if o.Href != "" {
+		if _, err := safeResource(o.Href); err != nil || ext != ".epub" {
+			return errors.New("--href 需要用 --focus-document 指定 EPUB 和有效的章节路径")
+		}
 	}
 	if o.Approval != "default" && o.Approval != "each" {
 		return errors.New("--approval 必须是 default 或 each")
@@ -388,7 +402,12 @@ func RunAgent(ctx context.Context, o AgentOptions, apiKey string, out io.Writer,
 	base := path + "/runs/" + run.ID
 	enc := json.NewEncoder(out)
 	stream := &agentStream{agentResponse: agentResponse{headers: make(http.Header)}, ctx: ctx, client: client, base: base, output: enc, confirm: confirm}
-	if err = enc.Encode(map[string]any{"event": "started", "sessionId": session.ID, "runId": run.ID, "model": o.Model, "provider": o.Provider, "protocol": protocol, "effort": o.Effort, "webSearch": o.searchEnabled(cfg), "permission": session.WorkPermission, "workspace": dir, "workExtensions": session.WorkExtensions, "approval": o.Approval, "library": o.Library, "temporary": o.LibraryOut == ""}); err == nil {
+	if err = enc.Encode(map[string]any{
+		"event": "started", "sessionId": session.ID, "runId": run.ID, "focusedDocumentId": run.DocumentID,
+		"model": o.Model, "provider": o.Provider, "protocol": protocol, "effort": o.Effort, "webSearch": o.searchEnabled(cfg),
+		"permission": session.WorkPermission, "workspace": dir, "workExtensions": session.WorkExtensions,
+		"approval": o.Approval, "library": o.Library, "temporary": o.LibraryOut == "",
+	}); err == nil {
 		err = stream.follow(o, store, run)
 	}
 	if err != nil || !stream.terminal || stream.failure != nil {
@@ -403,8 +422,11 @@ func RunAgent(ctx context.Context, o AgentOptions, apiKey string, out io.Writer,
 		}
 		return errors.New("未收到已持久化的终态")
 	}
-	messages, err := store.chatHistory("", session.ID)
-	if err != nil || len(messages) != 2 || messages[1].Role != "assistant" {
+	var messages []Message
+	if err = client.call(ctx, "GET", path+"/messages", nil, &messages); err != nil {
+		return err
+	}
+	if len(messages) != 2 || messages[0].Role != "user" || messages[1].Role != "assistant" || messages[0].DocumentID != run.DocumentID || messages[1].DocumentID != run.DocumentID {
 		return errors.New("无法确认已保存的回答")
 	}
 	docs, err := store.Documents()
@@ -420,5 +442,11 @@ func RunAgent(ctx context.Context, o AgentOptions, apiKey string, out io.Writer,
 	if err := client.call(ctx, "GET", "/api/workbench/artifacts", nil, &artifacts); err != nil {
 		return err
 	}
-	return enc.Encode(map[string]any{"event": "done", "runId": run.ID, "text": answer.Content, "durationMs": time.Since(start).Milliseconds(), "tokens": answer.Usage, "documents": items, "libraryOut": o.LibraryOut, "webSources": answer.WebSources, "artifacts": artifacts, "report": answer.WorkbenchReportDraft, "plan": answer.WorkbenchFolderPlan, "instructions": answer.AppliedInstructions})
+	return enc.Encode(map[string]any{
+		"event": "done", "sessionId": session.ID, "runId": run.ID, "messageId": answer.ID,
+		"focusedDocumentId": answer.DocumentID, "readingLocation": messages[0].ReadingLocation,
+		"text": answer.Content, "references": answer.References, "webSources": answer.WebSources,
+		"durationMs": time.Since(start).Milliseconds(), "tokens": answer.Usage, "documents": items, "libraryOut": o.LibraryOut,
+		"artifacts": artifacts, "report": answer.WorkbenchReportDraft, "plan": answer.WorkbenchFolderPlan, "instructions": answer.AppliedInstructions,
+	})
 }

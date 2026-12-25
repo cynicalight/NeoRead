@@ -77,7 +77,7 @@ func assertLegacyChatRows(t *testing.T, db *sql.DB) {
 	}
 }
 
-func TestGlobalChatMigrationPreservesLegacyRowsAndCascades(t *testing.T) {
+func TestGlobalChatMigrationPreservesLegacyRowsOnDocumentPurge(t *testing.T) {
 	root := t.TempDir()
 	old := legacyChatMigrationDB(t, root)
 	// This intentionally violated FK is unrelated to chat and must not be checked or repaired.
@@ -110,14 +110,166 @@ func TestGlobalChatMigrationPreservesLegacyRowsAndCascades(t *testing.T) {
 	assertChatMigrationValue(t, db, `PRAGMA schema_version`, version)
 
 	chatMigrationExec(t, db, `DELETE FROM documents WHERE id='doc'`)
-	for _, table := range []string{"chat_work_permissions", "chat_workspaces", "chat_runs"} {
-		assertChatMigrationValue(t, db, `SELECT count(*) FROM `+table, "0")
-	}
-	assertChatMigrationValue(t, db, `SELECT id FROM chat_sessions`, "global")
-	assertChatMigrationValue(t, db, `SELECT id FROM messages`, "global-user")
+	assertChatMigrationValue(t, db, `SELECT count(*) FROM chat_sessions WHERE document_id IS NULL`, "2")
+	assertChatMigrationValue(t, db, `SELECT count(*) FROM messages WHERE document_id IS NULL`, "3")
+	assertChatMigrationValue(t, db, `SELECT body FROM messages WHERE id='legacy-user'`, legacyChatUserBody)
+	assertChatMigrationValue(t, db, `SELECT body FROM messages WHERE id='legacy-answer'`, legacyChatAssistantBody)
+	assertChatMigrationValue(t, db, `SELECT permission FROM chat_work_permissions WHERE session_id='session'`, workWorkspaceWrite)
+	assertChatMigrationValue(t, db, `SELECT directory FROM chat_workspaces WHERE session_id='session'`, "/example/work")
+	assertChatMigrationValue(t, db, `SELECT count(*) FROM chat_runs WHERE session_id='session'`, "2")
+	assertChatMigrationValue(t, db, `SELECT json_type(body,'$.checkpoint') IS NULL FROM chat_runs WHERE id='historical'`, "1")
+	assertChatMigrationValue(t, db, `SELECT count(*) FROM chat_session_documents`, "0")
 	assertChatMigrationValue(t, db, `SELECT body FROM chat_session_conversations`, `{"saved":"global"}`)
 	chatMigrationExec(t, db, `DELETE FROM chat_sessions WHERE id='global'`)
 	assertChatMigrationValue(t, db, `SELECT count(*) FROM chat_session_conversations`, "0")
+}
+
+func TestGlobalChatMigrationUnassignedHistoryAndProviderOwnership(t *testing.T) {
+	root := t.TempDir()
+	db := legacyChatMigrationDB(t, root)
+	chatMigrationExec(t, db, `
+ INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at) VALUES
+ ('first','pdf','First','Author',10,'created','opened'), ('empty','pdf','Empty','Author',10,'created','opened');
+ INSERT INTO messages VALUES
+ ('old-question','first','{"role":"user","documentId":"first","references":[{"sourceId":"S1"}],"documentIds":["doc"]}','asked'),
+ ('old-answer','first','{"role":"assistant","sessionId":"","documentId":"first"}','answered'),
+ ('mixed','doc','{"role":"user","documentId":"doc","content":"separate"}','asked');
+ CREATE TABLE document_conversations(document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,provider TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(document_id,provider));
+ INSERT INTO document_conversations VALUES
+ ('doc','session:session:api:connection','{"piEntries":[1]}'),
+ ('doc','api','{"piEntries":[2]}'), ('first','api','{"piEntries":[3]}'),
+ ('empty','api','{"piEntries":[4]}'), ('empty','session:session:api','{"piEntries":[5]}'),
+ ('doc','session:session:existing','{"piEntries":[6]}');
+ CREATE TABLE chat_session_conversations(session_id TEXT NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,provider TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(session_id,provider));
+ INSERT INTO chat_session_conversations VALUES ('session','existing','{"piEntries":[7]}');`)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var first, mixed string
+	for i := range 2 {
+		store, err := OpenStore(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		db = store.DB
+		assertChatMigrationValue(t, db, `SELECT body FROM messages WHERE id='legacy-user'`, legacyChatUserBody)
+		assertChatMigrationValue(t, db, `SELECT body FROM messages WHERE id='legacy-answer'`, legacyChatAssistantBody)
+		if i == 0 {
+			first = chatMigrationString(t, db, `SELECT json_extract(body,'$.sessionId') FROM messages WHERE id='old-question'`)
+			mixed = chatMigrationString(t, db, `SELECT json_extract(body,'$.sessionId') FROM messages WHERE id='mixed'`)
+			if first == "" || mixed == "" || first == mixed || first == "session" || mixed == "session" {
+				t.Fatal("legacy transcripts were merged")
+			}
+		}
+		assertChatMigrationValue(t, db, `SELECT count(*) FROM chat_sessions`, "3")
+		assertChatMigrationValue(t, db, `SELECT count(*) FROM chat_sessions WHERE document_id='empty'`, "0")
+		assertChatMigrationValue(t, db, `SELECT json_extract(body,'$.sessionId') FROM messages WHERE id='old-question'`, first)
+		assertChatMigrationValue(t, db, `SELECT json_extract(body,'$.sessionId') FROM messages WHERE id='old-answer'`, first)
+		assertChatMigrationValue(t, db, `SELECT json_extract(body,'$.references[0].sourceId') FROM messages WHERE id='old-question'`, "S1")
+		assertChatMigrationValue(t, db, `SELECT json_extract(body,'$.sessionId') FROM messages WHERE id='mixed'`, mixed)
+		assertChatMigrationValue(t, db, `SELECT count(*) FROM chat_session_documents WHERE document_id='doc'`, "3")
+		assertChatMigrationValue(t, db, `SELECT body FROM chat_session_conversations WHERE session_id='session' AND provider='api:connection'`, `{"piEntries":[1]}`)
+		assertChatMigrationValue(t, db, `SELECT session_id FROM chat_session_conversations WHERE body='{"piEntries":[2]}'`, mixed)
+		assertChatMigrationValue(t, db, `SELECT session_id FROM chat_session_conversations WHERE body='{"piEntries":[3]}'`, first)
+		assertChatMigrationValue(t, db, `SELECT count(*) FROM document_conversations WHERE document_id='empty'`, "2")
+		assertChatMigrationValue(t, db, `SELECT count(*) FROM document_conversations WHERE document_id<>'empty'`, "1")
+		assertChatMigrationValue(t, db, `SELECT body FROM document_conversations WHERE document_id='doc' AND provider='session:session:existing'`, `{"piEntries":[6]}`)
+		assertChatMigrationValue(t, db, `SELECT body FROM chat_session_conversations WHERE session_id='session' AND provider='existing'`, `{"piEntries":[7]}`)
+		if err = db.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// The first workbench already supported NULL origins. Its cascading FKs must
+// change too, without conflating unowned sessions with reader sessions.
+func TestGlobalChatMigrationNullableOwnersAndMultipleFocuses(t *testing.T) {
+	root := t.TempDir()
+	db, err := sql.Open("sqlite", filepath.Join(root, "neoread.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chatMigrationExec(t, db, `
+ CREATE TABLE documents(id TEXT PRIMARY KEY,type TEXT NOT NULL,title TEXT NOT NULL,author TEXT NOT NULL,size INTEGER NOT NULL,created_at TEXT NOT NULL,last_opened_at TEXT NOT NULL,favorite INTEGER NOT NULL DEFAULT 0,progress TEXT,percentage REAL NOT NULL DEFAULT 0);
+ CREATE TABLE chat_sessions(id TEXT PRIMARY KEY,document_id TEXT REFERENCES documents(id) ON DELETE CASCADE,title TEXT NOT NULL,provider TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+ CREATE TABLE messages(id TEXT PRIMARY KEY,document_id TEXT REFERENCES documents(id) ON DELETE CASCADE,body TEXT NOT NULL,created_at TEXT NOT NULL);
+ INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at) VALUES
+ ('a','pdf','A','',1,'c','o'),('b','pdf','B','',1,'c','o'),('c','pdf','C','',1,'c','o'),('tool','pdf','Result','',1,'c','o');
+ INSERT INTO chat_sessions VALUES ('reader','a','Reader','api','c','u'),('global',NULL,'Workbench','api','c','u');
+ CREATE TABLE chat_runs(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,body TEXT NOT NULL);
+ CREATE TRIGGER workbench_activity_start AFTER INSERT ON chat_runs
+ WHEN (SELECT document_id IS NULL FROM chat_sessions WHERE id=NEW.session_id)
+ BEGIN SELECT 1; END;
+ INSERT INTO messages VALUES
+ ('focus','a','{"sessionId":"reader","role":"user","documentId":"a"}','c'),
+ ('scope',NULL,'{"sessionId":"global","role":"user","documentIds":["b","b","missing"]}','c'),
+ ('result',NULL,'{"sessionId":"global","role":"assistant","documentIds":["tool"],"tools":[{"documentId":"tool"}]}','c');`)
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db = store.DB
+	assertChatMigrationValue(t, db, `SELECT count(*) FROM chat_session_documents`, "2")
+	assertChatMigrationValue(t, db, `SELECT document_id FROM chat_session_documents WHERE session_id='global'`, "b")
+	global, err := store.chatSession("", "global")
+	if err != nil || global.WorkPermission != workReadOnly {
+		t.Fatalf("scope-only document granted a legacy workbench session new access: %+v, %v", global, err)
+	}
+	chatMigrationExec(t, db, `
+ INSERT INTO chat_sessions VALUES ('new','c','New','api','c','u');
+ INSERT INTO messages VALUES
+ ('none',NULL,'{"sessionId":"reader","role":"user","documentIds":["b","c"]}','c'),
+ ('refocus','b','{"sessionId":"reader","role":"user","documentId":"b","documentIds":["b"]}','c'),
+ ('new-question','b','{"sessionId":"new","role":"user","documentId":"b"}','c'),
+ ('tool-result','tool','{"sessionId":"new","role":"assistant","documentIds":["tool"]}','c');
+ INSERT INTO chat_session_conversations VALUES ('reader','api','{}'),('global','api','{}'),('new','api','{}');
+ INSERT INTO chat_runs VALUES
+ ('later','reader','{"documentId":"b","status":"failed","piCheckpoint":{"canContinue":true},"resumable":true,"events":[1]}'),
+ ('unrelated','global','{"documentId":"","status":"failed","piCheckpoint":{"canContinue":true}}');`)
+	assertChatMigrationValue(t, db, `SELECT group_concat(document_id,',' ORDER BY document_id) FROM chat_session_documents WHERE session_id='reader'`, "a,b,c")
+	assertChatMigrationValue(t, db, `SELECT group_concat(document_id,',' ORDER BY document_id) FROM chat_session_documents WHERE session_id='new'`, "b,c")
+	assertChatMigrationValue(t, db, `SELECT count(*) FROM chat_session_documents WHERE document_id='tool'`, "0")
+	chatMigrationExec(t, db, `DELETE FROM documents WHERE id='a'`)
+	assertChatMigrationValue(t, db, `SELECT document_id IS NULL FROM chat_sessions WHERE id='reader'`, "1")
+	assertChatMigrationValue(t, db, `SELECT document_id IS NULL AND json_extract(body,'$.documentId')='a' FROM messages WHERE id='focus'`, "1")
+	reader, err := store.chatSession("", "reader")
+	if err != nil || reader.WorkPermission != workReadOnly || reader.WorkExtensions {
+		t.Fatalf("a legacy reader without a grant gained permissions after purge: %+v, %v", reader, err)
+	}
+	assertChatMigrationValue(t, db, `SELECT json_type(body,'$.piCheckpoint') IS NULL AND json_type(body,'$.resumable') IS NULL AND json_extract(body,'$.events[0]')=1 FROM chat_runs WHERE id='later'`, "1")
+	assertChatMigrationValue(t, db, `SELECT json_extract(body,'$.piCheckpoint.canContinue') FROM chat_runs WHERE id='unrelated'`, "1")
+	assertChatMigrationValue(t, db, `SELECT count(*) FROM chat_session_conversations`, "2")
+	assertChatMigrationValue(t, db, `SELECT count(*) FROM chat_session_conversations WHERE session_id='reader'`, "0")
+	chatMigrationExec(t, db, `DELETE FROM documents WHERE id='c';
+ INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at) VALUES ('c','pdf','Reimport','',1,'c','o')`)
+	assertChatMigrationValue(t, db, `SELECT session_id FROM chat_session_conversations`, "global")
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = OpenStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.DB.Close()
+	assertChatMigrationValue(t, store.DB, `SELECT count(*) FROM chat_session_documents WHERE document_id='c'`, "0")
+	assertChatMigrationValue(t, store.DB, `SELECT count(*) FROM chat_session_documents WHERE document_id='b'`, "3")
+	backups, err := filepath.Glob(filepath.Join(root, "neoread-before-unified-chat-*.sqlite"))
+	if err != nil || len(backups) != 1 {
+		t.Fatalf("expected exactly one pre-migration snapshot: %v %v", backups, err)
+	}
+	backup, err := sql.Open("sqlite", backups[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backup.Close()
+	assertChatMigrationValue(t, backup, "SELECT count(*) FROM messages", "3")
+	assertChatMigrationValue(t, backup, "SELECT document_id FROM chat_sessions WHERE id='reader'", "a")
+	assertChatMigrationValue(t, store.DB, `SELECT count(*) FROM messages`, "7")
+	chatMigrationExec(t, store.DB, `DELETE FROM chat_sessions WHERE id='new'`)
+	assertChatMigrationValue(t, store.DB, `SELECT count(*) FROM chat_session_documents WHERE document_id='b'`, "2")
 }
 
 func TestChatWorkPermissionMigrationRequiresMatchingLegacyTrust(t *testing.T) {

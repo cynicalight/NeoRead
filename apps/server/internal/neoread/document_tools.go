@@ -49,6 +49,8 @@ type documentToolTrace struct {
 	Result    json.RawMessage `json:"result"`
 }
 type documentAgent struct {
+	libraryTarget         *Document
+	resources             []LibraryResource
 	chat                  *chatInput
 	sessionID             string
 	canViewPages          bool
@@ -95,7 +97,7 @@ func (a *documentAgent) resetAttempt(provider string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if len(a.Traces) > 0 {
-		body, _ := json.Marshal(map[string]any{"id": a.ID, "provider": a.provider, "mode": a.Mode, "status": "failed", "errorCode": "superseded_attempt", "corpusRevision": a.corpus.Revision, "tools": a.Traces, "evidence": a.Evidence})
+		body, _ := json.Marshal(map[string]any{"id": a.ID, "sessionId": a.sessionID, "provider": a.provider, "mode": a.Mode, "status": "failed", "errorCode": "superseded_attempt", "corpusRevision": a.corpus.Revision, "tools": a.Traces, "evidence": a.Evidence})
 		_, _ = a.server.Store.DB.Exec("INSERT OR IGNORE INTO chat_agent_runs VALUES(?,?,?)", a.ID, a.corpus.DocumentID, string(body))
 	}
 	a.ID = id()
@@ -210,7 +212,7 @@ func (a *documentAgent) call(ctx context.Context, tool string, args json.RawMess
 		a.repeatedCalls = 1
 	}
 	invalid := func() (json.RawMessage, error) {
-		r := json.RawMessage(`{"error":"invalid_arguments","message":"Check the tool schema; no paths or document IDs are accepted."}`)
+		r := json.RawMessage(`{"error":"invalid_arguments","message":"Check the tool schema; no file paths are accepted."}`)
 		a.Traces = append(a.Traces, documentToolTrace{tool, append(json.RawMessage(nil), args...), r})
 		return r, nil
 	}
@@ -389,6 +391,9 @@ func (a *documentAgent) call(ctx context.Context, tool string, args json.RawMess
 		raw := json.RawMessage(`{"error":"unknown_tool"}`)
 		a.Traces = append(a.Traces, documentToolTrace{tool, append(json.RawMessage(nil), args...), raw})
 		return raw, nil
+	}
+	if a.libraryTarget != nil && result["error"] == nil {
+		a.addressResources(result, items)
 	}
 	result["items"] = items
 	result["budget"] = a.readingBudget()
