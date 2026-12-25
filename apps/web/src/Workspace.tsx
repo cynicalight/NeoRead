@@ -1,7 +1,7 @@
 import { CustomPrompts } from "./chat/CustomPrompts";
 import { useAnnotationUpdates } from "./useAnnotationUpdates";
 import { prepareEPUBImage } from "./readers/epub-image-raster";
-import { webSearchEnabled } from "./chat/web-search";
+import { clearSentText, sendChatInstruction, startChatTurn } from "./chat/send-turn";
 import { NavigationTree } from "./NavigationTree";
 import { isOutlineBookmark } from "./navigation-model";
 import { loadNavigation, useDocumentNavigation } from "./navigation-state";
@@ -115,7 +115,7 @@ import { DocumentOverviewDialog } from "./DocumentOverview";
 import { ChatSession } from "./chat/chat-session";
 import { getChatSession, notifyChatSessionsChanged, subscribeChatSessions } from "./chat/session-registry";
 import { SessionPicker } from "./chat/SessionPicker";
-import { chatFileInput, prepareChatFiles } from "./chat/chat-files";
+import { chatFileInput } from "./chat/chat-files";
 import { createDocumentChatSession } from "./chat/create-session";
 import { ChatFigures, ChatView } from "./chat/ChatView";
 import { ChatContext } from "./chat/ChatContext";
@@ -501,7 +501,6 @@ export function Workspace({
     return loadAll && !showAll ? sessionCatalog.filter(related) : sessionCatalog;
   }, [sessionCatalog, loadAll, showAll, related]);
   const provider = aiConfig?.primary ?? "";
-  const webSearch = webSearchEnabled(provider, aiConfig?.webSearch);
   const sessionListSerial = useRef(0);
   const refreshSessions = useCallback(async () => {
     const serial = ++sessionListSerial.current;
@@ -557,7 +556,7 @@ export function Workspace({
   const composerKey = currentSession?.id ?? "";
   const [drafts, setDrafts] = useState<Record<string, ReaderDraft>>({});
   const draft = drafts[composerKey] ?? initialDraft;
-  const { prompt, skill, quotes, images } = draft;
+  const { prompt, quotes, images } = draft;
   const files = draft.files ?? [];
   const changeDraft = (patch: Partial<ReaderDraft>) => setDrafts((previous) => ({
     ...previous, [composerKey]: { ...(previous[composerKey] ?? initialDraft), ...patch },
@@ -1345,7 +1344,6 @@ export function Workspace({
     selected = quotes,
     useSection = false,
     attachments = explicitQuestion === undefined ? images : [],
-    keepDraft = explicitQuestion !== undefined,
   ) => {
     if (abort.current || session.getSnapshot().busy || aiModelSaving) return;
     if (!provider) {
@@ -1354,10 +1352,6 @@ export function Workspace({
       return;
     }
     const fromComposer = explicitQuestion === undefined;
-    let question = explicitQuestion ?? prompt;
-    if (fromComposer && !question.trim() && files.length) question = t("请分析这些附件。");
-    if (!question.trim() && attachments.length) question = t("解释一下这张图或公式。");
-    if (!question.trim()) return;
     setPreparing(true);
     setRight(true);
     setRightTab("ai");
@@ -1366,43 +1360,31 @@ export function Workspace({
     const serial = ++sendSerial.current;
     try {
       const captured = await readingContext(adapter, selected, useSection, attachments.length > 0);
-      const uploads = fromComposer ? await prepareChatFiles(files, captured.context) : [];
-      if (controller.signal.aborted) return;
-      const record = await prepareReaderSession();
-      const target = getChatSession(record.id);
-      target.activate();
-      if (!target.getSnapshot().loaded) await target.load();
-      controller.signal.throwIfAborted();
-      if (target.getSnapshot().busy) return;
-      if (!target.getSnapshot().loaded) throw new Error(t("对话还没加载好，请重试。"));
-      if (!keepDraft) {
-        setDrafts((previous) => {
-          const value = previous[record.id] ?? initialDraft;
-          return { ...previous, [record.id]: {
-            ...value,
-            prompt: value.prompt === prompt ? "" : value.prompt,
-            skill: value.skill === skill ? undefined : value.skill,
-          } };
-        });
-      }
-      const running = target.send({
+      const turn = await startChatTurn({
+        draft: fromComposer ? draft : { prompt: explicitQuestion },
         provider,
-        webSearch,
-        prompt: question,
-        skill: keepDraft ? undefined : skill,
-        focusedDocumentId: doc.id,
-        ...captured,
-        attachments: uploads.length ? [...attachments, ...uploads] : attachments,
+        webSearch: aiConfig?.webSearch,
+        reading: { documentId: doc.id, images: attachments, ...captured },
+        prepareSession: prepareReaderSession,
+        signal: controller.signal,
       });
+      if (!turn) return;
+      const { id, session: target, done } = turn;
       abort.current = null;
       setPreparing(false);
-      await running;
+      if (fromComposer) {
+        setDrafts((previous) => ({
+          ...previous,
+          [id]: clearSentText(previous[id] ?? initialDraft, draft),
+        }));
+      }
+      await done;
       const answer = target.getSnapshot().pending;
-      if (!keepDraft && (answer?.phase === "saved" || answer?.phase === "syncing")) {
+      if (fromComposer && (answer?.phase === "saved" || answer?.phase === "syncing")) {
         setDrafts((previous) => {
-          const value = previous[record.id];
+          const value = previous[id];
           if (!value) return previous;
-          return { ...previous, [record.id]: {
+          return { ...previous, [id]: {
             ...value,
             files: value.files?.filter((item) => !files.includes(item)),
             quotes: value.quotes.filter((quote) => !selected.includes(quote)),
@@ -1422,28 +1404,22 @@ export function Workspace({
   };
   /** The reader's one-click "问 AI": asks about one passage, ignoring the draft. */
   const askAboutText = (quote: ReaderSelection) =>
-    void send(t("解释一下这段内容。"), [quote], false, [], true);
+    void send(t("解释一下这段内容。"), [quote]);
   const sendInstruction = async () => {
     const requests = instructionRequests.current;
     if (!canSteer || requests.has(composerKey)) return;
-    const text = prompt.trim();
-    if (!text) return;
-    requests.add(composerKey);
-    setPendingInstructions(new Set(requests));
-    try {
-      await session.sendInstruction(text);
-      setDrafts((previous) => {
-        const value = previous[composerKey];
-        return value?.prompt === prompt
-          ? { ...previous, [composerKey]: { ...value, prompt: "" } }
-          : previous;
-      });
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error));
-    } finally {
-      requests.delete(composerKey);
+    const sent = await sendChatInstruction(session, prompt, (pending) => {
+      if (pending) requests.add(composerKey);
+      else requests.delete(composerKey);
       setPendingInstructions(new Set(requests));
-    }
+    });
+    if (!sent) return;
+    setDrafts((previous) => {
+      const value = previous[composerKey];
+      return value?.prompt === prompt
+        ? { ...previous, [composerKey]: { ...value, prompt: "" } }
+        : previous;
+    });
   };
   const regenerate = async () => {
     const current = useReaderStore.getState();
@@ -1566,7 +1542,6 @@ export function Workspace({
         [],
         false,
         [image],
-        true,
       );
       return;
     }
@@ -1647,7 +1622,7 @@ export function Workspace({
     }
     setRight(true);
     setRightTab("ai");
-    void send(t("解释一下这张图。"), [], false, [image], true);
+    void send(t("解释一下这张图。"), [], false, [image]);
   };
 
   const pageCount = doc.type === "pdf" ? (adapter?.getPageCount?.() ?? 0) : 0;

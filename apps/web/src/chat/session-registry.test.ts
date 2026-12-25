@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { ChatRun, ChatRunInstruction, Message } from "@neoread/core";
 import { api, watchChatRun } from "@neoread/api";
+import { startChatTurn } from "./send-turn";
 import {
   getChatSession,
   notifyChatSessionsChanged,
@@ -31,6 +32,22 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
+it("does not send a prepared question after the reader has cancelled session creation", async () => {
+  const controller = new AbortController();
+  const starting = startChatTurn({
+    draft: { prompt: "cancel before sending" },
+    provider: "api",
+    reading: { documentId: "first", context: "text", references: [], images: [] },
+    signal: controller.signal,
+    prepareSession: async () => {
+      controller.abort();
+      return { id: "cancelled-create", documentId: "first", provider: "api", title: "t", createdAt: "", updatedAt: "" };
+    },
+  });
+  await expect(starting).rejects.toMatchObject({ name: "AbortError" });
+  expect(api.startChatRun).not.toHaveBeenCalled();
+});
+
 it("shares one in-flight turn across viewers and preserves mixed-focus history on every send", async () => {
   const id = "mixed-focus";
   let history: Message[] = [];
@@ -87,7 +104,26 @@ it("shares one in-flight turn across viewers and preserves mixed-focus history o
       readingLocation: { type: "pdf" as const, page: 2 },
       attachments: [], libraries: ["papers" as const], documentIds: ["a", "b"],
     };
-    await reader.send({ ...input, focusedDocumentId: "a" });
+    const turn = await startChatTurn({
+      draft: {
+        prompt: input.prompt, skill: "review",
+        files: [{ id: "upload", label: "file", page: 0, file: new File(["memo"], "note.txt") }],
+      },
+      provider: input.provider,
+      webSearch: { provider: "off", url: "", hasKey: false },
+      reading: {
+        documentId: "a", context: input.context, references: input.references,
+        readingLocation: input.readingLocation, images: [{ id: "p2-b1", page: 2, label: "figure" }],
+      },
+      prepareSession: () => api.chatSession(id),
+    });
+    await turn?.done;
+    const upload = vi.mocked(api.startChatRun).mock.calls[0]?.[2].files?.[0];
+    expect(await upload?.text()).toBe("memo");
+    expect(api.startChatRun).toHaveBeenNthCalledWith(1, "a", id, expect.objectContaining({
+      skill: "review", webSearch: false, context: input.context, readingLocation: input.readingLocation,
+      references: input.references, attachments: ["p2-b1"],
+    }));
     await workbench.send(input);
     expect(api.startChatRun).toHaveBeenNthCalledWith(2, "", id, expect.objectContaining({
       context: "", references: [], readingLocation: undefined, libraries: ["papers"], documentIds: ["a", "b"],

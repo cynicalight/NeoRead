@@ -66,11 +66,11 @@ import {
 } from "../store";
 import { ChatView } from "../chat/ChatView";
 import { ChatDocumentPicker } from "../chat/ChatDocumentPicker";
-import { chatFileInput, prepareChatFiles } from "../chat/chat-files";
+import { chatFileInput } from "../chat/chat-files";
 import { ChatContext } from "../chat/ChatContext";
 import type { ChatSnapshot } from "../chat/chat-session";
 import { getChatSession, notifyChatSessionsChanged, subscribeChatSessions } from "../chat/session-registry";
-import { webSearchEnabled } from "../chat/web-search";
+import { clearSentText, sendChatInstruction, startChatTurn } from "../chat/send-turn";
 import { WorkspaceTrustDialog } from "../chat/WorkspacePermissionPicker";
 import { SidebarAppActions } from "../SidebarAppActions";
 import { LibrarySidebarResizer } from "../LibrarySidebarResizer";
@@ -594,23 +594,21 @@ export function LiveWorkbench({
         setTrust({ view, draft, provider, library, directory, pendingId: pending?.id });
         return;
       }
-      const uploads = await prepareChatFiles(draft.files ?? []);
-      const record = await prepareSession(pending, trustedDirectory, workExtensions);
-      const controller = getChatSession(record.id);
-      controller.activate();
-      if (!controller.getSnapshot().loaded) await controller.load();
-      if (!controller.getSnapshot().loaded)
-        throw new Error(t("无法读取任务会话，请重试。"));
-      if (controller.getSnapshot().busy) return;
+      const turn = await startChatTurn({
+        draft,
+        provider,
+        webSearch: aiConfig?.webSearch,
+        prepareSession: () => prepareSession(pending, trustedDirectory, workExtensions),
+      });
+      if (!turn) return;
+      void turn.done.catch((error: unknown) => toast.error(errorMessage(error)));
       const taskView = view;
       setView((present) =>
-        present === taskView ? { kind: "thread", id: record.id } : present,
+        present === taskView ? { kind: "thread", id: turn.id } : present,
       );
       composerStore.setState((state) => {
         const clearSent = (value: ChatDraft) => ({
-          ...value,
-          skill: value.skill === draft.skill ? undefined : value.skill,
-          prompt: value.prompt === draft.prompt ? "" : value.prompt,
+          ...clearSentText(value, draft),
           files: value.files?.filter(item => !draft.files?.includes(item)),
         });
         if (view.kind !== "new") {
@@ -620,53 +618,29 @@ export function LiveWorkbench({
         }
         const { [draftKey]: sent, ...drafts } = state.drafts;
         if (sent && sent !== draft) drafts[draftKey] = clearSent(sent);
-        drafts[record.id] ??= clearSent(draft);
+        drafts[turn.id] ??= clearSent(draft);
         const { [draftKey]: _prepared, ...pendingSessions } = state.pendingSessions;
         return { drafts, pendingSessions };
       });
-      void controller
-        .send({
-          provider,
-          prompt: draft.prompt.trim() || t("请分析这些附件。"),
-          context: "",
-          references: [],
-          attachments: uploads,
-          skill: draft.skill,
-          webSearch: webSearchEnabled(provider, aiConfig?.webSearch),
-        })
-        .catch((error: unknown) => toast.error(errorMessage(error)));
     });
   };
   const sendInstruction = async () => {
-    if (!session || composerStore.getState().instructionRequests.has(draftKey))
-      return;
-    const text = draft.prompt.trim();
-    if (!text) return;
-    composerStore.setState(({ instructionRequests }) => ({
-      instructionRequests: new Set(instructionRequests).add(draftKey),
-    }));
-    try {
-      await session.sendInstruction(text);
-      composerStore.setState((state) => {
-        const latest = state.drafts[draftKey];
-        return latest?.prompt === draft.prompt
-          ? {
-              drafts: {
-                ...state.drafts,
-                [draftKey]: { ...latest, prompt: "" },
-              },
-            }
-          : state;
-      });
-    } catch (error) {
-      toast.error(errorMessage(error));
-    } finally {
+    if (!session || composerStore.getState().instructionRequests.has(draftKey)) return;
+    const sent = await sendChatInstruction(session, draft.prompt, (pending) => {
       composerStore.setState(({ instructionRequests }) => {
         const next = new Set(instructionRequests);
-        next.delete(draftKey);
+        if (pending) next.add(draftKey);
+        else next.delete(draftKey);
         return { instructionRequests: next };
       });
-    }
+    });
+    if (!sent) return;
+    composerStore.setState((state) => {
+      const latest = state.drafts[draftKey];
+      return latest?.prompt === draft.prompt
+        ? { drafts: { ...state.drafts, [draftKey]: { ...latest, prompt: "" } } }
+        : state;
+    });
   };
   const saveRename = async () => {
     if (!rename?.title.trim() || saving) return;
