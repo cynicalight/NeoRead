@@ -362,11 +362,56 @@ func recoverySentenceIndexes(t TranslationBlock, source string, part translation
 	return out, false
 }
 
+// recoverySentenceOccurrences returns the sentence window of every
+// occurrence of source in the block's sentences, in order. Identical
+// windows from overlapping matches are reported once: they are the same
+// attribution, not competing evidence.
+func recoverySentenceOccurrences(t TranslationBlock, source string) [][]int {
+	source = recoveryNormalize(source)
+	if source == "" {
+		return nil
+	}
+	full := ""
+	ends := []int{}
+	for _, sentence := range t.Sentences {
+		full += recoveryNormalize(recoverySentenceSource(sentence))
+		ends = append(ends, len(full))
+	}
+	out := [][]int{}
+	for from := 0; from < len(full); {
+		i := strings.Index(full[from:], source)
+		if i < 0 {
+			break
+		}
+		start := from + i
+		window := []int{}
+		previous := 0
+		for j, end := range ends {
+			if previous < start+len(source) && end > start {
+				window = append(window, j)
+			}
+			previous = end
+		}
+		if len(window) > 0 && (len(out) == 0 || !equalIndexes(out[len(out)-1], window)) {
+			out = append(out, window)
+		}
+		from = start + 1
+	}
+	return out
+}
+
 func recoveryBlock(part translationMarkRange, loc map[string]json.RawMessage, m translationInput) (translationParagraph, bool) {
 	paragraphs := m.translationParagraphs()
 	for _, p := range paragraphs {
 		if p.BlockID == part.BlockID && p.SourceHash == part.SourceHash {
 			return p, true
+		}
+		// A virtually joined paragraph is saved per member block; a mark
+		// on one member matches that member's own row identity (#400).
+		for _, unit := range p.units() {
+			if unit.BlockID == part.BlockID && unit.SourceHash == part.SourceHash {
+				return translationParagraph{BlockID: unit.BlockID, SourceHash: unit.SourceHash, Source: unit.Source}, true
+			}
 		}
 	}
 	// A layout can renumber blocks. Only exact source evidence on the original
@@ -407,7 +452,18 @@ func recoveryBlock(part translationMarkRange, loc map[string]json.RawMessage, m 
 	var found translationParagraph
 	count := 0
 	for _, p := range paragraphs {
-		if candidates[p.BlockID] && (p.SourceHash == part.SourceHash || (source != "" && strings.Contains(recoveryNormalize(p.Source), source))) {
+		matched := false
+		// Saved rows are per member block: a renumbered member matches by
+		// its own identity and source, never by a joined paragraph's first
+		// member and combined hash (#400).
+		for _, unit := range p.units() {
+			if candidates[unit.BlockID] && (unit.SourceHash == part.SourceHash || (source != "" && strings.Contains(recoveryNormalize(unit.Source), source))) {
+				found = translationParagraph{BlockID: unit.BlockID, SourceHash: unit.SourceHash, Source: unit.Source}
+				count++
+				matched = true
+			}
+		}
+		if !matched && p.joined() && candidates[p.BlockID] && source != "" && strings.Contains(recoveryNormalize(p.Source), source) {
 			found = p
 			count++
 		}
@@ -430,58 +486,9 @@ func recoverTranslationAnnotation(ctx context.Context, a Annotation, m translati
 		parts[0].Quote = a.Quote
 	}
 	out := []translationMarkRange{}
-	for _, part := range parts {
-		p, found := recoveryBlock(part, loc, m)
-		if !found {
-			if input, ok := m.(layoutManifest); ok {
-				page := recoverySourcePage(part, loc)
-				for _, incomplete := range input.IncompletePages {
-					if incomplete == page {
-						return a, true, false
-					}
-				}
-			}
-			if input, ok := m.(layoutManifest); ok && len(input.ParsedPages) > 0 {
-				page := recoverySourcePage(part, loc)
-				parsed := false
-				for _, p := range input.ParsedPages {
-					if p == page {
-						parsed = true
-					}
-				}
-				if !parsed {
-					return a, true, false
-				}
-			}
-			continue
-		}
-		var current *TranslationBlock
-		for i := range translations {
-			if translations[i].BlockID == p.BlockID && translations[i].SourceHash == p.SourceHash {
-				current = &translations[i]
-				break
-			}
-		}
-		if current == nil || current.Status != "complete" || len(current.Sentences) == 0 {
-			return a, true, false
-		}
-		indexes, ambiguous := recoverySentenceIndexes(*current, part.SourceText, part, previous)
-		if ambiguous {
-			return a, true, false
-		}
-		// Source-side navigation quotes in historical translated marks can recover
-		// the sentence even though their old sentence ordinals cannot be trusted.
-		if len(indexes) == 0 {
-			var q string
-			_ = json.Unmarshal(loc["quote"], &q)
-			indexes, ambiguous = recoverySentenceIndexes(*current, q, part, previous)
-			if ambiguous {
-				return a, true, false
-			}
-		}
-		if len(indexes) == 0 {
-			indexes = []int{bestRecoverySentence(ctx, part.Quote, current.Sentences)}
-		}
+	// emit records one recovered part against the row that now owns its
+	// sentences, rebuilding its source evidence and navigation geometry.
+	emit := func(part translationMarkRange, p translationParagraph, current *TranslationBlock, indexes []int) {
 		source, target := "", ""
 		for _, i := range indexes {
 			source += recoverySentenceSource(current.Sentences[i])
@@ -522,6 +529,93 @@ func recoverTranslationAnnotation(ctx context.Context, a Annotation, m translati
 		}
 		out = append(out, part)
 	}
+	findRow := func(blockID, sourceHash string) *TranslationBlock {
+		for i := range translations {
+			if translations[i].BlockID == blockID && translations[i].SourceHash == sourceHash {
+				return &translations[i]
+			}
+		}
+		return nil
+	}
+	paragraphs := m.translationParagraphs()
+	for _, part := range parts {
+		p, found := recoveryBlock(part, loc, m)
+		if !found {
+			if input, ok := m.(layoutManifest); ok {
+				page := recoverySourcePage(part, loc)
+				for _, incomplete := range input.IncompletePages {
+					if incomplete == page {
+						return a, true, false
+					}
+				}
+			}
+			if input, ok := m.(layoutManifest); ok && len(input.ParsedPages) > 0 {
+				page := recoverySourcePage(part, loc)
+				parsed := false
+				for _, p := range input.ParsedPages {
+					if p == page {
+						parsed = true
+					}
+				}
+				if !parsed {
+					return a, true, false
+				}
+			}
+			continue
+		}
+		// A part on one member of a virtually joined paragraph is matched
+		// against the whole group's rows: a joined retranslation may have
+		// moved its sentence into another member (#400).
+		if group := joinedGroupContaining(paragraphs, p); group != nil {
+			segments, state := recoveryGroupSegments(ctx, part, loc, p, *group, translations)
+			switch state {
+			case recoveryGroupReady:
+				for _, seg := range segments {
+					emit(seg.part, seg.p, seg.row, seg.indexes)
+				}
+				continue
+			case recoveryGroupAmbiguous:
+				// The source evidence occurs in more than one member
+				// and none of them is the member the mark belongs
+				// to, so it cannot say where the sentence went.
+				// Keep the original attribution rather than guessing
+				// the first occurrence; only a renumbered member
+				// identity resolved above is refreshed.
+				if !p.joined() {
+					part.BlockID, part.SourceHash = p.BlockID, p.SourceHash
+				}
+				out = append(out, part)
+				continue
+			case recoveryGroupIncomplete:
+				return a, true, false
+			}
+			// recoveryGroupUnavailable: the caller supplied only some of
+			// the group's rows (save-time reconciliation passes one), so
+			// judge the part by its own row below, as before.
+		}
+		current := findRow(p.BlockID, p.SourceHash)
+		if current == nil || current.Status != "complete" || len(current.Sentences) == 0 {
+			return a, true, false
+		}
+		indexes, ambiguous := recoverySentenceIndexes(*current, part.SourceText, part, previous)
+		if ambiguous {
+			return a, true, false
+		}
+		// Source-side navigation quotes in historical translated marks can recover
+		// the sentence even though their old sentence ordinals cannot be trusted.
+		if len(indexes) == 0 {
+			var q string
+			_ = json.Unmarshal(loc["quote"], &q)
+			indexes, ambiguous = recoverySentenceIndexes(*current, q, part, previous)
+			if ambiguous {
+				return a, true, false
+			}
+		}
+		if len(indexes) == 0 {
+			indexes = []int{bestRecoverySentence(ctx, part.Quote, current.Sentences)}
+		}
+		emit(part, p, current, indexes)
+	}
 	if len(out) == 0 {
 		return a, false, true
 	}
@@ -531,6 +625,222 @@ func recoverTranslationAnnotation(ctx context.Context, a Annotation, m translati
 	a.Location = json.RawMessage(jsonText(loc))
 	return a, true, true
 }
+
+// joinedGroupContaining returns the virtually joined paragraph p belongs
+// to: p itself when it is the joined paragraph, or the joined paragraph
+// one of whose members p stands for. Nil for ordinary paragraphs.
+func joinedGroupContaining(paragraphs []translationParagraph, p translationParagraph) *translationParagraph {
+	if p.joined() {
+		return &p
+	}
+	for i := range paragraphs {
+		if !paragraphs[i].joined() {
+			continue
+		}
+		for _, u := range paragraphs[i].units() {
+			if u.BlockID == p.BlockID && u.SourceHash == p.SourceHash {
+				return &paragraphs[i]
+			}
+		}
+	}
+	return nil
+}
+
+const (
+	recoveryGroupReady = iota
+	recoveryGroupIncomplete
+	recoveryGroupUnavailable
+	recoveryGroupAmbiguous
+)
+
+// recoverySegment is one run of a recovered part's sentences inside a
+// single member row of a joined paragraph.
+type recoverySegment struct {
+	part    translationMarkRange
+	p       translationParagraph
+	row     *TranslationBlock
+	indexes []int
+}
+
+// recoveryGroupSegments matches a mark part against the combined sentences
+// of a joined paragraph's member rows, so a sentence that moved into
+// another member when the group was retranslated still carries its
+// annotation (#400). original is the paragraph the part resolved to: the
+// member it was made on, or the joined paragraph itself when no single
+// member owns it. The state reports whether the group could be judged
+// at all: a member row the caller never supplied makes the group
+// unavailable, a supplied but unfinished row makes it incomplete, and
+// source evidence duplicated across members without a match on the
+// original member makes it ambiguous, so the caller keeps the original
+// attribution instead of migrating the mark on a guess.
+func recoveryGroupSegments(ctx context.Context, part translationMarkRange, loc map[string]json.RawMessage, original, group translationParagraph, translations []TranslationBlock) ([]recoverySegment, int) {
+	units := group.units()
+	rows := make([]*TranslationBlock, len(units))
+	for i, u := range units {
+		for j := range translations {
+			if translations[j].BlockID == u.BlockID && translations[j].SourceHash == u.SourceHash {
+				rows[i] = &translations[j]
+				break
+			}
+		}
+		if rows[i] == nil {
+			return nil, recoveryGroupUnavailable
+		}
+	}
+	combined := TranslationBlock{}
+	owners := []int{}
+	offsets := make([]int, len(units))
+	for i, row := range rows {
+		if row.Status != "complete" {
+			return nil, recoveryGroupIncomplete
+		}
+		offsets[i] = len(combined.Sentences)
+		for range row.Sentences {
+			owners = append(owners, i)
+		}
+		combined.Sentences = append(combined.Sentences, row.Sentences...)
+	}
+	if len(combined.Sentences) == 0 {
+		return nil, recoveryGroupIncomplete
+	}
+	// The member the mark belongs to, when one does: the paragraph it
+	// resolved to, or its own saved identity. A joined paragraph's
+	// combined hash matches no member, so it owns no member here.
+	owner := -1
+	for _, identity := range []translationParagraph{original, {BlockID: part.BlockID, SourceHash: part.SourceHash}} {
+		for i, u := range units {
+			if u.BlockID == identity.BlockID && u.SourceHash == identity.SourceHash {
+				owner = i
+			}
+		}
+		if owner >= 0 {
+			break
+		}
+	}
+	// The mark's own sentence indexes, in combined numbering, while they
+	// still address sentences of its member.
+	own := []int{}
+	if owner >= 0 && len(part.SentenceIndexes) > 0 {
+		valid := true
+		for i, index := range part.SentenceIndexes {
+			if index < 0 || index >= len(rows[owner].Sentences) || i > 0 && index <= part.SentenceIndexes[i-1] {
+				valid = false
+			}
+		}
+		if valid {
+			for _, index := range part.SentenceIndexes {
+				own = append(own, offsets[owner]+index)
+			}
+		}
+	}
+	// choose picks the occurrence the evidence supports. A match on the
+	// original member wins over the same source elsewhere in the group:
+	// duplicated source text is not evidence that the sentence moved.
+	// Without an original-member match, only a single occurrence in the
+	// whole group may carry the mark into another member; duplicated
+	// cross-member evidence is ambiguous and must not migrate it.
+	choose := func(evidence string, occurrences [][]int) ([]int, bool) {
+		if len(own) > 0 {
+			source := ""
+			for _, index := range own {
+				source += recoverySentenceSource(combined.Sentences[index])
+			}
+			if strings.Contains(recoveryNormalize(source), recoveryNormalize(evidence)) {
+				return own, false
+			}
+		}
+		if owner >= 0 {
+			mine := [][]int{}
+			for _, window := range occurrences {
+				inside := true
+				for _, index := range window {
+					if owners[index] != owner {
+						inside = false
+					}
+				}
+				if inside {
+					mine = append(mine, window)
+				}
+			}
+			if len(mine) == 1 {
+				return mine[0], false
+			}
+			if len(mine) > 1 {
+				overlapping := [][]int{}
+				for _, window := range mine {
+					hit := false
+					for _, index := range window {
+						for _, ownIndex := range own {
+							hit = hit || index == ownIndex
+						}
+					}
+					if hit {
+						overlapping = append(overlapping, window)
+					}
+				}
+				if len(overlapping) == 1 {
+					return overlapping[0], false
+				}
+				return nil, true
+			}
+		}
+		if len(occurrences) == 1 {
+			return occurrences[0], false
+		}
+		return nil, true
+	}
+	var q string
+	_ = json.Unmarshal(loc["quote"], &q)
+	indexes := []int(nil)
+	for _, evidence := range []string{part.SourceText, q} {
+		occurrences := recoverySentenceOccurrences(combined, evidence)
+		if len(occurrences) == 0 {
+			continue
+		}
+		var ambiguous bool
+		indexes, ambiguous = choose(evidence, occurrences)
+		if ambiguous {
+			return nil, recoveryGroupAmbiguous
+		}
+		break
+	}
+	if len(indexes) == 0 {
+		// No exact source evidence left. A quote still sitting in the
+		// mark's own sentences keeps it there; only then does the fuzzy
+		// target match get to move it.
+		if len(own) > 0 && part.Quote != "" {
+			target := ""
+			for _, index := range own {
+				target += combined.Sentences[index].Target
+			}
+			if strings.Contains(target, part.Quote) {
+				indexes = own
+			}
+		}
+	}
+	if len(indexes) == 0 {
+		indexes = []int{bestRecoverySentence(ctx, part.Quote, combined.Sentences)}
+	}
+	segments := []recoverySegment{}
+	for start := 0; start < len(indexes); {
+		owner := owners[indexes[start]]
+		end := start
+		local := []int{}
+		for end < len(indexes) && owners[indexes[end]] == owner {
+			local = append(local, indexes[end]-offsets[owner])
+			end++
+		}
+		segments = append(segments, recoverySegment{
+			part:    part,
+			p:       translationParagraph{BlockID: units[owner].BlockID, SourceHash: units[owner].SourceHash, Source: units[owner].Source},
+			row:     rows[owner],
+			indexes: local,
+		})
+		start = end
+	}
+	return segments, recoveryGroupReady
+}
+
 func equalIndexes(a, b []int) bool {
 	if len(a) != len(b) {
 		return false

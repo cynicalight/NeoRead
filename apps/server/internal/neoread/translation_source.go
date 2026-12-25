@@ -16,6 +16,11 @@ func selectTranslationBlocks(input translationInput, ids []string) translationIn
 				blocks = append(blocks, block)
 			}
 		}
+		// Keep the full list for join evidence: blocks outside the scope
+		// can still sit between two scoped paragraphs (#400).
+		if m.untrimmedBlocks == nil {
+			m.untrimmedBlocks = m.Blocks
+		}
 		m.Blocks = blocks
 		return m
 	case epubTranslationDocument:
@@ -52,7 +57,15 @@ func (m layoutManifest) translationParagraphs() []translationParagraph {
 			out = append(out, p)
 		}
 	}
-	return out
+	// Virtually join paragraphs the layout split at a column break (#400).
+	// The join decision uses the full manifest when the blocks were
+	// trimmed to a scope, so a figure, title or completed block between
+	// two scoped paragraphs still blocks a false join.
+	blocks := m.Blocks
+	if len(m.untrimmedBlocks) > 0 {
+		blocks = m.untrimmedBlocks
+	}
+	return joinTranslationParagraphs(blocks, out)
 }
 
 // translationItems lists every work unit, text rows and image conversions:

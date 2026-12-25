@@ -610,8 +610,39 @@ export class PDFReadingNavigation {
     sources: string[],
     startOffset = 0,
   ): Range[] {
+    const wanted = sources.filter((s) => s).length;
+    let result = this.matchSentenceRanges(node, [block], sources, startOffset);
+    // A sentence the layout split across blocks is saved whole in the
+    // first block's row (#400), so it can only match once the following
+    // blocks of the page join the search text. Extend the chain one text
+    // block at a time, skipping page decorations, and keep the first
+    // chain that matches everything.
+    if (result.matched < wanted) {
+      const all = this.blocks();
+      const chain = [block];
+      for (
+        let i = all.indexOf(block) + 1;
+        i < all.length && chain.length < 4 && result.matched < wanted;
+        i++
+      ) {
+        const next = all[i];
+        if (next.page !== block.page) break;
+        if (isPDFPageDecoration(next)) continue;
+        if (next.label !== "text") break;
+        chain.push(next);
+        result = this.matchSentenceRanges(node, chain, sources, startOffset);
+      }
+    }
+    return result.ranges;
+  }
+  private matchSentenceRanges(
+    node: HTMLElement,
+    blocks: PDFBlock[],
+    sources: string[],
+    startOffset = 0,
+  ): { ranges: Range[]; matched: number } {
     const page = node.getBoundingClientRect();
-    if (!page.width) return [];
+    if (!page.width) return { ranges: [], matched: 0 };
     // Expand Latin ligatures only; keep mathematical letters distinct.
     const expandLigatures = (value: string) =>
       value.replace(/[\ufb00-\ufb06]/g, (c) => c.normalize("NFKC"));
@@ -638,12 +669,15 @@ export class PDFReadingNavigation {
       };
       // Parser bounds can cut through a PDF.js line. Include one line of
       // vertical context; sentence text, not this box, determines the highlight.
-      const region = {
-        ...block.bounds,
-        y: block.bounds.y - b.height,
-        height: block.bounds.height + 2 * b.height,
-      };
-      if (overlap(b, region) / (b.width * b.height || 1) < 0.5) {
+      const included = blocks.some((block) => {
+        const region = {
+          ...block.bounds,
+          y: block.bounds.y - b.height,
+          height: block.bounds.height + 2 * b.height,
+        };
+        return overlap(b, region) / (b.width * b.height || 1) >= 0.5;
+      });
+      if (!included) {
         group++;
         continue;
       }
@@ -660,17 +694,19 @@ export class PDFReadingNavigation {
       ranges: Range[] = [];
     const normalize = (value: string) =>
       expandLigatures(value.toLowerCase().replace(/[\s\u00ad]/g, ""));
-    for (const { start: i, end: cursor } of sentenceTextRanges(
+    const blockText = blocks.map((block) => block.text).join("");
+    const matches = sentenceTextRanges(
       joined,
-      normalize(block.text),
+      normalize(blockText),
       sources.map(normalize),
       expandLigatures(
-        block.text
+        blockText
           .toLowerCase()
           .replace(/[\s\u00ad]/g, "")
           .slice(0, startOffset),
       ).length,
-    )) {
+    );
+    for (const { start: i, end: cursor } of matches) {
       // PDF DOM order can interleave columns. Never let a Range bridge text
       // nodes that were excluded from this paragraph during matching.
       for (let start = i; start < cursor;) {
@@ -685,7 +721,7 @@ export class PDFReadingNavigation {
         start = end;
       }
     }
-    return ranges;
+    return { ranges, matched: matches.length };
   }
   repaint() {
     this.paintFocus();

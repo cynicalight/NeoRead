@@ -194,6 +194,58 @@ it("turns a reflowed source selection into per-paragraph source anchors", () => 
   host.remove();
 });
 
+it("splits a selection of a column-crossing sentence into per-member anchors", () => {
+  const host = document.createElement("div");
+  // The first member's paragraph renders the whole joined sentence; the
+  // consumed member renders nothing of its own.
+  host.innerHTML = `
+    <div data-reflow-source="a"><span data-source-sentence="0" data-anchor="The model relies on attention.">The model relies on attention.</span></div>
+    <div data-reflow-source="b"></div>`;
+  document.body.append(host);
+  const blocks = [
+    {
+      id: "a",
+      page: 1,
+      label: "text",
+      text: "The model relies on",
+      bounds: { x: 0.05, y: 0.1, width: 0.4, height: 0.05 },
+    },
+    {
+      id: "b",
+      page: 1,
+      label: "text",
+      text: "attention.",
+      bounds: { x: 0.55, y: 0.1, width: 0.4, height: 0.05 },
+    },
+  ] as PDFBlock[];
+  const span = host.querySelector("span")!;
+  const range = document.createRange();
+  range.selectNodeContents(span);
+  Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
+  const selection = reflowSourceSelection(host, range, blocks)!;
+  const location = selection.location;
+  if (location.type !== "pdf") throw new Error("expected a PDF location");
+  expect(location.quote).toBe("The model relies on attention.");
+  expect(location.sourceAnchors).toEqual([
+    {
+      blockId: "a",
+      source: "The model relies on",
+      page: 1,
+      bounds: blocks[0].bounds,
+      start: 0,
+      end: 30,
+      text: "The model relies on attention.",
+    },
+    {
+      blockId: "b",
+      source: "attention.",
+      page: 1,
+      bounds: blocks[1].bounds,
+    },
+  ]);
+  host.remove();
+});
+
 it("copies a reflowed paragraph as restored source, a blank line and its translation", () => {
   const translation = {
     blockId: "a",
@@ -351,4 +403,14 @@ it("finds a text-layer quote across paragraphs by its ends, then word by word", 
   // Mostly unmatched words do not place a quote.
   expect(marked("dk th")).toBe("");
   host.remove();
+});
+
+it("shows nothing for a block whose text a previous sentence consumed", () => {
+  // The server saves a complete row with no sentences for a member block
+  // whose whole text belongs to a sentence starting in the previous block
+  // (#400). Falling back to the untranslated split would print the text a
+  // second time, after the previous paragraph's full sentence.
+  const consumed = translated([]);
+  expect(reflowSourceParts("attention.", consumed)).toEqual([]);
+  expect(reflowBlockText("attention.", consumed)).toBe("");
 });
