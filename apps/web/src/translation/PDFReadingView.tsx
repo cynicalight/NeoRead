@@ -540,16 +540,29 @@ export function PDFReadingView({
     // in the reader. A long note can span several reader heights.
     const r = (viewport ?? target).getBoundingClientRect(),
       v = host.getBoundingClientRect();
-    if (viewport)
-      viewport.scrollTop += target.getBoundingClientRect().top - r.top;
+    let offset = sentenceIndex === undefined ? r.height * anchor.fraction : 0;
+    if (viewport) {
+      const content = target.getBoundingClientRect();
+      const point =
+        content.top -
+        r.top +
+        (sentenceIndex === undefined ? content.height * anchor.fraction : 0);
+      const before = viewport.scrollTop;
+      viewport.scrollTop += point - r.height / 2;
+      // At either end the inner scroller clamps. Align the remaining offset
+      // in the outer pane, without counting the hidden part twice.
+      offset = Math.max(
+        0,
+        Math.min(r.height, point - (viewport.scrollTop - before)),
+      );
+    }
     const top =
       host.scrollTop +
       r.top -
       v.top -
       (options.center
         ? Math.max(0, (v.height - r.height) / 2)
-        : v.height * 0.5 -
-          (sentenceIndex === undefined ? r.height * anchor.fraction : 0));
+        : v.height * 0.5 - offset);
     if (
       translationMotion.current.moving &&
       translationMotion.current.blockId === anchor.blockId &&
@@ -1020,7 +1033,14 @@ export function PDFReadingView({
     }
     const block = locationBlock(doc.progress);
     if (!block) return;
-    reading.current = { blockId: block.id, fraction: 0.5 };
+    const y = doc.progress.y;
+    reading.current = {
+      blockId: block.id,
+      fraction:
+        notes.hidden.has(block.id) && y !== undefined && block.bounds.height > 0
+          ? Math.max(0, Math.min(1, (y - block.bounds.y) / block.bounds.height))
+          : 0.5,
+    };
     progressSeeded.current = true;
   }, [blocks, doc.id]);
   useLayoutEffect(() => {
@@ -1034,7 +1054,7 @@ export function PDFReadingView({
     scrollFrame.current = 0;
     pendingRestore.current = true;
     reflowRestored.current = false;
-    if (reading.current)
+    if (reading.current && !notes.hidden.has(reading.current.blockId))
       reading.current = { ...reading.current, fraction: 0.5 };
     engine?.cancelBlockFocus?.();
     setPopup(undefined);
@@ -1306,7 +1326,7 @@ export function PDFReadingView({
     selection.current = value.selection;
     events.selection(value.selection);
   };
-  const captureTranslatedReading = () => {
+  const captureTranslatedReading = (noteViewport?: HTMLElement) => {
     if (
       selecting.current ||
       explicitFocus.current.moving ||
@@ -1316,30 +1336,31 @@ export function PDFReadingView({
       !control.current.canFollow("translation")
     )
       return;
-    const v = pane.current.getBoundingClientRect(),
+    const area = noteViewport ?? pane.current;
+    const v = area.getBoundingClientRect(),
       y = v.top + v.height * 0.5;
-    for (const node of pane.current.querySelectorAll<HTMLElement>(
-      blockSelector,
-    )) {
+    for (const node of area.querySelectorAll<HTMLElement>(blockSelector)) {
       const rect = node.getBoundingClientRect();
       if (rect.bottom <= y) continue;
       let { top, bottom } = rect;
       if (node.classList.contains("pdf-footnote-text") && node.parentElement) {
-        const viewport = node.parentElement.getBoundingClientRect();
+        const viewport = noteViewport
+          ? v
+          : node.parentElement.getBoundingClientRect();
         top = Math.max(top, viewport.top);
         bottom = Math.min(bottom, viewport.bottom);
         if (bottom <= y || bottom <= top || top >= v.bottom) continue;
       }
       const anchor = {
         blockId: nodeBlockId(node)!,
-        fraction: Math.max(0, Math.min(1, (y - top) / (bottom - top || 1))),
+        fraction: Math.max(0, Math.min(1, (y - rect.top) / (rect.height || 1))),
       };
       recordReading(anchor);
       return anchor;
     }
   };
-  const translatedScroll = () => {
-    const anchor = captureTranslatedReading();
+  const translatedScroll = (noteViewport?: HTMLElement) => {
+    const anchor = captureTranslatedReading(noteViewport);
     cancelAnimationFrame(scrollFrame.current);
     scrollFrame.current = 0;
     if (!anchor) return;
@@ -1867,6 +1888,10 @@ export function PDFReadingView({
                           <ScrollArea
                             key={group.id}
                             className="pdf-footnote-panel"
+                            viewportProps={{
+                              onScroll: (event) =>
+                                translatedScroll(event.currentTarget),
+                            }}
                             data-footnote={group.id}
                             onClick={(event) => event.stopPropagation()}
                           >

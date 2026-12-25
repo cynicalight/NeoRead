@@ -1463,7 +1463,12 @@ it("centers the visible viewport when restoring a long reflow note", async () =>
       ],
       [],
       undefined,
-      { type: "pdf", page: 1, reflowPosition: { page: 1, blockId: "p1-b5" } },
+      {
+        type: "pdf",
+        page: 1,
+        y: 0.7375,
+        reflowPosition: { page: 1, blockId: "p1-b5" },
+      },
     );
     await vi.waitFor(() =>
       expect(
@@ -1473,6 +1478,11 @@ it("centers the visible viewport when restoring a long reflow note", async () =>
     await vi.waitFor(() =>
       expect(host.querySelector(".translation-document")?.scrollTop).toBe(920),
     );
+    expect(
+      host.querySelector(
+        '.pdf-footnote-panel > [data-slot="scroll-area-viewport"]',
+      )?.scrollTop,
+    ).toBeCloseTo(1380);
   } finally {
     rect.mockRestore();
   }
@@ -1497,6 +1507,16 @@ it("tracks the visible part of a long note and then the following paragraph", as
     new DOMRect(0, -200 - pane.scrollTop, 600, 2000);
   after.getBoundingClientRect = () =>
     new DOMRect(0, 420 - pane.scrollTop, 600, 600);
+  await act(async () => {
+    pane.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    pane.scrollTop = 100;
+    note.parentElement!.dispatchEvent(new Event("scroll"));
+    await new Promise(requestAnimationFrame);
+  });
+  expect(fixture.ready!.getLocation()).toMatchObject({
+    reflowPosition: { blockId: "p1-b5" },
+    y: 0.5625,
+  });
   for (const [scroll, id] of [
     [0, "p1-b5"],
     [420, "p1-b3"],
@@ -1509,7 +1529,7 @@ it("tracks the visible part of a long note and then the following paragraph", as
     });
     expect(fixture.ready!.getLocation()).toMatchObject({
       reflowPosition: { blockId: id },
-      y: 0.625,
+      y: id === "p1-b5" ? 0.5625 : 0.625,
     });
   }
 });
