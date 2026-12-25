@@ -1874,8 +1874,9 @@ export function PDFReadingView({
                               const translation = byId.get(note.id);
                               const translated =
                                 showTranslated &&
-                                translation?.status === "complete" &&
-                                translation.sentences.length > 0;
+                                (translation?.status === "failed" ||
+                                  (translation?.status === "complete" &&
+                                    translation.sentences.length > 0));
                               const source = (
                                 <ReflowSource
                                   block={note}
@@ -1908,7 +1909,11 @@ export function PDFReadingView({
                                     <TranslationText
                                       block={note}
                                       onCitation={rowEvents.citation}
-                                      source={reflow ? source : undefined}
+                                      source={
+                                        reflow || !translation.sentences.length
+                                          ? source
+                                          : undefined
+                                      }
                                       markTranslation={reflow}
                                       translation={translation}
                                       documentId={doc.id}

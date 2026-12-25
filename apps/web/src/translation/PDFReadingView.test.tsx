@@ -1513,6 +1513,49 @@ it("tracks the visible part of a long note and then the following paragraph", as
     });
   }
 });
+it.each([true, false])(
+  "keeps failed note content and its error (has previous translation: %s)",
+  async (preserved) => {
+    Element.prototype.getAnimations = () => [];
+    const bounds = { x: 0.1, y: 0.7, width: 0.8, height: 0.05 };
+    await act(async () =>
+      fixture.push!({
+        event: "snapshot",
+        data: [
+          {
+            blockId: "p1-b2",
+            sourceHash: "hash",
+            status: "complete",
+            sentences: [{ source: "Example⁵.", target: "示例 5。" }],
+          },
+          {
+            blockId: "p1-b5",
+            sourceHash: "hash",
+            status: "failed",
+            error: "重译失败",
+            sentences: preserved
+              ? [{ source: "5 Note.", target: "5 原有译文。" }]
+              : [],
+          },
+        ],
+      }),
+    );
+    await renderView(defaultTheme, [
+      { id: "p1-b2", page: 1, label: "text", bounds, text: "Example⁵." },
+      { id: "p1-b5", page: 1, label: "footnote", bounds, text: "5 Note." },
+    ]);
+    for (const mode of ["译文", "对照", "重排"]) {
+      await click(mode);
+      const note = host.querySelector(".pdf-footnote-text");
+      expect(note?.textContent).toContain(
+        preserved ? "5 原有译文。" : "5 Note.",
+      );
+      expect(note?.querySelector('[role="status"]')?.textContent).toContain(
+        "重译失败",
+      );
+    }
+  },
+);
 it("folds page notes once per group, with independent keyboard and toolbar controls", async () => {
   Element.prototype.getAnimations = () => [];
   const bounds = { x: 0.1, y: 0.7, width: 0.8, height: 0.05 };
