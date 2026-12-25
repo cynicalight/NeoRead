@@ -120,6 +120,13 @@
      on release. */
   contain-intrinsic-size: auto 120px;
 }
+/* Match the reflow hover box without moving or narrowing the text. */
+.pdf-reading
+  .translation-document
+  section[data-translation-block][data-block-kind="text"] {
+  margin-inline: -8px;
+  padding-inline: 8px;
+}
 .translation-panes[data-divider-drag] .translation-document section {
   content-visibility: auto;
 }
