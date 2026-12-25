@@ -1814,6 +1814,13 @@ export function PDFReadingView({
                                 showTranslated &&
                                 translation?.status === "complete" &&
                                 translation.sentences.length > 0;
+                              const source = (
+                                <ReflowSource
+                                  block={note}
+                                  translation={translation}
+                                  onCitation={rowEvents.citation}
+                                />
+                              );
                               return (
                                 <div
                                   key={note.id}
@@ -1822,7 +1829,7 @@ export function PDFReadingView({
                                     reflow ? note.id : undefined
                                   }
                                   data-translation-block={
-                                    translated || !reflow ? note.id : undefined
+                                    reflow ? undefined : note.id
                                   }
                                   data-search-hit={
                                     searchHits.has(note.id) || undefined
@@ -1831,13 +1838,16 @@ export function PDFReadingView({
                                   {translated ? (
                                     <TranslationText
                                       block={note}
+                                      onCitation={rowEvents.citation}
+                                      source={reflow ? source : undefined}
+                                      markTranslation={reflow}
                                       translation={translation}
                                       documentId={doc.id}
                                       retry={() => void translate(note.id)}
                                       inlineTools={false}
                                     />
                                   ) : (
-                                    <ReflowSource block={note} />
+                                    source
                                   )}
                                 </div>
                               );

@@ -1335,7 +1335,7 @@ it("folds page notes once per group, with independent keyboard and toolbar contr
       page: 1,
       label: n === 6 ? "vision_footnote" : "footnote",
       bounds,
-      text: `${n} Note ${n}.`,
+      text: `${n} Note ${n} [12].`,
     })),
   ];
   await act(async () =>
@@ -1368,15 +1368,26 @@ it("folds page notes once per group, with independent keyboard and toolbar contr
     expect(host.textContent).toContain("注释p1-b8");
     await press("脚注 5,6");
     expect(host.querySelectorAll(".pdf-footnote-panel")).toHaveLength(1);
-    expect(host.querySelector(".pdf-footnote-panel")?.textContent).toBe(
-      "注释p1-b5注释p1-b6",
-    );
+    const panel = host.querySelector(".pdf-footnote-panel")!;
+    expect(
+      Array.from(
+        panel.querySelectorAll("[data-translation-block]"),
+        (el) => el.textContent,
+      ),
+    ).toEqual(["注释p1-b5", "注释p1-b6"]);
+    const sources = panel.querySelectorAll("[data-reflow-source]");
+    expect(sources).toHaveLength(mode === "重排" ? 2 : 0);
+    if (mode === "重排") {
+      expect(sources[0]?.textContent).toBe("5 Note 5 [12].");
+      expect(sources[0]?.querySelector("a")?.textContent).toBe("12");
+    }
     await press("脚注 7");
     expect(host.querySelectorAll(".pdf-footnote-panel")).toHaveLength(2);
     await press("脚注 5,6");
-    expect(host.querySelector(".pdf-footnote-panel")?.textContent).toBe(
-      "注释p1-b7",
-    );
+    expect(
+      host.querySelector(".pdf-footnote-panel [data-translation-block]")
+        ?.textContent,
+    ).toBe("注释p1-b7");
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     });
