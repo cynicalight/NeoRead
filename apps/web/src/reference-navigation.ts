@@ -117,6 +117,19 @@ export function watchReferenceScroll(pane: HTMLElement, hide: () => void) {
     options,
   );
   pane.addEventListener("touchmove", begin, options);
+  // Each instant thumb movement can finish its own scroll before release.
+  pane.addEventListener(
+    "pointermove",
+    (event) => {
+      if (
+        event.buttons &&
+        event.target instanceof Element &&
+        event.target.closest(".neoread-overlay-scrollbar[data-dragging]")
+      )
+        begin(event);
+    },
+    options,
+  );
   pane.addEventListener(
     "pointerdown",
     (event) => {

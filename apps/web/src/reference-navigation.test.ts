@@ -23,7 +23,7 @@ function setup() {
     host.dispatchEvent(new Event("scroll"));
     host.dispatchEvent(new Event("scrollend"));
   }
-  return { hide, scroll, stop, pane, synced };
+  return { hide, scroll, stop, pane, source, synced };
 }
 
 it.each([1, -1])(
@@ -55,6 +55,23 @@ it("waits for user travel and net displacement after timeout, excluding position
   stop();
 });
 
+it("counts every instant scroll in a single overlay thumb drag", () => {
+  const { hide, scroll, stop, source } = setup();
+  const track = document.createElement("div");
+  track.className = "neoread-overlay-scrollbar";
+  const thumb = document.createElement("div");
+  track.append(thumb);
+  source.after(track);
+  vi.advanceTimersByTime(15000);
+  thumb.dispatchEvent(new MouseEvent("pointerdown", { buttons: 1 }));
+  track.dataset.dragging = "";
+  scroll(400, false);
+  expect(hide).not.toHaveBeenCalled();
+  thumb.dispatchEvent(new MouseEvent("pointermove", { buttons: 1 }));
+  scroll(600, false);
+  expect(hide).toHaveBeenCalledOnce();
+  stop();
+});
 it("resets both time and travel on navigation", () => {
   const { hide, scroll, stop, pane } = setup();
   scroll(1100);
