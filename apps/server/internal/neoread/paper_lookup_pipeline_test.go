@@ -89,14 +89,19 @@ func TestStandardEvidence(t *testing.T) {
 	for _, pdf := range []quickPaperMetadata{
 		{Metadata: map[string]any{"Title": complete}},
 		{Pages: []string{complete + "\nIEEE Std 1838-2019"}},
+		{Metadata: map[string]any{"Title": "Microsoft Word - draft.docx"}, Pages: []string{"IEEE Standard for\nTest Access Architecture for Three-Dimensional Stacked Integrated Circuits\nIEEE Std 1838-2019"}},
 	} {
 		if _, title := localStandard("IEEE Std 1838-2019 Test Access", pdf); title != "IEEE Std 1838-2019 "+complete {
 			t.Fatalf("filename displaced full title: %q", title)
 		}
 	}
+	if found, title := localStandard("scan", quickPaperMetadata{Pages: []string{"IEEE Standard for\nTesting\nIEEE Std 1838-2019"}}); found.ItemType != "standard" || title != "IEEE Std 1838-2019 IEEE Standard for Testing" {
+		t.Fatalf("split IEEE heading: %q, %+v", title, found)
+	}
 	const titleGB = "GB/T 12345-2026 信息技术 XML 数据交换规范"
 	for _, pdf := range []quickPaperMetadata{
 		{Metadata: map[string]any{"Title": titleGB}},
+		{Metadata: map[string]any{"Title": "Microsoft Word - draft.docx"}, Pages: []string{"国家标准\nGB/T 12345-2026\n信息技术 XML 数据交换规范"}},
 		{Pages: []string{"国家标准\nGB/T 12345-2026\n信息技术 XML 数据\n交换规范\nData exchange specification\n2026-08-28 发布"}},
 		{Pages: []string{"国家标准\nGB/T 12345-2026\n信息技术 XML 数据交换规范 Data exchange specification\n2026-08-28 发布"}},
 	} {

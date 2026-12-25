@@ -200,16 +200,20 @@ func fileTitle(m layoutManifest) string {
 
 func usablePaperTitle(title string) string {
 	title = strings.Join(strings.Fields(title), " ")
-	lower := strings.ToLower(title)
-	if len([]rune(title)) < 8 || !strings.Contains(title, " ") {
+	if len([]rune(title)) < 8 || !strings.Contains(title, " ") || generatedPDFTitle(title) {
 		return ""
 	}
+	return title
+}
+
+func generatedPDFTitle(title string) bool {
+	lower := strings.ToLower(title)
 	for _, bad := range []string{"microsoft word", ".doc", ".tex", ".pdf", "untitled", "slide"} {
 		if strings.Contains(lower, bad) {
-			return ""
+			return true
 		}
 	}
-	return title
+	return false
 }
 
 var errNoIdentifier = errors.New("没有可用的论文标题、DOI 或 arXiv 编号")

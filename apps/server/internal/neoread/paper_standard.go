@@ -12,6 +12,7 @@ import (
 
 var (
 	standardNumber    = regexp.MustCompile(`(?i)^(IEEE(?:\s*Std\.?)?|GB(?:\s*/\s*T)?)\s*(\d+(?:\.\d+)*)\s*[-‐‑‒–—−]\s*((?:19|20)\d\d)\b`)
+	ieeeHeading       = regexp.MustCompile(`(?i)^IEEE\s+Standard\s+for(?:\s|$)`)
 	standardPublished = regexp.MustCompile(`(\d{4})\s*[-年]\s*(\d{1,2})\s*[-月]\s*(\d{1,2})日?\s*发\s*布`)
 	ieeePublished     = regexp.MustCompile(`(?i)Published\s+(\d{1,2} [a-z]+ \d{4})`)
 	standardLink      = regexp.MustCompile(`https?://(?:ieeexplore\.ieee\.org/document/\d+/?|(?:open)?std\.samr\.gov\.cn/[a-zA-Z0-9_./?=&%-]+)`)
@@ -30,7 +31,7 @@ func standardField(value string) string {
 func standardCoverTitle(lines []string, ieee bool) string {
 	for i, line := range lines {
 		line = strings.TrimSpace(line)
-		if ieee && strings.HasPrefix(line, "IEEE Standard for") {
+		if ieee && ieeeHeading.MatchString(line) {
 			parts := []string{line}
 			for _, next := range lines[i+1 : min(i+5, len(lines))] {
 				next = strings.TrimSpace(next)
@@ -73,12 +74,15 @@ func localStandard(filename string, pdf quickPaperMetadata) (PaperMetadata, stri
 		cover = norm.NFKC.String(pdf.Pages[0])
 	}
 	pdfTitle := info("Title")
+	if generatedPDFTitle(pdfTitle) {
+		pdfTitle = ""
+	}
 	lines := strings.Split(cover, "\n")
 	headings := lines[:min(len(lines), 24)]
 	ieeeCover, gbCover := false, false
 	for _, heading := range headings {
 		heading = strings.TrimSpace(heading)
-		if strings.HasPrefix(heading, "IEEE Standard for ") {
+		if ieeeHeading.MatchString(heading) {
 			ieeeCover = true
 		}
 		switch strings.Join(strings.Fields(heading), "") {
