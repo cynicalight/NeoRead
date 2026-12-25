@@ -500,7 +500,7 @@ func parseTranslationSource(raw string, paragraph translationParagraph, repairPD
 		return nil, errors.New("译文格式不完整，请重试此段")
 	}
 	if repairPDF && !paragraph.restoreCitations(out.Sentences) {
-		return nil, errors.New("上标引用与原文不符，请重试此段")
+		paragraph.restoreCitationsBestEffort(out.Sentences)
 	}
 	var joined strings.Builder
 	for i, sentence := range out.Sentences {

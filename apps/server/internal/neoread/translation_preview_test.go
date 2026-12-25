@@ -217,7 +217,7 @@ func TestTranslationPreviewRollbackAndRetry(t *testing.T) {
 					read("重试成功")
 					return GenerateResult{Text: fresh, FinishReason: "stop"}, nil
 				}
-				invalid := strings.ReplaceAll(line, m.Blocks[0].Text, "unrelated") + strings.ReplaceAll(line, "译文。", "") + translationLine(m.Blocks[1])
+				invalid := "{broken json\n" + strings.ReplaceAll(line, "译文。", "") + translationLine(m.Blocks[1])
 				if err := emit(ProviderEvent{Text: invalid + line[:12], awaitCompletion: true}); err != nil {
 					t.Fatal(err)
 				}

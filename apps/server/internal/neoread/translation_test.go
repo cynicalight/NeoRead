@@ -65,7 +65,7 @@ func TestTranslationPartialFailureAndRetryPreservesCompletedBlocks(t *testing.T)
 	var calls atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := calls.Add(1)
-		mismatched := strings.Replace(translationLine(m.Blocks[1]), "Another paragraph.", "Unrelated words here.", 1)
+		mismatched := strings.Replace(translationLine(m.Blocks[1]), "译文。", "", 1)
 		text := translationLine(m.Blocks[1])
 		switch n {
 		case 1:

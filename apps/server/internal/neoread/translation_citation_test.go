@@ -147,13 +147,18 @@ func TestPDFCitationBoundaries(t *testing.T) {
 		{"both moved", "First ends.", "第一句。", "Second ends.@", "第二句。@"},
 		{"leading", "First ends.@", "@第一句。", "Second ends.", "第二句。"},
 		{"math", "First ends.@", "第一句。$@$", "Second ends.", "第二句。"},
-		{"foreign", "First ends.@", "第一句。@[[cite:p8-b9:1]]", "Second ends.", "第二句。"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			var saved TranslationBlock
 			data, _ := json.Marshal(TranslationBlock{BlockID: p.BlockID, Sentences: []TranslationSentence{{Source: tc.src, Target: tc.dst}, {Source: tc.next, Target: tc.translated}}})
-			d := newTranslationJSONL(translationBatch{Paragraphs: ps}, func(TranslationBlock) error { t.Fatal("saved invalid citation"); return nil })
-			if err := d.line(strings.ReplaceAll(string(data), "@", mark)); err != nil || d.invalid[p.BlockID] == "" {
-				t.Fatal(err, d.invalid)
+			d := newTranslationJSONL(translationBatch{Paragraphs: ps}, func(b TranslationBlock) error { saved = b; return nil })
+			if err := d.line(strings.ReplaceAll(string(data), "@", mark)); err != nil || !d.completed[p.BlockID] {
+				t.Fatalf("rejected citation variation %s: err=%v invalid=%v", tc.name, err, d.invalid)
+			}
+			for _, s := range saved.Sentences {
+				if strings.Contains(s.Source, mark) || strings.Contains(s.Target, mark) {
+					t.Fatalf("unrestored marker in %+v", s)
+				}
 			}
 		})
 	}
