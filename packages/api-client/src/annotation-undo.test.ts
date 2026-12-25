@@ -45,7 +45,7 @@ it("queues a second stroke and immediate pen undo behind both responses", async 
   const calls: string[] = [];
   vi.stubGlobal("fetch", (path: string, init: RequestInit) => {
     calls.push(
-      path.endsWith("annotations") ? JSON.parse(String(init.body)).color : path,
+      path.endsWith("annotations") ? JSON.parse(init.body as string).color : path,
     );
     return new Promise<Response>((resolve) => releases.push(resolve));
   });
