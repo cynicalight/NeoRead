@@ -23,6 +23,8 @@ export function selectionToolLabel(tool: SelectionTool) {
       return t("引用到笔记");
     case "translate":
       return t("划词翻译");
+    case "readAloud":
+      return t("朗读选中内容");
   }
 }
 

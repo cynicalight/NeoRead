@@ -79,6 +79,10 @@ export type FootnoteTemplate = { name: string; pattern: string };
 export type WorkbenchActivity = components["schemas"]["WorkbenchActivity"];
 export type SkillSummary = components["schemas"]["SkillSummary"];
 export type SkillDraft = components["schemas"]["SkillDraft"];
+export type SpeechConfig = components["schemas"]["SpeechConfig"];
+export type SpeechCatalog = components["schemas"]["SpeechCatalog"];
+export type SpeechOption = components["schemas"]["SpeechOption"];
+export type SpeechUpdate = components["schemas"]["SpeechUpdate"];
 export function configureAPI(token: string) {
   sessionToken = token;
 }
@@ -174,7 +178,7 @@ const artifactPath = (id: string) =>
 const automationPath = (id: string) =>
   `${workbenchAutomationsPath}/${encodeURIComponent(id)}`;
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function requestResponse(path: string, init: RequestInit) {
   const response = await diagnosticFetch(path, {
     ...init,
     headers: {
@@ -194,6 +198,10 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       response.status,
     );
   }
+  return response;
+}
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await requestResponse(path, init);
   return response.status === 204 ? (undefined as T) : response.json();
 }
 // Fetch keepalive has a shared 64 KiB in-flight body budget. Leave headroom,
@@ -1405,6 +1413,32 @@ export const api = {
       `/api/cite/transactions/${encodeURIComponent(transaction)}/complete`,
       { method: "POST", body: JSON.stringify(result) },
     ),
+  speechConfig: () => request<SpeechConfig>("/api/speech/config"),
+  speechModels: (
+    input: components["schemas"]["SpeechCatalogInput"],
+    signal: AbortSignal,
+  ) =>
+    request<SpeechCatalog>("/api/speech/models", {
+      method: "POST",
+      body: JSON.stringify(input),
+      signal,
+    }),
+  saveSpeechConfig: (config: SpeechUpdate) =>
+    request<SpeechConfig>("/api/speech/config", {
+      method: "PUT",
+      body: JSON.stringify(config),
+    }),
+  synthesizeSpeech: async (
+    input: components["schemas"]["SpeechInput"],
+    signal: AbortSignal,
+  ) => {
+    const response = await requestResponse("/api/speech", {
+      method: "POST",
+      body: JSON.stringify(input),
+      signal,
+    });
+    return response.blob();
+  },
   ocr: () => request<OCRStatus>("/api/ocr"),
   updateOCR: (payload: OCRAction) =>
     request<OCRStatus>("/api/ocr", {

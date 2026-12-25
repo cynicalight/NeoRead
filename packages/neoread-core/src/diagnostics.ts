@@ -166,6 +166,7 @@ export function diagnosticRoute(path: string): string {
     "folder-plan",
     "apply",
     "settings",
+    "speech",
     "processing",
     "reparse",
     "providers",

@@ -20,6 +20,7 @@ import {
 } from "@neoread/core";
 import { TooltipProvider } from "@neoread/ui/components/tooltip";
 import { api, watchChatRun } from "@neoread/api";
+import { deferred, mockClips } from "./speech/test-helpers";
 import { Workspace } from "./Workspace";
 import { paper } from "./papers/fixtures";
 import { useReaderStore } from "./store";
@@ -67,6 +68,15 @@ vi.mock("@neoread/api", () => ({
     navigation: vi.fn(async () => ({ revision: 0, entries: {} })),
     messages: vi.fn(async () => []),
     blocks: vi.fn(async () => []),
+    speechConfig: vi.fn(async () => ({
+      provider: "fish",
+      baseUrl: "https://api.fish.audio",
+      model: "s3-pro",
+      voice: "",
+      revision: "v1",
+      hasKey: true,
+    })),
+    synthesizeSpeech: vi.fn(() => new Promise(() => {})),
     documentNote: vi.fn(async () => ({ body: "note", updatedAt: "" })),
     translations: vi.fn(async () => []),
     chatSessions: vi.fn(async () => []),
@@ -147,14 +157,21 @@ const processing: Processing = {
   updatedAt: "",
 };
 let root: Root, host: HTMLDivElement;
-const render = (tick: number, theme = defaultTheme, document = doc) =>
+const render = (
+  tick: number,
+  theme = defaultTheme,
+  document = doc,
+  layoutRevision?: string,
+  active = true,
+) =>
   root.render(
     <TooltipProvider>
       <Workspace
         key={document.id}
         document={document}
+        active={active}
         theme={theme}
-        processing={{ ...processing, updatedAt: String(tick) }}
+        processing={{ ...processing, updatedAt: String(tick), layoutRevision }}
         onBack={() => {}}
         onSettings={() => {}}
       />
@@ -168,7 +185,8 @@ const getAnimations = Element.prototype.getAnimations;
 beforeEach(() => {
   Element.prototype.getAnimations = () => [];
   vi.clearAllMocks();
-  useReaderStore.setState({ theme: defaultTheme });
+  vi.mocked(api.synthesizeSpeech).mockImplementation(() => new Promise(() => {}));
+  useReaderStore.setState({ theme: defaultTheme, tabIds: [] });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("PointerEvent", MouseEvent);
   vi.stubGlobal(
@@ -384,6 +402,335 @@ it("activates the independent note tab separately from annotations", async () =>
   expect(note()?.getAttribute("data-active")).toBe("true");
   await act(async () => tab("批注").click());
   expect(note()?.getAttribute("data-active")).toBe("false");
+});
+
+it("reads only the selection on explicit click and aborts on leaving the reader", async () => {
+  await act(async () => render(0));
+  await act(async () =>
+    panels.reader!.events.selection({
+      text: "只朗读选区。",
+      context: { before: "private", after: "private" },
+      location: { type: "pdf", page: 1 },
+      anchor: { x: 90, top: 90, bottom: 120 },
+    }),
+  );
+  expect(api.speechConfig).not.toHaveBeenCalled();
+  const read = host.querySelector<HTMLButtonElement>(
+    '[aria-label="朗读选中内容"]',
+  )!;
+  await act(async () => read.click());
+  expect(api.synthesizeSpeech).toHaveBeenCalledExactlyOnceWith(
+    { text: "只朗读选区。", revision: "v1" },
+    expect.any(AbortSignal),
+  );
+  expect(document.querySelector('[aria-label="停止朗读"]')).not.toBeNull();
+  const signal = vi.mocked(api.synthesizeSpeech).mock.calls[0][1];
+  expect(signal.aborted).toBe(false);
+  await act(async () => root.render(null));
+  expect(signal.aborted).toBe(true);
+});
+
+it("only shows paragraph headphones in read-aloud mode and docks playback outside the document", async () => {
+  await act(async () => render(0));
+  const toggle = host.querySelector<HTMLButtonElement>('[aria-label="朗读"]')!;
+  expect(panels.reader!.theme.showSpeechButtons).toBe(false);
+  expect(host.querySelector(".speech-controls")).toBeNull();
+  await act(async () => toggle.click());
+  expect(panels.reader!.theme.showSpeechButtons).toBe(true);
+  expect(
+    host.querySelector(".reading-pane > .speech-host > .speech-controls"),
+  ).not.toBeNull();
+  expect(api.synthesizeSpeech).not.toHaveBeenCalled();
+  await act(async () =>
+    render(1, { ...defaultTheme, showSpeechButtons: false }),
+  );
+  expect(panels.reader!.theme.showSpeechButtons).toBe(false);
+  await act(async () => toggle.click());
+  await act(async () => render(2));
+  expect(panels.reader!.theme.showSpeechButtons).toBe(false);
+  expect(host.querySelector(".speech-controls")).toBeNull();
+});
+
+it("keeps the bottom annotation dock above the read-aloud controls", async () => {
+  const theme = {
+    ...defaultTheme,
+    annotationToolbarPosition: "bottom" as const,
+  };
+  useReaderStore.setState({ theme });
+  await act(async () => render(0, theme));
+  const pane = host.querySelector<HTMLElement>(".reading-pane")!;
+  const speech = pane.querySelector<HTMLElement>(".speech-host")!;
+  pane.getBoundingClientRect = () => new DOMRect(20, 30, 600, 500);
+  speech.getBoundingClientRect = () =>
+    speech.childElementCount ? new DOMRect(20, 470, 600, 60) : new DOMRect();
+  await act(async () =>
+    panels.reader!.onReady(
+      { getLocation: () => undefined } as unknown as ReaderAdapter,
+      [],
+    ),
+  );
+  const dock = pane.querySelector<HTMLElement>(".annotation-tool-dock")!;
+  const toggle = host.querySelector<HTMLButtonElement>('[aria-label="朗读"]')!;
+  const toggleAndWait = async () => {
+    await act(async () => toggle.click());
+    await act(
+      async () =>
+        new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+    );
+  };
+  expect(dock.style.bottom).toBe("12px");
+  await toggleAndWait();
+  expect(speech.querySelector(".speech-controls")).not.toBeNull();
+  expect(dock.style.bottom).toBe("72px");
+  await toggleAndWait();
+  expect(dock.style.bottom).toBe("12px");
+});
+
+it("cancels a pending paragraph when switching sides or clicking again", async () => {
+  await act(async () => render(0));
+  const reader = {
+    getPageCount: () => 1,
+    getSpeechPage: async (_page: number, _skip: boolean, side: string) => [
+      {
+        blockId: "one",
+        text: side === "source" ? "First sentence." : "第一句。",
+      },
+    ],
+  } as unknown as ReaderAdapter;
+  await act(async () => panels.reader!.onReady(reader, []));
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[aria-label="朗读"]')!.click(),
+  );
+  const read = panels.reader!.events.readParagraph!;
+  const anchor = { blockId: "one", page: 1, side: "translation" as const };
+  await act(async () => read({ ...anchor, side: "source" }));
+  const calls = vi.mocked(api.synthesizeSpeech).mock.calls;
+  expect(calls[0][0].text).toBe("First sentence.");
+  await act(async () => read(anchor));
+  expect(calls[0][1].aborted).toBe(true);
+  expect(calls[1][0].text).toBe("第一句。");
+  await act(async () => read(anchor));
+  expect(calls[1][1].aborted).toBe(true);
+  expect(calls).toHaveLength(2);
+});
+
+it("discards playing audio and its late prefetch when a new layout reuses the block ID", async () => {
+  const clips = mockClips();
+  const block = {
+    id: "reused",
+    page: 1,
+    text: "旧版首句。旧版下一句。",
+    label: "text",
+    bounds: { x: 0.1, y: 0.3, width: 0.6, height: 0.2 },
+  };
+  const { promise: replacement, resolve: publish } = deferred<PDFBlock[]>();
+  vi.mocked(api.blocks)
+    .mockResolvedValueOnce([block])
+    .mockReturnValueOnce(replacement);
+  const { promise: prefetch, resolve: finish } = deferred<Blob>();
+  const audio = new Blob(["audio"]);
+  const synthesize = vi
+    .mocked(api.synthesizeSpeech)
+    .mockResolvedValueOnce(audio)
+    .mockReturnValueOnce(prefetch)
+    .mockResolvedValueOnce(audio);
+  const mark = vi.fn();
+  const reader = {
+    getPageCount: () => 1,
+    getSpeechPage: async () =>
+      panels.reader!.blocks.map(({ id, text }) => ({ blockId: id, text })),
+    setSpeechParagraph: mark,
+    focusPassages: vi.fn(async () => {}),
+  } as unknown as ReaderAdapter;
+  await act(async () => render(0, defaultTheme, doc, "old"));
+  await act(async () => panels.reader!.onReady(reader, []));
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[aria-label="朗读"]')!.click(),
+  );
+  const anchor = { blockId: block.id, page: 1, side: "source" as const };
+  const read = () => panels.reader!.events.readParagraph!(anchor);
+  await act(async () => read());
+  expect(mark).toHaveBeenLastCalledWith(anchor);
+  const calls = synthesize.mock.calls;
+  expect(calls.map(([input]) => input.text)).toEqual([
+    "旧版首句。",
+    "旧版下一句。",
+  ]);
+  const staleEnd = clips[0].onended!;
+  await act(async () => render(1, defaultTheme, doc, "old"));
+  expect(clips[0].paused).toBe(false);
+  await act(async () => render(2, defaultTheme, doc, "new"));
+  expect(clips[0].paused).toBe(true);
+  expect(calls[1][1].aborted).toBe(true);
+  expect(mark).toHaveBeenLastCalledWith();
+  expect(panels.reader!.theme.showSpeechButtons).toBe(false);
+  expect(
+    host.querySelector<HTMLButtonElement>(
+      '[aria-label="从第 1 页连续朗读原文"]',
+    )!.disabled,
+  ).toBe(true);
+  expect(host.querySelector('[aria-label="从这段原文连续朗读"]')).toBeNull();
+  await act(async () => read());
+  expect(calls).toHaveLength(2);
+  await act(async () => publish([{ ...block, text: "新版正文。" }]));
+  expect(panels.reader!.theme.showSpeechButtons).toBe(true);
+  expect(calls).toHaveLength(2);
+  await act(async () => read());
+  await act(async () => {
+    finish(audio);
+    staleEnd();
+  });
+  expect(calls.map(([input]) => input.text)).toEqual([
+    "旧版首句。",
+    "旧版下一句。",
+    "新版正文。",
+  ]);
+  expect(clips).toHaveLength(2);
+  expect(clips[1].paused).toBe(false);
+  expect(mark).toHaveBeenLastCalledWith(anchor);
+});
+
+it("keeps read-aloud paused across leaving and re-entering the tab under real tab bar portals and isolates progress from readerTheme", async () => {
+  const clips = mockClips();
+  const diagnosticSettings = vi.fn();
+  (window as unknown as { neoreadDesktop?: unknown }).neoreadDesktop = {
+    diagnosticSettings,
+  };
+  vi.mocked(api.synthesizeSpeech).mockResolvedValue(new Blob(["audio"]));
+  const actionsHost = document.createElement("div");
+  actionsHost.id = "document-tabbar-actions";
+  const navHost = document.createElement("div");
+  navHost.id = "document-tabbar-nav";
+  const tabToolsHost = document.createElement("div");
+  tabToolsHost.id = `document-tab-tools-${doc.id}`;
+  document.body.append(actionsHost, navHost, tabToolsHost);
+  useReaderStore.setState({ theme: defaultTheme, tabIds: [doc.id] });
+
+  const reader = {
+    getPageCount: () => 2,
+    getSpeechPage: async () => [
+      { blockId: "p1-b1", text: "第一句。第二句。" },
+    ],
+    getLocation: () => ({ type: "pdf", page: 1 }),
+    clearSelection: vi.fn(),
+    setSpeechParagraph: vi.fn(),
+    focusPassages: vi.fn(async () => {}),
+  } as unknown as ReaderAdapter;
+  try {
+    await act(async () => render(0));
+    await act(async () => render(0, useReaderStore.getState().theme));
+    await act(async () => panels.reader!.onReady(reader, []));
+    const toggle = actionsHost.querySelector<HTMLButtonElement>(
+      '[aria-label="朗读"]',
+    )!;
+    expect(toggle).not.toBeNull();
+    await act(async () => toggle.click());
+    const themeBeforePlay = panels.reader!.theme;
+    diagnosticSettings.mockClear();
+
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('[aria-label="从第 1 页连续朗读原文"]')!
+        .click(),
+    );
+    expect(clips).toHaveLength(1);
+    expect(clips[0].paused).toBe(false);
+    expect(
+      useReaderStore.getState().theme.documentSpeechProgress?.[doc.id],
+    ).toEqual({
+      page: 1,
+      side: "source",
+      blockId: "p1-b1",
+      skipMath: true,
+    });
+    // Progress persistence must not trigger diagnostic IPC or change readerTheme reference.
+    expect(diagnosticSettings).not.toHaveBeenCalled();
+    await act(async () => render(1, useReaderStore.getState().theme));
+    expect(panels.reader!.theme).toBe(themeBeforePlay);
+
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[aria-label="播放速度"]')!.click(),
+    );
+    const speed = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+      .find((item) => item.textContent === "1.5×")!;
+    await act(async () => {
+      speed.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+      speed.click();
+    });
+    expect(useReaderStore.getState().theme.speechRate).toBe(1.5);
+    expect(clips[0].playbackRate).toBe(1.5);
+    expect(diagnosticSettings).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ documentSpeechProgress: expect.anything() }),
+    );
+    const savedTheme = useReaderStore.getState().theme;
+    await act(async () => render(2, savedTheme));
+    expect(panels.reader!.theme).toBe(themeBeforePlay);
+
+    clips[0].currentTime = 12.5;
+    await act(async () => render(3, savedTheme, doc, undefined, false));
+    expect(clips).toHaveLength(1);
+    expect(clips[0].paused).toBe(true);
+    expect(clips[0].currentTime).toBe(12.5);
+    expect(typeof clips[0].onended).toBe("function");
+    expect(panels.reader!.theme.showSpeechButtons).toBe(false);
+
+    await act(async () => render(4, savedTheme, doc, undefined, true));
+    expect(clips).toHaveLength(1);
+    expect(clips[0].paused).toBe(true);
+    expect(clips[0].currentTime).toBe(12.5);
+    expect(panels.reader!.theme.showSpeechButtons).toBe(true);
+    expect(host.querySelector(".speech-controls")).not.toBeNull();
+    expect(
+      actionsHost.querySelector<HTMLButtonElement>(
+        '[aria-label="朗读"][aria-pressed="true"]',
+      ),
+    ).not.toBeNull();
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[aria-label="继续"]')!.click(),
+    );
+    expect(clips).toHaveLength(1);
+    expect(clips[0].paused).toBe(false);
+    expect(clips[0].currentTime).toBe(12.5);
+  } finally {
+    delete (window as unknown as { neoreadDesktop?: unknown }).neoreadDesktop;
+    actionsHost.remove();
+    navHost.remove();
+    tabToolsHost.remove();
+  }
+});
+
+it("reads a translated footnote even when the selection starts with a symbol", async () => {
+  await act(async () => render(0));
+  const quote =
+    "* 贡献相同。作者列出的顺序是随机的。Jakob 提议用自注意力取代 RNN。";
+  const target = {
+    blockId: "b",
+    sourceHash: "hash",
+    sentenceIndexes: [0],
+    start: 0,
+    end: quote.length,
+  };
+  await act(async () =>
+    panels.reader!.events.selection({
+      text: "*",
+      location: {
+        type: "pdf",
+        page: 1,
+        quote: "private source",
+        translation: { ...target, ranges: [{ ...target, quote }] },
+      },
+      anchor: { x: 90, top: 90, bottom: 120 },
+    }),
+  );
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="朗读选中内容"]')!
+      .click(),
+  );
+  expect(api.synthesizeSpeech).toHaveBeenCalledExactlyOnceWith(
+    { text: "贡献相同。", revision: "v1" },
+    expect.any(AbortSignal),
+  );
 });
 
 it.each(["pdf", "epub"] as const)(

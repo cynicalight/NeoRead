@@ -72,7 +72,15 @@ function dockStyle(
           width: source.width,
           height: source.height,
         }
-      : { left: 0, top: 0, width: bounds.width, height: bounds.height };
+      : {
+          left: 0,
+          top: 0,
+          width: bounds.width,
+          height:
+            bounds.height -
+            (pane.querySelector(".speech-host")?.getBoundingClientRect()
+              .height ?? 0),
+        };
   switch (position) {
     case "bottom": {
       // Sit above the page navigation that floats at the bottom of PDFs.
@@ -149,6 +157,8 @@ export function AnnotationToolDock({
     };
     const resize = new ResizeObserver(schedule);
     resize.observe(root);
+    const speech = root.querySelector(".speech-host");
+    if (speech) resize.observe(speech);
     // Reading mode and side changes move the source without resizing it, and
     // the page navigation comes and goes with the reading mode.
     const mutations = new MutationObserver(schedule);

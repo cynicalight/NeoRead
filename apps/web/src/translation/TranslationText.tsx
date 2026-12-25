@@ -201,10 +201,12 @@ function sourceText(
 export function ReflowSource({
   block,
   translation,
+  speechButton,
   onCitation,
 }: {
   block: DisplayBlock;
   translation?: TranslationBlock;
+  speechButton?: ReactNode;
   /** Citation and figure links preview on hover and jump on click. */
   onCitation?: (blockId: string, label: string) => void;
 }) {
@@ -212,6 +214,7 @@ export function ReflowSource({
   if (!text.trim()) return null;
   return (
     <div className="reflow-source" data-reflow-source={block.id}>
+      {speechButton}
       {reflowSourceParts(text, translation).map(
         ({ text: part, display }, i) => (
           <span
@@ -241,6 +244,7 @@ function TranslationContent({
   renderImage,
   imageTheme,
   source,
+  speechButton,
   showTranslation = true,
   markTranslation = false,
   formulaOriginal = false,
@@ -270,6 +274,7 @@ function TranslationContent({
   imageTheme?: string;
   /** Reflowed source text, shown between the image and the translation. */
   source?: ReactNode;
+  speechButton?: ReactNode;
   /** Reflowed source-only reading hides the translation of text blocks. */
   showTranslation?: boolean;
   /**
@@ -394,6 +399,10 @@ function TranslationContent({
     );
   const preserve =
     preservedLabels.includes(block.label) || (asset && !block.caption);
+  const textFallback =
+    !block.image &&
+    (block.label === "algorithm" || block.label === "chart") &&
+    !!block.text.trim();
   const sentences =
     preview ??
     (translation?.status === "complete" || preservedFailure
@@ -405,7 +414,7 @@ function TranslationContent({
       {tableState}
       {!preserve && source}
       {!preserve && !showTranslation ? null : preserve ? (
-        !asset && (
+        (!asset || textFallback) && (
           <MessageMarkdown
             content={block.text}
             blockId={block.id}
@@ -417,6 +426,7 @@ function TranslationContent({
           className="translation-complete"
           data-preview={preview ? true : undefined}
         >
+          {!preview && speechButton}
           <div
             className="translation-sentences"
             data-translation-block={markTranslation ? block.id : undefined}

@@ -15,6 +15,8 @@ import { PDFLocationHighlight } from "./pdf-location-highlight";
 import { PDFAnnotationLayer } from "./pdf-annotations";
 import { PDFLinkPreview } from "./pdf-link-preview";
 import { PDFOCRText } from "./pdf-ocr-text";
+import { PDFSpeechButtons } from "./pdf-speech";
+import { isSpeechFormula } from "../speech/text";
 import { PDFTextLayerScale } from "./pdf-text-scale";
 import * as pdfjs from "pdfjs-dist";
 import {
@@ -35,6 +37,7 @@ import type {
   ReaderSelection,
   ReaderTheme,
   SearchResult,
+  SpeechAnchor,
   TOCItem,
 } from "@neoread/core";
 import { publicationURL } from "@neoread/api";
@@ -44,7 +47,11 @@ import { installPDFExternalLinks } from "./pdf-external-links";
 import { resolvePDFCitation } from "./pdf-citations";
 import { pdfObjectColors } from "./pdf-dark-mode";
 import { PDFPaperProbe } from "./pdf-paper";
-import { defaultTheme, installPDFMathFontText } from "@neoread/core";
+import {
+  defaultTheme,
+  installPDFMathFontText,
+  isPDFPageDecoration,
+} from "@neoread/core";
 import { pdfCanvasDocument } from "../pdf-canvas-options";
 import { t } from "../i18n";
 import { installOverlayScrollbar } from "../overlay-scrollbar";
@@ -142,12 +149,14 @@ export class PDFReaderAdapter implements ReaderAdapter {
   private textScale: PDFTextLayerScale;
   private figureLinks: PDFFigureLinks;
   private ocrText: PDFOCRText;
+  private speechButtons: PDFSpeechButtons;
   private paper = new PDFPaperProbe(() => this.theme.mode === "dark");
   constructor(
     private container: HTMLElement,
     private events: ReaderEvents,
   ) {
     container.classList.add("pdf-container");
+    this.speechButtons = new PDFSpeechButtons(container, events.readParagraph);
     this.removeExternalLinks = installPDFExternalLinks(container);
     this.removeScrollbar = installOverlayScrollbar(container);
     this.figureLinks = new PDFFigureLinks(
@@ -283,6 +292,8 @@ export class PDFReaderAdapter implements ReaderAdapter {
         // A CSS-only rescale (zoom steps) redraws nothing: keep the sample.
         if (event.source?.div && !event.error && !event.cssTransform)
           this.paper.sample(event.source.div);
+        if (!this.disposed && !event?.error)
+          this.speechButtons.paint(event?.source?.div);
         this.paintHighlights();
         this.locationHighlight.paint();
         this.navigation.repaint();
@@ -398,6 +409,36 @@ export class PDFReaderAdapter implements ReaderAdapter {
   }
   getPageCount() {
     return this.pdf?.numPages ?? 0;
+  }
+  setSpeechParagraph(anchor?: SpeechAnchor) {
+    if (!this.disposed) this.speechButtons.highlight(this.blockData, anchor);
+  }
+  async getSpeechPage(
+    page: number,
+    skipMath = true,
+    side: SpeechAnchor["side"] = "source",
+  ) {
+    if (side === "translation") return [];
+    const blocks = this.blockData.filter(
+      (block) => block.page === page && block.text.trim(),
+    );
+    if (blocks.length)
+      return blocks
+        .filter(
+          (block) =>
+            !isPDFPageDecoration(block) &&
+            (!skipMath || !isSpeechFormula(block)),
+        )
+        .map((block) => ({ blockId: block.id, text: block.text }));
+    if (!this.pdf || this.disposed) return [];
+    const pdfPage = await this.pdf.getPage(page);
+    const content = await pdfPage.getTextContent();
+    const text = content.items
+      .map((item) =>
+        "str" in item ? item.str + (item.hasEOL ? "\n" : "") : "",
+      )
+      .join("");
+    return [{ text }];
   }
   getLocation(): PDFLocation {
     const page = this.viewer.getPageView(this.location.page - 1)?.div as
@@ -848,6 +889,11 @@ export class PDFReaderAdapter implements ReaderAdapter {
     const previous = this.theme;
     const colorsChanged = pdfObjectColors(previous) !== pdfObjectColors(theme);
     this.theme = theme;
+    if (previous.showSpeechButtons !== theme.showSpeechButtons)
+      this.speechButtons.update(
+        this.blockData,
+        theme.showSpeechButtons === true,
+      );
     const pageColors = pdfObjectColors(theme);
     this.viewer.pageColors = pageColors;
     this.container
@@ -885,6 +931,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
   }
   setBlocks(blocks: PDFBlock[]) {
     this.blockData = blocks;
+    this.speechButtons.update(blocks, this.theme.showSpeechButtons === true);
     this.blocks.setBlocks(blocks);
     this.ocrText.setBlocks(blocks);
     this.figureLinks.repaint();
@@ -1107,6 +1154,8 @@ export class PDFReaderAdapter implements ReaderAdapter {
     this.settleZoom();
     this.navigation.destroy();
     this.blocks.destroy();
+    this.speechButtons.highlight([]);
+    this.speechButtons.clear();
     this.annotationLayer.destroy();
     this.locationHighlight.clear();
     this.linkPreview.destroy();

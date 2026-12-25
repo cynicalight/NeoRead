@@ -448,15 +448,24 @@ export async function openWhenParsed(id: string, onWaiting: () => void) {
 
 // Cache only safe reproducibility settings in the shell, available after sidecar failure.
 useReaderStore.subscribe((state, previous) => {
+  const { documentSpeechProgress: _nextSpeech, ...theme } = state.theme;
+  const { documentSpeechProgress: _prevSpeech, ...previousTheme } =
+    previous.theme;
+  const themeChanged =
+    state.theme !== previous.theme &&
+    (Object.keys(theme).length !== Object.keys(previousTheme).length ||
+      (Object.keys(theme) as (keyof typeof theme)[]).some(
+        (key) => !Object.is(theme[key], previousTheme[key]),
+      ));
   if (
-    state.theme === previous.theme &&
+    !themeChanged &&
     state.aiConfig === previous.aiConfig &&
     state.libraryPreferences === previous.libraryPreferences
   )
     return;
   if (typeof window !== "undefined")
     window.neoreadDesktop?.diagnosticSettings?.({
-      ...state.theme,
+      ...theme,
       mode: state.libraryPreferences.mode,
       primaryMode: state.libraryPreferences.primaryMode,
       provider: state.aiConfig?.primary,

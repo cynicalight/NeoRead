@@ -13,6 +13,10 @@ import {
 } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { api } from "@neoread/api";
+import { mockClips } from "../speech/test-helpers";
+import { SpeechPlayer } from "../speech/player";
+import { ReadAloud } from "../speech/ReadAloud";
 import {
   defaultTheme,
   type Document,
@@ -34,13 +38,34 @@ const fixture = vi.hoisted(() => ({
     | ((
         event:
           | { event: "snapshot"; data: TranslationBlock[] }
-          | { event: "translation"; data: TranslationBlock },
+          | {
+              event: "translation";
+              data: TranslationBlock & { sequence?: number };
+            }
+          | {
+              event: "preview";
+              data: {
+                blockId: string;
+                sourceHash: string;
+                sentences: TranslationBlock["sentences"];
+                sequence?: number;
+              };
+            },
       ) => void)
     | undefined,
   signal: undefined as AbortSignal | undefined,
 }));
 vi.mock("@neoread/api", () => ({
   api: {
+    speechConfig: vi.fn(async () => ({
+      provider: "macos",
+      revision: "test",
+      model: "",
+      voice: "",
+      baseUrl: "",
+      hasKey: false,
+    })),
+    synthesizeSpeech: vi.fn(async () => new Blob(["sample"])),
     assistance: vi.fn(async () => undefined),
     translationStream: vi.fn(
       async (
@@ -59,6 +84,7 @@ vi.mock("@neoread/api", () => ({
     translate: vi.fn(async () => ({ queued: true })),
   },
   blockImageURL: () => "",
+  reportDiagnostic: vi.fn(),
 }));
 vi.mock("../chat/clipboard", () => ({
   copyText: vi.fn(async () => true),
@@ -138,7 +164,7 @@ vi.mock("../ReaderView", () => ({
 import { PDFReadingView } from "./PDFReadingView";
 import { EPUBBlockOverlay } from "../readers/epub-block-focus";
 let root: Root, host: HTMLDivElement;
-const events = { location: vi.fn(), selection: vi.fn() };
+const events = { location: vi.fn(), selection: vi.fn(), readParagraph: vi.fn() };
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   fixture.setReadingMode = undefined;
@@ -238,6 +264,708 @@ async function renderView(
   if (requestedMode)
     await act(async () => fixture.setReadingMode!(requestedMode));
 }
+
+it("reads only the clicked side in parallel and reflow, without changing selected text", async () => {
+  const read = async (label: string) => {
+    const button = host.querySelector<HTMLButtonElement>(
+      `[aria-label="${label}"]`,
+    )!;
+    expect(button.textContent).toBe("");
+    await act(async () => button.click());
+  };
+  await click("对照");
+  expect(host.querySelector(".speech-paragraph")).toBeNull();
+  await renderView({ ...defaultTheme, showSpeechButtons: true });
+  expect(events.readParagraph).not.toHaveBeenCalled();
+  await read("朗读这段译文");
+  const target = { side: "translation" as const, blockId: "p1-b1", page: 1 };
+  expect(events.readParagraph).toHaveBeenCalledExactlyOnceWith(target);
+  const reader = fixture.ready!;
+  expect(await reader.getSpeechPage!(1, true, "translation")).toEqual([
+    { blockId: "p1-b1", text: "第一句。第二句。" },
+  ]);
+  await act(async () => reader.setSpeechParagraph!(target));
+  expect(
+    host.querySelector('[data-speaking="translation"] .translation-complete')
+      ?.textContent,
+  ).toBe("第一句。第二句。");
+  await act(async () => reader.setSpeechParagraph!());
+  expect(host.querySelector("[data-speaking]")).toBeNull();
+  await click("重排");
+  await read("朗读这段原文");
+  const source = { ...target, side: "source" as const };
+  expect(events.readParagraph).toHaveBeenLastCalledWith(source);
+  expect(await reader.getSpeechPage!(1, true, "source")).toEqual([
+    { blockId: "p1-b1", text: "First sentence. Second sentence." },
+  ]);
+  await act(async () => reader.setSpeechParagraph!(source));
+  expect(
+    host.querySelector('[data-speaking="source"] .reflow-source')?.textContent,
+  ).toBe("First sentence. Second sentence.");
+  await read("朗读这段译文");
+  expect(events.readParagraph).toHaveBeenCalledTimes(3);
+  await renderView({ ...defaultTheme, showSpeechButtons: false });
+  expect(host.querySelector(".speech-paragraph")).toBeNull();
+});
+
+it.each(["source", "reflow"] as const)(
+  "respects skipMath only in the reflowed source queue in %s mode",
+  async (mode) => {
+    const block = (label: string, text: string): PDFBlock => ({
+      id: label,
+      page: 1,
+      label,
+      text,
+      bounds: { x: 0.1, y: 0.5, width: 0.3, height: 0.1 },
+    });
+    await renderView(
+      { ...defaultTheme, sourceReflow: true, showSpeechButtons: true },
+      [
+        block("display_formula", "E=mc^2"),
+        block("formula_number", "(1)"),
+        block("inline_formula", "x+y"),
+        { ...block("display_formula", ""), id: "blank" },
+        block("header", "Journal"),
+        block("text", "Next paragraph."),
+      ],
+    );
+    await act(async () => fixture.setReadingMode!(mode));
+    const reader = fixture.ready!;
+    const first = {
+      blockId: "p1-b1",
+      text: "First sentence. Second sentence.",
+    };
+    const last = { blockId: "text", text: "Next paragraph." };
+    expect(await reader.getSpeechPage!(1)).toEqual([first, last]);
+    expect(await reader.getSpeechPage!(1, true, "source")).toEqual([
+      first,
+      last,
+    ]);
+    expect(await reader.getSpeechPage!(1, false, "source")).toEqual([
+      first,
+      { blockId: "display_formula", text: "E=mc^2" },
+      { blockId: "formula_number", text: "(1)" },
+      { blockId: "inline_formula", text: "x+y" },
+      last,
+    ]);
+    expect(await reader.getSpeechPage!(1, false, "translation")).toEqual(
+      mode === "source" ? [] : [{ blockId: "p1-b1", text: "第一句。第二句。" }],
+    );
+    const buttons = host.querySelectorAll('[aria-label="朗读这段原文"]');
+    expect(buttons).toHaveLength(2);
+    expect(
+      host.querySelector('[data-label*="formula"] .speech-paragraph'),
+    ).toBeNull();
+  },
+);
+
+it.each(["source", "reflow"] as const)(
+  "keeps reference blocks only in the reflowed source queue in %s mode",
+  async (mode) => {
+    const refBlock = (
+      id: string,
+      page: number,
+      label: string,
+      text: string,
+    ): PDFBlock => ({
+      id,
+      page,
+      label,
+      text,
+      bounds: { x: 0.1, y: 0.5, width: 0.8, height: 0.1 },
+    });
+    await renderView(
+      { ...defaultTheme, sourceReflow: true, showSpeechButtons: true },
+      [
+        refBlock("p1-ref-title", 1, "reference", "References"),
+        refBlock("p1-ref-1", 1, "reference_content", "[1] Vaswani et al. 2017."),
+        refBlock("p2-ref-1", 2, "reference_content", "[2] Devlin et al. 2019."),
+      ],
+    );
+    // Even if stale translations exist for preserved blocks, translation speech must skip them.
+    await act(async () =>
+      fixture.push!({
+        event: "snapshot",
+        data: [
+          ...fixture.translations,
+          {
+            blockId: "p1-ref-1",
+            sourceHash: "ref-hash",
+            status: "complete",
+            sentences: [
+              {
+                source: "[1] Vaswani et al. 2017.",
+                target: "误译参考文献。",
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    await act(async () => fixture.setReadingMode!(mode));
+    const reader = fixture.ready!;
+    expect(await reader.getSpeechPage!(1, true, "source")).toEqual([
+      { blockId: "p1-b1", text: "First sentence. Second sentence." },
+      { blockId: "p1-ref-title", text: "References" },
+      { blockId: "p1-ref-1", text: "[1] Vaswani et al. 2017." },
+    ]);
+    expect(await reader.getSpeechPage!(2, true, "source")).toEqual([
+      { blockId: "p2-ref-1", text: "[2] Devlin et al. 2019." },
+    ]);
+    expect(await reader.getSpeechPage!(1, true, "translation")).toEqual(
+      mode === "source" ? [] : [{ blockId: "p1-b1", text: "第一句。第二句。" }],
+    );
+    expect(reader.getSpeechBlockOrder!(1)).toEqual([
+      "p1-b1",
+      "p1-ref-title",
+      "p1-ref-1",
+    ]);
+    expect(await reader.getSpeechPage!(2, true, "translation")).toEqual([]);
+    for (const id of ["p1-ref-title", "p1-ref-1", "p2-ref-1"]) {
+      expect(
+        host.querySelector(
+          `[data-reflow-block="${id}"] [aria-label="朗读这段原文"]`,
+        ),
+      ).not.toBeNull();
+      expect(
+        host.querySelector(
+          `[data-reflow-block="${id}"] [aria-label="朗读这段译文"]`,
+        ),
+      ).toBeNull();
+    }
+    const refButton = host.querySelector<HTMLButtonElement>(
+      '[data-reflow-block="p1-ref-1"] [aria-label="朗读这段原文"]',
+    )!;
+    await act(async () => refButton.click());
+    expect(events.readParagraph).toHaveBeenLastCalledWith({
+      side: "source",
+      page: 1,
+      blockId: "p1-ref-1",
+    });
+    await act(async () =>
+      reader.setSpeechParagraph!({
+        side: "source",
+        page: 1,
+        blockId: "p1-ref-1",
+      }),
+    );
+    expect(
+      host.querySelector('[data-speaking="source"] .reflow-original'),
+    ).not.toBeNull();
+  },
+);
+
+it.each(["source", "reflow"] as const)(
+  "renders fallback text for imageless algorithm/chart blocks while excluding real charts and tables in %s mode",
+  async (mode) => {
+    const mkBlock = (
+      id: string,
+      label: string,
+      text: string,
+      image?: string,
+    ): PDFBlock => ({
+      id,
+      page: 1,
+      label,
+      text,
+      image,
+      bounds: { x: 0.1, y: 0.5, width: 0.8, height: 0.1 },
+    });
+    await renderView(
+      { ...defaultTheme, sourceReflow: true, showSpeechButtons: true },
+      [
+        mkBlock("p1-algo", "algorithm", "Body algorithm."),
+        mkBlock("p1-chart-text", "chart", "Body chart."),
+        mkBlock("p1-chart-img", "chart", "Image chart.", "chart.png"),
+        mkBlock("p1-table", "table", "Raw table text."),
+      ],
+    );
+    await act(async () => fixture.setReadingMode!(mode));
+    const reader = fixture.ready!;
+    expect(await reader.getSpeechPage!(1, true, "source")).toEqual([
+      { blockId: "p1-b1", text: "First sentence. Second sentence." },
+      { blockId: "p1-algo", text: "Body algorithm." },
+      { blockId: "p1-chart-text", text: "Body chart." },
+    ]);
+    expect(await reader.getSpeechPage!(1, true, "translation")).toEqual(
+      mode === "source" ? [] : [{ blockId: "p1-b1", text: "第一句。第二句。" }],
+    );
+    expect(reader.getSpeechBlockOrder!(1)).toEqual([
+      "p1-b1",
+      "p1-algo",
+      "p1-chart-text",
+      "p1-chart-img",
+      "p1-table",
+    ]);
+    for (const [id, text] of [
+      ["p1-algo", "Body algorithm."],
+      ["p1-chart-text", "Body chart."],
+    ]) {
+      const row = host.querySelector(`[data-reflow-block="${id}"]`)!;
+      expect(row.querySelector('[aria-label="朗读这段原文"]')).not.toBeNull();
+      expect(row.querySelector('[aria-label="朗读这段译文"]')).toBeNull();
+      expect(row.querySelector(".reflow-original")?.textContent).toContain(text);
+    }
+    for (const id of ["p1-chart-img", "p1-table"]) {
+      const row = host.querySelector(`[data-reflow-block="${id}"]`)!;
+      expect(row.querySelector('[aria-label="朗读这段原文"]')).toBeNull();
+      expect(row.querySelector('[aria-label="朗读这段译文"]')).toBeNull();
+    }
+  },
+);
+
+it.each(["source", "reflow"] as const)(
+  "maps paired formula_number speech highlight and scroll target to its display_formula row in %s mode",
+  async (mode) => {
+    await renderView(
+      { ...defaultTheme, sourceReflow: true, showSpeechButtons: true },
+      [
+        {
+          id: "eq-1",
+          page: 1,
+          label: "display_formula",
+          text: "E=mc^2",
+          bounds: { x: 0.1, y: 0.5, width: 0.5, height: 0.1 },
+        },
+        {
+          id: "eq-num-1",
+          page: 1,
+          label: "formula_number",
+          text: "(3)",
+          bounds: { x: 0.65, y: 0.5, width: 0.1, height: 0.1 },
+        },
+      ],
+    );
+    await act(async () => fixture.setReadingMode!(mode));
+    const reader = fixture.ready!;
+    expect(host.querySelector('[data-reflow-block="eq-num-1"]')).toBeNull();
+    expect(await reader.getSpeechPage!(1, false, "source")).toEqual([
+      { blockId: "p1-b1", text: "First sentence. Second sentence." },
+      { blockId: "eq-1", text: "E=mc^2" },
+      { blockId: "eq-num-1", text: "(3)" },
+    ]);
+    const pane = host.querySelector<HTMLElement>(".translation-document")!;
+    const formulaRow = host.querySelector<HTMLElement>(
+      '[data-reflow-block="eq-1"]',
+    )!;
+    const original = formulaRow.querySelector<HTMLElement>(".reflow-original")!;
+    pane.scrollTop = 0;
+    vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 600, 400),
+    );
+    vi.spyOn(original, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 800, 600, 60),
+    );
+    await act(async () =>
+      reader.setSpeechParagraph!({
+        side: "source",
+        page: 1,
+        blockId: "eq-num-1",
+      }),
+    );
+    expect(formulaRow.getAttribute("data-speaking")).toBe("source");
+    expect(pane.scrollTop).toBeGreaterThan(0);
+  },
+);
+
+it("hides the translation speech button and skips provisional preview blocks until finalized or withdrawn", async () => {
+  await renderView({ ...defaultTheme, showSpeechButtons: true });
+  await act(async () => fixture.setReadingMode!("parallel"));
+  const reader = fixture.ready!;
+  expect(
+    host.querySelector('[data-translation-block="p1-b1"] [aria-label="朗读这段译文"]'),
+  ).not.toBeNull();
+  expect(await reader.getSpeechPage!(1, true, "translation")).toEqual([
+    { blockId: "p1-b1", text: "第一句。第二句。" },
+  ]);
+
+  // Provisional preview replaces visible translation during re-translation.
+  await act(async () =>
+    fixture.push!({
+      event: "preview",
+      data: {
+        blockId: "p1-b1",
+        sourceHash: fixture.translations[0]!.sourceHash,
+        sentences: [{ source: "First sentence.", target: "临时预览译文。" }],
+        sequence: 1,
+      },
+    }),
+  );
+  expect(
+    host.querySelector('[data-translation-block="p1-b1"] [data-preview="true"]'),
+  ).not.toBeNull();
+  expect(
+    host.querySelector('[data-translation-block="p1-b1"] [aria-label="朗读这段译文"]'),
+  ).toBeNull();
+  expect(await reader.getSpeechPage!(1, true, "translation")).toEqual([]);
+
+  // Final saved translation clears preview and restores both button and speech queue.
+  await act(async () =>
+    fixture.push!({
+      event: "translation",
+      data: {
+        blockId: "p1-b1",
+        sourceHash: fixture.translations[0]!.sourceHash,
+        status: "complete",
+        sentences: [{ source: "First sentence.", target: "最终新译文。" }],
+        sequence: 2,
+      },
+    }),
+  );
+  expect(
+    host.querySelector('[data-translation-block="p1-b1"] [aria-label="朗读这段译文"]'),
+  ).not.toBeNull();
+  expect(await reader.getSpeechPage!(1, true, "translation")).toEqual([
+    { blockId: "p1-b1", text: "最终新译文。" },
+  ]);
+});
+
+it("invalidates active or paused translation playback when the current block enters preview or updates, without interrupting unrelated blocks or source playback", async () => {
+  const savedPageCount = adapter.getPageCount;
+  adapter.getPageCount = () => 1;
+  try {
+  const clips = mockClips();
+  const extraBlock: PDFBlock = {
+    id: "p1-b2",
+    page: 1,
+    label: "text",
+    text: "Second paragraph.",
+    bounds: { x: 0.1, y: 0.5, width: 0.8, height: 0.1 },
+  };
+  await renderView(
+    { ...defaultTheme, sourceReflow: true, showSpeechButtons: true },
+    [extraBlock],
+  );
+  await act(async () =>
+    fixture.push!({
+      event: "snapshot",
+      data: [
+        ...fixture.translations,
+        {
+          blockId: "p1-b2",
+          sourceHash: "hash-b2",
+          status: "complete",
+          sentences: [{ source: "Second paragraph.", target: "第二段译文。" }],
+        },
+      ],
+    }),
+  );
+  await act(async () => fixture.setReadingMode!("reflow"));
+  const reader = fixture.ready!;
+  const synth = vi.mocked(api.synthesizeSpeech);
+  synth.mockClear();
+  const states: string[] = [];
+
+  // 1) Active translation playback on p1-b1: preview on unrelated p1-b2 does NOT interrupt p1-b1;
+  //    preview on p1-b1 immediately stops old audio, clears preview highlight, and skips to p1-b2.
+  const activePlayer = new SpeechPlayer(
+    {
+      reader,
+      highlight: false,
+      start: { page: 1, side: "translation", blockId: "p1-b1" },
+    },
+    "test",
+    1,
+    (next) => {
+      if (next) states.push(`${next.status}:${next.part?.text ?? ""}`);
+    },
+  );
+  await act(async () => activePlayer.play());
+  expect(clips[0].paused).toBe(false);
+  expect(
+    host.querySelector('[data-reflow-block="p1-b1"][data-speaking="translation"]'),
+  ).not.toBeNull();
+
+  // Preview on unrelated block p1-b2 must NOT interrupt p1-b1.
+  await act(async () =>
+    fixture.push!({
+      event: "preview",
+      data: {
+        blockId: "p1-b2",
+        sourceHash: "hash-b2",
+        sentences: [{ source: "Second paragraph.", target: "乙预览。" }],
+        sequence: 1,
+      },
+    }),
+  );
+  expect(clips[0].paused).toBe(false);
+  // Restore p1-b2 before previewing p1-b1.
+  await act(async () =>
+    fixture.push!({
+      event: "preview",
+      data: {
+        blockId: "p1-b2",
+        sourceHash: "hash-b2",
+        sentences: [],
+        sequence: 2,
+      },
+    }),
+  );
+  expect(clips[0].paused).toBe(false);
+
+  // Preview on currently playing block p1-b1: old audio stops, preview never gets [data-speaking="translation"], advances to p1-b2.
+  await act(async () =>
+    fixture.push!({
+      event: "preview",
+      data: {
+        blockId: "p1-b1",
+        sourceHash: fixture.translations[0]!.sourceHash,
+        sentences: [{ source: "First sentence.", target: "甲临时预览。" }],
+        sequence: 3,
+      },
+    }),
+  );
+  await vi.waitFor(() =>
+    expect(
+      host.querySelector(
+        '[data-reflow-block="p1-b2"][data-speaking="translation"]',
+      ),
+    ).not.toBeNull(),
+  );
+  expect(clips[0].paused).toBe(true);
+  expect(
+    host.querySelector('[data-speaking="translation"] [data-preview]'),
+  ).toBeNull();
+  expect(states.at(-1)).toBe("playing:第二段译文。");
+  activePlayer.stop();
+
+  // Withdraw preview on p1-b1 so saved translation is back.
+  await act(async () =>
+    fixture.push!({
+      event: "preview",
+      data: {
+        blockId: "p1-b1",
+        sourceHash: fixture.translations[0]!.sourceHash,
+        sentences: [],
+        sequence: 4,
+      },
+    }),
+  );
+
+  // 2) Paused on p1-b1 -> preview pushed -> resume must NOT replay old p1-b1, skips to p1-b2.
+  synth.mockClear();
+  const pausedPreviewClips = mockClips();
+  const pausedPreview = new SpeechPlayer(
+    {
+      reader,
+      highlight: false,
+      start: { page: 1, side: "translation", blockId: "p1-b1" },
+    },
+    "test",
+    1,
+    () => {},
+  );
+  await act(async () => pausedPreview.play());
+  await act(async () => pausedPreview.pause());
+  await act(async () =>
+    fixture.push!({
+      event: "preview",
+      data: {
+        blockId: "p1-b1",
+        sourceHash: fixture.translations[0]!.sourceHash,
+        sentences: [{ source: "First sentence.", target: "甲预览二。" }],
+        sequence: 5,
+      },
+    }),
+  );
+  expect(
+    host.querySelector('[data-speaking="translation"] [data-preview]'),
+  ).toBeNull();
+  const playsBeforeResume = pausedPreviewClips[0].play.mock.calls.length;
+  await act(async () => pausedPreview.resume());
+  await vi.waitFor(() =>
+    expect(
+      host.querySelector(
+        '[data-reflow-block="p1-b2"][data-speaking="translation"]',
+      ),
+    ).not.toBeNull(),
+  );
+  expect(pausedPreviewClips[0].play).toHaveBeenCalledTimes(playsBeforeResume);
+  pausedPreview.stop();
+
+  // 3) Paused on p1-b1 -> new completed translation lands -> resume synthesizes & plays new p1-b1, never old p1-b1.
+  await act(async () =>
+    fixture.push!({
+      event: "preview",
+      data: {
+        blockId: "p1-b1",
+        sourceHash: fixture.translations[0]!.sourceHash,
+        sentences: [],
+        sequence: 6,
+      },
+    }),
+  );
+  synth.mockClear();
+  const pausedUpdatedClips = mockClips();
+  const pausedUpdated = new SpeechPlayer(
+    {
+      reader,
+      highlight: false,
+      start: { page: 1, side: "translation", blockId: "p1-b1" },
+    },
+    "test",
+    1,
+    () => {},
+  );
+  await act(async () => pausedUpdated.play());
+  await act(async () => pausedUpdated.pause());
+  await act(async () =>
+    fixture.push!({
+      event: "translation",
+      data: {
+        blockId: "p1-b1",
+        sourceHash: fixture.translations[0]!.sourceHash,
+        status: "complete",
+        sentences: [{ source: "First sentence.", target: "全新落盘甲。" }],
+        sequence: 7,
+      },
+    }),
+  );
+  const oldClipPlays = pausedUpdatedClips[0].play.mock.calls.length;
+  await act(async () => pausedUpdated.resume());
+  await vi.waitFor(() =>
+    expect(synth.mock.calls.map(([input]) => input.text)).toContain(
+      "全新落盘甲。",
+    ),
+  );
+  expect(pausedUpdatedClips[0].play).toHaveBeenCalledTimes(oldClipPlays);
+  pausedUpdated.stop();
+
+  // 4) Source playback on p1-b1 is never interrupted by translation preview.
+  const sourceClips = mockClips();
+  const sourcePlayer = new SpeechPlayer(
+    {
+      reader,
+      highlight: false,
+      start: { page: 1, side: "source", blockId: "p1-b1" },
+    },
+    "test",
+    1,
+    () => {},
+  );
+  await act(async () => sourcePlayer.play());
+  expect(sourceClips[0].paused).toBe(false);
+  await act(async () =>
+    fixture.push!({
+      event: "preview",
+      data: {
+        blockId: "p1-b1",
+        sourceHash: fixture.translations[0]!.sourceHash,
+        sentences: [{ source: "First sentence.", target: "不影响原文。" }],
+        sequence: 8,
+      },
+    }),
+  );
+  expect(sourceClips[0].paused).toBe(false);
+  expect(
+    host.querySelector('[data-reflow-block="p1-b1"][data-speaking="source"]'),
+  ).not.toBeNull();
+  sourcePlayer.stop();
+  } finally {
+    adapter.getPageCount = savedPageCount;
+  }
+});
+
+it.each(["ready", "retry"])("translation page playback: %s", async (mode) => {
+  vi.stubGlobal("neoreadDesktop", { platform: "darwin" });
+  await click("译文");
+  if (mode === "retry")
+    await act(async () => fixture.push!({ event: "snapshot", data: [] }));
+  const controls = document.createElement("div");
+  const dock = createRoot(controls);
+  const savedPageCount = adapter.getPageCount;
+  adapter.getPageCount = () => 1;
+  mockClips();
+  try {
+    await act(async () =>
+      dock.render(
+        <ReadAloud
+          ref={null}
+          reader={fixture.ready}
+          pdf
+          page={1}
+          view="translation"
+          highlight={false}
+        />,
+      ),
+    );
+    const press = async (label: string) =>
+      act(async () =>
+        controls
+          .querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!
+          .click(),
+      );
+    await press("朗读");
+    expect(controls.textContent).not.toContain("朗读原文");
+    await press("从第 1 页连续朗读译文");
+    if (mode === "retry") {
+      expect(controls.querySelector('[role="alert"]')?.textContent).toContain(
+        "没有可朗读的译文",
+      );
+      expect(host.querySelector("[data-speaking]")).toBeNull();
+      await act(async () =>
+        fixture.push!({ event: "translation", data: fixture.translations[0] }),
+      );
+      expect(api.synthesizeSpeech).not.toHaveBeenCalled();
+      await press("重试");
+      expect(controls.querySelector('[role="alert"]')).toBeNull();
+    }
+    expect(
+      vi.mocked(api.synthesizeSpeech).mock.calls.map(([input]) => input.text),
+    ).toEqual(["第一句。", "第二句。"]);
+    const highlighted = host.querySelector(
+      '.translation-document [data-speaking="translation"] .translation-complete',
+    );
+    expect(highlighted?.textContent).toBe("第一句。第二句。");
+    expect(highlighted!.closest("[inert],[hidden]")).toBeNull();
+    await press("停止朗读");
+    expect(host.querySelector("[data-speaking]")).toBeNull();
+  } finally {
+    await act(async () => dock.unmount());
+    adapter.getPageCount = savedPageCount;
+  }
+});
+
+it("never substitutes source prose for missing or failed translated paragraphs", async () => {
+  const block = {
+    id: "pending",
+    page: 2,
+    label: "text",
+    text: "never send this",
+    bounds: { x: 0.1, y: 0.3, width: 0.6, height: 0.2 },
+  };
+  await renderView({ ...defaultTheme, showSpeechButtons: true }, [
+    block,
+    { ...block, id: "last" },
+  ]);
+  await click("译文");
+  await act(async () =>
+    fixture.push!({
+      event: "snapshot",
+      data: [
+        ...fixture.translations,
+        {
+          blockId: "pending",
+          sourceHash: "hash",
+          status: "failed",
+          sentences: [{ source: "private", target: "old" }],
+        },
+        {
+          blockId: "last",
+          sourceHash: "hash",
+          status: "complete",
+          sentences: [{ source: "private", target: "下一页。" }],
+        },
+      ],
+    }),
+  );
+  expect(await fixture.ready!.getSpeechPage!(2, true, "translation")).toEqual([
+    { blockId: "last", text: "下一页。" },
+  ]);
+  expect(
+    host.querySelector('[data-translation-block="pending"] .speech-paragraph'),
+  ).toBeNull();
+});
 
 it("uses repaired text for search and focuses the matching block", async () => {
   const results = await fixture.ready!.search("第二句");
