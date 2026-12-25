@@ -233,6 +233,14 @@
 .translation-document section.pdf-footnote-text {
   margin-bottom: 0;
 }
+/* The shared Button's size utilities otherwise extend the scrollable area
+   beyond a single line, triggering the bottom fade on a short note. */
+.pdf-footnote-text .pdf-footnote-actions-trigger {
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+}
 .pdf-footnote-panel > .translation-block-actions .block-actions {
   right: 0.85em;
   bottom: 100%;
