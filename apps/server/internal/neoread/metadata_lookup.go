@@ -172,21 +172,24 @@ func (s *Server) applyFound(id string, found PaperMetadata, title, source, looku
 	return Document{}, errors.New("论文信息正在被修改，请重试")
 }
 
-// firstPagesText returns text from the first two parsed pages, where papers
-// print their DOI or arXiv stamp.
-func (s *Server) firstPagesText(id string) (string, layoutManifest) {
+// Keep cover headings separate from second-page references, just as PDF.js does.
+func (s *Server) firstPagesMetadata(id string) quickPaperMetadata {
 	m, err := s.readLayout(id)
 	if err != nil {
-		return "", m
+		return quickPaperMetadata{}
 	}
-	var b strings.Builder
+	result := quickPaperMetadata{Metadata: m.Metadata}
+	var pages [2]strings.Builder
 	for _, block := range m.Blocks {
-		if block.Page <= 2 && b.Len() < 12000 {
-			b.WriteString(block.Text)
-			b.WriteByte('\n')
+		if block.Page >= 1 && block.Page <= 2 && pages[block.Page-1].Len() < 12000 {
+			pages[block.Page-1].WriteString(block.Text)
+			pages[block.Page-1].WriteByte('\n')
 		}
 	}
-	return b.String(), m
+	if pages[0].Len()+pages[1].Len() > 0 {
+		result.Pages = []string{pages[0].String(), pages[1].String()}
+	}
+	return result
 }
 
 // fileTitle accepts a PDF's own title only when it looks like a real title.
@@ -255,11 +258,8 @@ func (s *Server) lookupDocument(ctx context.Context, id string, useCurrentTitle 
 	pdfTitle := ""
 	ids := scholar.Identifiers{DOI: d.Metadata.DOI, ArXiv: d.Metadata.ArXiv}
 	if !useCurrentTitle || d.Type == "pdf" {
-		text, layout := s.firstPagesText(id)
-		quick.Metadata = layout.Metadata
-		if text != "" {
-			quick.Pages = []string{text}
-		} else if d.Type == "pdf" {
+		quick = s.firstPagesMetadata(id)
+		if len(quick.Pages) == 0 && d.Type == "pdf" {
 			extracted, extractErr := s.quickPaperMetadata(ctx, d)
 			if extractErr == nil {
 				quick = extracted

@@ -73,22 +73,37 @@ func localStandard(filename string, pdf quickPaperMetadata) (PaperMetadata, stri
 		cover = norm.NFKC.String(pdf.Pages[0])
 	}
 	pdfTitle := info("Title")
-	candidates := []string{pdfTitle, filename}
 	lines := strings.Split(cover, "\n")
-	compact := strings.Join(strings.Fields(cover), "")
-	if strings.Contains(cover, "IEEE Standard for") || strings.Contains(compact, "国家标准") || standardPublished.MatchString(cover) {
-		candidates = append(candidates, lines[:min(len(lines), 24)]...)
+	headings := lines[:min(len(lines), 24)]
+	ieeeCover, gbCover := false, false
+	for _, heading := range headings {
+		heading = strings.TrimSpace(heading)
+		if strings.HasPrefix(heading, "IEEE Standard for ") {
+			ieeeCover = true
+		}
+		switch strings.Join(strings.Fields(heading), "") {
+		case "中华人民共和国国家标准", "国家标准":
+			gbCover = true
+		}
 	}
-	var designation, year, subject string
+	var designation, year, subject, filenameSubject string
 	var ieee bool
-	for _, raw := range candidates {
+	candidates := []string{pdfTitle, filename}
+	if ieeeCover || gbCover {
+		candidates = append(candidates, headings...)
+	}
+	for i, raw := range candidates {
 		line := strings.TrimSpace(norm.NFKC.String(raw))
 		match := standardNumber.FindStringSubmatch(line)
 		if match == nil {
 			continue
 		}
 		source := strings.ReplaceAll(strings.ToUpper(match[1]), " ", "")
-		ieee = strings.HasPrefix(source, "IEEE")
+		isIEEE := strings.HasPrefix(source, "IEEE")
+		if i >= 2 && ((isIEEE && !ieeeCover) || (!isIEEE && !gbCover)) {
+			continue
+		}
+		ieee = isIEEE
 		if ieee {
 			source = "IEEE Std"
 		}
@@ -97,8 +112,11 @@ func localStandard(filename string, pdf quickPaperMetadata) (PaperMetadata, stri
 			return PaperMetadata{}, ""
 		}
 		designation, year = id, match[3]
-		if subject == "" {
-			subject = standardField(strings.TrimLeft(line[len(match[0]):], " _:：-"))
+		tail := standardField(strings.TrimLeft(line[len(match[0]):], " _:：-"))
+		if i == 1 {
+			filenameSubject = tail
+		} else if subject == "" {
+			subject = tail
 		}
 	}
 	if designation == "" {
@@ -109,6 +127,9 @@ func localStandard(filename string, pdf quickPaperMetadata) (PaperMetadata, stri
 	}
 	if subject == "" {
 		subject = standardCoverTitle(lines, ieee)
+	}
+	if subject == "" {
+		subject = filenameSubject
 	}
 	m := PaperMetadata{ItemType: "standard", Date: year, Publisher: info("Publisher")}
 	if author := info("Author"); author != "" && len([]rune(author)) <= 200 {
@@ -139,6 +160,7 @@ func localStandard(filename string, pdf quickPaperMetadata) (PaperMetadata, stri
 				m.Date = date.Format(time.DateOnly)
 			}
 		}
+		compact := strings.Join(strings.Fields(cover), "")
 		if m.Publisher == "" && strings.Contains(compact, "国家市场监督管理总局") && strings.Contains(compact, "国家标准化管理委员会") {
 			m.Publisher = "国家市场监督管理总局 / 国家标准化管理委员会"
 		}

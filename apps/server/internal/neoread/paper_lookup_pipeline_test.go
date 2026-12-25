@@ -85,6 +85,15 @@ func TestLocalStandardLookup(t *testing.T) {
 }
 
 func TestStandardEvidence(t *testing.T) {
+	const complete = "IEEE Standard for Test Access Architecture for Three-Dimensional Stacked Integrated Circuits"
+	for _, pdf := range []quickPaperMetadata{
+		{Metadata: map[string]any{"Title": complete}},
+		{Pages: []string{complete + "\nIEEE Std 1838-2019"}},
+	} {
+		if _, title := localStandard("IEEE Std 1838-2019 Test Access", pdf); title != "IEEE Std 1838-2019 "+complete {
+			t.Fatalf("filename displaced full title: %q", title)
+		}
+	}
 	const titleGB = "GB/T 12345-2026 信息技术 XML 数据交换规范"
 	for _, pdf := range []quickPaperMetadata{
 		{Metadata: map[string]any{"Title": titleGB}},
@@ -103,6 +112,8 @@ func TestStandardEvidence(t *testing.T) {
 	}
 	for _, pdf := range []quickPaperMetadata{
 		{Pages: []string{"An ordinary paper\nIEEE Std 1838-2019\nGB/T 48179-2026"}},
+		{Metadata: map[string]any{"Title": "An ordinary paper"}, Pages: []string{"We evaluate IEEE Standard for Test Access Architecture.\nIEEE Std 1838-2019"}},
+		{Pages: []string{"本研究采用国家标准。\nGB/T 48179-2026", "国家标准\nGB/T 48179-2026"}},
 		{Metadata: map[string]any{"Title": "GB/T 48179-2025"}, Pages: []string{"国家标准\nGB/T 48179-2026"}},
 	} {
 		if found, _ := localStandard("paper", pdf); found.ItemType != "" {
