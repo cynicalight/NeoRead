@@ -285,6 +285,26 @@ it("moves, renames and removes a category with its subcategories", () => {
   });
 });
 
+it("groups equivalent standards without bridging editions through a shared DOI", () => {
+  const docs = [
+    "GB/T 48179-2026 集成电路术语",
+    "ＧＢ／Ｔ48179—2026集成电路术语",
+    "校订题名",
+    "GB/T 48179-2025 集成电路术语",
+  ].map((title, i) =>
+    paper({
+      id: String(i),
+      title,
+      metadata: {
+        itemType: "standard",
+        doi: i === 1 ? undefined : "10.1000/series",
+      },
+    }),
+  );
+  expect(duplicateGroups(docs)).toEqual([docs.slice(0, 3)]);
+  expect(duplicateGroups([docs[0]!, docs[3]!])).toEqual([]);
+});
+
 it("groups probable duplicates by identifier or title", () => {
   const docs = [
     paper({

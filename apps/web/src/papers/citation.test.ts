@@ -57,6 +57,39 @@ const chinese = paper({
   },
 });
 
+it.each([
+  "GB/T 48179-2026 集成电路电子设计自动化工具术语",
+  "校订  题名（自用）",
+  "IEEE Std 1838-2019 IEEE Standard for Testing",
+])("exports a standard with its saved title %s", async (title) => {
+  const ieee = title.startsWith("IEEE");
+  const doc = paper({
+    title,
+    metadata: {
+      itemType: "standard",
+      publisher: ieee ? "IEEE" : "国家标准化管理委员会",
+      date: ieee ? "2020-03-13" : "2026-08-28",
+      doi: ieee ? "10.1109/IEEESTD.2020.9036129" : undefined,
+    },
+  });
+  const [item] = JSON.parse(await formatCitations([doc], "csl-json"));
+  expect(item).toMatchObject({
+    type: "standard",
+    title,
+    publisher: doc.metadata.publisher,
+  });
+  expect(item.DOI).toBe(doc.metadata.doi);
+  const record = ris([doc]);
+  expect(record).toContain(`TY  - STAND\nTI  - ${title}\n`);
+  expect(record.includes("DO  - ")).toBe(ieee);
+  expect(bibtex([doc])).toContain(`{${title}}`);
+  for (const style of ["gb7714", "apa"] as const) {
+    const citation = await formatCitations([doc], style);
+    expect(citation).toContain(ieee ? "1838-2019" : title.split(" ")[0]);
+    expect(citation).not.toMatch(/undefined|[,，]{2}/);
+  }
+});
+
 it("infers types from venues when none is set", () => {
   expect(citationType(gpt3)).toBe("preprint");
   expect(

@@ -139,7 +139,8 @@ func (s *Server) applyFound(id string, found PaperMetadata, title, source, looku
 					m.SuggestedTitle = t
 				}
 			}
-		} else if title != "" && (source == "lookup" || m.Sources["title"] == "") {
+		} else if title != "" && (source == "lookup" || m.Sources["title"] == "" ||
+			found.ItemType == "standard" && m.Sources["title"] != "manual") {
 			if t, e := cleanText(title, 300, false); e == nil && t != "" {
 				nextTitle, m.Sources["title"] = t, source
 			}
@@ -253,7 +254,7 @@ func (s *Server) lookupDocument(ctx context.Context, id string, useCurrentTitle 
 	var quick quickPaperMetadata
 	pdfTitle := ""
 	ids := scholar.Identifiers{DOI: d.Metadata.DOI, ArXiv: d.Metadata.ArXiv}
-	if !useCurrentTitle {
+	if !useCurrentTitle || d.Type == "pdf" {
 		text, layout := s.firstPagesText(id)
 		quick.Metadata = layout.Metadata
 		if text != "" {
@@ -267,6 +268,16 @@ func (s *Server) lookupDocument(ctx context.Context, id string, useCurrentTitle 
 				s.diagnosticEvent(slog.LevelWarn, "paper.metadata.extract", "documentId", id, "outcome", "failed", "reason", "extract_failed")
 			}
 		}
+		if d.Type == "pdf" {
+			if found, title := localStandard(d.Title, quick); found.ItemType != "" {
+				return s.applyFound(id, found, title, "file", "", ctx)
+			}
+			if d.Metadata.ItemType == "standard" {
+				return d, errNoIdentifier
+			}
+		}
+	}
+	if !useCurrentTitle {
 		pdfTitle = fileTitle(layoutManifest{Metadata: quick.Metadata})
 		if ids.DOI == "" && ids.ArXiv == "" {
 			ids = scholar.Detect(strings.Join(quick.Pages, "\n"))
