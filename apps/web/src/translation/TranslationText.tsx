@@ -230,6 +230,7 @@ function renderSentence(
           variant="ghost"
           className="pdf-footnote-ref"
           data-footnote={id}
+          data-footnote-marker={text.slice(start, end)}
           aria-label={t("脚注 {{number}}", { number: label })}
           aria-expanded={footnotes.open.has(id)}
           onKeyDown={(event) => {

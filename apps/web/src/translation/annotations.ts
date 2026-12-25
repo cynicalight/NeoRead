@@ -65,8 +65,17 @@ export function translatedAnnotationRanges(
         continue;
       }
       const range = textRange(node, part.start, part.end);
-      if (range?.toString().trim() === part.quote.trim())
+      if (range?.toString().trim() === part.quote.trim()) {
         result.push({ annotation, range });
+      } else {
+        const legacy = legacyFootnoteRange(
+          node,
+          part.start,
+          part.end,
+          part.quote,
+        );
+        if (legacy) result.push({ annotation, range: legacy });
+      }
     }
   }
   return result;
@@ -106,6 +115,41 @@ export function paintTranslatedAnnotations(
     api.delete("neoread-translation-marks");
     api.delete("neoread-translation-underlines");
   };
+}
+
+// Earlier PDF translations rendered markers such as ^{5} literally. Only
+// accept an old offset when the reconstructed text still matches its quote.
+function legacyFootnoteRange(
+  root: HTMLElement,
+  start: number,
+  end: number,
+  quote: string,
+) {
+  const markers = root.querySelectorAll<HTMLElement>("[data-footnote-marker]");
+  if (!markers.length) return;
+  const before = document.createRange();
+  before.selectNodeContents(root);
+  let text = root.textContent;
+  let shift = 0,
+    from = start,
+    to = end;
+  for (const marker of markers) {
+    const raw = marker.dataset.footnoteMarker ?? "";
+    const label = marker.textContent;
+    if (raw === label) continue;
+    before.setEndBefore(marker);
+    const pos = before.toString().length + shift;
+    if (pos >= end) break;
+    const delta = raw.length - label.length;
+    text = text.slice(0, pos) + raw + text.slice(pos + label.length);
+    if (start >= pos + raw.length) from -= delta;
+    else if (start > pos) from = pos - shift;
+    if (end >= pos + raw.length) to -= delta;
+    else to = pos - shift + label.length;
+    shift += delta;
+  }
+  if (shift && text.slice(start, end).trim() === quote.trim())
+    return textRange(root, from, to);
 }
 
 // Recovery has already selected and persisted the sentence window on the

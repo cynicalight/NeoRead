@@ -52,6 +52,28 @@ it("restores a translated mark across formatted text nodes without changing text
       [{ ...translation, sourceHash: "changed" }],
     ),
   ).toEqual([]);
+  node.innerHTML =
+    'Example<button data-footnote-marker="^{5}">5</button>. More. More.';
+  const target = "Example^{5}. More. More.";
+  const marked = { ...translation, sentences: [{ source: "Example", target }] };
+  const old = {
+    ...annotation,
+    quote: "More.",
+    location: {
+      ...annotation.location,
+      translation: {
+        ...annotation.location.translation!,
+        start: target.lastIndexOf("More."),
+        end: target.length,
+      },
+    },
+  };
+  const restored = translatedAnnotationRanges(host, [old], [marked])[0]?.range;
+  expect(restored?.toString()).toBe("More.");
+  expect(restored?.startOffset).toBe(8);
+  expect(
+    translatedAnnotationRanges(host, [{ ...old, quote: "错误" }], [marked]),
+  ).toEqual([]);
   node.textContent = "内容已经变动。";
   expect(translatedAnnotationRanges(host, [annotation], [translation])).toEqual(
     [],
