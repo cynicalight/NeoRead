@@ -34,6 +34,8 @@ vi.mock("@neoread/api", async (importOriginal) => {
       aiConfig: vi.fn(),
       agentModels: vi.fn(async () => []),
       chatSessions: vi.fn(),
+      chatSession: vi.fn(),
+      customPromptPreferences: vi.fn(async () => ({ prompts: [] })),
       createChatSession: vi.fn(),
       forkChatSession: vi.fn(),
       updateChatSession: vi.fn(),
@@ -78,7 +80,7 @@ vi.mock("../chat/MessageMarkdown", () => ({
 }));
 
 function workbenchScenario(
-  scenario: "create" | "report" | "resave" | "sidebar" | "activity",
+  scenario: "create" | "report" | "resave" | "sidebar" | "activity" | "scope",
   composerStore = createWorkbenchComposerStore(),
 ) {
   vi.clearAllMocks();
@@ -119,9 +121,10 @@ function workbenchScenario(
   });
   vi.mocked(api.aiConfig).mockResolvedValue(config);
   vi.mocked(api.chatSessions).mockImplementation(async () => [...catalog]);
-  vi.mocked(api.sessionMessages).mockImplementation(async () => [
-    ...transcript,
-  ]);
+  vi.mocked(api.chatSession).mockImplementation(async (id) => catalog.find((item) => item.id === id)!);
+  vi.mocked(api.sessionMessages).mockImplementation(async (_doc, id) =>
+    transcript.filter((message) => message.sessionId === id),
+  );
   vi.mocked(api.createChatSession).mockImplementation(
     async (_id, _provider, _title, workspaceId) => {
       const item: DocumentChatSession = {
@@ -293,6 +296,8 @@ function workbenchScenario(
         role: "user",
         content: input.prompt,
         libraries: input.libraries,
+        documentIds: input.documentIds,
+        skill: input.skill,
         createdAt: "",
       });
       return run;
@@ -307,8 +312,9 @@ function workbenchScenario(
       const content = drafted || revision ? "请审阅报告。" : "读取了工作区文件";
       emit({ event: "delta", data: { text: content } });
       transcript.push({
-        id: revision ? "revised-report" : drafted ? "initial-report" : "global-answer",
-        documentId: "",
+        id: revision ? "revised-report" : drafted ? "initial-report" :
+          transcript.some((message) => message.id === "global-answer") ? `answer-${run.id}` : "global-answer",
+        documentId: run.documentId,
         sessionId: run.sessionId,
         role: "assistant",
         content,
@@ -414,6 +420,54 @@ function workbenchScenario(
   };
   return { root, transcript, host, button, click, clickMenuItem, openArtifacts, typeInput, activeDraftRow, composerInput, typeMessage, enter, send, review, approval, openSettings, openAbout, catalog, initialDraft, revisedDraft, finishSave, finishRevision, confirmInstruction, sessionId, mount };
 }
+
+it("mentions a document without limiting tools or changing sessions when filtering history", async () => {
+  const { catalog, sessionId, mount, click, button, send, typeMessage, composerInput } =
+    workbenchScenario("scope");
+  const first = paper({ id: "focus-a", title: "论文 A" });
+  const second = paper({ id: "focus-b", title: "论文 B" });
+  catalog[0]!.relatedDocumentIds = [first.id];
+  catalog.push({
+    ...catalog[0]!, id: "archived-secondary", title: "已归档的相关会话",
+    archived: true, latestRun: undefined, relatedDocumentIds: [second.id],
+  });
+  useReaderStore.setState({ documents: [first, second] });
+  await mount();
+  const expectBulkDisabled = async () => {
+    await click("工作区操作：research");
+    const menu = document.querySelector<HTMLElement>('[role="menu"][data-open]')!;
+    const bulk = [...menu.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent.trim() === "删除全部会话");
+    expect(bulk?.getAttribute("aria-disabled")).toBe("true");
+    await act(async () => menu.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  };
+  expect(button("已归档的相关会话")?.getAttribute("aria-description")).toContain("已归档");
+  await click("只看已归档会话");
+  expect(button("查看工作区")).toBeUndefined();
+  expect(button("已归档的相关会话")).toBeDefined();
+  await expectBulkDisabled();
+  await click("只看已归档会话");
+  await click("查看工作区");
+  await typeMessage("对比");
+  await click("提及文档");
+  await act(async () => document.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')!.click());
+  expect(composerInput().value).toBe("对比@《论文 A》 ");
+  expect(api.startChatRun).not.toHaveBeenCalled();
+  await click("按文档筛选会话");
+  await click(second.title);
+  expect(button("查看工作区")).toBeUndefined();
+  expect(button("已归档的相关会话")).toBeDefined();
+  await expectBulkDisabled();
+  expect(composerInput().value).toBe("对比@《论文 A》 ");
+  await click("发送");
+  expect(api.startChatRun).toHaveBeenLastCalledWith("", sessionId, expect.objectContaining({ prompt: "对比@《论文 A》" }));
+  await send("再搜索论文 B");
+  for (const [, , input] of vi.mocked(api.startChatRun).mock.calls) {
+    expect(input.focusedDocumentId).toBeFalsy();
+    expect(input.libraries).toBeUndefined();
+    expect(input.documentIds).toBeUndefined();
+  }
+  expect(api.createChatSession).not.toHaveBeenCalled();
+});
 
 it("keeps independent unsent drafts when opening a search from another view", async () => {
   const store = createWorkbenchComposerStore();
@@ -821,8 +875,6 @@ it("registers a workspace independently and sends a global task in its group", a
     sessionId,
     expect.objectContaining({
       prompt: "查看工作区",
-      libraries: ["papers"],
-      documentIds: undefined,
     }),
   );
   await vi.waitFor(
@@ -849,7 +901,7 @@ it("steers an active report revision and only saves the latest approved draft", 
   await click("查看工作区");
   expect(button("继续修改")).toBeUndefined();
 
-  // The task reads the library the user was last in.
+  // Changing library tabs must not silently narrow the conversation.
   await act(async () =>
     useReaderStore.setState({ libraryPreferences: { mode: "books" } }),
   );
@@ -858,8 +910,11 @@ it("steers an active report revision and only saves the latest approved draft", 
   expect(api.startChatRun).toHaveBeenLastCalledWith(
     "",
     sessionId,
-    expect.objectContaining({ prompt: "补充检查结果", libraries: ["books"] }),
+    expect.objectContaining({ prompt: "补充检查结果" }),
   );
+  const revisionInput = vi.mocked(api.startChatRun).mock.calls.at(-1)?.[2];
+  expect(revisionInput?.libraries).toBeUndefined();
+  expect(revisionInput?.documentIds).toBeUndefined();
   expect(button("停止生成")).toBeDefined();
   expect(button("发送")).toBeUndefined();
   await typeMessage("  请核对第二项  ");
@@ -1170,6 +1225,7 @@ it("copies, forks and permanently deletes sessions after confirmation", async ()
   vi.mocked(api.aiConfig).mockResolvedValue({ primary: "api", models: {}, capabilities: {} } as AIConfig);
   vi.mocked(api.chatWorkspaces).mockResolvedValue([workspace]);
   vi.mocked(api.chatSessions).mockImplementation(async () => [...catalog]);
+  vi.mocked(api.chatSession).mockImplementation(async (id) => catalog.find((item) => item.id === id)!);
   vi.mocked(api.sessionMessages).mockResolvedValue([]);
   vi.mocked(api.forkChatSession)
     .mockRejectedValueOnce(new Error("此会话尚无已完成的回复"))
@@ -1360,6 +1416,7 @@ it("keeps an unsent automation draft after a rejected save and opens the exact h
   });
   const history: WorkbenchAutomationRun[] = [];
   vi.mocked(api.chatSessions).mockImplementation(async () => history.length ? [session] : []);
+  vi.mocked(api.chatSession).mockResolvedValue(session);
   vi.mocked(api.workbenchAutomations).mockImplementation(async () => [...tasks]);
   vi.mocked(api.workbenchAutomationRuns).mockImplementation(async () => [...history]);
   vi.mocked(api.workbenchAutomationRunsForSession).mockImplementation(async () => [...history]);
@@ -1594,6 +1651,7 @@ it("restores unsent new-task and thread drafts after either workbench close", as
   vi.mocked(api.aiConfig).mockResolvedValue(config);
   vi.mocked(api.chatWorkspaces).mockResolvedValue([]);
   vi.mocked(api.chatSessions).mockResolvedValue([thread]);
+  vi.mocked(api.chatSession).mockResolvedValue(thread);
   vi.mocked(api.sessionMessages).mockResolvedValue([]);
   vi.mocked(api.workbenchArtifacts).mockResolvedValue([]);
   vi.mocked(api.workbenchAutomationRunsForSession).mockResolvedValue([]);
@@ -1626,13 +1684,13 @@ it("restores unsent new-task and thread drafts after either workbench close", as
         .set!.call(prompt(), text);
       prompt().dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await click("指定文档");
-    await click(documentTitle, document.querySelector('[aria-label="可选文档"]')!);
-    await click("指定文档");
+    await click("提及文档");
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+      .find((item) => item.textContent.includes(documentTitle))!;
+    await act(async () => option.click());
   };
   const expectDraft = (text: string, documentTitle: string) => {
-    expect(prompt().value).toBe(text);
-    expect(button(`移除《${documentTitle}》`)).toBeDefined();
+    expect(prompt().value).toBe(`${text}@《${documentTitle}》 `);
   };
   const reopen = () => click("打开工作台");
   const expectClosed = () => {
@@ -1681,16 +1739,14 @@ it("restores unsent new-task and thread drafts after either workbench close", as
       "",
       thread.id,
       expect.objectContaining({
-        prompt: "继续现有任务",
-        libraries: ["papers"],
-        documentIds: ["draft-book"],
+        prompt: "继续现有任务@《Draft Book》",
       }),
     );
     await click("关闭工作台");
     await reopen();
     expectDraft("整理新任务", "Draft Paper");
     await click(thread.title);
-    expectDraft("", "Draft Book");
+    expect(prompt().value).toBe("");
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -1754,6 +1810,7 @@ it.each(["folders", "paper trash"] as const)("only applies the reviewed Workbenc
   vi.mocked(api.aiConfig).mockResolvedValue(config);
   vi.mocked(api.chatWorkspaces).mockResolvedValue([]);
   vi.mocked(api.chatSessions).mockResolvedValue([thread]);
+  vi.mocked(api.chatSession).mockResolvedValue(thread);
   vi.mocked(api.workbenchArtifacts).mockResolvedValue([]);
   vi.mocked(api.workbenchAutomationRunsForSession).mockResolvedValue([]);
   vi.mocked(api.sessionMessages).mockImplementation(async () => [

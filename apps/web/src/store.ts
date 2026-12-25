@@ -369,6 +369,9 @@ export async function refreshTrash() {
 }
 type ReaderLinkTarget = NeoReadLinkTarget & {
   location?: DocumentLocation;
+  /** Internal navigation from a conversation, not part of external links. */
+  chatSessionId?: string;
+  referenceText?: string;
   /** A citation clicked in a note: the note stays in the side panel. */
   fromNote?: boolean;
 };
@@ -403,6 +406,11 @@ export async function openLinkTarget(target: ReaderLinkTarget) {
   }
   if (!doc) return false;
   return openLibraryDocument(doc, target);
+}
+
+export async function openChatDocument(id: string, chatSessionId?: string, location?: DocumentLocation, referenceText?: string) {
+  const opened = await openLinkTarget({ id, location, chatSessionId, referenceText });
+  if (!opened) throw new Error(t("书库文档已不存在或打开已取消"));
 }
 
 let parsedRevision = 0;

@@ -4,7 +4,6 @@ import {
   neoreadLink,
   type Annotation,
   type Document,
-  type DocumentChatSession,
   type Message,
 } from "@neoread/core";
 import { randomUUID, api } from "@neoread/api";
@@ -24,6 +23,11 @@ import { saveExportBlob, exportCancelled, fileTitle } from "./download";
 import { copyText } from "./chat/clipboard";
 import { readPaperNote } from "./paper-note-state";
 import type { ChatExportSession } from "./notes-export";
+import {
+  documentExportMessages,
+  documentExportSessions,
+  type ExportSession,
+} from "./annotated-pdf-export";
 import { exportTranslatedPDF } from "./translated-pdf-export";
 import {
   annotationExportKinds,
@@ -104,7 +108,7 @@ export function ExportDocumentDialog({
   const [originalAnnotations, setOriginalAnnotations] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [sessions, setSessions] = useState<DocumentChatSession[]>();
+  const [sessions, setSessions] = useState<ExportSession[]>();
   const [excludedSessions, setExcludedSessions] = useState<Set<string>>(
     () => new Set(),
   );
@@ -114,7 +118,7 @@ export function ExportDocumentDialog({
   useEffect(() => {
     if (batch || !chatSelected || sessions || sessionsError) return;
     const controller = new AbortController();
-    void api.chatSessions(doc.id, controller.signal).then(
+    void documentExportSessions(doc.id, controller.signal).then(
       (list) => {
         if (!controller.signal.aborted) setSessions(list);
       },
@@ -163,18 +167,18 @@ export function ExportDocumentDialog({
     let annotationData: Promise<[Annotation[], Message[]]> | undefined;
     let paperNoteData: Promise<string> | undefined;
     let chatData: Promise<ChatExportSession[]> | undefined;
-    let sessionList: Promise<DocumentChatSession[]> | undefined;
+    let sessionList: Promise<ExportSession[]> | undefined;
     const sessionMessages = new Map<string, Promise<Message[]>>();
     // Batch exports have no session picker and use every session.
     const sessionsOf = () =>
       (sessionList ??= sessions
         ? Promise.resolve(sessions)
-        : api.chatSessions(doc.id, signal));
-    const messagesFor = (id: string) => {
-      let messages = sessionMessages.get(id);
+        : documentExportSessions(doc.id, signal));
+    const messagesFor = (session: ExportSession) => {
+      let messages = sessionMessages.get(session.id);
       if (!messages) {
-        messages = api.sessionMessages(doc.id, id, signal);
-        sessionMessages.set(id, messages);
+        messages = documentExportMessages(doc.id, session, signal);
+        sessionMessages.set(session.id, messages);
       }
       return messages;
     };
@@ -192,27 +196,30 @@ export function ExportDocumentDialog({
       const allSessions = await sessionsOf();
       signal.throwIfAborted();
       const histories = await Promise.all(
-        allSessions.map(({ id }) => messagesFor(id)),
+        allSessions.map(messagesFor),
       );
       return [
         marks,
         histories.flatMap((history) =>
-          history.filter((message) => answerIds.has(message.id)),
+          history.filter((message) =>
+            message.role === "assistant" && answerIds.has(message.id),
+          ),
         ),
       ];
     };
     const loadChat = async () => {
       const chosen = selectedSessions ?? (await sessionsOf());
       const conversations = await Promise.all(
-        chosen.map(async ({ id, title, createdAt }) => ({
-          title,
-          createdAt,
-          messages: await messagesFor(id),
+        chosen.map(async (session) => ({
+          title: session.title,
+          createdAt: session.createdAt,
+          messages: await messagesFor(session),
         })),
       );
-      if (!conversations.some(({ messages }) => messages.length))
+      const nonempty = conversations.filter(({ messages }) => messages.length);
+      if (!nonempty.length)
         throw new NothingToExport(t("没有可导出的 Agent 对话"));
-      return conversations;
+      return nonempty;
     };
     return async (selected: ExportTarget[], includeTitle: boolean) => {
       const [marks, paperNote, chat] = await Promise.all([

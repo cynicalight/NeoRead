@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api, RequestError, type SkillDraft } from "@neoread/api";
 import type { DocumentChatSession } from "@neoread/core";
 import { ChatCommandInput } from "./ChatCommandInput";
+import { paper } from "../papers/fixtures";
 import { createDocumentChatSession } from "./create-session";
 
 vi.mock("@neoread/api", async (importOriginal) => ({
@@ -59,6 +60,11 @@ beforeEach(async () => {
     return (
       <ChatCommandInput
         documentId="doc"
+        documents={[
+          paper({ id: "a", title: "Attention", author: "Ada" }),
+          paper({ id: "b", title: "对照实验", author: "Lin", tags: ["索引"] }),
+          paper({ id: "trash", title: "旧实验", deletedAt: "2026-12-01" }),
+        ]}
         sessionId="session"
         inputRef={ref}
         value={value}
@@ -104,6 +110,25 @@ it("filters and navigates command options without moving focus from the textarea
   expect(document.querySelectorAll('[role="option"]')).toHaveLength(1);
   await key("Tab");
   expect(create).toHaveBeenCalledOnce();
+});
+
+it("inserts a library mention at the caret without sending or overriding the query", async () => {
+  await type("联系 me@example.org");
+  expect(input.hasAttribute("aria-controls")).toBe(false);
+  await act(async () => {
+    setInputValue.call(input, "比较@lin 索引和本篇");
+    input.setSelectionRange(9, 9);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(document.querySelectorAll('[role="option"]')).toHaveLength(1);
+  await key("Enter");
+  expect(input.value).toBe("比较@《对照实验》 和本篇");
+  expect(send).not.toHaveBeenCalled();
+  await type("比较@实验");
+  expect(document.querySelectorAll('[role="option"]')).toHaveLength(1);
+  await key("Escape");
+  expect(input.value).toBe("比较@实验");
+  expect(input.hasAttribute("aria-controls")).toBe(false);
 });
 
 it("opens saved prompts and inserts the selected text without sending", async () => {
@@ -262,7 +287,7 @@ it("reuses only a message-free new session, even before its messages load", asyn
   const select = vi.fn();
   vi.mocked(api.sessionMessages).mockResolvedValue([]);
   await createDocumentChatSession("doc", "api", refresh, select, { current, chat });
-  expect(api.sessionMessages).toHaveBeenCalledWith("doc", "session");
+  expect(api.sessionMessages).toHaveBeenCalledWith("", "session");
   expect(api.createChatSession).not.toHaveBeenCalled();
   expect(select).not.toHaveBeenCalled();
 
@@ -274,5 +299,13 @@ it("reuses only a message-free new session, even before its messages load", asyn
   });
   expect(api.createChatSession).toHaveBeenCalledExactlyOnceWith("doc", "api");
   expect(refresh).toHaveBeenCalledOnce();
+  expect(select).toHaveBeenCalledExactlyOnceWith("new");
+
+  vi.clearAllMocks();
+  await createDocumentChatSession("doc", "api", refresh, select, {
+    current: { ...current, documentId: "other", relatedDocumentIds: ["other"] },
+    chat: { ...chat, loaded: true },
+  });
+  expect(api.createChatSession).toHaveBeenCalledExactlyOnceWith("doc", "api");
   expect(select).toHaveBeenCalledExactlyOnceWith("new");
 });

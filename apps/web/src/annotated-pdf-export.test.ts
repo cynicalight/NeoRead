@@ -4,6 +4,8 @@ import type { Annotation, Document } from "@neoread/core";
 const mocks = vi.hoisted(() => ({
   annotations: vi.fn(),
   messages: vi.fn(),
+  chatSessions: vi.fn(),
+  sessionMessages: vi.fn(),
   blocks: vi.fn(),
   navigation: vi.fn(),
   annotatedPDF: vi.fn(),
@@ -12,6 +14,8 @@ vi.mock("@neoread/api", () => ({
   api: {
     annotations: mocks.annotations,
     messages: mocks.messages,
+    chatSessions: mocks.chatSessions,
+    sessionMessages: mocks.sessionMessages,
     blocks: mocks.blocks,
     navigation: mocks.navigation,
   },
@@ -38,7 +42,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.blocks.mockResolvedValue([]);
   mocks.navigation.mockResolvedValue({ revision: 0, entries: {} });
-  mocks.messages.mockResolvedValue([{ id: "m1", content: "回答" }]);
+  mocks.chatSessions.mockResolvedValue([]);
+  mocks.messages.mockResolvedValue([{ id: "m1", documentId: doc.id, role: "assistant", content: "回答" }]);
   mocks.annotatedPDF.mockResolvedValue({
     bytes: new Uint8Array([37, 80, 68, 70]),
     exported: 2,
@@ -67,6 +72,23 @@ it("writes every PDF annotation and answer into the copy, leaving bookmarks to n
     answers: { m1: "回答" },
     navigation: expect.any(Function),
   });
+});
+
+it("resolves linked answers across sessions but never exports another document's turns", async () => {
+  mocks.annotations.mockResolvedValue(["m1", "m2", "m3"].map((answerId) =>
+    mark(`question-${answerId}`, { kind: "question", answerId }),
+  ));
+  mocks.chatSessions.mockResolvedValue([{ id: "first" }, { id: "second" }]);
+  mocks.sessionMessages.mockImplementation(async (_, sessionId) =>
+    sessionId === "first" ? [] : [
+      { id: "m1", documentId: doc.id, role: "assistant", content: "本篇回答" },
+      { id: "m2", documentId: "other", role: "assistant", content: "其他文档" },
+      { id: "m3", documentId: "", role: "assistant", content: "无焦点" },
+    ],
+  );
+  await annotatedPDFBlob(doc, new AbortController().signal);
+  expect(mocks.annotatedPDF.mock.calls[0]![3].answers).toEqual({ m1: "本篇回答" });
+  expect(mocks.messages).not.toHaveBeenCalled();
 });
 
 it("does not return a copy finished after cancellation", async () => {

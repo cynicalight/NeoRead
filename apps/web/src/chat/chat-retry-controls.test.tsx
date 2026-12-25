@@ -43,6 +43,7 @@ afterEach(() => {
   Element.prototype.getAnimations = originalGetAnimations;
 });
 const question: ChatInput = {
+  focusedDocumentId: "doc",
   provider: "codex",
   prompt: "question",
   context: "",
@@ -78,7 +79,7 @@ it("keeps concurrent reader approvals independent through replay and delayed POS
     script: "echo '<em>unsafe</em>'\u202e.sh",
     args: { command: "echo '<b>test</b>'\\nls", timeout: 10 },
   };
-  session = new ChatSession("doc", {
+  session = new ChatSession({
     messages: async () => [{
       id: "question", sessionId: "reader", documentId: "doc", role: "user",
       content: "检查报告", createdAt: "", chatRun: run,
@@ -135,7 +136,7 @@ it("keeps concurrent reader approvals independent through replay and delayed POS
 it("renders PDF activity as a running trace without duplicating it beside partial output", async () => {
   let emit!: Parameters<ChatTransport["stream"]>[3];
   let finish!: () => void;
-  session = new ChatSession("doc", {
+  session = new ChatSession({
     messages: async () => [],
     stream: async (_id, _input, _signal, onEvent) => {
       emit = onEvent;
@@ -191,7 +192,7 @@ it.each([
   ["upstream", false],
 ] as const)("emphasizes only a content-policy refusal (%s)", async (kind, emphasized) => {
   const error = "由于安全问题模型拒绝回答";
-  session = new ChatSession("doc", {
+  session = new ChatSession({
     messages: async () => [],
     stream: async (_id, _input, _signal, emit) => {
       emit({ event: "error", data: { error, kind } });
@@ -246,7 +247,7 @@ it("shows regeneration for failures, disables it during model saving, and replac
       emit({ event: "done", data: { ok: true } });
     }
   };
-  session = new ChatSession("doc", { messages: async () => history, stream });
+  session = new ChatSession({ messages: async () => history, stream });
   await session.load();
   await session.send(question);
   let selected = "codex";
@@ -282,6 +283,35 @@ it("shows regeneration for failures, disables it during model saving, and replac
   expect(button("重新生成")).toBeUndefined();
 });
 
+it("offers regeneration only for the latest unanswered turn", async () => {
+  const regenerate = vi.fn();
+  session = new ChatSession({
+    messages: async () => [],
+    stream: async (_id, input, _signal, emit) => {
+      emit({ event: "delta", data: { text: `Partial: ${input.prompt}` } });
+      emit({ event: "error", data: { error: "interrupted" } });
+    },
+  });
+  await session.load();
+  await session.send({ ...question, prompt: "first" });
+  await session.send({ ...question, prompt: "second" });
+  await act(async () =>
+    root.render(
+      <AssistantPanel
+        session={session}
+        empty={null}
+        extras={() => null}
+        references={() => null}
+        onRegenerate={regenerate}
+      />,
+    ),
+  );
+  const retry = button("重新生成");
+  expect(host.textContent).toContain("Partial: first");
+  expect(retry?.closest(".chat-message")?.textContent).toContain("Partial: second");
+  expect(host.querySelectorAll('[aria-label="重新生成"]')).toHaveLength(1);
+});
+
 it("history load failure offers reload and never calls regeneration", async () => {
   const messages = vi
     .fn<ChatTransport["messages"]>()
@@ -289,7 +319,7 @@ it("history load failure offers reload and never calls regeneration", async () =
     .mockResolvedValue([]);
   const stream = vi.fn<ChatTransport["stream"]>();
   const regenerate = vi.fn();
-  session = new ChatSession("doc", { messages, stream });
+  session = new ChatSession({ messages, stream });
   await session.load();
   await act(async () =>
     root.render(
@@ -322,7 +352,7 @@ it.each(["error", "eof"] as const)(
           emit({ event: "error", data: { error: "failed" } });
       },
     );
-    session = new ChatSession("doc", { messages, stream });
+    session = new ChatSession({ messages, stream });
     await session.load();
     messages.mockRejectedValue(new Error("offline"));
     await session.send(question);
@@ -384,7 +414,7 @@ it("offers to restore a saved answer without generating again", async () => {
       emit({ event: "done", data: { ok: true } });
     },
   );
-  session = new ChatSession("doc", { messages, stream });
+  session = new ChatSession({ messages, stream });
   await session.load();
   messages.mockRejectedValueOnce(new Error("offline"));
   await session.send(question);
@@ -453,7 +483,7 @@ it("offers a real continue action for a saved checkpoint without regenerating th
       emit({ event: "done", data: { ok: true } });
     },
   );
-  session = new ChatSession("doc", {
+  session = new ChatSession({
     messages: async () => history,
     latestRun: async () => run,
     stream,
@@ -504,7 +534,7 @@ it("replaces continue with regenerate and preserves a binding rejection message"
     resumable: true,
     startedAt: "now",
   };
-  session = new ChatSession("doc", {
+  session = new ChatSession({
     messages: async () => [
       {
         id: "question",
@@ -651,12 +681,12 @@ it.each(["doc", ""])(
       expect(host.textContent).not.toContain("2026-12-07 15:37:57");
       expect(host.textContent).not.toContain("Δ");
     };
-    session = new ChatSession(documentId, io);
+    session = new ChatSession(io);
     await session.load();
     let sending!: Promise<void>;
     await act(async () => {
       render();
-      sending = session.send(question);
+      sending = session.send({ ...question, focusedDocumentId: documentId });
     });
     expect(host.textContent).toContain("正在查询材料");
     await act(async () => {
@@ -684,7 +714,7 @@ it.each(["doc", ""])(
 
     session.dispose();
     run = undefined; // Reopening gets this older run only from the original question.
-    session = new ChatSession(documentId, io);
+    session = new ChatSession(io);
     await act(async () => {
       await session.load();
       render();
@@ -707,7 +737,7 @@ it("inserts a plain user bubble between streamed answer segments at send time", 
   let run!: ChatRun;
   let instruction!: NonNullable<ChatRun["instructions"]>[number];
   const startedAt = "2026-12-07T07:29:58Z";
-  session = new ChatSession("", {
+  session = new ChatSession({
     messages: async () => history,
     stream: async (_id, input, _signal, onEvent, accepted) => {
       run = {
@@ -758,7 +788,7 @@ it("inserts a plain user bubble between streamed answer segments at send time", 
         onRegenerate={() => {}}
       />,
     );
-    sending = session.send(question);
+    sending = session.send({ ...question, focusedDocumentId: undefined });
   });
   const assistant = host.querySelector(".chat-message.assistant");
   expect(assistant?.textContent).toContain("回答上半段。");
@@ -863,7 +893,7 @@ it("replays old Workbench output around multiple plain user supplements", async 
     content,
     createdAt: finishedAt,
   });
-  session = new ChatSession("", {
+  session = new ChatSession({
     messages: async () => [
       { ...message("first", "user", "第一个问题"), chatRun: run },
       {
@@ -930,7 +960,7 @@ it("replays old Workbench output around multiple plain user supplements", async 
 it("shows inherited instructions before the saved fork answer without resuming the source run", async () => {
   const createdAt = "2026-12-07T15:29:58.000Z";
   const sessionId = "fork";
-  session = new ChatSession("", {
+  session = new ChatSession({
     messages: async () => [
       {
         id: "copied-question",
@@ -1009,7 +1039,7 @@ it("shows each older stopped turn's output without overriding a saved answer", a
       stoppedOutput: { content },
     },
   });
-  session = new ChatSession("", {
+  session = new ChatSession({
     messages: async () => [
       stopped("first", "First partial answer"),
       stopped("second", "Second partial answer, final fragment"),
@@ -1064,7 +1094,7 @@ it("shows each older stopped turn's output without overriding a saved answer", a
 it("adds no empty answer row for a settled turn without output", async () => {
   const startedAt = "2026-12-07T15:29:58Z";
   const finishedAt = "2026-12-07T15:37:57Z";
-  session = new ChatSession("", {
+  session = new ChatSession({
     messages: async () => [
       {
         id: "question",
@@ -1143,7 +1173,7 @@ it("toggles saved totals per answer without inventing missing usage", async () =
         }
       : undefined,
   });
-  session = new ChatSession("doc", {
+  session = new ChatSession({
     messages: async () => [
       answer("one", 123),
       answer("old"),
@@ -1206,7 +1236,7 @@ it("shows old and new questions' and answers' times in one format", async () => 
     createdAt,
     ...extra,
   });
-  session = new ChatSession("", {
+  session = new ChatSession({
     messages: async () => [
       // Saved before answers recorded their run.
       message("old", "user", "Old question", oldAnswerAt),

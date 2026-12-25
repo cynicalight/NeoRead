@@ -5,6 +5,7 @@ import type { Document } from "@neoread/core";
 import { api } from "@neoread/api";
 import { toast } from "sonner";
 import { Button } from "@neoread/ui/components/button";
+import { Checkbox } from "@neoread/ui/components/checkbox";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -17,6 +18,7 @@ import {
 import { refreshTrash, useReaderStore, libraryMode } from "./store";
 import { discardPaperNotes } from "./paper-note-state";
 import { restoreLibraryDocuments } from "./library-actions";
+import { notifyChatSessionsChanged } from "./chat/session-registry";
 
 const deletedLabel = (value?: string) => {
   if (!value) return "";
@@ -44,20 +46,22 @@ export function TrashView({
   }, [focusedId]);
   const mode = useReaderStore((s) => libraryMode(s.libraryPreferences));
   const [purging, setPurging] = useState<Document[] | null>(null);
+  const [clearChat, setClearChat] = useState(false);
   const [busy, setBusy] = useState(false);
   const purge = async () => {
     if (!purging) return;
     setBusy(true);
     try {
       if (purging.length === documents.length && purging.length > 1) {
-        await api.emptyTrash(mode);
+        await api.emptyTrash(mode, clearChat);
         discardPaperNotes(purging.map((d) => d.id));
       } else {
         for (const d of purging) {
-          await api.removeDocument(d.id);
+          await api.removeDocument(d.id, clearChat);
           discardPaperNotes([d.id]);
         }
       }
+      notifyChatSessionsChanged(clearChat ? purging.map((d) => d.id) : undefined);
       toast.success(t("已彻底删除 {{count}} 份", { count: purging.length }));
       setPurging(null);
     } catch (e) {
@@ -77,7 +81,10 @@ export function TrashView({
           size="sm"
           variant="destructive-ghost"
           disabled={!documents.length}
-          onClick={() => setPurging(documents)}
+          onClick={() => {
+            setClearChat(false);
+            setPurging(documents);
+          }}
         >
           <Trash2 />
           {t("清空回收站")}
@@ -123,7 +130,10 @@ export function TrashView({
             <Button
               size="sm"
               variant="destructive-ghost"
-              onClick={() => setPurging([d])}
+              onClick={() => {
+                setClearChat(false);
+                setPurging([d]);
+              }}
             >
               {t("彻底删除")}
             </Button>
@@ -143,10 +153,18 @@ export function TrashView({
             </AlertDialogTitle>
             <AlertDialogDescription>
               {t(
-                "彻底删除后，批注、笔记和对话都无法恢复。电脑里原来的文件不受影响。",
+                "彻底删除后，批注和笔记无法恢复。默认保留会话及其中的原文摘录，电脑里的原文件不受影响。",
               )}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          <label className="flex items-start gap-2 text-sm">
+            <Checkbox
+              checked={clearChat}
+              onCheckedChange={setClearChat}
+              disabled={busy}
+            />
+            {t("同时删除以这些文档为当前文档的问答，保留其他轮次")}
+          </label>
           <AlertDialogFooter variant="action">
             <AlertDialogAction
               variant="destructive"

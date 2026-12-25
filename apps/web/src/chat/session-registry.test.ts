@@ -1,7 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { ChatRun, ChatRunInstruction, Message } from "@neoread/core";
 import { api, watchChatRun } from "@neoread/api";
-import { getChatSession } from "./session-registry";
+import {
+  getChatSession,
+  notifyChatSessionsChanged,
+  subscribeChatSessions,
+} from "./session-registry";
 vi.mock("../store", () => ({
   refreshAIConfig: vi.fn().mockResolvedValue(undefined),
 }));
@@ -13,9 +17,10 @@ vi.mock("@neoread/api", async (importOriginal) => {
       ...original.api,
       startChatRun: vi.fn(),
       continueChatRun: vi.fn(),
-      chatSessions: vi.fn(),
+      chatSession: vi.fn(),
       sessionMessages: vi.fn(),
       cancelChatRun: vi.fn(),
+      resolveChatApproval: vi.fn(),
       steerChatRun: vi.fn(),
     },
     watchChatRun: vi.fn(),
@@ -26,6 +31,118 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
+it("shares one in-flight turn across viewers and preserves mixed-focus history on every send", async () => {
+  const id = "mixed-focus";
+  let history: Message[] = [];
+  let run: ChatRun | undefined;
+  vi.mocked(api.chatSession).mockImplementation(async () => ({
+    id, documentId: "a", title: "mixed", provider: "api", createdAt: "", updatedAt: "", latestRun: run,
+  }));
+  vi.mocked(api.sessionMessages).mockImplementation(async () => history);
+  vi.mocked(api.startChatRun).mockImplementation(async (documentId, sessionId, input) => {
+    run = {
+      id: `turn-${history.length}`,
+      documentId, sessionId, userMessageId: input.userMessageId!,
+      provider: input.provider, status: "running", startedAt: "now",
+    };
+    history = [...history, {
+      id: run.userMessageId, documentId, sessionId, role: "user", content: input.prompt, createdAt: "now",
+    }];
+    return run;
+  });
+  // The project's ES2022 target predates Promise.withResolvers.
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  vi.mocked(watchChatRun).mockImplementation(async (_doc, sessionId, runId, signal, emit) => {
+    if (run!.documentId === "b") {
+      emit({
+        event: "approval",
+        data: {
+          id: "request", threadId: sessionId, turnId: runId, attemptId: "attempt",
+          itemId: "item", name: "bash", args: {}, deadline: new Date(Date.now() + 60_000).toISOString(),
+        },
+      });
+      await gate;
+      signal.throwIfAborted();
+    }
+    history = [...history, {
+      id: `answer-${runId}`, documentId: run!.documentId, sessionId,
+      role: "assistant", content: runId, createdAt: "now",
+    }];
+    run = { ...run!, status: "completed" };
+    emit({ event: "done", data: { ok: true } });
+  });
+  const reader = getChatSession(id);
+  const workbench = getChatSession(id);
+  const listener = vi.fn();
+  const unsubscribe = subscribeChatSessions(listener);
+  const closeReader = reader.subscribe(() => {});
+  const closeWorkbench = workbench.subscribe(() => {});
+  try {
+    await Promise.all([reader.load(), workbench.load()]);
+    expect(api.sessionMessages).toHaveBeenCalledExactlyOnceWith("", id, expect.any(AbortSignal));
+    const input = {
+      provider: "api", prompt: "repeat", context: "old selection",
+      references: [{ text: "quoted", location: { type: "pdf" as const, page: 2 } }],
+      readingLocation: { type: "pdf" as const, page: 2 },
+      attachments: [], libraries: ["papers" as const], documentIds: ["a", "b"],
+    };
+    await reader.send({ ...input, focusedDocumentId: "a" });
+    await workbench.send(input);
+    expect(api.startChatRun).toHaveBeenNthCalledWith(2, "", id, expect.objectContaining({
+      context: "", references: [], readingLocation: undefined, libraries: ["papers"], documentIds: ["a", "b"],
+    }));
+    expect(reader.getSnapshot().pending?.phase).toBe("saved");
+    const sending = reader.send({ ...input, context: "new selection", focusedDocumentId: "b" });
+    closeReader();
+    await workbench.load();
+    await workbench.send(input);
+    await vi.waitFor(() => expect(workbench.getSnapshot().pending?.approvals).toHaveLength(1));
+    const request = workbench.getSnapshot().pending!.approvals![0]!.request;
+    await Promise.all([
+      reader.resolveApproval(request, "approve"),
+      workbench.resolveApproval(request, "approve"),
+    ]);
+    expect(api.resolveChatApproval).toHaveBeenCalledExactlyOnceWith(
+      "", id, run!.id, request.id, "approve", expect.any(AbortSignal),
+    );
+    expect(listener).toHaveBeenCalled();
+    expect(workbench.getSnapshot().messages.map((m) => m.documentId)).toEqual(["a", "a", "", ""]);
+    history = history.filter((m) => m.documentId !== "a");
+    notifyChatSessionsChanged(["a", "a"]);
+    expect(reader.getSnapshot().messages.map((m) => m.documentId)).toEqual(["", ""]);
+    expect(workbench.getSnapshot().pending?.controller.signal.aborted).toBe(false);
+    release();
+    await sending;
+    expect(api.startChatRun).toHaveBeenCalledTimes(3);
+    expect(watchChatRun).toHaveBeenCalledTimes(3);
+    expect(workbench.getSnapshot().pending?.phase).toBe("saved");
+    expect(reader.getSnapshot().messages.map((m) => m.documentId)).toEqual(["", "", "b", "b"]);
+    expect(reader.getSnapshot().pending?.input.focusedDocumentId).toBe("b");
+    notifyChatSessionsChanged("b");
+    expect(reader.getSnapshot().pending).toBeUndefined();
+    expect(workbench.getSnapshot().messages.map((m) => m.documentId)).toEqual(["", ""]);
+  } finally {
+    release();
+    closeReader();
+    closeWorkbench();
+    unsubscribe();
+    reader.dispose();
+  }
+});
+
+it("keeps an observed controller alive while idle conversations leave the cache", async () => {
+  const id = "visible-session";
+  const current = getChatSession(id);
+  const close = current.subscribe(() => {});
+  try {
+    for (let i = 0; i < 26; i++) getChatSession(`background-${i}`);
+    expect(getChatSession(id)).toBe(current);
+  } finally {
+    close();
+  }
+});
+
 it("reconnects one run automatically, then continues its checkpoint through the resume endpoint", async () => {
   vi.useFakeTimers();
   vi.stubGlobal("requestAnimationFrame", (callback: () => void) =>
@@ -35,21 +152,15 @@ it("reconnects one run automatically, then continues its checkpoint through the 
   let run: ChatRun | undefined;
   let history: Message[] = [];
   vi.mocked(api.sessionMessages).mockImplementation(async () => history);
-  vi.mocked(api.chatSessions).mockImplementation(async () =>
-    run
-      ? [
-          {
-            id: "session",
-            documentId: "registry-doc",
-            title: "",
-            provider: "api",
-            createdAt: "",
-            updatedAt: "",
-            latestRun: run,
-          },
-        ]
-      : [],
-  );
+  vi.mocked(api.chatSession).mockImplementation(async () => ({
+    id: "session",
+    documentId: "registry-doc",
+    title: "",
+    provider: "api",
+    createdAt: "",
+    updatedAt: "",
+    latestRun: run,
+  }));
   vi.mocked(api.startChatRun).mockImplementation(
     async (_doc, _session, input) => {
       run = {
@@ -103,9 +214,10 @@ it("reconnects one run automatically, then continues its checkpoint through the 
     run = { ...run!, status: "running", resumable: false };
     return run;
   });
-  const session = getChatSession("registry-doc", "session");
+  const session = getChatSession("session");
   await session.load();
   const sending = session.send({
+    focusedDocumentId: "registry-doc",
     provider: "api",
     prompt: "question",
     skill: "review",
@@ -127,12 +239,12 @@ it("reconnects one run automatically, then continues its checkpoint through the 
   await session.continueRun();
   expect(api.startChatRun).toHaveBeenCalledOnce();
   expect(api.continueChatRun).toHaveBeenCalledWith(
-    "registry-doc",
+    "",
     "session",
     "run",
   );
   expect(history.filter((m) => m.role === "user")).toHaveLength(1);
-  expect(history[0].skill).toBe("review");
+  expect(history[0]?.skill).toBe("review");
   expect(session.getSnapshot().pending?.content).toBe("continued");
   session.dispose();
 });
@@ -140,7 +252,7 @@ it("reconnects one run automatically, then continues its checkpoint through the 
 it.each(["steer-document", ""])(
   "keeps a supplement in the active turn with one run and stream (%j)",
   async (documentId) => {
-    const sessionId = "steer-session";
+    const sessionId = `steer-session-${documentId}`;
     const startedAt = "2026-12-07T15:29:58Z";
     const finishedAt = "2026-12-07T15:37:57Z";
     let run: ChatRun | undefined;
@@ -149,7 +261,7 @@ it.each(["steer-document", ""])(
     vi.stubGlobal("requestAnimationFrame", () => 1);
     vi.stubGlobal("cancelAnimationFrame", () => {});
     vi.mocked(api.sessionMessages).mockImplementation(async () => history);
-    vi.mocked(api.chatSessions).mockImplementation(async () => [{
+    vi.mocked(api.chatSession).mockImplementation(async () => ({
       id: sessionId,
       documentId,
       title: "",
@@ -157,7 +269,7 @@ it.each(["steer-document", ""])(
       createdAt: startedAt,
       updatedAt: startedAt,
       latestRun: run,
-    }]);
+    }));
     vi.mocked(api.startChatRun).mockImplementation(async (_doc, _session, input) => {
       run = {
         id: "active-run",
@@ -211,10 +323,11 @@ it.each(["steer-document", ""])(
         return { ...instruction, status: "queued" };
       },
     );
-    const session = getChatSession(documentId, sessionId);
+    const session = getChatSession(sessionId);
     await session.load();
     await expect(session.sendInstruction("too early")).rejects.toThrow();
     const sending = session.send({
+      focusedDocumentId: documentId,
       provider: "api",
       prompt: "original",
       context: "",
@@ -222,9 +335,11 @@ it.each(["steer-document", ""])(
       attachments: [],
     });
     await watching;
-    const supplement = session.sendInstruction("  include citations  ");
+    const otherViewer = getChatSession(sessionId);
+    const supplement = otherViewer.sendInstruction("  include citations  ");
+    const duplicate = session.sendInstruction("include citations");
     expect(api.steerChatRun).toHaveBeenCalledWith(
-      documentId,
+      "",
       sessionId,
       "active-run",
       { id: expect.stringMatching(/^[0-9a-f]{32}$/), text: "include citations" },
@@ -237,7 +352,7 @@ it.each(["steer-document", ""])(
       });
     }
     acknowledge();
-    await supplement;
+    await Promise.all([supplement, duplicate]);
     if (documentId) {
       expect(session.getSnapshot().pending).toMatchObject({
         draft: "partial draft",
@@ -296,17 +411,15 @@ it("cancels a continuation accepted after the viewer was stopped", async () => {
       createdAt: "now",
     },
   ]);
-  vi.mocked(api.chatSessions).mockImplementation(async () => [
-    {
-      id: "cancel-session",
-      documentId: "cancel-doc",
-      title: "",
-      provider: "api",
-      createdAt: "",
-      updatedAt: "",
-      latestRun: run,
-    },
-  ]);
+  vi.mocked(api.chatSession).mockImplementation(async () => ({
+    id: "cancel-session",
+    documentId: "cancel-doc",
+    title: "",
+    provider: "api",
+    createdAt: "",
+    updatedAt: "",
+    latestRun: run,
+  }));
   vi.mocked(watchChatRun).mockImplementation(
     async (_doc, _session, _run, _signal, emit) => {
       emit({ event: "error", data: { error: "502" } });
@@ -323,7 +436,7 @@ it("cancels a continuation accepted after the viewer was stopped", async () => {
     run = { ...run, status: "cancelled", resumable: true };
     return { ok: true };
   });
-  const session = getChatSession("cancel-doc", "cancel-session");
+  const session = getChatSession("cancel-session");
   await session.load();
   await vi.waitFor(() => expect(session.getSnapshot().busy).toBe(false));
   const continuing = session.continueRun();
@@ -335,7 +448,7 @@ it("cancels a continuation accepted after the viewer was stopped", async () => {
   await continuing;
   await vi.waitFor(() =>
     expect(api.cancelChatRun).toHaveBeenCalledWith(
-      "cancel-doc",
+      "",
       "cancel-session",
       "pending-run",
     ),
@@ -372,19 +485,17 @@ it("preserves a continuation 409 instead of replacing it with a failed status lo
       createdAt: "now",
     },
   ]);
-  vi.mocked(api.chatSessions).mockImplementation(async () => {
+  vi.mocked(api.chatSession).mockImplementation(async () => {
     if (rejected) throw new Error("status temporarily offline");
-    return [
-      {
-        id: "binding-session",
-        documentId: "binding-doc",
-        title: "",
-        provider: "api",
-        createdAt: "",
-        updatedAt: "",
-        latestRun: run,
-      },
-    ];
+    return {
+      id: "binding-session",
+      documentId: "binding-doc",
+      title: "",
+      provider: "api",
+      createdAt: "",
+      updatedAt: "",
+      latestRun: run,
+    };
   });
   vi.mocked(watchChatRun).mockImplementation(
     async (_doc, _session, _run, _signal, emit) => {
@@ -400,7 +511,7 @@ it("preserves a continuation 409 instead of replacing it with a failed status lo
       409,
     );
   });
-  const session = getChatSession("binding-doc", "binding-session");
+  const session = getChatSession("binding-session");
   await session.load();
   await vi.waitFor(() => expect(session.getSnapshot().busy).toBe(false));
   await session.continueRun();

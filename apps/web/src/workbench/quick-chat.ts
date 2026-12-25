@@ -24,8 +24,7 @@ export function toggleQuickChat(trigger: HTMLElement) {
   const { open, session } = useQuickChat.getState();
   if (open) return closeQuickChat();
   const rect = trigger.getBoundingClientRect();
-  const running =
-    !!session && getChatSession("", session.id).getSnapshot().busy;
+  const running = !!session && getChatSession(session.id).getSnapshot().busy;
   useQuickChat.setState({
     open: true,
     trigger,

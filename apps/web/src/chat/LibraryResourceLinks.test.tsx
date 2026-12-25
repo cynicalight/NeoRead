@@ -9,8 +9,8 @@ import { openLinkTarget } from "../store";
 import {
   GroupedLibraryResourceLinks,
   LibraryResourceScope,
-  withEarlierResources,
 } from "./LibraryResourceLinks";
+import { LibraryResourceSession, withEarlierResources } from "./citations";
 import { MessageMarkdown } from "./MessageMarkdown";
 import { ToolActivities } from "./ToolActivities";
 
@@ -75,12 +75,12 @@ it("opens a verified passage from either the Work card or the model reply", asyn
     vi.mocked(api.resolveLibraryPassage).mockResolvedValue(location);
     await act(async () =>
       root.render(
-        <>
+        <LibraryResourceSession value="source-session">
           <ToolActivities tools={[tool]} />
           <LibraryResourceScope tools={[tool]}>
             <MessageMarkdown content="本地出处 [R1]，不存在的编号 [R999]。" />
           </LibraryResourceScope>
-        </>,
+        </LibraryResourceSession>,
       ),
     );
     const button = Array.from(host.querySelectorAll("button")).find(
@@ -94,8 +94,13 @@ it("opens a verified passage from either the Work card or the model reply", asyn
     expect(citation).not.toBeNull();
     await act(async () => citation!.click());
     expect(openLinkTarget).toHaveBeenCalledTimes(2);
+    expect(openLinkTarget).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      id: passage.documentId,
+      chatSessionId: "source-session",
+    }));
     expect(openLinkTarget).toHaveBeenLastCalledWith({
       id: passage.documentId,
+      chatSessionId: "source-session",
       annotation: undefined,
       location,
     });
@@ -109,6 +114,7 @@ it("opens a verified passage from either the Work card or the model reply", asyn
     );
     expect(openLinkTarget).toHaveBeenLastCalledWith({
       id: annotation.documentId,
+      chatSessionId: "source-session",
       annotation: "mark-1",
       location: undefined,
     });

@@ -926,10 +926,12 @@ export interface Message {
   readingLocation?: DocumentLocation;
   attachments?: ImageAttachment[];
   context?: string;
+  /** Optional explicit scope, independent of the document being read. */
   libraries?: LibraryMode[];
   documentIds?: string[];
   references?: SourceReference[];
   id: string;
+  /** The document being read on this turn, or empty in the workbench. */
   documentId: string;
   role: "user" | "assistant";
   content: string;
@@ -1253,6 +1255,7 @@ export interface ChatRunInstruction {
 export interface ChatRun {
   id: string;
   sessionId: string;
+  /** The original question's document, including on continuation. */
   documentId: string;
   userMessageId: string;
   provider: string;
@@ -1270,15 +1273,16 @@ export interface ChatRun {
     workTimeline?: WorkTimelinePart[];
   };
 }
-export type ChatSessionMode = "chat" | "work";
 export type WorkPermission = "read-only" | "workspace-write" | "default" | "full-access";
 export interface DocumentChatSession {
-  mode?: ChatSessionMode;
   workDirectory?: string;
   workPermission?: WorkPermission;
   workExtensions?: boolean;
   id: string;
+  /** Historical origin, not the document for the next question. */
   documentId: string;
+  /** Associations for filtering the session list, not a tool scope. */
+  relatedDocumentIds?: string[];
   title: string;
   provider: string;
   createdAt: string;

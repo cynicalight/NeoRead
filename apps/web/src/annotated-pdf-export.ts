@@ -1,11 +1,61 @@
 import { t } from "./i18n";
 import { readPDFOutline } from "./readers/pdf-outline";
 import { buildNavigation } from "./navigation-model";
-import type { Document } from "@neoread/core";
+import type { Document, DocumentChatSession, Message } from "@neoread/core";
 import { api, publicationURL } from "@neoread/api";
 import workerURL from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { annotatedPDF } from "./readers/pdf-export";
 import { figureNotes } from "./readers/figure-notes";
+
+export type ExportSession = Pick<DocumentChatSession, "id" | "title" | "createdAt"> & {
+  legacyMessages?: Message[];
+};
+
+export async function documentExportSessions(
+  documentId: string,
+  signal: AbortSignal,
+): Promise<ExportSession[]> {
+  const sessions = await api.chatSessions(documentId, signal);
+  if (sessions.length) return sessions;
+  // Libraries predating sessions can still have answers linked to annotations.
+  signal.throwIfAborted();
+  const legacyMessages = (await api.messages(documentId, signal)).filter(
+    (message) => message.documentId === documentId,
+  );
+  const first = legacyMessages[0];
+  return first
+    ? [{ id: "", title: t("Agent 对话"), createdAt: first.createdAt, legacyMessages }]
+    : [];
+}
+
+export async function documentExportMessages(
+  documentId: string,
+  session: ExportSession,
+  signal: AbortSignal,
+) {
+  if (session.legacyMessages) return session.legacyMessages;
+  const history = await api.sessionMessages("", session.id, signal);
+  // Association selects conversations, not their individual turns.
+  return history.filter(
+    (message) => message.documentId === documentId &&
+      (!message.sessionId || message.sessionId === session.id),
+  );
+}
+
+async function annotationAnswers(documentId: string, ids: Set<string>, signal: AbortSignal) {
+  if (!ids.size) return {};
+  const sessions = await documentExportSessions(documentId, signal);
+  signal.throwIfAborted();
+  const histories = await Promise.all(
+    sessions.map((session) => documentExportMessages(documentId, session, signal)),
+  );
+  const answers: Record<string, string> = {};
+  for (const history of histories)
+    for (const message of history)
+      if (message.role === "assistant" && ids.has(message.id))
+        answers[message.id] = message.content;
+  return answers;
+}
 
 /**
  * A copy of the PDF with NeoRead's navigation (edited outline and bookmarks)
@@ -37,8 +87,11 @@ export async function annotatedPDFBlob(
     if (!response.ok) throw new Error(t("原文读取失败，请重试"));
     return response.blob();
   }
-  const [messages, blocks] = await Promise.all([
-    marks.length ? api.messages(doc.id, signal) : [],
+  const answerIds = new Set(marks.flatMap((mark) =>
+    mark.kind === "question" && mark.answerId ? [mark.answerId] : [],
+  ));
+  const [answers, blocks] = await Promise.all([
+    annotationAnswers(doc.id, answerIds, signal),
     api.blocks(doc.id, signal),
   ]);
   signal.throwIfAborted();
@@ -57,7 +110,7 @@ export async function annotatedPDFBlob(
     },
     marks,
     {
-      answers: Object.fromEntries(messages.map((m) => [m.id, m.content])),
+      answers,
       figures: new Set([...figureNotes(marks, blocks).values()].flat()),
       navigation: async (pdf) =>
         buildNavigation(

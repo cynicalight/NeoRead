@@ -649,13 +649,12 @@
 .workbench-compose-footer .workbench-compose-actions .model-select-trigger {
   gap: 0.25rem;
 }
-/* One row at any width: the tools keep their size and the model name
-   truncates. */
 .workbench-compose-footer {
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
-.workbench-compose-footer .workbench-compose-tools {
-  flex-shrink: 0;
+.workbench-compose-footer .workbench-compose-actions {
+  flex: 1 1 6rem;
+  justify-content: flex-end;
 }
 
 @media (max-width: 720px) {
