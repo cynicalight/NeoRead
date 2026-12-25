@@ -312,6 +312,8 @@
   "关闭会丢弃未发送的内容和未保存的批注，已保存的记录不会受影响。": "Closing discards unsent text and unsaved annotations. Saved records are not affected.",
   "上一处（{{shortcut}}）": "Previous spot ({{shortcut}})",
   "上一处": "Previous spot",
+  "下一处（{{shortcut}}）": "Next spot ({{shortcut}})",
+  "下一处": "Next spot",
   "添加书签": "Add bookmark",
   "总结当前章节": "Summarize this chapter",
   "总结当前页面": "Summarize this page",

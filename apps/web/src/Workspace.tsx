@@ -35,6 +35,7 @@ import { createPortal } from "react-dom";
 import {
   Languages,
   ArrowLeft,
+  ArrowRight,
   BookOpen,
   FolderOpen,
   PanelLeft,
@@ -130,7 +131,10 @@ import {
 } from "./readers/figure-notes";
 import { readingContext } from "./chat/reading-context";
 import { referenceLabel } from "./references";
-import { ReferenceNavigation } from "./reference-navigation";
+import {
+  ReferenceNavigation,
+  watchReferenceScroll,
+} from "./reference-navigation";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { shownSelectionTools } from "./selection-tools";
 import { AnnotationToolbar, annotationLabels } from "./AnnotationToolbar";
@@ -276,7 +280,8 @@ export function Workspace({
     () => (adapter ? new ReferenceNavigation(adapter) : undefined),
     [adapter],
   );
-  const [returnLocation, setReturnLocation] = useState<DocumentLocation>();
+  const [referenceVisit, setReferenceVisit] = useState(0);
+  const showReferenceButtons = () => setReferenceVisit((visit) => visit + 1);
   const [linkPreview, setLinkPreview] = useState<LinkPreview | null>(null);
   const navigationRef = useRef(referenceNavigation);
   navigationRef.current = referenceNavigation;
@@ -289,17 +294,17 @@ export function Workspace({
         if (!(await adapter.focusReference?.(location, text)))
           await adapter.goTo(location);
       });
-      setReturnLocation(referenceNavigation.origin);
+      showReferenceButtons();
     } finally {
       setReferenceBusy(false);
     }
   };
-  const returnFromReference = async () => {
-    if (!referenceNavigation) return;
+  const moveReference = async (direction: "back" | "forward") => {
+    if (!referenceNavigation || referenceNavigation.busy) return;
     setReferenceBusy(true);
     try {
-      await referenceNavigation.back();
-      setReturnLocation(referenceNavigation.origin);
+      await referenceNavigation.move(direction);
+      showReferenceButtons();
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -456,6 +461,12 @@ export function Workspace({
     null,
   );
   const readingPane = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!referenceVisit || !readingPane.current) return;
+    return watchReferenceScroll(readingPane.current, () =>
+      setReferenceVisit(0),
+    );
+  }, [referenceVisit, referenceNavigation]);
   const [sessionCatalog, setSessionCatalog] = useState<{
     documentId: string;
     items: DocumentChatSession[];
@@ -661,10 +672,13 @@ export function Workspace({
   const bindings = useBindings();
   useShortcut(
     "returnLocation",
-    () => {
-      if (returnLocation && !referenceBusy) void returnFromReference();
-    },
-    active && !!returnLocation,
+    () => void moveReference("back"),
+    active && !!referenceNavigation?.canBack,
+  );
+  useShortcut(
+    "forwardLocation",
+    () => void moveReference("forward"),
+    active && !!referenceNavigation?.canForward,
   );
   useShortcut(
     "search",
@@ -771,7 +785,6 @@ export function Workspace({
     // The outline, tabs and panels follow the reader; keep their re-render
     // interruptible so it never delays the reader's own paint.
     startTransition(() => setLocation(next));
-    if (navigationRef.current?.settle()) setReturnLocation(undefined);
     if (next.type === "pdf") setPageInput(String(next.page));
     if (next.type === "pdf") pdfProgress.current = savePDFProgress(next);
     scheduleProgress(
@@ -1779,7 +1792,7 @@ export function Workspace({
   const overviewLabel = t("文档概要");
   const actions = (
     <div className="toolbar-actions">
-      {returnLocation && (
+      {referenceVisit > 0 && referenceNavigation?.canBack && (
         <Button
           variant="outline"
           size="sm"
@@ -1787,10 +1800,24 @@ export function Workspace({
           title={t("上一处（{{shortcut}}）", {
             shortcut: label(bindings.returnLocation),
           })}
-          onClick={() => void returnFromReference()}
+          onClick={() => void moveReference("back")}
         >
           <ArrowLeft className="size-3" />
           {t("上一处")}
+        </Button>
+      )}
+      {referenceVisit > 0 && referenceNavigation?.canForward && (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={referenceBusy}
+          title={t("下一处（{{shortcut}}）", {
+            shortcut: label(bindings.forwardLocation),
+          })}
+          onClick={() => void moveReference("forward")}
+        >
+          {t("下一处")}
+          <ArrowRight className="size-3" />
         </Button>
       )}
       <div ref={setReadingToolbar} data-tour="reading-modes" />
@@ -2361,8 +2388,10 @@ export function Workspace({
                       ),
                     linkPreview: setLinkPreview,
                     internalLink: (origin) => {
-                      navigationRef.current?.remember(origin);
-                      setReturnLocation(navigationRef.current?.origin);
+                      if (!navigationRef.current || navigationRef.current.busy)
+                        return;
+                      navigationRef.current.remember(origin);
+                      showReferenceButtons();
                     },
                     blockAction,
                     epubBlockAction,
