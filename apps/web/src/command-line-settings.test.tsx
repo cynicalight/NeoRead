@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CommandLineStatus } from "@neoread/core";
 import { CommandLineSettings } from "./CommandLineSettings";
+import { setLanguage } from "./i18n";
 
 let root: Root;
 let host: HTMLDivElement;
@@ -37,6 +38,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  await setLanguage("zh");
   vi.unstubAllGlobals();
 });
 
@@ -87,10 +89,26 @@ it("shows the binary in development builds and errors in place", async () => {
   expect(host.querySelector('[role="status"]')?.textContent).toBe("已取消");
 });
 
-it("tells Windows users to open a new terminal", async () => {
-  desktop(status({ location: "C:\\NeoRead\\resources\\bin" }), "win32");
-  await render();
-  expect(host.textContent).toContain("将加入当前用户的 PATH");
-  await act(async () => button().click());
-  expect(host.textContent).toContain("新打开的终端");
-});
+it.each([
+  [
+    "zh",
+    "将加入当前用户的 PATH",
+    "已加入 PATH，新打开的终端可以运行 neoread。",
+  ],
+  [
+    "en",
+    "Will be added to the current user's PATH",
+    "Added to PATH. Newly opened terminals can run neoread.",
+  ],
+] as const)(
+  "shows the Windows command before and after install (%s)",
+  async (language, hint, notice) => {
+    await setLanguage(language);
+    desktop(status({ location: "C:\\NeoRead\\resources\\bin" }), "win32");
+    await render();
+    expect(host.querySelector("code")?.textContent).toBe("neoread");
+    expect(host.textContent).toContain(hint);
+    await act(async () => button().click());
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(notice);
+  },
+);
