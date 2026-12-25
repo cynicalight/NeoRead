@@ -7,6 +7,8 @@ import {
 import {
   Highlighter,
   MousePointer2,
+  PenLine,
+  Undo2,
   StickyNote,
   Underline,
 } from "lucide-react";
@@ -38,6 +40,7 @@ const tools: {
   { value: "highlight", label: () => t("高亮"), icon: Highlighter },
   { value: "underline", label: () => t("下划线"), icon: Underline },
   { value: "note", label: () => t("批注"), icon: StickyNote },
+  { value: "ink", label: () => t("画笔"), icon: PenLine },
 ];
 
 /** Tooltips and the color popover open away from the docked edge. */
@@ -110,6 +113,10 @@ export function AnnotationToolDock({
   color,
   onTool,
   onColor,
+  canDraw,
+  width,
+  onWidth,
+  onUndo,
 }: {
   pane: RefObject<HTMLDivElement | null>;
   position: AnnotationToolbarPosition;
@@ -117,6 +124,10 @@ export function AnnotationToolDock({
   color: string;
   onTool: (tool: AnnotationTool) => void;
   onColor: (color: string) => void;
+  canDraw: boolean;
+  width: number;
+  onWidth: (value: number) => void;
+  onUndo: () => void;
 }) {
   const [style, setStyle] = useState<CSSProperties>();
   const [colorsOpen, setColorsOpen] = useState(false);
@@ -185,24 +196,44 @@ export function AnnotationToolDock({
           )
         }
       >
-        {tools.map(({ value, label, icon: Icon }) => (
-          <Tooltip key={value}>
-            <TooltipTrigger
-              render={
-                <ToggleGroupItem
-                  value={value}
-                  aria-label={label()}
-                  className="annotation-tool"
-                />
-              }
-            >
-              <Icon />
-            </TooltipTrigger>
-            <TooltipContent side={side}>{label()}</TooltipContent>
-          </Tooltip>
-        ))}
+        {tools
+          .filter((item) => canDraw || item.value !== "ink")
+          .map(({ value, label, icon: Icon }) => (
+            <Tooltip key={value}>
+              <TooltipTrigger
+                render={
+                  <ToggleGroupItem
+                    value={value}
+                    aria-label={label()}
+                    className="annotation-tool"
+                  />
+                }
+              >
+                <Icon />
+              </TooltipTrigger>
+              <TooltipContent side={side}>{label()}</TooltipContent>
+            </Tooltip>
+          ))}
       </ToggleGroup>
       <span className="annotation-tool-divider" aria-hidden />
+      {tool === "ink" && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                className="annotation-tool"
+                aria-label={t("撤销上一笔")}
+                onClick={onUndo}
+              />
+            }
+          >
+            <Undo2 />
+          </TooltipTrigger>
+          <TooltipContent side={side}>{t("撤销上一笔")}</TooltipContent>
+        </Tooltip>
+      )}
       <Popover open={colorsOpen} onOpenChange={setColorsOpen}>
         <Tooltip>
           <TooltipTrigger
@@ -227,6 +258,29 @@ export function AnnotationToolDock({
           <TooltipContent side={side}>{t("标注颜色")}</TooltipContent>
         </Tooltip>
         <PopoverContent side={side} className="w-auto p-1.5">
+          {tool === "ink" && (
+            <ToggleGroup
+              className="mb-1"
+              aria-label={t("画笔粗细")}
+              value={[String(width)]}
+              onValueChange={(values) => {
+                if (values[0]) onWidth(Number(values[0]));
+              }}
+            >
+              {[1, 2, 4, 6].map((size) => (
+                <ToggleGroupItem
+                  key={size}
+                  value={String(size)}
+                  aria-label={size + " pt"}
+                >
+                  <span
+                    className="w-5 rounded-full bg-current"
+                    style={{ height: size }}
+                  />
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+          )}
           <ColorSwatches
             action={t("标注颜色")}
             current={color}
