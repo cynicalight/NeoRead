@@ -1627,6 +1627,21 @@ it("folds page notes once per group, with independent keyboard and toolbar contr
       expect.objectContaining({ text: "注释p1-b6" }),
     );
     window.getSelection()!.removeAllRanges();
+    const createRange = document.createRange.bind(document);
+    const ranges = vi.spyOn(document, "createRange").mockImplementation(() =>
+      Object.assign(createRange(), {
+        getBoundingClientRect: () => new DOMRect(200, 100, 80, 20),
+      }),
+    );
+    try {
+      await act(async () =>
+        note.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })),
+      );
+      expect(window.getSelection()?.toString()).toBe("注释p1-b6");
+    } finally {
+      ranges.mockRestore();
+      window.getSelection()!.removeAllRanges();
+    }
     await press("脚注 5,6");
   }
 });

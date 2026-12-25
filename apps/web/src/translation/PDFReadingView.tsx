@@ -1862,7 +1862,6 @@ export function PDFReadingView({
                             className="pdf-footnote-panel"
                             data-footnote={group.id}
                             onClick={(event) => event.stopPropagation()}
-                            onDoubleClick={(event) => event.stopPropagation()}
                           >
                             {group.notes.map((note) => {
                               const translation = byId.get(note.id);
