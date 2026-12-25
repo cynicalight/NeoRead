@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type { Annotation } from "@neoread/core";
 import { api } from "@neoread/api";
 import { toast } from "sonner";
@@ -8,11 +8,28 @@ export function useAnnotationUndo(
   documentId: string,
   onUndone: (annotations: Annotation[]) => void,
   blocked: () => boolean,
+  ink = false,
 ) {
-  const live = useRef({ onUndone, blocked });
-  live.current = { onUndone, blocked };
+  const live = useRef({ onUndone, blocked, ink });
+  live.current = { onUndone, blocked, ink };
+  const current = useRef("");
+  const undo = useCallback(() => {
+    if (live.current.blocked()) return;
+    const result = live.current.ink
+      ? api.undoAnnotation(documentId, "ink")
+      : api.undoAnnotation(documentId);
+    void result
+      .then((value) => {
+        if (current.current === documentId && value.undone)
+          live.current.onUndone(value.annotations);
+      })
+      .catch((error) => {
+        if (current.current === documentId)
+          toast.error((error as Error).message);
+      });
+  }, [documentId]);
   useEffect(() => {
-    let active = true;
+    current.current = documentId;
     const key = (event: KeyboardEvent) => {
       if (event.defaultPrevented || !annotationUndoShortcut(event)) return;
       const target =
@@ -27,20 +44,13 @@ export function useAnnotationUndo(
       if (live.current.blocked()) return;
       event.preventDefault();
       if (event.repeat) return;
-      void api
-        .undoAnnotation(documentId)
-        .then((result) => {
-          if (active && result.undone)
-            live.current.onUndone(result.annotations);
-        })
-        .catch((error) => {
-          if (active) toast.error((error as Error).message);
-        });
+      undo();
     };
     window.addEventListener("keydown", key);
     return () => {
-      active = false;
+      current.current = "";
       window.removeEventListener("keydown", key);
     };
-  }, [documentId]);
+  }, [documentId, undo]);
+  return undo;
 }

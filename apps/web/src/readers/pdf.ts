@@ -848,6 +848,9 @@ export class PDFReaderAdapter implements ReaderAdapter {
   getSelection() {
     return this.selection;
   }
+  setInkTool(tool?: Parameters<NonNullable<ReaderAdapter["setInkTool"]>>[0]) {
+    this.annotationLayer.ink.setTool(tool);
+  }
   async highlight(annotations: Annotation[]) {
     this.annotationLayer.setAnnotations(annotations);
   }

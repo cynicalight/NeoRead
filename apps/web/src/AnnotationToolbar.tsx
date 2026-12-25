@@ -13,6 +13,7 @@ import { ColorSwatches } from "./ColorSwatches";
 import { selectionToolLabel } from "./selection-tools";
 
 export const annotationLabels = () => ({
+  ink: t("画笔"),
   highlight: t("高亮"),
   underline: t("下划线"),
   note: t("批注", { context: "kind" }),
@@ -21,6 +22,7 @@ export const annotationLabels = () => ({
 });
 
 const deleteLabels = () => ({
+  ink: t("删除笔迹"),
   highlight: t("删除高亮"),
   underline: t("删除下划线"),
   note: t("删除批注"),
