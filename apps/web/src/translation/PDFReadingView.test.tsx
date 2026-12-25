@@ -1318,6 +1318,27 @@ async function renderReflowView(
     "reflow",
   );
 }
+it("restores a saved reflow position inside a folded note", async () => {
+  Element.prototype.getAnimations = () => [];
+  const bounds = { x: 0.1, y: 0.7, width: 0.8, height: 0.05 };
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await renderReflowView(
+    defaultTheme,
+    [
+      { id: "p1-b2", page: 1, label: "text", bounds, text: "Example⁵." },
+      { id: "p1-b5", page: 1, label: "footnote", bounds, text: "5 Note." },
+    ],
+    [],
+    undefined,
+    { type: "pdf", page: 1, reflowPosition: { page: 1, blockId: "p1-b5" } },
+  );
+  await vi.waitFor(() =>
+    expect(
+      host.querySelector('[data-reflow-block="p1-b5"]')?.textContent,
+    ).toContain("5 Note."),
+  );
+});
 it("folds page notes once per group, with independent keyboard and toolbar controls", async () => {
   Element.prototype.getAnimations = () => [];
   const bounds = { x: 0.1, y: 0.7, width: 0.8, height: 0.05 };
@@ -1364,6 +1385,13 @@ it("folds page notes once per group, with independent keyboard and toolbar contr
           .querySelector<HTMLButtonElement>(`[aria-label="${name}"]`)!
           .click(),
       );
+    // The previous mode ended on the second note, so restoring it must reopen the group.
+    if (mode !== "译文") {
+      expect(
+        host.querySelector('[data-translation-block="p1-b6"]')?.textContent,
+      ).toBe("注释p1-b6");
+      await press("脚注 5,6");
+    }
     expect(host.querySelector('[data-translation-block="p1-b5"]')).toBeNull();
     expect(host.textContent).toContain("注释p1-b8");
     await press("脚注 5,6");
@@ -1375,6 +1403,14 @@ it("folds page notes once per group, with independent keyboard and toolbar contr
         (el) => el.textContent,
       ),
     ).toEqual(["注释p1-b5", "注释p1-b6"]);
+    if (mode !== "重排") {
+      const note = panel.querySelector('[data-translation-block="p1-b5"]')!;
+      await act(async () =>
+        note.dispatchEvent(new MouseEvent("pointerover", { bubbles: true })),
+      );
+      expect(note.querySelector('[aria-label="重新翻译此段"]')).not.toBeNull();
+      expect(note.querySelector('[data-block-action="copy"]')).not.toBeNull();
+    }
     const sources = panel.querySelectorAll("[data-reflow-source]");
     expect(sources).toHaveLength(mode === "重排" ? 2 : 0);
     if (mode === "重排") {

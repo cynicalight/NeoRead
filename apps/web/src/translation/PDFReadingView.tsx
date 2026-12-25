@@ -641,6 +641,13 @@ export function PDFReadingView({
     settled.cancel();
     input(mode === "translation" || reflow ? "translation" : "source");
   };
+  // A folded note has no measurable node until its group has mounted.
+  const revealNote = (blockId: string) => {
+    const group = notes.hidden.get(blockId);
+    if (!group || openNotes.includes(group)) return;
+    setOpenNotes((open) => (open.includes(group) ? open : [...open, group]));
+    return layoutSettled();
+  };
   const go = async (location: DocumentLocation, jump = false) => {
     startJump();
     const operation = explicitFocus.current.operation;
@@ -648,13 +655,9 @@ export function PDFReadingView({
     if (location.type !== "pdf") return;
     const block = locationBlock(location);
     if (block) {
-      // An explicit jump must mount the note before measuring its position.
-      const group = notes.hidden.get(block.id);
-      if (group && !openNotes.includes(group)) {
-        setOpenNotes((open) =>
-          open.includes(group) ? open : [...open, group],
-        );
-        await layoutSettled();
+      const mounting = revealNote(block.id);
+      if (mounting) {
+        await mounting;
         if (operation !== explicitFocus.current.operation) return;
       }
       const anchor = {
@@ -1039,6 +1042,11 @@ export function PDFReadingView({
     const restoringSource = sourceOperation !== undefined;
     const restore = async () => {
       if (!pendingRestore.current) return;
+      const mounting = anchor && revealNote(anchor.blockId);
+      if (mounting) {
+        await mounting;
+        if (cancelled || operation !== explicitFocus.current.operation) return;
+      }
       if (reflow) {
         restoreReflow();
         return;
@@ -1822,9 +1830,24 @@ export function PDFReadingView({
                                 />
                               );
                               return (
-                                <div
+                                <section
                                   key={note.id}
                                   className="pdf-footnote-text"
+                                  onPointerEnter={
+                                    reflow
+                                      ? undefined
+                                      : (event) =>
+                                          rowEvents.pointer(event, note.id)
+                                  }
+                                  onPointerMove={
+                                    reflow
+                                      ? undefined
+                                      : (event) =>
+                                          rowEvents.pointer(event, note.id)
+                                  }
+                                  onPointerLeave={
+                                    reflow ? undefined : rowEvents.leave
+                                  }
                                   data-reflow-block={
                                     reflow ? note.id : undefined
                                   }
@@ -1849,7 +1872,7 @@ export function PDFReadingView({
                                   ) : (
                                     source
                                   )}
-                                </div>
+                                </section>
                               );
                             })}
                           </ScrollArea>

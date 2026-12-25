@@ -198,6 +198,18 @@
 .pdf-footnote-panel > [data-slot="scroll-area-viewport"] {
   max-height: 33vh;
 }
+.translation-document section.pdf-footnote-text {
+  margin-bottom: 0;
+}
+/* Keep the shared toolbar inside the note's clipped scroll viewport. */
+.pdf-footnote-text[data-translation-block] {
+  padding-top: 28px;
+}
+.pdf-footnote-text .translation-block-actions .block-actions {
+  top: 0;
+  bottom: auto;
+  right: 0;
+}
 .pdf-footnote-text + .pdf-footnote-text {
   margin-block-start: 0.6em;
 }

@@ -13,6 +13,9 @@ const block = (id: string, text: string, label = "text"): PDFBlock => ({
 it.each([
   ["10^{20}.", "20"],
   ["A value d^{2}.", "2"],
+  ["Area in cm².", "2"],
+  ["Volume 12mm³.", "3"],
+  ["Area in km^{2}.", "2"],
   ["Data 5.", "5"],
   ["Data⁵,⁶.", "5"],
   ["One⁵. More⁵.", "5"],

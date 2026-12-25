@@ -27,6 +27,10 @@ const marker = new RegExp(
   "gu",
 );
 const proseEnd = /(?:[\p{L}]{2,}|[\p{Script=Han}。！？.!?）)])\s*$/u;
+const unitEnd =
+  /(?:^|[^a-zA-Z])(?:[kmcdhnuµμfpyz]m|dam|in|ft|yd|mi|ha|kg|ms|Hz|Pa|kPa|MPa|kW|mol|rad)\s*$/u;
+const proseBoundary = (before: string) =>
+  proseEnd.test(before) && !unitEnd.test(before);
 
 // Layout supplies the superscript evidence. A translated sentence may only
 // retain the digits, so insist on an isolated marker at a prose boundary.
@@ -42,7 +46,7 @@ function locate(parts: string[], numbers: string): Marker | undefined {
         after = text.slice(end);
       if (
         !/^(?:\s*$|\s*[.,;:!?。！？；，、：)）])/u.test(after) ||
-        !proseEnd.test(before) ||
+        !proseBoundary(before) ||
         /(?:^|\s)(?:Fig(?:ure)?|Table|Section|Eq|图|表|第)\s*$/iu.test(
           before,
         ) ||
@@ -92,7 +96,7 @@ export function pdfFootnotes(
         }
         // Avoid exponents, e.g. d^{2}, 10^{20}, and partial groups.
         if (
-          !proseEnd.test(text.slice(0, match.index)) ||
+          !proseBoundary(text.slice(0, match.index)) ||
           /^\s*[,，]\s*(?:\^|[⁰¹²³⁴⁵⁶⁷⁸⁹\d])/.test(
             text.slice(match.index + match[0].length),
           )
