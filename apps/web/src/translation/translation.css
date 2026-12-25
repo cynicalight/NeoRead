@@ -246,11 +246,6 @@
   bottom: 100%;
   z-index: 2;
 }
-.translation-document
-  section.pdf-footnote-text:has(.pdf-footnote-actions-trigger:focus-visible) {
-  outline: 1px solid var(--primary);
-  outline-offset: -1px;
-}
 .pdf-footnote-text + .pdf-footnote-text {
   margin-block-start: 0.25em;
 }
@@ -408,6 +403,18 @@
   border-radius: 4px;
   outline: 1px solid rgb(88 122 104 / 30%);
   box-shadow: 0 0 0 3px rgb(97 137 113 / 3%);
+}
+/* The note fills its scrollport. Keep the stroke inside the same rounded
+   box so clipping cannot leave only the corners of an outer outline. */
+.translation-document section.pdf-footnote-text[data-hovered] {
+  background: var(--primary-5);
+  outline-offset: -1px;
+  outline: 1px solid var(--primary-10);
+  box-shadow: none;
+}
+.translation-document
+  section.pdf-footnote-text:has(.pdf-footnote-actions-trigger:focus-visible) {
+  outline-color: var(--primary);
 }
 .translation-document [data-translation-block][data-search-hit] {
   background: var(--primary-10);
