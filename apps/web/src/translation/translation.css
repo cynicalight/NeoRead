@@ -364,13 +364,30 @@
   outline: 0.5px solid var(--primary-10);
 }
 
-.epub-reading,
-.pdf-reading {
-  --sentence-hover-background: var(--primary-10);
+/* PDF sentence overlays are attached to body, outside the reader host. */
+:root[data-custom-hover] {
+  --sentence-hover-background: color-mix(
+    in srgb,
+    var(--reader-hover) 28%,
+    transparent
+  );
 }
 
 .neoread-sentence-hover-mark {
-  background: var(--primary-10);
+  background: var(--sentence-hover-background, var(--primary-10));
+}
+
+:root[data-custom-hover] .neoread-block-hover:not(.neoread-block-focus),
+:root[data-custom-hover]
+  .translation-document
+  [data-translation-block][data-hovered]:not(
+    [data-focused],
+    [data-search-hit]
+  ) {
+  background: color-mix(in srgb, var(--reader-hover) 14%, transparent);
+  border-color: var(--sentence-hover-background);
+  outline-color: var(--sentence-hover-background);
+  box-shadow: none;
 }
 
 .neoread-block-focus[data-fading] {

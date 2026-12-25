@@ -116,7 +116,7 @@ export const settingsDestinations: SettingsDestination[] = [
       return t("外观");
     },
     keywords:
-      "主题 theme 深浅色 配色 颜色 主题色 brand 动态效果 animation motion",
+      "主题 theme 深浅色 配色 颜色 主题色 brand 阅读悬停高亮色 hover highlight 动态效果 animation motion",
   },
   {
     id: "settings-primary-language",

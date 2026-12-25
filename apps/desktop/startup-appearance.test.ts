@@ -12,6 +12,7 @@ it("passes only bounded appearance values through the preload argument", () => {
     systemDarkContrast: "soft",
     mode: "dark",
     brandColors: { black: "#00Aa11", light: "#12", unknown: "#112233" },
+    hoverColors: { dark: "#ff4400", black: "invalid" },
     prompt: "private settings",
   });
   expect(startupAppearanceFromArguments(["electron", argument])).toEqual({
@@ -21,6 +22,7 @@ it("passes only bounded appearance values through the preload argument", () => {
     systemDarkContrast: "soft",
     mode: "dark",
     brandColors: { black: "#00Aa11" },
+    hoverColors: { dark: "#ff4400" },
   });
   expect(argument).not.toContain("private");
   expect(
