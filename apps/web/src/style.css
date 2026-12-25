@@ -4519,6 +4519,24 @@ textarea.paper-title-input {
 .paper-chip:focus-within > [data-slot="button"]:last-child {
   opacity: 1;
 }
+.paper-chip[data-dragging] {
+  opacity: 0.4;
+}
+.paper-chip[data-drop]::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset-block: 2px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--primary);
+}
+.paper-chip[data-drop="before"]::before {
+  inset-inline-start: -3px;
+}
+.paper-chip[data-drop="after"]::before {
+  inset-inline-end: -3px;
+}
 :is(.paper-tag-chips, .paper-folder-chips) .paper-chip {
   position: relative;
 }

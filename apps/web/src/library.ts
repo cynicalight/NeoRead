@@ -7,6 +7,22 @@ export const tagKey = (name: string) =>
     .toLowerCase();
 export const sameTag = (a: string, b: string) => tagKey(a) === tagKey(b);
 
+/** Place `tag` right before or after `target`; the same list if nothing moves. */
+export function moveTag(
+  tags: string[],
+  tag: string,
+  target: string,
+  side: "before" | "after",
+) {
+  const from = tags.findIndex((item) => sameTag(item, tag));
+  if (from < 0 || sameTag(tag, target)) return tags;
+  const rest = tags.filter((_, i) => i !== from);
+  const at = rest.findIndex((item) => sameTag(item, target));
+  if (at < 0) return tags;
+  rest.splice(side === "after" ? at + 1 : at, 0, tags[from]);
+  return rest.every((item, i) => item === tags[i]) ? tags : rest;
+}
+
 export function displayTitleTranslation(doc: Document) {
   const translation = doc.metadata.translatedTitle?.trim();
   if (!translation) return;
