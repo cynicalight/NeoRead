@@ -50,8 +50,25 @@ import { resolveCardBlock, storedCard } from "../readers/card-blocks";
 const skipTargets =
   "a,button,input,textarea,[data-block-action],[data-annotation-preview]";
 type Mark = { annotation: Annotation; range: Range };
-const hit = (range: Range, x: number, y: number) =>
-  Array.from(range.getClientRects()).some((r) => inside(r, x, y));
+function visibleRects(range: Range) {
+  const rects = formulaAwareRects([range]);
+  const start = range.startContainer;
+  const viewport = (
+    start instanceof Element ? start : start.parentElement
+  )?.closest('.pdf-footnote-panel > [data-slot="scroll-area-viewport"]');
+  if (!viewport) return rects;
+  const clip = viewport.getBoundingClientRect();
+  const visible: DOMRect[] = [];
+  for (const rect of rects) {
+    const left = Math.max(rect.left, clip.left),
+      top = Math.max(rect.top, clip.top);
+    const width = Math.min(rect.right, clip.right) - left,
+      height = Math.min(rect.bottom, clip.bottom) - top;
+    if (width > 0 && height > 0)
+      visible.push(new DOMRect(left, top, width, height));
+  }
+  return visible;
+}
 
 /** Project saved ranges only while both sides are shown. Hover is independent. */
 export function useSentenceMarks(
@@ -113,7 +130,7 @@ export function useSentenceMarks(
     const rectsOf = (range: Range) => {
       let rects = geometry.get(range);
       if (!rects) {
-        rects = formulaAwareRects([range]);
+        rects = visibleRects(range);
         geometry.set(range, rects);
       }
       return rects;
@@ -637,7 +654,7 @@ export function useSentenceMarks(
       const target = event.target instanceof Element ? event.target : undefined;
       if (target?.closest(skipTargets)) return;
       const matches = allMarks().filter((m) =>
-        hit(m.range, event.clientX, event.clientY),
+        containsPoint(m.range, event.clientX, event.clientY),
       );
       if (!matches.length) return;
       event.preventDefault();

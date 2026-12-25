@@ -381,6 +381,52 @@ it("keeps legacy translated marks single-sided regardless of hover association",
     [...registry.keys()].some((name) => name.includes("-underline-")),
   ).toBe(false);
 });
+it("only hovers and opens the visible portion of a clipped footnote mark", async () => {
+  const annotation: Annotation = {
+    id: "note",
+    documentId: "doc",
+    kind: "highlight",
+    quote: "翻译",
+    note: "note",
+    color: "#5b9fe8",
+    createdAt: "",
+    location: {
+      type: "pdf",
+      page: 1,
+      translation: {
+        blockId: t.blockId,
+        sourceHash: t.sourceHash,
+        sentenceIndexes: [0],
+        start: 0,
+        end: 2,
+      },
+    },
+  };
+  await act(async () =>
+    root.render(<App reflow pdfSurface annotations={[annotation]} />),
+  );
+  const pane = host.querySelector<HTMLElement>(".translation-document")!;
+  pane.classList.add("pdf-footnote-panel");
+  const viewport = pane.querySelector<HTMLElement>("section")!;
+  viewport.dataset.slot = "scroll-area-viewport";
+  viewport.getBoundingClientRect = () => new DOMRect(220, 0, 80, 20);
+  await pointer("[data-source-sentence]", "pointermove", 210);
+  expect(events.annotationHover).not.toHaveBeenCalledWith(
+    expect.objectContaining({ ids: ["note"] }),
+  );
+  await pointer("[data-source-sentence]", "pointerdown", 210, 1);
+  await pointer("[data-source-sentence]", "click", 210);
+  expect(events.annotation).not.toHaveBeenCalled();
+  await pointer("[data-sentence]", "pointermove", 230);
+  expect(events.annotationHover).toHaveBeenCalledWith(
+    expect.objectContaining({ ids: ["note"] }),
+  );
+  await pointer("[data-sentence]", "pointerdown", 230, 1);
+  await pointer("[data-sentence]", "click", 230);
+  expect(events.annotation).toHaveBeenCalledWith(
+    expect.objectContaining({ ids: ["note"] }),
+  );
+});
 it("does not project legacy source notes onto translated sentences", async () => {
   const a: Annotation = {
     id: "a",
