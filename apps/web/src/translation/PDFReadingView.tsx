@@ -536,13 +536,12 @@ export function PDFReadingView({
     const viewport = target.closest<HTMLElement>(
       '.pdf-footnote-panel > [data-slot="scroll-area-viewport"]',
     );
-    if (viewport) {
-      viewport.scrollTop +=
-        target.getBoundingClientRect().top -
-        viewport.getBoundingClientRect().top;
-    }
-    const r = target.getBoundingClientRect(),
+    // Position the content inside the note, then align only its visible box
+    // in the reader. A long note can span several reader heights.
+    const r = (viewport ?? target).getBoundingClientRect(),
       v = host.getBoundingClientRect();
+    if (viewport)
+      viewport.scrollTop += target.getBoundingClientRect().top - r.top;
     const top =
       host.scrollTop +
       r.top -

@@ -1428,26 +1428,54 @@ async function renderReflowView(
     "reflow",
   );
 }
-it("restores a saved reflow position inside a folded note", async () => {
+it("centers the visible viewport when restoring a long reflow note", async () => {
   Element.prototype.getAnimations = () => [];
   const bounds = { x: 0.1, y: 0.7, width: 0.8, height: 0.05 };
   await act(async () => root.unmount());
   root = createRoot(host);
-  await renderReflowView(
-    defaultTheme,
-    [
-      { id: "p1-b2", page: 1, label: "text", bounds, text: "Example⁵." },
-      { id: "p1-b5", page: 1, label: "footnote", bounds, text: "5 Note." },
-    ],
-    [],
-    undefined,
-    { type: "pdf", page: 1, reflowPosition: { page: 1, blockId: "p1-b5" } },
-  );
-  await vi.waitFor(() =>
-    expect(
-      host.querySelector('[data-reflow-block="p1-b5"]')?.textContent,
-    ).toContain("5 Note."),
-  );
+  const originalRect = HTMLElement.prototype.getBoundingClientRect;
+  const rect = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      if (this.matches(".translation-document"))
+        return new DOMRect(0, 0, 600, 800);
+      const pane = this.closest(".translation-document");
+      if (
+        pane &&
+        this.matches(
+          '.pdf-footnote-panel > [data-slot="scroll-area-viewport"], .pdf-footnote-text',
+        )
+      )
+        return new DOMRect(
+          0,
+          1200 - pane.scrollTop,
+          600,
+          this.matches(".pdf-footnote-text") ? 2000 : 240,
+        );
+      return originalRect.call(this);
+    });
+  try {
+    await renderReflowView(
+      defaultTheme,
+      [
+        { id: "p1-b2", page: 1, label: "text", bounds, text: "Example⁵." },
+        { id: "p1-b5", page: 1, label: "footnote", bounds, text: "5 Note." },
+      ],
+      [],
+      undefined,
+      { type: "pdf", page: 1, reflowPosition: { page: 1, blockId: "p1-b5" } },
+    );
+    await vi.waitFor(() =>
+      expect(
+        host.querySelector('[data-reflow-block="p1-b5"]')?.textContent,
+      ).toContain("5 Note."),
+    );
+    await vi.waitFor(() =>
+      expect(host.querySelector(".translation-document")?.scrollTop).toBe(920),
+    );
+  } finally {
+    rect.mockRestore();
+  }
 });
 it("folds page notes once per group, with independent keyboard and toolbar controls", async () => {
   Element.prototype.getAnimations = () => [];
