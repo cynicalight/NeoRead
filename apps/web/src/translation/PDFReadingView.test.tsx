@@ -1428,65 +1428,87 @@ async function renderReflowView(
     "reflow",
   );
 }
-it("centers the visible viewport when restoring a long reflow note", async () => {
-  Element.prototype.getAnimations = () => [];
-  const bounds = { x: 0.1, y: 0.7, width: 0.8, height: 0.05 };
-  await act(async () => root.unmount());
-  root = createRoot(host);
-  const originalRect = HTMLElement.prototype.getBoundingClientRect;
-  const rect = vi
-    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
-    .mockImplementation(function (this: HTMLElement) {
-      if (this.matches(".translation-document"))
-        return new DOMRect(0, 0, 600, 800);
-      const pane = this.closest(".translation-document");
-      if (
-        pane &&
-        this.matches(
-          '.pdf-footnote-panel > [data-slot="scroll-area-viewport"], .pdf-footnote-text',
+it.each(["reflow", "translation"] as const)(
+  "restores the visible viewport of a long %s note even when translations arrive late",
+  async (mode) => {
+    Element.prototype.getAnimations = () => [];
+    const bounds = { x: 0.1, y: 0.7, width: 0.8, height: 0.05 };
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    const originalRect = HTMLElement.prototype.getBoundingClientRect;
+    const rect = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.matches(".translation-document"))
+          return new DOMRect(0, 0, 600, 800);
+        const pane = this.closest(".translation-document");
+        if (
+          pane &&
+          this.matches(
+            '.pdf-footnote-panel > [data-slot="scroll-area-viewport"], .pdf-footnote-text',
+          )
         )
-      )
-        return new DOMRect(
-          0,
-          1200 - pane.scrollTop,
-          600,
-          this.matches(".pdf-footnote-text") ? 2000 : 240,
+          return new DOMRect(
+            0,
+            1200 - pane.scrollTop,
+            600,
+            this.matches(".pdf-footnote-text") ? 2000 : 240,
+          );
+        return originalRect.call(this);
+      });
+    try {
+      await renderView(
+        defaultTheme,
+        [
+          { id: "p1-b2", page: 1, label: "text", bounds, text: "Example⁵." },
+          { id: "p1-b5", page: 1, label: "footnote", bounds, text: "5 Note." },
+        ],
+        [],
+        undefined,
+        {
+          type: "pdf",
+          page: 1,
+          y: 0.7375,
+          reflowPosition: { page: 1, blockId: "p1-b5" },
+        },
+        mode,
+      );
+      if (mode === "translation") {
+        expect(host.querySelector(".pdf-footnote-panel")).toBeNull();
+        await act(async () =>
+          fixture.push!({
+            event: "snapshot",
+            data: [
+              {
+                blockId: "p1-b2",
+                sourceHash: "hash",
+                status: "complete",
+                sentences: [{ source: "Example⁵.", target: "示例 5。" }],
+              },
+            ],
+          }),
         );
-      return originalRect.call(this);
-    });
-  try {
-    await renderReflowView(
-      defaultTheme,
-      [
-        { id: "p1-b2", page: 1, label: "text", bounds, text: "Example⁵." },
-        { id: "p1-b5", page: 1, label: "footnote", bounds, text: "5 Note." },
-      ],
-      [],
-      undefined,
-      {
-        type: "pdf",
-        page: 1,
-        y: 0.7375,
-        reflowPosition: { page: 1, blockId: "p1-b5" },
-      },
-    );
-    await vi.waitFor(() =>
+      }
+      await vi.waitFor(() =>
+        expect(host.querySelector(".pdf-footnote-text")?.textContent).toContain(
+          "5 Note.",
+        ),
+      );
+      await vi.waitFor(() =>
+        expect(host.querySelector(".translation-document")?.scrollTop).toBe(
+          920,
+        ),
+      );
       expect(
-        host.querySelector('[data-reflow-block="p1-b5"]')?.textContent,
-      ).toContain("5 Note."),
-    );
-    await vi.waitFor(() =>
-      expect(host.querySelector(".translation-document")?.scrollTop).toBe(920),
-    );
-    expect(
-      host.querySelector(
-        '.pdf-footnote-panel > [data-slot="scroll-area-viewport"]',
-      )?.scrollTop,
-    ).toBeCloseTo(1380);
-  } finally {
-    rect.mockRestore();
-  }
-});
+        host.querySelector(
+          '.pdf-footnote-panel > [data-slot="scroll-area-viewport"]',
+        )?.scrollTop,
+      ).toBeCloseTo(1380);
+    } finally {
+      rect.mockRestore();
+    }
+  },
+);
 it("tracks the visible part of a long note and then the following paragraph", async () => {
   Element.prototype.getAnimations = () => [];
   const bounds = { x: 0.1, y: 0.5, width: 0.8, height: 0.25 };

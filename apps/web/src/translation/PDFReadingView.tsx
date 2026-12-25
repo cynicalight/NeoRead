@@ -1117,7 +1117,9 @@ export function PDFReadingView({
     reading.current = {
       blockId: block.id,
       fraction:
-        notes.hidden.has(block.id) && y !== undefined && block.bounds.height > 0
+        (block.label === "footnote" || block.label === "vision_footnote") &&
+        y !== undefined &&
+        block.bounds.height > 0
           ? Math.max(0, Math.min(1, (y - block.bounds.y) / block.bounds.height))
           : 0.5,
     };
@@ -1134,8 +1136,13 @@ export function PDFReadingView({
     scrollFrame.current = 0;
     pendingRestore.current = true;
     reflowRestored.current = false;
-    if (reading.current && !notes.hidden.has(reading.current.blockId))
-      reading.current = { ...reading.current, fraction: 0.5 };
+    if (reading.current) {
+      const label = blocks.find(
+        (b) => b.id === reading.current?.blockId,
+      )?.label;
+      if (label !== "footnote" && label !== "vision_footnote")
+        reading.current = { ...reading.current, fraction: 0.5 };
+    }
     engine?.cancelBlockFocus?.();
     setPopup(undefined);
     return () => {
@@ -1147,6 +1154,41 @@ export function PDFReadingView({
       engine?.cancelBlockFocus?.();
     };
   }, [readingMode, paneMode, active, doc.id]);
+  // A late translation snapshot can move notes after initial restoration.
+  // Ignore text-only updates and let active navigation own its scroll.
+  const previousParents = useRef(notes.parents);
+  useLayoutEffect(() => {
+    const before = previousParents.current;
+    if (before === notes.parents) return;
+    previousParents.current = notes.parents;
+    const anchor = reading.current;
+    if (
+      !active ||
+      !anchor ||
+      (mode === "source" && !reflow) ||
+      pendingRestore.current ||
+      selecting.current ||
+      explicitFocus.current.moving ||
+      translationMotion.current.moving
+    )
+      return;
+    let changed = before.size !== notes.parents.size;
+    if (!changed) {
+      for (const [id, parent] of before) {
+        if (notes.parents.get(id) !== parent) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (!changed) return;
+    const group = notes.hidden.get(anchor.blockId);
+    const parent =
+      group && !openNotes.has(group) && notes.parents.get(anchor.blockId);
+    void followTranslation(
+      parent ? { blockId: parent, fraction: 0.5 } : anchor,
+    );
+  });
   // Wait for the saved paragraph before restoring reflow progress.
   const reflowRestored = useRef(false);
   useLayoutEffect(() => {
