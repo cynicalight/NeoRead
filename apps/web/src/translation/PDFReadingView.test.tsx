@@ -138,6 +138,7 @@ vi.mock("../ReaderView", () => ({
 import { PDFReadingView } from "./PDFReadingView";
 import { EPUBBlockOverlay } from "../readers/epub-block-focus";
 let root: Root, host: HTMLDivElement;
+const originalGetAnimations = Element.prototype.getAnimations;
 const events = { location: vi.fn(), selection: vi.fn() };
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -269,6 +270,7 @@ it("retains PDF.js search on pages without parsed blocks", async () => {
 
 afterEach(async () => {
   await act(async () => root.unmount());
+  Element.prototype.getAnimations = originalGetAnimations;
   useReaderStore.getState().setTheme({ reducedMotion: false });
   host.remove();
   window.getSelection()?.removeAllRanges();
@@ -1316,6 +1318,76 @@ async function renderReflowView(
     "reflow",
   );
 }
+it("folds page notes once per group, with independent keyboard and toolbar controls", async () => {
+  Element.prototype.getAnimations = () => [];
+  const bounds = { x: 0.1, y: 0.7, width: 0.8, height: 0.05 };
+  const blocks = [
+    {
+      id: "p1-b2",
+      page: 1,
+      label: "text",
+      bounds,
+      text: "Example 5,6. More 7.",
+      mathText: "Example^{5,6}. More^{7}.",
+    },
+    ...[5, 6, 7, 8].map((n) => ({
+      id: `p1-b${n}`,
+      page: 1,
+      label: n === 6 ? "vision_footnote" : "footnote",
+      bounds,
+      text: `${n} Note ${n}.`,
+    })),
+  ];
+  await act(async () =>
+    fixture.push!({
+      event: "snapshot",
+      data: blocks.map((block, i) => ({
+        blockId: block.id,
+        sourceHash: "hash",
+        status: "complete",
+        sentences: i
+          ? [{ source: block.text, target: `注释${block.id}` }]
+          : [
+              { source: "Example 5,6.", target: "示例 5,6。" },
+              { source: "More 7.", target: "更多 7。" },
+            ],
+      })),
+    }),
+  );
+  await renderView(defaultTheme, blocks);
+  expect(host.querySelector("[data-footnote]")).toBeNull();
+  for (const mode of ["译文", "对照", "重排"]) {
+    await click(mode);
+    const press = async (name: string) =>
+      act(async () =>
+        host
+          .querySelector<HTMLButtonElement>(`[aria-label="${name}"]`)!
+          .click(),
+      );
+    expect(host.querySelector('[data-translation-block="p1-b5"]')).toBeNull();
+    expect(host.textContent).toContain("注释p1-b8");
+    await press("脚注 5,6");
+    expect(host.querySelectorAll(".pdf-footnote-panel")).toHaveLength(1);
+    expect(host.querySelector(".pdf-footnote-panel")?.textContent).toBe(
+      "注释p1-b5注释p1-b6",
+    );
+    await press("脚注 7");
+    expect(host.querySelectorAll(".pdf-footnote-panel")).toHaveLength(2);
+    await press("脚注 5,6");
+    expect(host.querySelector(".pdf-footnote-panel")?.textContent).toBe(
+      "注释p1-b7",
+    );
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    expect(host.querySelector(".pdf-footnote-panel")).toBeNull();
+    await press("展开全部脚注");
+    expect(host.querySelectorAll(".pdf-footnote-panel")).toHaveLength(2);
+    await press("收起全部脚注");
+    expect(host.querySelector(".pdf-footnote-panel")).toBeNull();
+  }
+});
+
 it("offers exactly four controlled modes with bilingual content only in reflow", async () => {
   const tabs = Array.from(host.querySelectorAll('[role="tab"]'));
   expect(tabs.map((tab) => tab.textContent)).toEqual([

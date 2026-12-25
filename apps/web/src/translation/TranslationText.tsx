@@ -1,10 +1,12 @@
 import { FormulaRow } from "./FormulaRow";
+import type { FootnoteGroup } from "./pdf-footnotes";
 import type { PDFBlock, TranslationBlock } from "@neoread/core";
 import { blockImageURL } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
 import { BlockActions } from "../BlockActions";
 import { paragraphTools, preservedLabels } from "./paragraph-tools";
 import {
+  Fragment,
   lazy,
   Suspense,
   useEffect,
@@ -197,12 +199,67 @@ function sourceText(
     ),
   );
 }
+type Footnotes = {
+  groups: FootnoteGroup[];
+  open: readonly string[];
+  toggle: (id: string) => void;
+};
+
+function renderSentence(
+  text: string,
+  sentence: number,
+  side: "source" | "target",
+  footnotes: Footnotes | undefined,
+  render: (text: string) => ReactNode,
+) {
+  if (!footnotes) return render(text);
+  const markers = footnotes.groups
+    .flatMap((group) => {
+      const mark = group[side];
+      return mark?.sentence === sentence ? [{ ...mark, id: group.id }] : [];
+    })
+    .sort((a, b) => a.start - b.start);
+  if (!markers.length) return render(text);
+  const content: ReactNode[] = [];
+  let offset = 0;
+  for (const { start, end, label, id } of markers) {
+    content.push(
+      <Fragment key={start}>
+        {render(text.slice(offset, start))}
+        <Button
+          variant="ghost"
+          className="pdf-footnote-ref"
+          data-footnote={id}
+          aria-label={t("脚注 {{number}}", { number: label })}
+          aria-expanded={footnotes.open.includes(id)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ")
+              event.stopPropagation();
+          }}
+          onClick={(event) => {
+            event.stopPropagation();
+            footnotes.toggle(id);
+          }}
+        >
+          {label}
+        </Button>
+      </Fragment>,
+    );
+    offset = end;
+  }
+  if (offset < text.length)
+    content.push(<Fragment key="end">{render(text.slice(offset))}</Fragment>);
+  return content;
+}
+
 /** A reflowed source paragraph whose sentences hover with their translation. */
 export function ReflowSource({
   block,
   translation,
   onCitation,
+  footnotes,
 }: {
+  footnotes?: Footnotes;
   block: DisplayBlock;
   translation?: TranslationBlock;
   /** Citation and figure links preview on hover and jump on click. */
@@ -220,7 +277,9 @@ export function ReflowSource({
             data-source-sentence={i}
             data-anchor={display ? part : undefined}
           >
-            {sourceText(display ?? part, block.id, onCitation)}
+            {renderSentence(display ?? part, i, "source", footnotes, (text) =>
+              sourceText(text, block.id, onCitation),
+            )}
           </span>
         ),
       )}
@@ -229,6 +288,7 @@ export function ReflowSource({
 }
 
 function TranslationContent({
+  footnotes,
   block,
   translation,
   preview,
@@ -246,6 +306,7 @@ function TranslationContent({
   formulaOriginal = false,
   tableOriginal = false,
 }: {
+  footnotes?: Footnotes;
   // PDF blocks and EPUB paragraphs share these fields.
   block: DisplayBlock;
   translation?: TranslationBlock;
@@ -428,11 +489,19 @@ function TranslationContent({
                 data-sentence={preview ? undefined : i}
                 data-linked={(!preview && linked.includes(i)) || undefined}
               >
-                <MessageMarkdown
-                  content={sentence.target}
-                  blockId={block.id}
-                  onCitation={onCitation}
-                />
+                {renderSentence(
+                  sentence.target,
+                  i,
+                  "target",
+                  footnotes,
+                  (content) => (
+                    <MessageMarkdown
+                      content={content}
+                      blockId={block.id}
+                      onCitation={onCitation}
+                    />
+                  ),
+                )}
               </div>
             ))}
           </div>
