@@ -6,7 +6,7 @@ function scrollPane(event: MouseEvent) {
     event.button !== 1 ||
     !(target instanceof Element) ||
     target.closest(
-      'button, a, input, textarea, select, label, summary, [contenteditable], [role="button"], [role="link"], [role="textbox"], [role="dialog"]',
+      'button, a, input, textarea, select, label, summary, [contenteditable]:not([contenteditable="false"]), [role="button"], [role="link"], [role="textbox"], [role="dialog"]',
     )
   )
     return;
@@ -60,16 +60,17 @@ export function usePDFMiddleScroll(
         dx = 0,
         dy = 0;
       const tick = (now: number) => {
-        const elapsed = Math.min(50, now - last);
+        const elapsed = Math.min(50, Math.max(0, now - last));
         last = now;
         // Retain subpixel movement at low speeds on integer scroll surfaces.
         dx += vx * elapsed;
         dy += vy * elapsed;
-        pane.scrollBy({
-          left: Math.trunc(dx),
-          top: Math.trunc(dy),
-          behavior: "instant",
-        });
+        if (Math.abs(dx) >= 1 || Math.abs(dy) >= 1)
+          pane.scrollBy({
+            left: Math.trunc(dx),
+            top: Math.trunc(dy),
+            behavior: "instant",
+          });
         dx %= 1;
         dy %= 1;
         frame = requestAnimationFrame(tick);
@@ -79,8 +80,14 @@ export function usePDFMiddleScroll(
       window.addEventListener(
         "mousemove",
         (move) => {
-          vx = speed(move.clientX - left);
-          vy = speed(move.clientY - top);
+          vx =
+            pane.scrollWidth > pane.clientWidth
+              ? speed(move.clientX - left)
+              : 0;
+          vy =
+            pane.scrollHeight > pane.clientHeight
+              ? speed(move.clientY - top)
+              : 0;
           if (!vx && !vy) {
             cancelAnimationFrame(frame);
             frame = 0;
