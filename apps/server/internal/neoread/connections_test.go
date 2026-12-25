@@ -49,6 +49,87 @@ func TestConnectionSecretsAndFingerprint(t *testing.T) {
 	}
 }
 
+func TestConnectionURLAllowsConfirmedInsecureHTTP(t *testing.T) {
+	for _, tc := range []struct {
+		url    string
+		allow  bool
+		accept bool
+	}{
+		{"https://api.example.com/v1", false, true},
+		{"http://localhost:8080/v1", false, true},
+		{"http://127.0.0.1:8080/v1", false, true},
+		{"http://[::1]:8080/v1", false, true},
+		{"http://LOCALHOST:8080/v1", false, true},
+		{"http://192.168.1.5:8080/v1", false, false},
+		{"http://192.168.1.5:8080/v1", true, true},
+		{"http://user:pass@192.168.1.5:8080/v1", true, false},
+		{"http://192.168.1.5:8080/v1?key=1", true, false},
+		{"ftp://192.168.1.5/v1", true, false},
+	} {
+		err := validateConnectionURL(tc.url, tc.allow)
+		if (err == nil) != tc.accept {
+			t.Errorf("validateConnectionURL(%q, %v) = %v, want accepted=%v", tc.url, tc.allow, err, tc.accept)
+		}
+	}
+	// Web search and other callers of validateAPIURL keep the HTTPS rule.
+	if err := validateAPIURL("http://192.168.1.5:8080/v1"); err == nil {
+		t.Fatal("validateAPIURL accepted a remote HTTP address")
+	}
+	if err := validateAPIURL("http://127.0.0.1:8080/v1"); err != nil {
+		t.Fatalf("validateAPIURL rejected loopback HTTP: %v", err)
+	}
+	// Legacy text/image API connections share the confirmation rule.
+	textAPI := APIConnection{URL: "http://192.168.1.5:8080/v1", Model: "model"}
+	if err := validateAPI(textAPI); err == nil {
+		t.Fatal("validateAPI accepted unconfirmed remote HTTP")
+	}
+	textAPI.AllowInsecureHTTP = true
+	if err := validateAPI(textAPI); err != nil {
+		t.Fatalf("validateAPI rejected confirmed remote HTTP: %v", err)
+	}
+}
+
+func TestAPIProfileAllowsConfirmedInsecureHTTP(t *testing.T) {
+	s := testServer(t)
+	profile := func(url, flag string) string {
+		allow := ""
+		if flag != "" {
+			allow = `,"allowInsecureHTTP":` + flag
+		}
+		return `{"apiProfiles":[{"id":"lan","name":"LAN","url":"` + url + `","protocol":"openai","hasKey":false` + allow + `}],"activeAPIProfile":"lan","textAPI":{"url":"","model":"","hasKey":false},"imageAPI":{"url":"","model":"","hasKey":false}}`
+	}
+	if w := request(t, s, "PUT", "/api/ai/config", strings.NewReader(profile("http://192.168.1.5:8080/v1", ""))); w.Code != 400 {
+		t.Fatalf("unconfirmed HTTP profile was accepted: %d %s", w.Code, w.Body.String())
+	}
+	w := request(t, s, "PUT", "/api/ai/config", strings.NewReader(profile("http://192.168.1.5:8080/v1", "true")))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"allowInsecureHTTP":true`) {
+		t.Fatalf("confirmed HTTP profile: %d %s", w.Code, w.Body.String())
+	}
+	c := s.aiConfig()
+	if c.API.URL != "http://192.168.1.5:8080/v1" || !c.API.AllowInsecureHTTP || !c.APIProfiles[0].AllowInsecureHTTP {
+		t.Fatalf("confirmation was not persisted: %+v", c.API)
+	}
+	// Moving the profile to HTTPS drops the stale confirmation.
+	if w := request(t, s, "PUT", "/api/ai/config", strings.NewReader(profile("https://api.example.com/v1", "true"))); w.Code != 200 {
+		t.Fatalf("https save: %d %s", w.Code, w.Body.String())
+	}
+	if c := s.aiConfig(); c.API.AllowInsecureHTTP || c.APIProfiles[0].AllowInsecureHTTP {
+		t.Fatal("confirmation survived an HTTPS address")
+	}
+	// Legacy clients that only send the mirrored connection keep the same rule.
+	legacy := `{"api":{"url":"http://10.0.0.8:8000/v1","protocol":"openai","hasKey":false},"textAPI":{"url":"","model":"","hasKey":false},"imageAPI":{"url":"","model":"","hasKey":false}}`
+	if w := request(t, s, "PUT", "/api/ai/config", strings.NewReader(legacy)); w.Code != 400 {
+		t.Fatalf("legacy unconfirmed HTTP connection was accepted: %d %s", w.Code, w.Body.String())
+	}
+	legacy = strings.Replace(legacy, `"hasKey":false`, `"allowInsecureHTTP":true,"hasKey":false`, 1)
+	if w := request(t, s, "PUT", "/api/ai/config", strings.NewReader(legacy)); w.Code != 200 {
+		t.Fatalf("legacy confirmed HTTP connection: %d %s", w.Code, w.Body.String())
+	}
+	if c := s.aiConfig(); c.API.URL != "http://10.0.0.8:8000/v1" || !c.API.AllowInsecureHTTP {
+		t.Fatalf("legacy confirmation was not persisted: %+v", c.API)
+	}
+}
+
 func TestModelBoundChecksSurviveUpgrade(t *testing.T) {
 	store, e := OpenStore(t.TempDir())
 	if e != nil {

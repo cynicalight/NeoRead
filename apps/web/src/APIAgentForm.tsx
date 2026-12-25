@@ -12,6 +12,7 @@ import {
   AlertDialogTrigger,
 } from "@neoread/ui/components/alert-dialog";
 import { Button } from "@neoread/ui/components/button";
+import { Checkbox } from "@neoread/ui/components/checkbox";
 import { Input } from "@neoread/ui/components/input";
 import {
   Select,
@@ -42,6 +43,34 @@ const savedProtocol = (connection: APIProfile): Protocol =>
   isProtocol(connection.protocol) ? connection.protocol : "openai";
 const DEFAULT_API_URL = "https://api.deepseek.com";
 const emptyProfile: APIProfile = { id: "", name: "", url: "", hasKey: false };
+
+/**
+ * Parses a Base URL the same way the server does: a host is required, and
+ * userinfo, query strings and fragments are rejected.
+ */
+function parseAPIURL(raw: string): URL | null {
+  try {
+    const url = new URL(raw.trim());
+    if (!url.hostname || url.username || url.password || url.search || url.hash)
+      return null;
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+/** The server rejects addresses carrying userinfo, a query, or a fragment. */
+export function isInvalidAPIURL(raw: string): boolean {
+  return raw.trim() !== "" && parseAPIURL(raw) === null;
+}
+
+/** Plain HTTP outside loopback needs the user's explicit confirmation. */
+export function isInsecureHTTPURL(raw: string): boolean {
+  const url = parseAPIURL(raw);
+  if (!url || url.protocol !== "http:") return false;
+  const host = url.hostname.toLowerCase();
+  return host !== "localhost" && host !== "127.0.0.1" && host !== "[::1]";
+}
 
 function defaultProfileName(url: string) {
   try {
@@ -214,6 +243,9 @@ export function APIAgentForm({
   const [url, setURL] = useState(profile.url || DEFAULT_API_URL);
   const [protocol, setProtocol] = useState<Protocol>(savedProtocol(profile));
   const [key, setKey] = useState("");
+  const [allowInsecure, setAllowInsecure] = useState(
+    Boolean(profile.allowInsecureHTTP) && isInsecureHTTPURL(profile.url),
+  );
   const [saving, setSaving] = useState(false);
   // Busy fields stay read-only rather than disabled: disabled styling would
   // dim every field for the length of each save and refresh.
@@ -221,11 +253,17 @@ export function APIAgentForm({
   const id = useId();
   const sameAddress =
     url.trim().replace(/\/+$/, "") === profile.url.replace(/\/+$/, "");
+  const invalid = isInvalidAPIURL(url);
+  const insecure = isInsecureHTTPURL(url);
+  const confirmed = insecure && allowInsecure;
+  const savedConfirmed =
+    isInsecureHTTPURL(profile.url) && Boolean(profile.allowInsecureHTTP);
   const changed =
     name.trim() !== profile.name ||
     url.trim() !== profile.url ||
     key.trim() !== "" ||
-    protocol !== savedProtocol(profile);
+    protocol !== savedProtocol(profile) ||
+    confirmed !== savedConfirmed;
   const defaultName = defaultProfileName(url.trim());
   const save = async () => {
     setSaving(true);
@@ -237,6 +275,7 @@ export function APIAgentForm({
         protocol,
         key: key.trim() || undefined,
         hasKey: !key.trim() && profile.hasKey,
+        ...(confirmed ? { allowInsecureHTTP: true } : {}),
       });
       if (saved) setKey("");
     } finally {
@@ -250,7 +289,14 @@ export function APIAgentForm({
       aria-label={t("API 连接")}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!disabled && !saving && changed) void save();
+        if (
+          !disabled &&
+          !saving &&
+          changed &&
+          !invalid &&
+          !(insecure && !allowInsecure)
+        )
+          void save();
       }}
     >
       <label htmlFor={`${id}-name`} className="text-sm">
@@ -278,8 +324,44 @@ export function APIAgentForm({
         spellCheck={false}
         value={url}
         readOnly={busy}
-        onChange={(event) => setURL(event.target.value)}
+        onChange={(event) => {
+          const value = event.target.value;
+          setURL(value);
+          if (value.trim() !== profile.url) setAllowInsecure(false);
+        }}
       />
+      {invalid ? (
+        <>
+          <span aria-hidden="true" />
+          <p className="text-sm text-destructive" role="alert">
+            {t("API 地址无效")}
+          </p>
+        </>
+      ) : (
+        insecure && (
+          <>
+            <span aria-hidden="true" />
+            <div className="flex items-start gap-2 text-sm">
+              <Checkbox
+                id={`${id}-insecure`}
+                checked={allowInsecure}
+                disabled={busy}
+                onCheckedChange={(checked) => setAllowInsecure(checked)}
+              />
+              <div className="min-w-0">
+                <label htmlFor={`${id}-insecure`} className="block">
+                  {t("我已确认该地址可信，允许使用明文 HTTP")}
+                </label>
+                <span className="block text-xs text-muted-foreground">
+                  {t(
+                    "API Key 与对话内容会以明文传输，请仅用于可信的局域网或内网服务。",
+                  )}
+                </span>
+              </div>
+            </div>
+          </>
+        )
+      )}
       <span id={`${id}-protocol`} className="text-sm">
         {t("API 格式")}
       </span>
@@ -318,7 +400,11 @@ export function APIAgentForm({
           readOnly={busy}
           onChange={(event) => setKey(event.target.value)}
         />
-        <Button type="submit" variant="outline" disabled={busy || !changed}>
+        <Button
+          type="submit"
+          variant="outline"
+          disabled={busy || !changed || invalid || (insecure && !allowInsecure)}
+        >
           {t("保存")}
         </Button>
       </div>

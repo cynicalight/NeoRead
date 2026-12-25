@@ -32,6 +32,9 @@ type APIConnection struct {
 	Model    string `json:"model"`
 	Key      string `json:"key,omitempty"`
 	HasKey   bool   `json:"hasKey"`
+	// AllowInsecureHTTP records the user's explicit confirmation that a
+	// non-loopback http:// endpoint is trusted.
+	AllowInsecureHTTP bool `json:"allowInsecureHTTP,omitempty"`
 }
 type Capability struct {
 	TextFirstOutputMs   *int64 `json:"textFirstOutputMs,omitempty"`
@@ -289,7 +292,7 @@ func validateAPI(c APIConnection) error {
 	if c.URL == "" && c.Model == "" && c.Key == "" {
 		return nil
 	}
-	if e := validateAPIURL(c.URL); e != nil {
+	if e := validateConnectionURL(c.URL, c.AllowInsecureHTTP); e != nil {
 		return e
 	}
 	if strings.TrimSpace(c.Model) == "" {
@@ -306,7 +309,7 @@ func validateAgentAPI(c APIConnection) error {
 	if c.URL == "" && c.Key == "" {
 		return nil
 	}
-	return validateAPIURL(c.URL)
+	return validateConnectionURL(c.URL, c.AllowInsecureHTTP)
 }
 
 // 旧配置的空值和 auto 仍按地址推断；新保存的连接由用户明确选择三种协议之一。
@@ -316,15 +319,53 @@ func validateAPIProtocol(protocol string) error {
 	}
 	return nil
 }
-func validateAPIURL(raw string) error {
+func parseAPIURL(raw string) (*url.URL, error) {
 	u, e := url.Parse(raw)
 	if e != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return errors.New("API 地址无效")
+		return nil, errors.New("API 地址无效")
 	}
-	if u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1" || u.Hostname() == "::1")) {
+	return u, nil
+}
+
+func isLocalAPIHost(host string) bool {
+	switch strings.ToLower(host) {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return false
+}
+
+func validateAPIURL(raw string) error {
+	u, e := parseAPIURL(raw)
+	if e != nil {
+		return e
+	}
+	if u.Scheme != "https" && !(u.Scheme == "http" && isLocalAPIHost(u.Hostname())) {
 		return errors.New("API 需要 HTTPS，本机服务可使用 HTTP")
 	}
 	return nil
+}
+
+// validateConnectionURL accepts loopback HTTP, or plain HTTP to another host
+// after the user explicitly confirmed the address as trusted.
+func validateConnectionURL(raw string, allowInsecureHTTP bool) error {
+	u, e := parseAPIURL(raw)
+	if e != nil {
+		return e
+	}
+	if u.Scheme == "https" || (u.Scheme == "http" && (allowInsecureHTTP || isLocalAPIHost(u.Hostname()))) {
+		return nil
+	}
+	if u.Scheme == "http" {
+		return errors.New("API 需要 HTTPS，本机服务可使用 HTTP；如需使用明文 HTTP，请先确认地址安全")
+	}
+	return errors.New("API 需要 HTTPS，本机服务可使用 HTTP")
+}
+
+// isInsecureHTTP reports whether raw is a non-loopback plain-HTTP endpoint.
+func isInsecureHTTP(raw string) bool {
+	u, e := parseAPIURL(raw)
+	return e == nil && u.Scheme == "http" && !isLocalAPIHost(u.Hostname())
 }
 func (s *Server) getAIConfig(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, publicConfig(s.aiConfig()))
