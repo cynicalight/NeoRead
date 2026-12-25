@@ -409,6 +409,13 @@ it("only hovers and opens the visible portion of a clipped footnote mark", async
   pane.classList.add("pdf-footnote-panel");
   const viewport = pane.querySelector<HTMLElement>("section")!;
   viewport.dataset.slot = "scroll-area-viewport";
+  const note = viewport.querySelector<HTMLElement>("[data-translation-block]")!;
+  note.classList.add("pdf-footnote-text");
+  await act(async () =>
+    root.render(<App reflow pdfSurface annotations={[annotation]} />),
+  );
+  expect(note.querySelector(".neoread-note-marker")).toBeTruthy();
+  expect(pane.querySelector(":scope > .neoread-note-layer")).toBeNull();
   viewport.getBoundingClientRect = () => new DOMRect(220, 0, 80, 20);
   await pointer("[data-source-sentence]", "pointermove", 210);
   expect(events.annotationHover).not.toHaveBeenCalledWith(

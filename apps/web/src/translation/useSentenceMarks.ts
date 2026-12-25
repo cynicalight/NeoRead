@@ -382,7 +382,7 @@ export function useSentenceMarks(
         const node = range.endContainer;
         const pane = (
           node instanceof Element ? node : node.parentElement
-        )?.closest<HTMLElement>(".translation-document");
+        )?.closest<HTMLElement>(".pdf-footnote-text, .translation-document");
         const rect = Array.from(range.getClientRects())
           .filter((box) => box.width > 0 && box.height > 0)
           .at(-1);
@@ -404,7 +404,10 @@ export function useSentenceMarks(
         const marker = document.createElement("span");
         marker.className = "neoread-note-marker";
         marker.style.setProperty("--annotation-color", annotation.color);
-        marker.style.left = `${rect.right - view.left + pane.scrollLeft}px`;
+        const left = rect.right - view.left + pane.scrollLeft;
+        marker.style.left = pane.classList.contains("pdf-footnote-text")
+          ? `min(${left}px, 100% - 9px)`
+          : `${left}px`;
         marker.style.top = `${rect.top - view.top + pane.scrollTop}px`;
         layer.append(marker);
       }

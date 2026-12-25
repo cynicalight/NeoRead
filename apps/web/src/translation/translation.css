@@ -240,6 +240,15 @@
 .translation-document section.pdf-footnote-text {
   margin-bottom: 0;
 }
+/* Scroll and clip the bubble with the annotated line inside the note. */
+.pdf-footnote-text > .neoread-note-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.pdf-footnote-text .neoread-note-marker {
+  margin-top: 0;
+}
 /* The shared Button's size utilities otherwise extend the scrollable area
    beyond a single line, triggering the bottom fade on a short note. */
 .pdf-footnote-text .pdf-footnote-actions-trigger {
