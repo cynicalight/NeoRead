@@ -504,6 +504,14 @@ export function PDFReadingView({
         : (node.querySelector<HTMLElement>(
             `[data-sentence="${sentenceIndex}"]`,
           ) ?? node);
+    const viewport = target.closest<HTMLElement>(
+      '.pdf-footnote-panel > [data-slot="scroll-area-viewport"]',
+    );
+    if (viewport) {
+      viewport.scrollTop +=
+        target.getBoundingClientRect().top -
+        viewport.getBoundingClientRect().top;
+    }
     const r = target.getBoundingClientRect(),
       v = host.getBoundingClientRect();
     const top =
@@ -640,6 +648,15 @@ export function PDFReadingView({
     if (location.type !== "pdf") return;
     const block = locationBlock(location);
     if (block) {
+      // An explicit jump must mount the note before measuring its position.
+      const group = notes.hidden.get(block.id);
+      if (group && !openNotes.includes(group)) {
+        setOpenNotes((open) =>
+          open.includes(group) ? open : [...open, group],
+        );
+        await layoutSettled();
+        if (operation !== explicitFocus.current.operation) return;
+      }
       const anchor = {
         blockId: block.id,
         fraction:
@@ -1671,7 +1688,7 @@ export function PDFReadingView({
                 // The paragraph toolbar handles its own presses.
                 if (
                   (event.target as Element).closest(
-                    ".block-actions, [data-footnote]",
+                    ".block-actions, .pdf-footnote-ref",
                   )
                 )
                   return;
@@ -1788,10 +1805,8 @@ export function PDFReadingView({
                             key={group.id}
                             className="pdf-footnote-panel"
                             data-footnote={group.id}
-                            onPointerUp={(event) => event.stopPropagation()}
                             onClick={(event) => event.stopPropagation()}
                             onDoubleClick={(event) => event.stopPropagation()}
-                            onKeyUp={(event) => event.stopPropagation()}
                           >
                             {group.notes.map((note) => {
                               const translation = byId.get(note.id);
@@ -1803,6 +1818,15 @@ export function PDFReadingView({
                                 <div
                                   key={note.id}
                                   className="pdf-footnote-text"
+                                  data-reflow-block={
+                                    reflow ? note.id : undefined
+                                  }
+                                  data-translation-block={
+                                    translated || !reflow ? note.id : undefined
+                                  }
+                                  data-search-hit={
+                                    searchHits.has(note.id) || undefined
+                                  }
                                 >
                                   {translated ? (
                                     <TranslationText

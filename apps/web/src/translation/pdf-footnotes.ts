@@ -66,7 +66,7 @@ export function pdfFootnotes(
 ) {
   const notes = new Map<string, PDFBlock | null>();
   const rows = new Map<string, FootnoteGroup[]>();
-  const hidden = new Set<string>();
+  const hidden = new Map<string, string>();
   const ids: string[] = [];
   for (const b of blocks) {
     if (b.label !== "footnote" && b.label !== "vision_footnote") continue;
@@ -128,7 +128,7 @@ export function pdfFootnotes(
       row.push({ id, notes: group, source, target });
       rows.set(block.id, row);
       ids.push(id);
-      for (const note of group) hidden.add(note.id);
+      for (const note of group) hidden.set(note.id, id);
     }
   }
   return { rows, hidden, ids };

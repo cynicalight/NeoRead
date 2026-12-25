@@ -29,7 +29,7 @@ it.each([
       true,
       false,
     );
-    expect([...result.hidden]).toEqual([]);
+    expect([...result.hidden.keys()]).toEqual([]);
   },
 );
 
@@ -42,12 +42,22 @@ it("requires a unique note on the same page and preserves an incomplete group", 
     [five, six, { ...six, id: "duplicate" }],
   ]) {
     expect([
-      ...pdfFootnotes([body, ...notes], new Map(), new Map(), true, false)
-        .hidden,
+      ...pdfFootnotes(
+        [body, ...notes],
+        new Map(),
+        new Map(),
+        true,
+        false,
+      ).hidden.keys(),
     ]).toEqual([]);
   }
   expect([
-    ...pdfFootnotes([body, five, six], new Map(), new Map(), true, false)
-      .hidden,
+    ...pdfFootnotes(
+      [body, five, six],
+      new Map(),
+      new Map(),
+      true,
+      false,
+    ).hidden.keys(),
   ]).toEqual(["five", "six"]);
 });

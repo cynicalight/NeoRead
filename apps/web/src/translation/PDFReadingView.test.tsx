@@ -1385,6 +1385,39 @@ it("folds page notes once per group, with independent keyboard and toolbar contr
     expect(host.querySelectorAll(".pdf-footnote-panel")).toHaveLength(2);
     await press("收起全部脚注");
     expect(host.querySelector(".pdf-footnote-panel")).toBeNull();
+    await act(async () =>
+      fixture.ready!.goTo({
+        type: "pdf",
+        page: 1,
+        translation: {
+          blockId: "p1-b6",
+          sourceHash: "hash",
+          sentenceIndexes: [0],
+          start: 0,
+          end: 2,
+        },
+      }),
+    );
+    const note = host.querySelector(
+      '[data-translation-block="p1-b6"] [data-sentence]',
+    )!;
+    expect(note.textContent).toBe("注释p1-b6");
+    expect(host.querySelectorAll(".pdf-footnote-panel")).toHaveLength(1);
+    const range = document.createRange();
+    range.selectNodeContents(note);
+    Object.assign(range, {
+      getBoundingClientRect: () => new DOMRect(200, 100, 80, 20),
+    });
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+    await act(async () =>
+      note.dispatchEvent(new MouseEvent("pointerup", { bubbles: true })),
+    );
+    expect(events.selection).toHaveBeenLastCalledWith(
+      expect.objectContaining({ text: "注释p1-b6" }),
+    );
+    window.getSelection()!.removeAllRanges();
+    await press("脚注 5,6");
   }
 });
 
