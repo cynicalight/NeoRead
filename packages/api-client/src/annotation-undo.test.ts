@@ -39,6 +39,45 @@ it("queues undo after writes and keeps a stable window session", async () => {
   expect(first).toBeTruthy();
   expect(fetch.mock.calls[1][1].headers["X-NeoRead-Undo-Session"]).toBe(first);
 });
+it("queues a second stroke and immediate pen undo behind both responses", async () => {
+  configureAPI("test");
+  const releases: ((response: Response) => void)[] = [];
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", (path: string, init: RequestInit) => {
+    calls.push(
+      path.endsWith("annotations") ? JSON.parse(String(init.body)).color : path,
+    );
+    return new Promise<Response>((resolve) => releases.push(resolve));
+  });
+  const stroke = (color: string) =>
+    api.annotate("doc", {
+      kind: "ink",
+      color,
+      quote: "",
+      note: "",
+      location: {
+        type: "pdf",
+        page: 1,
+        ink: { width: 2, points: [0, 0, 1, 1] },
+      },
+    });
+  const first = stroke("#0000ff");
+  const second = stroke("#ff0000");
+  const undo = api.undoAnnotation("doc", "ink");
+  await vi.waitFor(() => expect(calls).toEqual(["#0000ff"]));
+  releases.shift()?.(Response.json({ id: "blue" }, { status: 201 }));
+  await first;
+  await vi.waitFor(() => expect(calls).toEqual(["#0000ff", "#ff0000"]));
+  releases.shift()?.(Response.json({ id: "red" }, { status: 201 }));
+  await second;
+  await vi.waitFor(() =>
+    expect(calls[2]).toBe("/api/documents/doc/annotations/undo?kind=ink"),
+  );
+  releases.shift()?.(
+    Response.json({ undone: true, annotations: [{ id: "blue" }] }),
+  );
+  await undo;
+});
 it("a failed save does not block the next undo", async () => {
   const fetch = vi
     .fn()
