@@ -180,16 +180,34 @@
 }
 .pdf-reading .pdf-footnote-ref {
   display: inline;
-  vertical-align: super;
+  position: relative;
+  top: -0.38em;
+  vertical-align: baseline;
   height: auto;
-  padding: 0 0.12em;
+  padding: 0 0.26em;
+  border: 0;
+  border-radius: 0.35em;
   font-size: 0.78em;
-  line-height: 1;
-  color: var(--primary);
+  line-height: 1.15;
+  color: inherit;
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
   user-select: text;
 }
+.pdf-reading .pdf-footnote-ref[aria-expanded="false"] {
+  background: color-mix(in srgb, var(--primary) 26%, transparent);
+}
+.pdf-reading .pdf-footnote-ref:hover {
+  background: color-mix(in srgb, var(--primary) 35%, transparent);
+}
+.pdf-reading .pdf-footnote-ref:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.translation-document section:has(+ .pdf-footnote-panel) {
+  margin-bottom: 0;
+}
 .pdf-footnote-panel {
-  margin-block: 0.5em 1em;
+  margin-block: 0.32em 1em;
   padding-inline: 0.85em;
   border-inline-start: 2px solid var(--border);
   font-size: 0.88em;
@@ -203,15 +221,20 @@
 }
 /* Keep the shared toolbar inside the note's clipped scroll viewport. */
 .pdf-footnote-text[data-translation-block] {
-  padding-top: 28px;
+  padding-right: 76px;
+  min-height: 24px;
 }
 .pdf-footnote-text .translation-block-actions .block-actions {
   top: 0;
   bottom: auto;
-  right: 0;
+  right: 4px;
+  padding-bottom: 2px;
+}
+.pdf-footnote-text .block-actions::before {
+  bottom: 0;
 }
 .pdf-footnote-text + .pdf-footnote-text {
-  margin-block-start: 0.6em;
+  margin-block-start: 0.25em;
 }
 .translation-sentence::after {
   content: " ";

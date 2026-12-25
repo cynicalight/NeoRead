@@ -414,21 +414,35 @@ export function PDFReadingView({
       notes,
     };
   }, [blocks, equationNumbers, byId, previews, reflow, showTranslated, mode]);
-  const [openNotes, setOpenNotes] = useState<string[]>([]);
+  // Absence means expanded, including notes matched after translations arrive.
+  const [noteChoices, setNoteChoices] = useState(
+    () => new Map<string, boolean>(),
+  );
   const [noteDocument, setNoteDocument] = useState(doc.id);
   if (noteDocument !== doc.id) {
     setNoteDocument(doc.id);
-    setOpenNotes([]);
+    setNoteChoices(new Map());
   }
   const toggleNote = useCallback((id: string) => {
-    setOpenNotes((open) =>
-      open.includes(id) ? open.filter((key) => key !== id) : [...open, id],
-    );
+    setNoteChoices((previous) => {
+      const next = new Map(previous);
+      next.delete(id);
+      next.set(id, previous.get(id) === false);
+      return next;
+    });
   }, []);
-  const allOpen = notes.ids.every((id) => openNotes.includes(id));
+  const openNotes = useMemo(() => {
+    const open = new Set(notes.ids);
+    for (const [id, expanded] of noteChoices) {
+      // Move explicitly opened groups to the end for Escape priority.
+      if (open.delete(id) && expanded) open.add(id);
+    }
+    return open;
+  }, [notes.ids, noteChoices]);
+  const allOpen = openNotes.size === notes.ids.length;
   const noteAction = allOpen ? t("收起全部脚注") : t("展开全部脚注");
   useEffect(() => {
-    if (!active || !openNotes.length || !notes.ids.length) return;
+    if (!active || !openNotes.size) return;
     const escape = (event: KeyboardEvent) => {
       if (
         event.key !== "Escape" ||
@@ -443,11 +457,10 @@ export function PDFReadingView({
       if (target?.closest("input, textarea, [contenteditable]")) return;
       const current =
         target?.closest<HTMLElement>("[data-footnote]")?.dataset.footnote;
-      let id = current && openNotes.includes(current) ? current : undefined;
-      for (let i = openNotes.length - 1; !id && i >= 0; i--) {
-        const key = openNotes[i];
-        if (key && notes.ids.includes(key)) id = key;
-      }
+      const id =
+        current && openNotes.has(current)
+          ? current
+          : Array.from(openNotes).at(-1);
       if (id) {
         event.preventDefault();
         toggleNote(id);
@@ -455,7 +468,7 @@ export function PDFReadingView({
     };
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
-  }, [active, openNotes, notes, toggleNote]);
+  }, [active, openNotes, toggleNote]);
   const searchBlockIds = useMemo(
     () => [
       ...new Set(
@@ -644,8 +657,8 @@ export function PDFReadingView({
   // A folded note has no measurable node until its group has mounted.
   const revealNote = (blockId: string) => {
     const group = notes.hidden.get(blockId);
-    if (!group || openNotes.includes(group)) return;
-    setOpenNotes((open) => (open.includes(group) ? open : [...open, group]));
+    if (!group || openNotes.has(group)) return;
+    setNoteChoices((previous) => new Map(previous).set(group, true));
     return layoutSettled();
   };
   const go = async (location: DocumentLocation, jump = false) => {
@@ -1031,6 +1044,13 @@ export function PDFReadingView({
     events.selection(null);
     window.getSelection()?.removeAllRanges();
     void engine.focusSentences?.("", []);
+    // Automatic restoration respects a manual collapse. Explicit jumps still reveal the note.
+    const saved = reading.current;
+    const group = saved && notes.hidden.get(saved.blockId);
+    if (saved && group && !openNotes.has(group)) {
+      const owner = notes.parents.get(saved.blockId);
+      if (owner) reading.current = { ...saved, blockId: owner };
+    }
     const anchor = reading.current;
     const operation = explicitFocus.current.operation;
     // Late parsed blocks can restart this effect before the two layout frames
@@ -1042,11 +1062,6 @@ export function PDFReadingView({
     const restoringSource = sourceOperation !== undefined;
     const restore = async () => {
       if (!pendingRestore.current) return;
-      const mounting = anchor && revealNote(anchor.blockId);
-      if (mounting) {
-        await mounting;
-        if (cancelled || operation !== explicitFocus.current.operation) return;
-      }
       if (reflow) {
         restoreReflow();
         return;
@@ -1446,7 +1461,16 @@ export function PDFReadingView({
                 variant="ghost"
                 size="icon-sm"
                 aria-label={noteAction}
-                onClick={() => setOpenNotes(allOpen ? [] : notes.ids)}
+                onClick={() =>
+                  setNoteChoices((previous) => {
+                    const next = new Map(previous);
+                    for (const id of notes.ids) {
+                      if (allOpen) next.set(id, false);
+                      else next.delete(id);
+                    }
+                    return next;
+                  })
+                }
               />
             }
           >
@@ -1808,7 +1832,7 @@ export function PDFReadingView({
                     />
                     {groups?.map(
                       (group) =>
-                        openNotes.includes(group.id) && (
+                        openNotes.has(group.id) && (
                           <ScrollArea
                             key={group.id}
                             className="pdf-footnote-panel"

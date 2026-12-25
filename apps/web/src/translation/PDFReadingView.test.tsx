@@ -1385,13 +1385,23 @@ it("folds page notes once per group, with independent keyboard and toolbar contr
           .querySelector<HTMLButtonElement>(`[aria-label="${name}"]`)!
           .click(),
       );
-    // The previous mode ended on the second note, so restoring it must reopen the group.
+    const buttons = () =>
+      Array.from(host.querySelectorAll('[aria-label="脚注 5,6"]'), (b) =>
+        b.getAttribute("aria-expanded"),
+      );
     if (mode !== "译文") {
-      expect(
-        host.querySelector('[data-translation-block="p1-b6"]')?.textContent,
-      ).toBe("注释p1-b6");
-      await press("脚注 5,6");
+      // The previous mode ended on the manually collapsed second note.
+      expect(host.querySelector(".pdf-footnote-panel")).toBeNull();
+      await press("展开全部脚注");
     }
+    expect(buttons()).toEqual(mode === "重排" ? ["true", "true"] : ["true"]);
+    expect(host.querySelectorAll(".pdf-footnote-panel")).toHaveLength(2);
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    expect(host.querySelector('[data-translation-block="p1-b7"]')).toBeNull();
+    await press("脚注 5,6");
+    expect(buttons()).toEqual(mode === "重排" ? ["false", "false"] : ["false"]);
     expect(host.querySelector('[data-translation-block="p1-b5"]')).toBeNull();
     expect(host.textContent).toContain("注释p1-b8");
     await press("脚注 5,6");

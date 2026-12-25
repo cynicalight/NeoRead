@@ -201,7 +201,7 @@ function sourceText(
 }
 type Footnotes = {
   groups: FootnoteGroup[];
-  open: readonly string[];
+  open: ReadonlySet<string>;
   toggle: (id: string) => void;
 };
 
@@ -231,7 +231,7 @@ function renderSentence(
           className="pdf-footnote-ref"
           data-footnote={id}
           aria-label={t("脚注 {{number}}", { number: label })}
-          aria-expanded={footnotes.open.includes(id)}
+          aria-expanded={footnotes.open.has(id)}
           onKeyDown={(event) => {
             if (event.key === "Enter" || event.key === " ")
               event.stopPropagation();
