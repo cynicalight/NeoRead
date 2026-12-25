@@ -51,6 +51,28 @@ export function validParts(
   });
 }
 
+export function sentencePassages(
+  block: TranslationBlock,
+  index: number,
+): PDFPassage[] {
+  const parts = block.sentences[index]?.parts;
+  if (!parts?.length) return [sourcePassage(block, index)];
+  return parts.map((part) => ({
+    blockId: part.blockId,
+    sources: [part.text],
+    sourceOffset: block.sentences
+      .slice(0, index)
+      .reduce(
+        (offset, s) =>
+          offset +
+          (s.parts
+            ?.find((p) => p.blockId === part.blockId)
+            ?.text.replace(/[\s\u00ad]/g, "").length ?? 0),
+        0,
+      ),
+  }));
+}
+
 export function sourcePassage(
   block: TranslationBlock,
   index: number,

@@ -1430,3 +1430,138 @@ it("keeps inline scripts in a line where scripts outnumber prose spans", () => {
     "becomes ˆ x^{(−)}_{k} and C ( x^{(+)}_{k−1} ) becomes C ( x^{(−)}_{k} ), as shown below:",
   );
 });
+
+describe("subfigure labels and bare captions", () => {
+  it("absorbs panel letters inside or straddling a captionless figure and expands its bounds", () => {
+    const regions = decodeRegions(
+      [
+        // Full-page chart with no same-page caption ("legend on next page").
+        3, 0.5, 15, 13.6, 86, 89, 0,
+        // Panel A straddling top edge (~50% overlap), B and C inside.
+        7, 0.61, 16, 13.0, 17.7, 14.4, 1,
+        7, 0.58, 31, 13.7, 32.5, 15.0, 2,
+        7, 0.59, 54, 13.7, 55.6, 15.1, 3,
+      ],
+      100,
+      100,
+    );
+    const { blocks } = readingRegions(regions, [
+      { text: "A", bounds: { x: 0.161, y: 0.131, width: 0.014, height: 0.012 } },
+      { text: "B", bounds: { x: 0.311, y: 0.138, width: 0.013, height: 0.011 } },
+      { text: "C", bounds: { x: 0.541, y: 0.138, width: 0.014, height: 0.012 } },
+    ]);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]?.label).toBe("chart");
+    expect(blocks[0]?.bounds.y).toBeCloseTo(0.13);
+  });
+
+  it("absorbs subfigure captions sitting just above the main caption instead of treating them as continuations", () => {
+    const regions = decodeRegions(
+      [
+        3, 0.94, 10, 10.8, 88.8, 37.3, 0,
+        7, 0.82, 14, 38.5, 26.7, 39.7, 1,
+        7, 0.84, 34, 38.5, 46.1, 39.7, 2,
+        7, 0.92, 8.4, 40.2, 91.6, 43.2, 3,
+      ],
+      100,
+      100,
+    );
+    const { blocks } = readingRegions(regions, [
+      {
+        text: "(d) Nat. lang. inference",
+        bounds: { x: 0.141, y: 0.386, width: 0.124, height: 0.01 },
+      },
+      {
+        text: "(e) Sentiment analysis",
+        bounds: { x: 0.341, y: 0.386, width: 0.118, height: 0.01 },
+      },
+      {
+        text: "Figure 2: ASV of different attacks.",
+        bounds: { x: 0.085, y: 0.404, width: 0.8, height: 0.024 },
+      },
+    ]);
+    expect(blocks.map((b) => b.label)).toEqual(["chart", "figure_title"]);
+    expect(blocks[1]?.text).toBe("Figure 2: ASV of different attacks.");
+  });
+
+  it("absorbs narrow single-line subfigure labels sitting directly above a figure", () => {
+    const regions = decodeRegions(
+      [
+        7, 0.72, 26.6, 65.3, 28.8, 66.8, 0,
+        7, 0.69, 54.2, 65.3, 56.5, 66.8, 1,
+        14, 0.9, 17, 67.3, 66.2, 84, 2,
+        7, 0.88, 11.4, 85.3, 72.1, 87.9, 3,
+      ],
+      100,
+      100,
+    );
+    const { blocks } = readingRegions(regions, [
+      { text: "(a)", bounds: { x: 0.267, y: 0.654, width: 0.02, height: 0.012 } },
+      { text: "(b)", bounds: { x: 0.543, y: 0.654, width: 0.02, height: 0.012 } },
+      {
+        text: "Fig. 1. Setting for the test problem.",
+        bounds: { x: 0.116, y: 0.855, width: 0.6, height: 0.02 },
+      },
+    ]);
+    expect(blocks.map((b) => b.label)).toEqual(["image", "figure_title"]);
+    expect(blocks[0]?.bounds.y).toBeCloseTo(0.653);
+  });
+
+  it("merges a two-line bare table label with its title line and drops a truly bare label", () => {
+    const regions = decodeRegions(
+      [
+        // Two-line IEEE caption: "Table I" directly above its description.
+        7, 0.74, 26.4, 10.0, 30.7, 11.1, 0,
+        7, 0.81, 11.7, 11.0, 45.2, 12.3, 1,
+        21, 0.95, 8.4, 13.0, 47.9, 30.0, 2,
+        // Truly bare "Table 2" with no title line below it.
+        7, 0.6, 6.0, 50.0, 10.5, 51.2, 3,
+        3, 0.9, 6.0, 52.0, 93.0, 80.0, 4,
+      ],
+      100,
+      100,
+    );
+    const { blocks } = readingRegions(regions, [
+      { text: "Table I", bounds: { x: 0.265, y: 0.101, width: 0.04, height: 0.009 } },
+      {
+        text: "INITIAL AND TARGET CONFIGURATIONS",
+        bounds: { x: 0.118, y: 0.111, width: 0.33, height: 0.01 },
+      },
+      { text: "Table 2", bounds: { x: 0.061, y: 0.501, width: 0.042, height: 0.01 } },
+    ]);
+    const titles = blocks.filter((b) => b.label === "figure_title");
+    expect(titles).toHaveLength(1);
+    expect(titles[0]?.text).toBe("Table I INITIAL AND TARGET CONFIGURATIONS");
+  });
+
+  it("keeps short Chinese captions and does not swallow a caption continuation inside a table", () => {
+    const regions = decodeRegions(
+      [
+        14, 0.9, 10, 10, 50, 30, 0,
+        7, 0.84, 15, 31, 35, 32.5, 1,
+        7, 0.91, 8.5, 50, 91.5, 53, 2,
+        21, 0.95, 11, 54, 88.8, 88, 3,
+        7, 0.91, 8.4, 70, 48.6, 77, 4,
+      ],
+      100,
+      100,
+    );
+    const { blocks } = readingRegions(regions, [
+      { text: "图 1 结构框架图", bounds: { x: 0.16, y: 0.312, width: 0.18, height: 0.012 } },
+      {
+        text: "Table 5: Results of Combined Attack.",
+        bounds: { x: 0.09, y: 0.505, width: 0.8, height: 0.02 },
+      },
+      {
+        text: "averaged over the 7 injected tasks and 10 LLMs.",
+        bounds: { x: 0.09, y: 0.71, width: 0.39, height: 0.05 },
+      },
+    ]);
+    const titles = blocks.filter((b) => b.label === "figure_title").map((b) => b.text);
+    expect(titles).toEqual([
+      "图 1 结构框架图",
+      "Table 5: Results of Combined Attack.",
+      "averaged over the 7 injected tasks and 10 LLMs.",
+    ]);
+  });
+});

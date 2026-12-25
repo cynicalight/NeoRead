@@ -17,6 +17,7 @@ import { compact } from "./reflow";
 function aligned(block: EPUBReadingBlock | PDFBlock, t: TranslationBlock) {
   const original = "page" in block && block.image ? block.caption : block.text;
   if (!original || !t.sentences.length) return false;
+  if (t.group && t.sentences.every((s) => s.parts?.length)) return true;
   const source = t.sentences.map(sentenceAnchor).join("");
   if (compact(source) !== compact(original)) return false;
   if (!t.sentences.some((s) => s.anchor)) return true;
@@ -117,22 +118,50 @@ export function pairedMarks(
       }
     } else if (loc.sourceAnchors?.length) {
       for (const a of loc.sourceAnchors) {
-        const t = lookup(a.blockId);
-        if (!t) continue;
-        const full = compact(t.sentences.map(sentenceAnchor).join(""));
+        const owner = translations.find(
+          (t) =>
+            t.status === "complete" &&
+            t.sentences.length &&
+            t.group?.members.includes(a.blockId),
+        );
+        const t = owner ?? lookup(a.blockId);
         const quote = compact(a.source);
-        if (!quote) continue;
+        if (!t || !quote) continue;
+        // Search only this physical member. Re-parsing may preserve block IDs
+        // while moving or replacing text, so offsets require a matching snapshot.
+        const pieces = t.sentences.map((s) =>
+          compact(
+            owner
+              ? (s.parts ?? [])
+                  .filter((p) => p.blockId === a.blockId)
+                  .map((p) => p.text)
+                  .join("")
+              : sentenceAnchor(s),
+          ),
+        );
+        const full = pieces.join("");
+        const { text, start, end } = a;
         const exact =
-          a.text && a.start !== undefined && compact(a.text) === full;
+          text &&
+          start !== undefined &&
+          end !== undefined &&
+          start >= 0 &&
+          start < end &&
+          end <= text.length &&
+          compact(text) === full &&
+          compact(text.slice(start, end)) === quote;
         const at = exact
-          ? compact(a.text!.slice(0, a.start)).length
+          ? compact(text.slice(0, start)).length
           : full.indexOf(quote);
-        if (
-          at >= 0 &&
-          full.startsWith(quote, at) &&
-          (exact || at === full.lastIndexOf(quote))
-        )
-          project(a.blockId, at, at + quote.length);
+        if (at < 0 || !full.startsWith(quote, at)) continue;
+        if (!exact && at !== full.lastIndexOf(quote)) continue;
+        let offset = 0;
+        for (const [i, piece] of pieces.entries()) {
+          if (!piece) continue;
+          if (offset >= at + quote.length) break;
+          offset += piece.length;
+          if (offset > at) draw(target(t.blockId, i));
+        }
       }
     } else if (loc.quote?.trim() && loc.rects?.length) {
       for (const link of engine.matchSentences?.(loc, translations) ?? []) {

@@ -53,6 +53,60 @@ it("searches repaired originals and translations with block anchors", () => {
   expect(searchPDFBlocks("raw", blocks, translations)).toHaveLength(2);
 });
 
+it("searches a retained cross-page paragraph once after retranslation fails", () => {
+  const group = { generation: "old", members: ["one", "two"] };
+  const failed: TranslationBlock[] = group.members.map((blockId, i) => ({
+    blockId,
+    group,
+    sourceHash: blockId,
+    status: "failed",
+    sentences: i
+      ? []
+      : [{ source: "repaired source raw fallback raw", target: "跨页译文" }],
+  }));
+  expect(searchPDFBlocks("source raw", blocks, failed)).toHaveLength(1);
+  expect(searchPDFBlocks("fallback", blocks, failed)).toHaveLength(1);
+  expect(searchPDFBlocks("跨页译文", blocks, failed)).toHaveLength(1);
+});
+
+it("locates a continuation after repaired inline math by its physical page", () => {
+  const group = { generation: "g", members: ["one", "two"] };
+  const rows: TranslationBlock[] = blocks.map((b, i) => ({
+    group,
+    blockId: b.id,
+    sourceHash: b.id,
+    status: "complete",
+    sentences: i
+      ? []
+      : [
+          {
+            source: "$d_v$-dimensional output values with $x_i$.",
+            target: "输出值。",
+            parts: blocks.map(({ id, page }, j) => {
+              const text = j ? "output values with x i." : "d v -dimensional";
+              return {
+                blockId: id,
+                sourceHash: id,
+                page,
+                start: 0,
+                end: text.length,
+                text,
+              };
+            }),
+          },
+        ],
+  }));
+  expect(
+    searchPDFBlocks("output values", blocks, rows).map((r) => r.location),
+  ).toMatchObject([{ page: 3, y: 0.35 }]);
+  expect(searchPDFBlocks("$x_i$", blocks, rows).at(0)?.location).toMatchObject({
+    page: 3,
+  });
+  expect(
+    searchPDFBlocks("dimensional output", blocks, rows).at(0)?.location,
+  ).toMatchObject({ page: 2 });
+});
+
 it("does not return stale translation text before completion", () => {
   const pending = [{ ...translations[0], status: "pending" as const }];
   expect(searchPDFBlocks("译文", blocks, pending)).toEqual([]);

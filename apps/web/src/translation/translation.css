@@ -189,6 +189,12 @@
   display: inline;
   margin: 0;
 }
+.reflow-sentence[data-paragraph-start]::before,
+.translation-sentence[data-paragraph-start]::before {
+  content: "";
+  display: block;
+  height: 1em;
+}
 .translation-sentence::after {
   content: " ";
 }
