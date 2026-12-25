@@ -1024,9 +1024,15 @@ export class EPUBReaderAdapter implements ReaderAdapter {
         toast.error(t("此链接未指向可阅读的章节"));
         return false;
       }
-      this.events.internalLink?.(this.location);
-      void this.goTo({ type: "epub", href }).catch((e) =>
-        toast.error(e.message),
+      const origin = this.location;
+      const pending = this.goTo({ type: "epub", href });
+      const revision = this.navigation;
+      void pending.then(
+        () => {
+          if (!this.disposed && revision === this.navigation)
+            this.events.internalLink?.(origin);
+        },
+        (e) => toast.error(e.message),
       );
       return false;
     }
