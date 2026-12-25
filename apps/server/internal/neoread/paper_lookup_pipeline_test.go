@@ -85,6 +85,16 @@ func TestLocalStandardLookup(t *testing.T) {
 }
 
 func TestStandardEvidence(t *testing.T) {
+	const titleGB = "GB/T 12345-2026 信息技术 XML 数据交换规范"
+	for _, pdf := range []quickPaperMetadata{
+		{Metadata: map[string]any{"Title": titleGB}},
+		{Pages: []string{"国家标准\nGB/T 12345-2026\n信息技术 XML 数据\n交换规范\nData exchange specification\n2026-08-28 发布"}},
+		{Pages: []string{"国家标准\nGB/T 12345-2026\n信息技术 XML 数据交换规范 Data exchange specification\n2026-08-28 发布"}},
+	} {
+		if _, title := localStandard("GB/T 12345-2026", pdf); title != titleGB {
+			t.Fatalf("lost part of the standard title: %q", title)
+		}
+	}
 	if _, title := localStandard("GB／T48179－2026集成电路术语", quickPaperMetadata{}); title != "GB/T 48179-2026 集成电路术语" {
 		t.Fatal(title)
 	}

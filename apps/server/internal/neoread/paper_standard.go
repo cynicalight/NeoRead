@@ -15,7 +15,7 @@ var (
 	standardPublished = regexp.MustCompile(`(\d{4})\s*[-年]\s*(\d{1,2})\s*[-月]\s*(\d{1,2})日?\s*发\s*布`)
 	ieeePublished     = regexp.MustCompile(`(?i)Published\s+(\d{1,2} [a-z]+ \d{4})`)
 	standardLink      = regexp.MustCompile(`https?://(?:ieeexplore\.ieee\.org/document/\d+/?|(?:open)?std\.samr\.gov\.cn/[a-zA-Z0-9_./?=&%-]+)`)
-	englishSubtitle   = regexp.MustCompile(`\s+[A-Za-z]{2,} `)
+	englishSubtitle   = regexp.MustCompile(`(\p{Han})\s+[A-Za-z]{2,}(?:[ -]+[A-Za-z]+)+[^\p{Han}]*$`)
 )
 
 func standardField(value string) string {
@@ -42,16 +42,20 @@ func standardCoverTitle(lines []string, ieee bool) string {
 			return standardField(strings.Join(parts, " "))
 		}
 		if !ieee && standardNumber.MatchString(line) {
+			var title strings.Builder
 			for _, next := range lines[i+1:] {
 				next = standardField(next)
 				if next == "" || strings.HasPrefix(next, "代替") {
 					continue
 				}
-				if !standardPublished.MatchString(next) && strings.ContainsFunc(next, func(r rune) bool { return unicode.Is(unicode.Han, r) }) {
-					return next
+				if standardPublished.MatchString(next) || standardNumber.MatchString(next) ||
+					strings.HasPrefix(next, "国家市场监督管理总局") || strings.HasPrefix(next, "国家标准化管理委员会") ||
+					!strings.ContainsFunc(next, func(r rune) bool { return unicode.Is(unicode.Han, r) }) {
+					break
 				}
-				break
+				title.WriteString(next)
 			}
+			return title.String()
 		}
 	}
 	return ""
@@ -127,9 +131,9 @@ func localStandard(filename string, pdf quickPaperMetadata) (PaperMetadata, stri
 			m.DOI = doi
 		}
 	} else {
-		if split := englishSubtitle.FindStringIndex(subject); split != nil {
-			subject = subject[:split[0]]
-		}
+		// Only a trailing English phrase can be a parallel title. Embedded
+		// acronyms such as “信息技术 XML 数据交换规范” belong to the Chinese title.
+		subject = englishSubtitle.ReplaceAllString(subject, "$1")
 		if match := standardPublished.FindStringSubmatch(cover); match != nil {
 			if date, err := time.Parse("2006-1-2", strings.Join(match[1:], "-")); err == nil {
 				m.Date = date.Format(time.DateOnly)
