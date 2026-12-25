@@ -1318,18 +1318,25 @@ export function PDFReadingView({
       return;
     const v = pane.current.getBoundingClientRect(),
       y = v.top + v.height * 0.5;
-    const nodes = Array.from(
-      pane.current.querySelectorAll<HTMLElement>(blockSelector),
-    );
-    const node = nodes.find((n) => n.getBoundingClientRect().bottom > y);
-    if (!node) return;
-    const r = node.getBoundingClientRect(),
-      anchor = {
+    for (const node of pane.current.querySelectorAll<HTMLElement>(
+      blockSelector,
+    )) {
+      const rect = node.getBoundingClientRect();
+      if (rect.bottom <= y) continue;
+      let { top, bottom } = rect;
+      if (node.classList.contains("pdf-footnote-text") && node.parentElement) {
+        const viewport = node.parentElement.getBoundingClientRect();
+        top = Math.max(top, viewport.top);
+        bottom = Math.min(bottom, viewport.bottom);
+        if (bottom <= y || bottom <= top || top >= v.bottom) continue;
+      }
+      const anchor = {
         blockId: nodeBlockId(node)!,
-        fraction: Math.max(0, Math.min(1, (y - r.top) / (r.height || 1))),
+        fraction: Math.max(0, Math.min(1, (y - top) / (bottom - top || 1))),
       };
-    recordReading(anchor);
-    return anchor;
+      recordReading(anchor);
+      return anchor;
+    }
   };
   const translatedScroll = () => {
     const anchor = captureTranslatedReading();

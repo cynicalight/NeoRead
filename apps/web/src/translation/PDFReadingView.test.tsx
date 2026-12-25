@@ -1477,6 +1477,42 @@ it("centers the visible viewport when restoring a long reflow note", async () =>
     rect.mockRestore();
   }
 });
+it("tracks the visible part of a long note and then the following paragraph", async () => {
+  Element.prototype.getAnimations = () => [];
+  const bounds = { x: 0.1, y: 0.5, width: 0.8, height: 0.25 };
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await renderReflowView(defaultTheme, [
+    { id: "p1-b2", page: 1, label: "text", bounds, text: "Example⁵." },
+    { id: "p1-b3", page: 1, label: "text", bounds, text: "After." },
+    { id: "p1-b5", page: 1, label: "footnote", bounds, text: "5 Note." },
+  ]);
+  const pane = host.querySelector<HTMLElement>(".translation-document")!;
+  const note = pane.querySelector<HTMLElement>(".pdf-footnote-text")!;
+  const after = pane.querySelector<HTMLElement>('[data-reflow-block="p1-b3"]')!;
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 600, 600);
+  note.parentElement!.getBoundingClientRect = () =>
+    new DOMRect(0, 200 - pane.scrollTop, 600, 200);
+  note.getBoundingClientRect = () =>
+    new DOMRect(0, -200 - pane.scrollTop, 600, 2000);
+  after.getBoundingClientRect = () =>
+    new DOMRect(0, 420 - pane.scrollTop, 600, 600);
+  for (const [scroll, id] of [
+    [0, "p1-b5"],
+    [420, "p1-b3"],
+  ] as const) {
+    await act(async () => {
+      pane.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+      pane.scrollTop = scroll;
+      pane.dispatchEvent(new Event("scroll"));
+      await new Promise(requestAnimationFrame);
+    });
+    expect(fixture.ready!.getLocation()).toMatchObject({
+      reflowPosition: { blockId: id },
+      y: 0.625,
+    });
+  }
+});
 it("folds page notes once per group, with independent keyboard and toolbar controls", async () => {
   Element.prototype.getAnimations = () => [];
   const bounds = { x: 0.1, y: 0.7, width: 0.8, height: 0.05 };
