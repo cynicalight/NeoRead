@@ -2,6 +2,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { api } from "@neoread/api";
+import { CUSTOM_STYLE } from "./footnote-template";
 import { paper } from "../papers/fixtures";
 import { CitationEditor, searchPapers } from "./CitationEditor";
 import type { Citation } from "./codes";
@@ -34,6 +36,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  vi.restoreAllMocks();
   host.remove();
   document.body.innerHTML = "";
 });
@@ -157,6 +160,70 @@ it("suppresses authors for all selected papers and papers added afterward", asyn
   ).toEqual([true, true]);
 });
 
+const currentJournal = {
+  styleId: CUSTOM_STYLE,
+  noteType: 1 as const,
+  locale: "",
+  automaticUpdates: true,
+  template: { name: "学报", pattern: "《{标题}》第 {引文所在页码} 页" },
+};
+
+it("keeps an unsaved template across style changes and excludes it from bundled preferences", async () => {
+  vi.spyOn(api, "footnoteTemplates").mockResolvedValue({});
+  const done = vi.fn();
+  await act(async () =>
+    root.render(<DocumentPrefsDialog current={currentJournal} onDone={done} />),
+  );
+  await type(input("模板名称"), "新草稿");
+  const selectStyle = async (name: string) => {
+    await key(button("引用样式"), "ArrowDown");
+    await act(async () => {
+      const item = option(name);
+      item.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+      item.click();
+    });
+  };
+  await selectStyle("APA");
+  expect(input("模板名称")).toBeNull();
+  await selectStyle("自定义期刊脚注");
+  expect(input("模板名称").value).toBe("新草稿");
+  await selectStyle("APA");
+  await act(async () => button("确定").click());
+  expect(done).toHaveBeenCalledWith(
+    expect.objectContaining({ styleId: "apa", template: undefined }),
+  );
+});
+
+it("keeps the draft open for retry when a pending save fails", async () => {
+  vi.spyOn(api, "footnoteTemplates").mockResolvedValue({});
+  // The project's ES2022 library predates Promise.withResolvers.
+  let rejectSave!: (error: Error) => void;
+  const promise = new Promise<never>((_, reject) => {
+    rejectSave = reject;
+  });
+  const save = vi
+    .spyOn(api, "saveFootnoteTemplates")
+    .mockReturnValueOnce(promise)
+    .mockResolvedValue({ templates: [currentJournal.template] });
+  const done = vi.fn();
+  await act(async () =>
+    root.render(<DocumentPrefsDialog current={currentJournal} onDone={done} />),
+  );
+  await act(async () => button("保存模板").click());
+  await act(async () => button("确定").click());
+  await key(input("模板名称"), "Escape");
+  expect(done).not.toHaveBeenCalled();
+  expect(button("引用样式").disabled).toBe(true);
+  await act(async () => rejectSave(new Error("保存失败")));
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    "保存失败",
+  );
+  expect(input("模板名称").value).toBe("学报");
+  await act(async () => button("保存模板").click());
+  expect(save).toHaveBeenLastCalledWith([currentJournal.template]);
+  expect(button("已保存").disabled).toBe(true);
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+});
 it("defaults new documents to GB/T 7714 with automatic updates", async () => {
   const done = vi.fn();
   await act(async () =>

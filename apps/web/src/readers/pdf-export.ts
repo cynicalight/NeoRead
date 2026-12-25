@@ -84,13 +84,17 @@ const compact = (text: string) => text.replace(/\s+/g, "").toLowerCase();
 
 // NeoRead stores rects relative to the displayed page, which includes /Rotate
 // and the crop box; the viewport maps them back to PDF user space.
-function displayQuads(page: PDFPageProxy, rects: Rect[]): Quad[] {
+function displayToPDF(page: PDFPageProxy) {
   const viewport = page.getViewport({ scale: 1 });
-  const point = (x: number, y: number) =>
+  return (x: number, y: number) =>
     viewport.convertToPdfPoint(x * viewport.width, y * viewport.height) as [
       number,
       number,
     ];
+}
+
+function displayQuads(page: PDFPageProxy, rects: Rect[]): Quad[] {
+  const point = displayToPDF(page);
   return lineBoxes(rects).map((r) => [
     ...point(r.x, r.y),
     ...point(r.x + r.width, r.y),
@@ -123,6 +127,53 @@ export function bottomStrip(q: Quad, thickness = underlineWidth): Quad {
   ] as Quad;
 }
 
+// PDF.js serializes /InkList from points and /AP from six-value segments.
+// A NaN first control point selects a straight segment between smoothed samples.
+function inkEditor(
+  page: PDFPageProxy,
+  annotation: Annotation,
+  ink: NonNullable<PDFLocation["ink"]>,
+) {
+  const point = displayToPDF(page);
+  const points: number[] = [],
+    lines: number[] = [];
+  const thickness = ink.width / page.userUnit;
+  const pad = thickness / 2;
+  let left = Infinity,
+    right = -Infinity,
+    bottom = Infinity,
+    top = -Infinity;
+  let previous: number | undefined;
+  for (const value of ink.points) {
+    if (previous === undefined) {
+      previous = value;
+      continue;
+    }
+    const [x, y] = point(previous, value);
+    previous = undefined;
+    points.push(x, y);
+    lines.push(NaN, NaN, NaN, NaN, x, y);
+    left = Math.min(left, x - pad);
+    right = Math.max(right, x + pad);
+    bottom = Math.min(bottom, y - pad);
+    top = Math.max(top, y + pad);
+  }
+  return {
+    annotationType: 15,
+    pageIndex: page.pageNumber - 1,
+    rect: [left, bottom, right, top],
+    rotation: 0,
+    color: hexColor(annotation.color),
+    // PDF.js omits /Resources for exactly 1. PDFKit then renders RG as gray.
+    // Request an ExtGState while keeping /CA rounded to 1 in the PDF.
+    opacity: 1 - Number.EPSILON,
+    thickness,
+    paths: { points: [points], lines: [lines] },
+    user: "NeoRead",
+    date: new Date(annotation.createdAt),
+  };
+}
+
 function editorValue(
   annotation: Annotation,
   pageIndex: number,
@@ -130,8 +181,7 @@ function editorValue(
   comment: string,
 ) {
   // An underline is an opaque strip along the bottom of each line, matching
-  // the reader's 2 px underline. It is a highlight rather than an Ink line
-  // because macOS Preview draws Ink annotations in white.
+  // the reader's 2 px underline. Keep its text markup semantics.
   const underline = annotation.kind === "underline";
   const marks = underline ? quads.map((q) => bottomStrip(q)) : quads;
   const rect = bounds(marks);
@@ -262,6 +312,19 @@ export async function annotatedPDF(
       // A translated mark has no exact range in the original PDF.
       if (location.translation) {
         skipped++;
+        continue;
+      }
+      if (annotation.kind === "ink") {
+        if (!inRange(location.page) || !location.ink) {
+          skipped++;
+          continue;
+        }
+        const page = await pdf.getPage(location.page);
+        pdf.annotationStorage.setValue(
+          `${editorPrefix}${annotation.id}-${location.page}`,
+          inkEditor(page, annotation, location.ink),
+        );
+        exported++;
         continue;
       }
       if (location.sourceAnchors?.length) {

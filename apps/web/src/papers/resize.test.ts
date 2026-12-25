@@ -176,6 +176,21 @@ it("uses each measured minimum in either direction", () => {
   ).toEqual({ widths: { title: 42, authors: 76, year: 342 }, spareWidth: 0 });
 });
 
+it("returns spare space to the title when the detail tray closes", () => {
+  const saved = { title: 314, tags: 46, year: 60, opened: 84, remark: 46 };
+  const columns = ["title", "tags", "year", "opened", "remark"] as const;
+  const fit = (space: number) =>
+    fitColumnWidths(saved, columns, space, minimums);
+  expect(fit(1067)).toEqual({ ...saved, title: 831 });
+  expect(fit(1392)).toEqual({ ...saved, title: 1156 });
+  expect(fit(1067)).toEqual({ ...saved, title: 831 });
+  expect(saved.title).toBe(314);
+  expect(fitColumnWidths(saved, columns, 1392, minimums, true)).toBe(saved);
+  expect(fitColumnWidths(saved, ["year", "remark"], 1392, minimums)).toEqual(
+    saved,
+  );
+});
+
 it("fits added columns into the pane instead of widening the table", () => {
   const widths = { authors: 160, year: 64, venue: 150, status: 72 };
   const visible = ["title", "authors", "year", "venue", "status"] as const;

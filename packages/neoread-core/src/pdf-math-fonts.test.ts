@@ -22,6 +22,9 @@ function symbols(renumbered: Record<number, string>) {
   return { name: "AACBBE+AdvP4C4E74", differences, toUnicode: { _map: map } };
 }
 const fonts: Record<string, object> = {
+  g_symbol: { name: "Symbol" },
+  g_subset: { name: "ABCDEF+Symbol" },
+  g_other: { name: "SymbolMT" },
   g_greek: { name: "AABOCD+AdvPSMP10" },
   g_prose: { name: "AABOBB+AdvGulliv-I" },
   g_paperA: symbols({ 2: "C0", 4: "C1" }),
@@ -58,6 +61,31 @@ async function read(page: Page) {
     out.push(...r.value.items.map((item: { str: string }) => item.str));
   return out;
 }
+
+it("decodes only known Symbol private-use glyphs without shifting surrounding text", async () => {
+  installPDFMathFontText(new Page([]));
+  const mixed = "β  \uf064 \uf0ff Σ d h";
+  const text = await read(
+    new Page([
+      {
+        str: "\uf028\uf029\uf02b\uf02d\uf03d\uf03e\uf04c",
+        fontName: "g_symbol",
+      },
+      { str: "\uf064\uf068\uf0a3\uf0b4\uf0b9\uf0ce", fontName: "g_symbol" },
+      { str: mixed, fontName: "g_subset" },
+      { str: mixed, fontName: "g_other" },
+      { str: mixed, fontName: "g_prose" },
+    ]),
+  );
+  expect(text).toEqual([
+    "()+−=>Λ",
+    "δη≤×≠∈",
+    "β  δ \uf0ff Σ d h",
+    mixed,
+    mixed,
+  ]);
+  expect(text[2]).toHaveLength(mixed.length);
+});
 
 it("restores math fonts by name and glyph, leaving prose and unknown fonts alone", async () => {
   installPDFMathFontText(new Page([]));

@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { PDFDocument, PDFDict, PDFName, PDFStream } from "pdf-lib";
 import { describe, expect, it } from "vitest";
 import type { Annotation } from "@neoread/core";
 import {
@@ -53,6 +54,50 @@ async function exportAndReopen(
 }
 
 describe("annotated PDF export", () => {
+  it("keeps two independent ink appearances and the original text layer", async () => {
+    const { result, original, pages, text } = await exportAndReopen(
+      [1, 4].map((width) =>
+        mark({
+          id: String(width),
+          kind: "ink",
+          color: "#3b82f6",
+          location: {
+            type: "pdf",
+            page: 1,
+            ink: { points: [0.1, 0.2, 0.3, 0.4, 0.7, 0.5], width },
+          },
+        }),
+      ),
+    );
+    expect(
+      Buffer.from(result.bytes.subarray(0, original.length)).equals(
+        Buffer.from(original),
+      ),
+    ).toBe(true);
+    // PDFKit interprets the stroke color as gray without a resources dictionary.
+    const doc = await PDFDocument.load(result.bytes);
+    const annots = doc.getPage(0).node.Annots();
+    for (const ref of annots?.asArray() ?? []) {
+      const dict = doc.context.lookup(ref, PDFDict);
+      if (dict.get(PDFName.of("Subtype")) !== PDFName.of("Ink")) continue;
+      const ap = dict.lookup(PDFName.of("AP"), PDFDict);
+      const normal = ap.lookup(PDFName.of("N"), PDFStream);
+      expect(normal.dict.lookup(PDFName.of("Resources"))).toBeInstanceOf(
+        PDFDict,
+      );
+    }
+    const strokes = pages[0]!.filter((a) => a.subtype === "Ink");
+    expect(strokes.map((a) => a.borderStyle.width)).toEqual([1, 4]);
+    for (const a of strokes) {
+      expect(a.hasAppearance).toBe(true);
+      expect(Array.from(a.color)).toEqual([59, 130, 246]);
+      expect(a.inkLists[0]).toHaveLength(6);
+    }
+    expect(
+      text.items.some((item) => "str" in item && item.str.trim().length > 3),
+    ).toBe(true);
+  }, 30000);
+
   it("appends highlights, comments and underline strokes to the original", async () => {
     const { result, original, pages } = await exportAndReopen(
       [
@@ -249,11 +294,21 @@ describe("page geometry", () => {
           rects: [{ x: 0, y: 0, width: 0.5, height: 0.25 }],
         },
       }),
+      mark({
+        id: "pen",
+        kind: "ink",
+        location: {
+          type: "pdf",
+          page: 1,
+          ink: { width: 2, points: [0, 0, 0.5, 0.25] },
+        },
+      }),
     ]);
     const task = pdfjs.getDocument({ data: result.bytes.slice() });
     const page = await (await task.promise).getPage(1);
-    const [highlight] = await page.getAnnotations();
+    const [highlight, ink] = await page.getAnnotations();
     await task.destroy();
+    expect(Array.from(ink.inkLists[0])).toEqual([100, 200, 175, 400]);
     const [x1, y1, x2, y2] = highlight.rect;
     // Displayed 200 × 75 becomes 75 wide and 200 tall in unrotated space,
     // inside the media box rather than at the page origin.

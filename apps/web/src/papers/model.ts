@@ -196,8 +196,6 @@ export const defaultColumnWidths: Record<PaperColumn, number> = {
 export const defaultColumns: PaperColumn[] = [
   "tags",
   "year",
-  "venue",
-  "status",
   "opened",
   "remark",
 ];
@@ -424,6 +422,14 @@ const comparableTitle = (title: string) =>
 /** arXiv DOIs (10.48550/arXiv.…) name the preprint, not a published version. */
 const publishedDOI = (doi?: string) =>
   doi && !/^10\.48550\//i.test(doi) ? doi.toLowerCase() : "";
+export function compatibleTitles(a: Document, b: Document) {
+  const doiA = publishedDOI(a.metadata.doi);
+  const doiB = publishedDOI(b.metadata.doi);
+  if (doiA && doiB && doiA !== doiB) return false;
+  const yearA = Number(paperYear(a.metadata));
+  const yearB = Number(paperYear(b.metadata));
+  return !yearA || !yearB || Math.abs(yearA - yearB) <= 1;
+}
 /** Key for a pair of papers the user marked as not duplicates. */
 export const pairKey = (a: string, b: string) =>
   a < b ? `${a}:${b}` : `${b}:${a}`;
@@ -454,21 +460,13 @@ export function duplicateGroups(
     const title = comparableTitle(doc.title);
     if ([...title].length >= 10) add(`title:${title}`, i);
   });
-  const compatible = (a: Document, b: Document) => {
-    const doiA = publishedDOI(a.metadata.doi);
-    const doiB = publishedDOI(b.metadata.doi);
-    if (doiA && doiB && doiA !== doiB) return false;
-    const yearA = Number(paperYear(a.metadata));
-    const yearB = Number(paperYear(b.metadata));
-    return !yearA || !yearB || Math.abs(yearA - yearB) <= 1;
-  };
   for (const [key, list] of buckets)
     for (let x = 0; x < list.length; x++)
       for (let y = x + 1; y < list.length; y++) {
         const a = docs[list[x]];
         const b = docs[list[y]];
         if (distinct.has(pairKey(a.id, b.id))) continue;
-        if (key.startsWith("title:") && !compatible(a, b)) continue;
+        if (key.startsWith("title:") && !compatibleTitles(a, b)) continue;
         parent[find(list[x])] = find(list[y]);
       }
   const groups = new Map<number, Document[]>();

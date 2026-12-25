@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -20,15 +21,46 @@ func configureDocumentAPI(t *testing.T, s *Server, url string) {
 		t.Fatal(err)
 	}
 	config := AIConfig{Primary: "api", API: APIConnection{URL: url}, Models: map[string]string{"api": "test"}, APIModels: []string{"test"}, Capabilities: map[string]Capability{}}
-	passModels(&config, map[string]bool{"test": false})
-	cap := config.Capabilities["api:test"]
-	cap.Tools = "passed"
-	cap.ToolSchemaVersion = documentToolSchemaVersion
-	config.Capabilities["api:test"] = cap
+	passDocumentModel(&config, "test", false)
 	if err := s.writeAIConfig(config); err != nil {
 		t.Fatal(err)
 	}
 }
+
+func TestDocumentSessionNeverAnswersWithoutCorpus(t *testing.T) {
+	for _, failure := range []string{"missing-original", "broken-index"} {
+		t.Run(failure, func(t *testing.T) {
+			s, _ := prepareConversationFixture(t)
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				t.Error("contacted provider without a usable corpus")
+			}))
+			defer upstream.Close()
+			configureDocumentAPI(t, s, upstream.URL)
+			session := createSessionTest(t, s)
+			doc, err := s.Store.Document("doc")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if failure == "missing-original" {
+				err = os.Remove(s.Store.File(doc))
+			} else {
+				err = os.WriteFile(filepath.Join(s.Store.Root, "cache", doc.ID, "manifest.json"), []byte("{"), 0600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := awaitRunTest(t, s, startSessionTest(t, s, session, "解释原文"))
+			if run.Status != "failed" || !strings.Contains(run.Error, "无法") || strings.Contains(run.Error, s.Store.Root) {
+				t.Fatalf("status=%s error=%q", run.Status, run.Error)
+			}
+			messages, err := s.Store.chatHistory(doc.ID, session.ID)
+			if err != nil || len(messages) != 1 || messages[0].Role != "user" {
+				t.Fatal("failed run must retain only the question", messages, err)
+			}
+		})
+	}
+}
+
 func TestDocumentAgentFailureNeverCommitsAnAnswer(t *testing.T) {
 	for _, mode := range []string{"save-failure"} {
 		t.Run(mode, func(t *testing.T) {

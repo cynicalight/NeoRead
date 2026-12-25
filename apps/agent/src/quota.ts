@@ -63,7 +63,9 @@ export async function connectionQuota(
     if (connection.provider !== "anthropic")
       return { error: "当前连接不支持额度查询" };
     const { runtime, provider } = await connectionRuntime(connection, signal);
-    const result = await runtime.getAuth(provider.id, { signal });
+    const result = await runtime
+      .getAuth(provider.id, { signal })
+      .finally(() => runtime.dispose());
     signal.throwIfAborted();
     if (!result?.auth.apiKey) throw new Error("当前连接缺少认证");
     const headers = new Headers({

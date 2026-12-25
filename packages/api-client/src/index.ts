@@ -22,9 +22,15 @@ import {
 import {
   ChatStreamError,
   consumeChatStream,
+  type ChatApprovalDecision,
   type ChatStreamEvent,
 } from "./chat-stream";
-export { ChatStreamError, type ChatStreamEvent } from "./chat-stream";
+export {
+  ChatStreamError,
+  type ChatApproval,
+  type ChatApprovalDecision,
+  type ChatStreamEvent,
+} from "./chat-stream";
 import { consumeCiteEvents, type CiteEvent } from "./cite-events";
 export type { CiteEvent } from "./cite-events";
 import createClient from "openapi-fetch";
@@ -69,6 +75,7 @@ import type {
 } from "@neoread/core";
 let sessionToken = "";
 export type CustomPrompt = { id: string; description: string; prompt: string };
+export type FootnoteTemplate = { name: string; pattern: string };
 export type WorkbenchActivity = components["schemas"]["WorkbenchActivity"];
 export type SkillSummary = components["schemas"]["SkillSummary"];
 export type SkillDraft = components["schemas"]["SkillDraft"];
@@ -845,7 +852,10 @@ export const api = {
       percentage?: number;
       library?: LibraryMode;
       metadata?: Partial<
-        Pick<PaperMetadata, PaperMetadataField | "suggestedTitle">
+        Pick<
+          PaperMetadata,
+          PaperMetadataField | "suggestedTitle" | "dismissedRelated"
+        >
       >;
       readingStatus?: ReadingStatus;
     },
@@ -940,9 +950,9 @@ export const api = {
       `/api/documents/${encodeURIComponent(id)}/note`,
     ),
   saveDocumentNote,
-  undoAnnotation: (id: string) =>
+  undoAnnotation: (id: string, kind?: "ink") =>
     annotationRequest<{ undone: boolean; annotations: Annotation[] }>(
-      `/api/documents/${encodeURIComponent(id)}/annotations/undo`,
+      `/api/documents/${encodeURIComponent(id)}/annotations/undo${kind ? "?kind=ink" : ""}`,
       { method: "POST" },
     ),
   removeAnnotation: (id: string, annotation: string) =>
@@ -1103,6 +1113,7 @@ export const api = {
     sessionId: string,
     input: Pick<Message, "libraries" | "documentIds"> & {
       provider: string;
+      approvalPolicy?: ChatRun["approvalPolicy"];
       prompt: string;
       skill?: string;
       context: string;
@@ -1147,6 +1158,22 @@ export const api = {
     request<{ ok: boolean }>(
       `${chatRunPath(id, sessionId, runId)}/cancel`,
       { method: "POST", signal: AbortSignal.timeout(30_000) },
+    ),
+  resolveChatApproval: (
+    id: string,
+    sessionId: string,
+    runId: string,
+    approvalId: string,
+    decision: ChatApprovalDecision,
+    signal: AbortSignal,
+  ) =>
+    request<{ ok: true }>(
+      `${chatRunPath(id, sessionId, runId)}/approvals/${encodeURIComponent(approvalId)}`,
+      {
+        method: "POST",
+        body: JSON.stringify({ decision }),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+      },
     ),
   steerChatRun: (
     id: string,
@@ -1316,6 +1343,18 @@ export const api = {
     ),
   fontPreferences: () =>
     request<{ families?: string[] }>("/api/preferences/fonts"),
+  footnoteTemplates: () =>
+    request<{ templates?: FootnoteTemplate[] }>(
+      "/api/preferences/footnote-templates",
+    ),
+  saveFootnoteTemplates: (templates: FootnoteTemplate[]) =>
+    request<{ templates: FootnoteTemplate[] }>(
+      "/api/preferences/footnote-templates",
+      {
+        method: "PUT",
+        body: JSON.stringify({ templates }),
+      },
+    ),
   customPromptPreferences: () =>
     request<{ prompts?: CustomPrompt[] }>("/api/preferences/chat-prompts"),
   saveCustomPromptPreferences: (prompts: CustomPrompt[]) =>

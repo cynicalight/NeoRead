@@ -2,7 +2,7 @@ import { showColumn } from "./columns";
 import { expect, it } from "vitest";
 import type { Document, Processing } from "@neoread/core";
 import { paper } from "./fixtures";
-import { relatedCandidates } from "./RelatedPapers";
+import { relatedCandidates, relatedSuggestions } from "../related-documents";
 import {
   authorsShort,
   formatCreators,
@@ -353,7 +353,7 @@ it("keeps up to nine colored categories in key order", () => {
   ).toEqual(["c3", "c5"]);
 });
 
-it("offers unlinked papers matching every term as related candidates", () => {
+it("offers unlinked books and papers matching every term", () => {
   const doc = paper({ id: "a", title: "Attention", related: ["b"] });
   const docs = [
     doc,
@@ -364,7 +364,124 @@ it("offers unlinked papers matching every term as related candidates", () => {
   expect(
     relatedCandidates(doc, docs, "attention 2020").map((d) => d.id),
   ).toEqual(["c"]);
+  expect(relatedCandidates(doc, docs, "attention").map((d) => d.id)).toEqual([
+    "c",
+    "d",
+  ]);
   expect(relatedCandidates(doc, docs, " ")).toEqual([]);
+});
+
+it("finds identifiers across libraries and prioritizes exact matches", () => {
+  const doc = paper();
+  const book = paper({
+    id: "book",
+    library: "books",
+    author: "王小明",
+    metadata: { isbn: "978-1-4493-7332-0" },
+  });
+  const article = paper({
+    id: "article",
+    metadata: { doi: "10.1234/abc", arxiv: "1706.03762v3" },
+  });
+  const docs = [
+    paper({ id: "noise", title: "10.1234/abc preview" }),
+    book,
+    article,
+  ];
+  expect(relatedCandidates(doc, docs, "9781449373320")).toEqual([book]);
+  expect(relatedCandidates(doc, docs, "王小明")).toEqual([book]);
+  expect(relatedCandidates(book, docs, "https://doi.org/10.1234/ABC")[0]).toBe(
+    article,
+  );
+  expect(relatedCandidates(book, docs, "arXiv:1706.03762v2")).toEqual([
+    article,
+  ]);
+});
+
+it("ranks strong local evidence, removes duplicate works and keeps dismissed suggestions searchable", () => {
+  const doc = paper({
+    id: "root",
+    title: "Neural attention systems",
+    author: "Jane Smith",
+    tags: ["待读", "Transformer"],
+    related: ["linked"],
+    metadata: { dismissedRelated: ["dismissed"] },
+  });
+  const candidate = (id: string, extra: Partial<Document> = {}) =>
+    paper({ id, title: id, tags: ["transformer"], ...extra });
+  const docs = [
+    doc,
+    candidate("weak", {
+      author: "Smith, John",
+      tags: ["待读"],
+      title: "Attention only",
+    }),
+    candidate("trash", { deletedAt: "today" }),
+    candidate("linked", { metadata: { doi: "10.1234/abc" } }),
+    candidate("copy", { metadata: { doi: "10.1234/ABC" } }),
+    candidate("dismissed"),
+    candidate("first", { library: "books", author: "Jane Smith" }),
+    candidate("second", { title: "Neural attention" }),
+    candidate("third"),
+    candidate("fourth", { tags: [], author: "Jane Smith" }),
+  ];
+  const suggestions = relatedSuggestions(doc, docs);
+  expect(suggestions.map((s) => s.doc.id)).toEqual([
+    "second",
+    "first",
+    "third",
+  ]);
+  expect(suggestions[0]?.reason).toContain("neural");
+  expect(suggestions[1]?.reason).toContain("transformer");
+  expect(suggestions[1]?.reason).not.toContain("Jane Smith");
+  expect(relatedCandidates(doc, docs, "dismissed")[0]?.id).toBe("dismissed");
+  expect(relatedSuggestions(doc, docs.slice(0, 6))).toEqual([]);
+});
+
+it("keeps author matches searchable without recommending or boosting them", () => {
+  const doc = paper({ title: "Neural attention systems", tags: ["Transformer"] });
+  const author = "Jane Smith";
+  const sameAuthor = paper({ id: "a", title: "Other work", author });
+  const tagged = paper({ id: "b", title: "Architecture", tags: doc.tags });
+  const mixed = paper({ id: "c", title: "Design", tags: doc.tags, author });
+  const keywords = paper({ id: "d", title: "Neural attention" });
+  const docs = [sameAuthor, tagged, mixed, keywords];
+  const withAuthor = { ...doc, author };
+  expect(relatedCandidates(withAuthor, docs, author)).toEqual([
+    sameAuthor,
+    mixed,
+  ]);
+  expect(relatedSuggestions(withAuthor, [sameAuthor])).toEqual([]);
+  const suggestions = relatedSuggestions(withAuthor, docs);
+  expect(suggestions).toEqual(relatedSuggestions(doc, docs));
+  expect(suggestions.map((s) => s.doc.id)).toEqual(["b", "c", "d"]);
+});
+
+it("ignores versioned arXiv DOI duplicates", () => {
+  const doc = paper({
+    metadata: { arxiv: "1706.03762v2" },
+    tags: ["Transformer"],
+  });
+  const copy = paper({
+    id: "copy",
+    title: "Another title",
+    metadata: { doi: "10.48550/arXiv.1706.03762v3" },
+    tags: doc.tags,
+  });
+  expect(relatedSuggestions(doc, [copy])).toEqual([]);
+});
+
+it("keeps same-title works with conflicting identifiers, years or explicit distinctions", () => {
+  const doc = paper({
+    id: "a",
+    metadata: { doi: "10.1234/a", date: "2020" },
+    tags: ["Transformer"],
+  });
+  const distinct = paper({ ...doc, id: "b", metadata: { doi: "10.1234/b" } });
+  const later = paper({ ...doc, id: "c", metadata: { date: "2024" } });
+  const separate = paper({ ...doc, id: "d", metadata: {} });
+  for (const other of [distinct, later, separate])
+    expect(relatedSuggestions(doc, [other], ["a:d"])[0]?.doc).toBe(other);
 });
 
 it("sorts by every column in either direction", () => {
@@ -593,7 +710,13 @@ it("applies temporary tags after finding duplicate groups", () => {
 });
 
 it("keeps tags immediately after the title when toggling other default or optional columns", () => {
-  for (const column of ["status", "authors", "published"] as const) {
+  for (const column of [
+    "year",
+    "venue",
+    "status",
+    "authors",
+    "published",
+  ] as const) {
     const toggled = showColumn(
       {},
       column,
@@ -609,12 +732,6 @@ it("keeps tags immediately after the title when toggling other default or option
 
 it("restores the tag column to its default position after hiding and showing it", () => {
   const hidden = showColumn({}, "tags", false);
-  expect(hidden.columns).toEqual([
-    "year",
-    "venue",
-    "status",
-    "opened",
-    "remark",
-  ]);
+  expect(hidden.columns).toEqual(["year", "opened", "remark"]);
   expect(showColumn(hidden, "tags", true).columns).toEqual(defaultColumns);
 });

@@ -100,6 +100,7 @@ import { LibraryDocuments } from "./LibraryDocuments";
 import { useScrollMemoryOn } from "./panel-memory";
 import { BookDetail, saveBookDetailWidth } from "./BookDetail";
 import { DetailSheet } from "./DetailSheet";
+import { RelatedNavigationContext, useRelatedNavigation } from "./related-navigation";
 import type { BookMenuActions } from "./BookMenu";
 import { DocumentOverviewDialog } from "./DocumentOverview";
 import { ProcessingUsageDialog } from "./ProcessingUsage";
@@ -184,6 +185,8 @@ export function App() {
   const [filters, setFilters] = useState(initialFilters);
   const [libraryView, setLibraryView] = useState<"grid" | "list">("grid");
   const [editingLibrary, setEditingLibrary] = useState(false);
+  const [query, setQuery] = useState("");
+  const navigation = useRelatedNavigation(mode, filters, setFilters, query, setQuery, setEditingLibrary);
   const bookPrefs = libraryPreferences.books;
   const [libraryBody, setLibraryBody] = useState<HTMLDivElement | null>(null);
   const [bookPane, setBookPane] = useState<HTMLDivElement | null>(null);
@@ -191,7 +194,7 @@ export function App() {
   // The hook sits outside the library's <Activity>: restore when it reappears.
   useScrollMemoryOn(
     bookPane,
-    `library:books:${bookView}:${libraryView}`,
+    `library:books:${bookView}:${libraryView}:${navigation.depth}`,
     libraryActive,
   );
   useCardZoom(
@@ -213,7 +216,6 @@ export function App() {
     null,
   );
   const [usageDocument, setUsageDocument] = useState<Document | null>(null);
-  const [query, setQuery] = useState("");
   const [commandQuery, setCommandQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [largePapers, setLargePapers] = useState<LargePaper[]>([]);
@@ -266,14 +268,16 @@ export function App() {
     mode: themeMode,
     pdfDarkContrast: themeContrast,
     brandColors,
+    hoverColors,
   } = resolvedTheme;
   useEffect(() => {
     applyDocumentTheme({
       mode: themeMode,
       pdfDarkContrast: themeContrast,
       brandColors,
+      hoverColors,
     });
-  }, [themeMode, themeContrast, brandColors]);
+  }, [themeMode, themeContrast, brandColors, hoverColors]);
   useEffect(() => {
     void window.neoreadDesktop
       ?.setAppearance(theme.appearance ?? "system", {
@@ -760,6 +764,7 @@ export function App() {
         </WorkbenchActivityProvider>
         {/* Keep the library mounted like a background tab, with its effects
             paused while the reader or workbench is visible. */}
+        <RelatedNavigationContext value={navigation}>
         <Activity mode={libraryActive ? "visible" : "hidden"}>
           <div
             id="reader-library-panel"
@@ -838,249 +843,254 @@ export function App() {
               </div>
             </aside>
             {nav && <LibrarySidebarResizer />}
-            {papers ? (
-              <PaperLibrary
-                openDocuments={openDocuments}
-                documents={documents}
-                trash={trash}
-                jobs={jobsById}
-                loading={loading}
-                openDocument={openDocument}
-                moveToBooks={(doc) => void moveDocument(doc, "books")}
-                onSettings={() => setSettings(true)}
-              />
-            ) : (
-              <main
-                className="library-main book-library"
-                onPointerDown={(e) => {
-                  pressedEmpty.current =
-                    e.button === 0 && onEmptyLibrary(e.target);
-                }}
-                onClick={(e) => {
-                  // Clicking empty library space closes the detail panel. It
-                  // waits for the click so a field being edited saves on blur
-                  // first, and ignores drags that began inside the panel.
-                  if (
-                    detailId &&
-                    pressedEmpty.current &&
-                    onEmptyLibrary(e.target)
-                  )
-                    setDetailId(null);
-                  pressedEmpty.current = false;
-                }}
-              >
-                <header className="library-topbar">
-                  <h1 className="library-title">{bookTitle}</h1>
-                  {bookView === "tags" ? (
-                    <div className="search-field">
-                      <Search className="size-4" />
-                      <SearchInput
-                        aria-label={t("搜索书库")}
-                        placeholder={t("搜索标题、作者、标签…")}
-                        value={query}
-                        onChange={(e) => setQuery(e.target.value)}
-                        onClear={() => setQuery("")}
-                      />
-                    </div>
-                  ) : bookView === "trash" ? null : (
-                    <div className="library-topbar-actions">
-                      <LibraryFilterBar
-                        documents={documents}
-                        filters={filters}
-                        onChange={setFilters}
-                        view={libraryView}
-                        onViewChange={setLibraryView}
-                        count={filtered.length}
-                      />
-                      <LibraryBatchButton
-                        active={editingLibrary}
-                        disabled={!filtered.length && !editingLibrary}
-                        onToggle={() => setEditingLibrary(!editingLibrary)}
-                      />
-                    </div>
-                  )}
-                </header>
-                <div className="book-library-body" ref={setLibraryBody}>
-                  <div
-                    className="book-list-pane"
-                    ref={setBookPane}
-                    style={{ "--card-scale": bookScale } as React.CSSProperties}
-                  >
-                    <div className="library-content">
-                      {bookView !== "all" &&
-                        bookView !== "tags" &&
-                        bookView !== "trash" && (
-                          <div className="library-controls">
-                            <div className="search-field">
-                              <Search className="size-4" />
-                              <SearchInput
-                                aria-label={t("搜索书库")}
-                                placeholder={t("搜索标题、作者、标签…")}
-                                value={query}
-                                onChange={(e) => setQuery(e.target.value)}
-                                onClear={() => setQuery("")}
-                              />
-                            </div>
-                          </div>
-                        )}
-                      {bookView !== "tags" && bookView !== "trash" && (
-                        <LibraryTagFilters
+            <div className="library-trays">
+              {papers ? (
+                <PaperLibrary
+                  openDocuments={openDocuments}
+                  documents={documents}
+                  trash={trash}
+                  jobs={jobsById}
+                  loading={loading}
+                  openDocument={openDocument}
+                  moveToBooks={(doc) => void moveDocument(doc, "books")}
+                  onSettings={() => setSettings(true)}
+                />
+              ) : (
+                <main
+                  className="library-main book-library"
+                  onPointerDown={(e) => {
+                    pressedEmpty.current =
+                      e.button === 0 && onEmptyLibrary(e.target);
+                  }}
+                  onClick={(e) => {
+                    // Clicking empty library space closes the detail panel. It
+                    // waits for the click so a field being edited saves on blur
+                    // first, and ignores drags that began inside the panel.
+                    if (
+                      detailId &&
+                      pressedEmpty.current &&
+                      onEmptyLibrary(e.target)
+                    )
+                      setDetailId(null);
+                    pressedEmpty.current = false;
+                  }}
+                >
+                  <header className="library-topbar">
+                    <h1 className="library-title">{bookTitle}</h1>
+                    {bookView === "tags" ? (
+                      <div className="search-field">
+                        <Search className="size-4" />
+                        <SearchInput
+                          aria-label={t("搜索书库")}
+                          placeholder={t("搜索标题、作者、标签…")}
+                          value={query}
+                          onChange={(e) => setQuery(e.target.value)}
+                          onClear={() => setQuery("")}
+                        />
+                      </div>
+                    ) : bookView === "trash" ? null : (
+                      <div className="library-topbar-actions">
+                        <LibraryFilterBar
                           documents={documents}
                           filters={filters}
                           onChange={setFilters}
+                          view={libraryView}
+                          onViewChange={setLibraryView}
+                          count={filtered.length}
                         />
-                      )}
-                      {processingError && (
-                        <p className="processing-warning" role="status">
-                          {t("处理进度暂时不可用：{{error}}", {
-                            error: processingError,
-                          })}
-                        </p>
-                      )}
-                      {error ? (
-                        <div className="empty-state">
-                          <h2>{t("书库加载失败")}</h2>
-                          <p>{error}</p>
-                          <Button
-                            variant="outline"
-                            onClick={() => location.reload()}
-                          >
-                            {t("重新加载")}
-                          </Button>
-                        </div>
-                      ) : loading ? (
-                        <div className="empty-state">
-                          <Loader2 className="animate-spin text-muted-foreground" />
-                          <p>{t("正在打开书库…")}</p>
-                        </div>
-                      ) : bookView === "trash" ? (
-                        <TrashView documents={trash} />
-                      ) : bookView === "tags" ? (
-                        <TagBoards
-                          documents={documents}
-                          query={query}
-                          jobs={jobs}
-                          processingError={processingError}
-                          openDocument={openDocument}
-                          favorite={favorite}
-                          onSettings={() => setSettings(true)}
-                          onOverview={setOverviewDocument}
-                          onUsage={setUsageDocument}
-                          detailId={detail?.id}
-                          onDetail={setDetailId}
+                        <LibraryBatchButton
+                          active={editingLibrary}
+                          disabled={!filtered.length && !editingLibrary}
+                          onToggle={() => setEditingLibrary(!editingLibrary)}
                         />
-                      ) : filtered.length ? (
-                        <LibraryDocuments
-                          openDocuments={openDocuments}
-                          key={JSON.stringify([bookView, query, filters])}
-                          documents={filtered}
-                          libraryView={libraryView}
-                          editing={editingLibrary}
-                          onEditingChange={setEditingLibrary}
-                          jobs={jobs}
-                          processingError={processingError}
-                          openDocument={openDocument}
-                          favorite={favorite}
-                          onMove={moveDocument}
-                          onSettings={() => setSettings(true)}
-                          onOverview={setOverviewDocument}
-                          onUsage={setUsageDocument}
-                          activeId={detail?.id}
-                          onActivate={setDetailId}
-                          batchContainer={libraryBody}
-                        />
-                      ) : (
-                        <div className="empty-state">
-                          <div className="empty-books">
-                            <span>
-                              <FileText />
-                            </span>
-                            <span>
-                              <BookOpen />
-                            </span>
-                          </div>
-                          <h2>
-                            {documents.length
-                              ? t("没有符合筛选条件的文档")
-                              : t("暂无文档")}
-                          </h2>
-                          {!!documents.length && (
+                      </div>
+                    )}
+                  </header>
+                  <div className="book-library-body" ref={setLibraryBody}>
+                    <div
+                      className="book-list-pane"
+                      ref={setBookPane}
+                      style={
+                        { "--card-scale": bookScale } as React.CSSProperties
+                      }
+                    >
+                      <div className="library-content">
+                        {bookView !== "all" &&
+                          bookView !== "tags" &&
+                          bookView !== "trash" && (
+                            <div className="library-controls">
+                              <div className="search-field">
+                                <Search className="size-4" />
+                                <SearchInput
+                                  aria-label={t("搜索书库")}
+                                  placeholder={t("搜索标题、作者、标签…")}
+                                  value={query}
+                                  onChange={(e) => setQuery(e.target.value)}
+                                  onClear={() => setQuery("")}
+                                />
+                              </div>
+                            </div>
+                          )}
+                        {bookView !== "tags" && bookView !== "trash" && (
+                          <LibraryTagFilters
+                            documents={documents}
+                            filters={filters}
+                            onChange={setFilters}
+                          />
+                        )}
+                        {processingError && (
+                          <p className="processing-warning" role="status">
+                            {t("处理进度暂时不可用：{{error}}", {
+                              error: processingError,
+                            })}
+                          </p>
+                        )}
+                        {error ? (
+                          <div className="empty-state">
+                            <h2>{t("书库加载失败")}</h2>
+                            <p>{error}</p>
                             <Button
                               variant="outline"
-                              onClick={() => {
-                                setFilters(initialFilters);
-                                setQuery("");
-                                setBookView("all");
-                              }}
+                              onClick={() => location.reload()}
                             >
-                              {t("显示全部图书")}
+                              {t("重新加载")}
                             </Button>
-                          )}
-                          {!documents.length && !papers && (
-                            <Button
-                              variant="link"
-                              onClick={() => void sample()}
-                              disabled={busy}
-                            >
-                              {t("看看示例文档")}{" "}
-                              <ArrowUpRight className="size-3" />
-                            </Button>
-                          )}
-                        </div>
-                      )}
+                          </div>
+                        ) : loading ? (
+                          <div className="empty-state">
+                            <Loader2 className="animate-spin text-muted-foreground" />
+                            <p>{t("正在打开书库…")}</p>
+                          </div>
+                        ) : bookView === "trash" ? (
+                          <TrashView documents={trash} />
+                        ) : bookView === "tags" ? (
+                          <TagBoards
+                            documents={documents}
+                            query={query}
+                            jobs={jobs}
+                            processingError={processingError}
+                            openDocument={openDocument}
+                            favorite={favorite}
+                            onSettings={() => setSettings(true)}
+                            onOverview={setOverviewDocument}
+                            onUsage={setUsageDocument}
+                            detailId={detail?.id}
+                            onDetail={setDetailId}
+                          />
+                        ) : filtered.length ? (
+                          <LibraryDocuments
+                            openDocuments={openDocuments}
+                            key={JSON.stringify([bookView, query, filters])}
+                            documents={filtered}
+                            libraryView={libraryView}
+                            editing={editingLibrary}
+                            onEditingChange={setEditingLibrary}
+                            jobs={jobs}
+                            processingError={processingError}
+                            openDocument={openDocument}
+                            favorite={favorite}
+                            onMove={moveDocument}
+                            onSettings={() => setSettings(true)}
+                            onOverview={setOverviewDocument}
+                            onUsage={setUsageDocument}
+                            activeId={detail?.id}
+                            onActivate={setDetailId}
+                            batchContainer={libraryBody}
+                          />
+                        ) : (
+                          <div className="empty-state">
+                            <div className="empty-books">
+                              <span>
+                                <FileText />
+                              </span>
+                              <span>
+                                <BookOpen />
+                              </span>
+                            </div>
+                            <h2>
+                              {documents.length
+                                ? t("没有符合筛选条件的文档")
+                                : t("暂无文档")}
+                            </h2>
+                            {!!documents.length && (
+                              <Button
+                                variant="outline"
+                                onClick={() => {
+                                  setFilters(initialFilters);
+                                  setQuery("");
+                                  setBookView("all");
+                                }}
+                              >
+                                {t("显示全部图书")}
+                              </Button>
+                            )}
+                            {!documents.length && !papers && (
+                              <Button
+                                variant="link"
+                                onClick={() => void sample()}
+                                disabled={busy}
+                              >
+                                {t("看看示例文档")}{" "}
+                                <ArrowUpRight className="size-3" />
+                              </Button>
+                            )}
+                          </div>
+                        )}
+                      </div>
                     </div>
+                    {bookView !== "trash" && <LibraryWorkbenchButton />}
+                    <DetailSheet
+                      open={!!detail}
+                      onClose={() => setDetailId(null)}
+                      container={libraryBody}
+                      label={t("图书详情")}
+                      width={bookPrefs?.detailWidth}
+                      saveWidth={saveBookDetailWidth}
+                    >
+                      {detail && (
+                        <BookDetail
+                          key={detail.id}
+                          doc={detail}
+                          actions={bookActions}
+                          onSelectTag={(tag) => {
+                            setBookView("all");
+                            setFilters({
+                              ...initialFilters,
+                              tags: [tagKey(tag)],
+                            });
+                          }}
+                          pages={
+                            jobsById.get(detail.id)?.bookLayout?.pagesTotal ||
+                            jobsById.get(detail.id)?.pagesTotal
+                          }
+                          open={openDocument}
+                          favorite={(doc) => void favorite(doc)}
+                        />
+                      )}
+                    </DetailSheet>
                   </div>
-                  {bookView !== "trash" && <LibraryWorkbenchButton />}
-                  <DetailSheet
-                    open={!!detail}
-                    onClose={() => setDetailId(null)}
-                    container={libraryBody}
-                    label={t("图书详情")}
-                    width={bookPrefs?.detailWidth}
-                    saveWidth={saveBookDetailWidth}
-                  >
-                    {detail && (
-                      <BookDetail
-                        key={detail.id}
-                        doc={detail}
-                        actions={bookActions}
-                        onSelectTag={(tag) => {
-                          setBookView("all");
-                          setFilters({
-                            ...initialFilters,
-                            tags: [tagKey(tag)],
-                          });
-                        }}
-                        pages={
-                          jobsById.get(detail.id)?.bookLayout?.pagesTotal ||
-                          jobsById.get(detail.id)?.pagesTotal
-                        }
-                        open={openDocument}
-                        favorite={(doc) => void favorite(doc)}
-                      />
-                    )}
-                  </DetailSheet>
-                </div>
-                {bookNaming && (
-                  <CategoryDialog
-                    count={bookNaming.length}
-                    itemLabel={t("本图书")}
-                    parent={bookNamingParent}
-                    onClose={() => setBookNaming(null)}
-                    onSave={([name]) =>
-                      createCategory(
-                        "books",
-                        name,
-                        documents.filter((d) => bookNaming.includes(d.id)),
-                        bookNamingParent,
-                      )
-                    }
-                  />
-                )}
-              </main>
-            )}
+                  {bookNaming && (
+                    <CategoryDialog
+                      count={bookNaming.length}
+                      itemLabel={t("本图书")}
+                      parent={bookNamingParent}
+                      onClose={() => setBookNaming(null)}
+                      onSave={([name]) =>
+                        createCategory(
+                          "books",
+                          name,
+                          documents.filter((d) => bookNaming.includes(d.id)),
+                          bookNamingParent,
+                        )
+                      }
+                    />
+                  )}
+                </main>
+              )}
+            </div>
           </div>
         </Activity>
+        </RelatedNavigationContext>
         <DocumentOverviewDialog
           key={overviewDocument?.id}
           document={overviewDocument}

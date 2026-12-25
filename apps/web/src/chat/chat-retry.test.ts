@@ -284,6 +284,12 @@ it("restores the unanswered tail after reopening without duplicating its row", a
   const savedUser = {
     ...user("11111111111111111111111111111111"),
     readingLocation: { type: "pdf" as const, page: 7 },
+    chatRun: {
+      id: "interrupted", documentId: "doc", sessionId: "session",
+      userMessageId: "11111111111111111111111111111111",
+      provider: "api", status: "interrupted" as const, startedAt: "",
+      approvalPolicy: "each" as const,
+    },
   };
   const history: Message[] = [savedUser];
   const stream = vi.fn<ChatTransport["stream"]>(
@@ -295,6 +301,7 @@ it("restores the unanswered tail after reopening without duplicating its row", a
         readingLocation: savedUser.readingLocation,
         provider: "api",
         webSearch: false,
+        approvalPolicy: "each",
       });
       history.push(answer);
       emit({ event: "done", data: { ok: true } });

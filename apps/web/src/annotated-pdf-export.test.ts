@@ -52,6 +52,7 @@ it("writes every PDF annotation and answer into the copy, leaving bookmarks to n
     mark("h", {}),
     mark("q", { kind: "question", answerId: "m1" }),
     mark("u", { kind: "underline" }),
+    mark("i", { kind: "ink" }),
     bookmark,
     mark("e", { location: { type: "epub" } as Annotation["location"] }),
   ]);
@@ -62,7 +63,7 @@ it("writes every PDF annotation and answer into the copy, leaving bookmarks to n
   );
   const [, source, marks, context] = mocks.annotatedPDF.mock.calls[0];
   expect(source.url).toBe("/pub/x/d1/original.pdf");
-  expect(marks.map((a: Annotation) => a.id)).toEqual(["h", "q", "u"]);
+  expect(marks.map((a: Annotation) => a.id)).toEqual(["h", "q", "u", "i"]);
   expect(context).toMatchObject({
     answers: { m1: "回答" },
     navigation: expect.any(Function),

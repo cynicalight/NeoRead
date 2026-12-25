@@ -83,7 +83,7 @@ func (s *Server) checkpointChat(run *chatRun, checkpoint *piCheckpoint) error {
 	next := run.record
 	next.Checkpoint = checkpoint
 	next.Resumable = checkpoint.CanContinue
-	next.Events = append([]chatRunEvent(nil), run.events...)
+	next.Events = run.savedEvents()
 	// Settle steering in the same write as the checkpoint. A restart after
 	// saving but before acknowledging it must not claim the input was lost.
 	steered := next.checkpointInstructions(checkpoint.Entries)
@@ -100,7 +100,7 @@ func (s *Server) checkpointChat(run *chatRun, checkpoint *piCheckpoint) error {
 	run.record.Events = next.Events
 	if steered {
 		run.record.Instructions = next.Instructions
-		run.events = next.Events
+		run.events = append(run.events, next.Events[len(run.events):]...)
 		run.notify()
 	}
 	return nil
@@ -247,7 +247,7 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 	}
 	s.chatRuns[session.ID] = run
 	// Continuation reuses the original prompt from the checkpoint.
-	chat := &chatInput{WebAPI: searchAPIConnection(config), WebSearch: user.WebSearch, server: s, SessionID: session.ID, WorkDirectory: session.WorkDirectory, WorkPermission: session.WorkPermission, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: record.Input.Text, History: history[:len(history)-1], ReadingLocation: user.ReadingLocation, Skill: skill, Tools: append([]ToolActivity(nil), checkpoint.Tools...), WebSources: append([]WebSource(nil), checkpoint.WebSources...), piRunID: record.ID, piResume: checkpoint}
+	chat := &chatInput{WebAPI: searchAPIConnection(config), WebSearch: user.WebSearch, server: s, SessionID: session.ID, WorkDirectory: session.WorkDirectory, WorkPermission: session.WorkPermission, WorkExtensions: session.WorkExtensions, AutomationSession: session.Automation, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: record.Input.Text, History: history[:len(history)-1], ReadingLocation: user.ReadingLocation, Skill: skill, Tools: append([]ToolActivity(nil), checkpoint.Tools...), WebSources: append([]WebSource(nil), checkpoint.WebSources...), piRunID: record.ID, piResume: checkpoint}
 	chat.Libraries, chat.DocumentIDs = user.Libraries, user.DocumentIDs
 	checkpoint.restoreUsage(chat)
 	chat.timeline.parts = append([]WorkTimelinePart(nil), checkpoint.WorkTimeline...)

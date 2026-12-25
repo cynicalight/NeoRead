@@ -109,7 +109,7 @@ func (s *Store) persistRunInstruction(ctx context.Context, run *chatRun, index i
 		next.Instructions[index] = instruction
 	}
 	event := chatRunEvent{"run_instruction", json.RawMessage(jsonText(instruction))}
-	next.Events = append(slices.Clone(run.events), event)
+	next.Events = append(run.savedEvents(), event)
 	result, err := s.DB.ExecContext(ctx, "UPDATE chat_runs SET body=? WHERE id=? AND session_id=?", jsonText(next), next.ID, next.SessionID)
 	if err != nil {
 		return err
@@ -120,7 +120,7 @@ func (s *Store) persistRunInstruction(ctx context.Context, run *chatRun, index i
 	}
 	run.record.Instructions = next.Instructions
 	run.record.Events = next.Events
-	run.events = next.Events
+	run.events = append(run.events, event)
 	run.notify()
 	return nil
 }
@@ -296,10 +296,10 @@ func (s *Store) appliedChatInstructions(ctx context.Context, documentID, session
 // Session messages expose the latest run on its original user turn without
 // introducing another question or rewriting the persisted message identity.
 func (s *Store) attachChatRuns(ctx context.Context, sessionID string, messages []Message) error {
-	users := make(map[string]*Message)
+	users := make(map[string]int)
 	for i := range messages {
 		if messages[i].Role == "user" {
-			users[messages[i].ID] = &messages[i]
+			users[messages[i].ID] = i
 		}
 	}
 	if len(users) == 0 {
@@ -307,7 +307,9 @@ func (s *Store) attachChatRuns(ctx context.Context, sessionID string, messages [
 	}
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT json_remove(body,'$.events','$.piCheckpoint','$.input','$.readSourceScope','$.stoppedOutput'),
-		       CASE WHEN json_extract(body,'$.status')='cancelled' THEN json_extract(body,'$.events') END
+		       CASE WHEN json_extract(body,'$.status')='cancelled' OR
+		                 (json_extract(body,'$.status')='completed' AND json_array_length(body,'$.instructions')>0)
+		            THEN json_extract(body,'$.events') END
 		FROM chat_runs
 		WHERE rowid IN (
 			SELECT max(rowid) FROM chat_runs WHERE session_id=? GROUP BY json_extract(body,'$.userMessageId')
@@ -325,10 +327,18 @@ func (s *Store) attachChatRuns(ctx context.Context, sessionID string, messages [
 		if err := json.Unmarshal(raw, &run); err != nil {
 			return err
 		}
-		if message := users[run.UserMessageID]; message != nil {
+		if i, ok := users[run.UserMessageID]; ok {
 			run.settleInterruptedInstructions()
-			run.StoppedOutput = replayChatStoppedOutput(journal)
-			message.ChatRun = &run
+			var boundary steerBoundary
+			output := replayChatOutput(journal, &boundary)
+			if run.Status == "cancelled" {
+				run.StoppedOutput = output
+			} else if boundary.repaired && output != nil && len(output.WorkTimeline) > 0 &&
+				i+1 < len(messages) && messages[i+1].Role == "assistant" {
+				// Repair the display only. The saved answer and model history stay authoritative.
+				messages[i+1].WorkTimeline = output.WorkTimeline
+			}
+			messages[i].ChatRun = &run
 			delete(users, run.UserMessageID)
 		}
 	}

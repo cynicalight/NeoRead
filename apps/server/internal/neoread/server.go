@@ -24,6 +24,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sync/semaphore"
 	"golang.org/x/sync/singleflight"
 
 	"neoread.local/server/internal/diagnostics"
@@ -35,7 +36,7 @@ type Server struct {
 	processingReady        <-chan struct{}
 	chatReservations       map[string]bool
 	chatMu                 sync.Mutex
-	workspaceWriteMu       sync.Mutex
+	workGrants             workGrants
 	chatRuns               map[string]*chatRun
 	Diagnostics            *diagnostics.Store
 	connectorMu            sync.Mutex
@@ -51,7 +52,7 @@ type Server struct {
 	annotationRevisions    map[string]string
 	annotationSubscribers  map[string]map[chan struct{}]struct{}
 	annotationHistory      []annotationChange
-	corpusMu               sync.Mutex
+	corpusGate             *semaphore.Weighted
 	overviewMu             sync.Mutex
 	overviewActive         map[string]context.CancelFunc
 	Store                  *Store
@@ -72,35 +73,37 @@ type Server struct {
 	translationSubscribers map[string]map[chan translationEvent]struct{}
 	translationPreviews    map[translationPreviewKey]*TranslationBlock
 	// conversionMu guards conversionRuns, the image conversions in flight.
-	conversionMu           sync.Mutex
-	conversionRuns         map[string]map[*conversionRun]struct{}
-	processingMu           sync.Mutex
+	conversionMu   sync.Mutex
+	conversionRuns map[string]map[*conversionRun]struct{}
+	processingMu   sync.Mutex
 	// processingWakes counts wakeProcessing runs, so work that hit a provider
 	// rejection can tell whether the user changed a connection meanwhile.
-	processingWakes        atomic.Uint64
-	bookLayout             bookLayoutState
-	gpuAbsenceLogged       atomic.Bool
-	ocrDownload            ocrDownload
-	ocrProbes              ocrProbes
-	processingControlMu    sync.Mutex
-	activeProcessing       map[string]*documentTask
-	blockedProcessing      map[string]bool
-	modelMu                sync.Mutex
-	modelCache             map[string]modelCatalogEntry
-	modelLoads             map[string]*modelCatalogLoad
-	paperRefresh           paperRefreshState
-	paperTitleBackfill      atomic.Bool
-	scholarMu              sync.Mutex
-	scholar                *scholar.Client
-	journalRankMu          sync.Mutex
-	journalRankLast        time.Time
-	journalRankRequests    singleflight.Group
-	capabilityRecheckMu    sync.Mutex
-	capabilityRechecks     map[string]capabilityRecheck
+	processingWakes     atomic.Uint64
+	bookLayout          bookLayoutState
+	gpuAbsenceLogged    atomic.Bool
+	ocrDownload         ocrDownload
+	ocrProbes           ocrProbes
+	processingControlMu sync.Mutex
+	activeProcessing    map[string]*documentTask
+	blockedProcessing   map[string]bool
+	modelMu             sync.Mutex
+	modelCache          map[string]modelCatalogEntry
+	modelLoads          map[string]*modelCatalogLoad
+	paperRefresh        paperRefreshState
+	paperTitleBackfill  atomic.Bool
+	scholarMu           sync.Mutex
+	scholar             *scholar.Client
+	journalRankMu       sync.Mutex
+	journalRankLast     time.Time
+	journalRankRequests singleflight.Group
+	capabilityRecheckMu sync.Mutex
+	capabilityRechecks  map[string]capabilityRecheck
 }
 
-func NewServer(s *Store, token, web string) *Server { return &Server{Store: s, Token: token, Web: web} }
-func id() string                                    { b := make([]byte, 16); _, _ = rand.Read(b); return hex.EncodeToString(b) }
+func NewServer(s *Store, token, web string) *Server {
+	return &Server{Store: s, Token: token, Web: web, corpusGate: semaphore.NewWeighted(1)}
+}
+func id() string { b := make([]byte, 16); _, _ = rand.Read(b); return hex.EncodeToString(b) }
 func respond(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -768,11 +771,6 @@ func validLocation(data json.RawMessage, kind string) bool {
 	return l.Href != "" && err == nil && l.Progression >= 0 && l.Progression <= 1 && validEPUBLocator(l.Locator, l.Href) && validEPUBTranslationLocations(data) && validEPUBBlockLocation(data)
 }
 func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
-	d, err := s.Store.Document(r.PathValue("id"))
-	if err != nil {
-		fail(w, 404, "文档不存在")
-		return
-	}
 	var v struct {
 		Title           json.RawMessage            `json:"title"`
 		Author          json.RawMessage            `json:"author"`
@@ -788,6 +786,25 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 		Status          *string                    `json:"readingStatus"`
 	}
 	if !decode(w, r, &v) {
+		return
+	}
+	// Metadata patches must start from the latest saved snapshot, including
+	// dismissals made in other windows. Keep progress-only writes lightweight.
+	var tx *sql.Tx
+	var err error
+	read, write := s.Store.DB.QueryRow, s.Store.DB.Exec
+	if v.Metadata != nil || v.Title != nil || v.Library != nil {
+		tx, err = s.Store.DB.BeginTx(r.Context(), nil)
+		if err != nil {
+			fail(w, 500, "保存失败")
+			return
+		}
+		defer tx.Rollback()
+		read, write = tx.QueryRow, tx.Exec
+	}
+	d, err := scanDocument(read(`SELECT `+documentColumns+` FROM documents WHERE id=?`, r.PathValue("id")))
+	if err != nil {
+		fail(w, 404, "文档不存在")
 		return
 	}
 	var title, author, category, tags, folders, library, metadata any
@@ -921,8 +938,8 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 		query += " AND (SELECT json_group_array(value) FROM json_each(folders)) = (SELECT json_group_array(value) FROM json_each(?))"
 		args = append(args, string(expected))
 	}
-	result, err := s.Store.DB.Exec(query, args...)
-	if err != nil {
+	result, err := write(query, args...)
+	if err != nil || (tx != nil && tx.Commit() != nil) {
 		fail(w, 500, "保存失败")
 		return
 	}
@@ -983,7 +1000,7 @@ func (s *Server) saveAnnotation(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &a) {
 		return
 	}
-	if !validLocation(a.Location, d.Type) || (a.Kind != "highlight" && a.Kind != "underline" && a.Kind != "note" && a.Kind != "question" && a.Kind != "bookmark") {
+	if !validLocation(a.Location, d.Type) || !validAnnotationKind(a, d.Type) {
 		fail(w, 400, "批注类型或位置无效")
 		return
 	}

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import {
   ChevronRight,
   CircleCheck,
@@ -15,6 +15,7 @@ import {
 import { t } from "../i18n";
 import { openExternalLink } from "../reading-links";
 import { LibraryResourceLinks } from "./LibraryResourceLinks";
+import { ToolTraceContent } from "./ToolTraceContent";
 
 const stateLabel = (status: ToolActivity["status"]) =>
   ({
@@ -122,7 +123,7 @@ function ToolSection({
         {title}
       </h4>
       <pre
-        className={`px-2.5 py-0.5 font-mono leading-[1.45] whitespace-pre-wrap wrap-anywhere ${preview ? "max-h-[4.6em] overflow-hidden text-muted-foreground" : "max-h-52 overflow-auto text-foreground/85"}`}
+        className={`px-2.5 py-0.5 font-mono leading-[1.45] whitespace-pre-wrap wrap-anywhere ${preview ? "max-h-[4.6em] overflow-hidden text-muted-foreground" : "text-foreground/85"}`}
       >
         {children}
       </pre>
@@ -131,23 +132,32 @@ function ToolSection({
 }
 
 export function WorkToolCard({
-  tool,
-  work,
+  tools,
+  open,
+  onOpenChange,
   title,
   icon,
   target,
 }: {
-  tool: ToolActivity;
-  work: WorkToolTrace;
+  tools: [ToolActivity, ...ToolActivity[]];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   title: string;
   icon: ReactNode;
   target?: string;
 }) {
-  const [open, setOpen] = useState(false);
+  const grouped = tools.length > 1;
+  const tool =
+    tools.find((item) => item.status === "running") ??
+    tools.find((item) => item.status === "failed") ??
+    tools.find((item) => item.status !== "completed") ??
+    tools[0];
+  const work = grouped ? undefined : tool.work;
   // Library scope and paging stay in the request details; the links show the result.
   const primary =
-    requestedTarget(work) ??
-    (/(^|\/)library_/.test(tool.tool) ? undefined : target);
+    work &&
+    (requestedTarget(work) ??
+      (/(^|\/)library_/.test(tool.tool) ? undefined : target));
   const running = tool.status === "running";
   const failed = tool.status === "failed";
   const statusIcon = running ? (
@@ -164,10 +174,10 @@ export function WorkToolCard({
     ? tool.tool.slice(5).replace("__", " / ")
     : undefined;
   const result =
-    !open && !work.output && !work.diff && work.result
+    !open && work && !work.output && !work.diff && work.result
       ? resultPreview(work.result)
       : undefined;
-  const preview = work.output ?? result?.text;
+  const preview = work?.output ?? result?.text;
   const previewRows =
     !open && preview
       ? preview
@@ -176,7 +186,7 @@ export function WorkToolCard({
           .slice(shell ? -3 : -2)
       : [];
   const diffRows =
-    !open && work.diff
+    !open && work?.diff
       ? work.diff
           .split("\n")
           .filter((line) => /^[+-](?![+-])/.test(line))
@@ -185,12 +195,15 @@ export function WorkToolCard({
   return (
     <Collapsible
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={onOpenChange}
       className="my-1 min-w-0 rounded-sm border border-border/85 text-xs"
     >
-      <CollapsibleTrigger className="group/work-call relative -mt-2.5 ml-2 flex h-5 w-fit max-w-[calc(100%_-_1rem)] items-center gap-1.5 rounded-sm bg-background px-1.5 text-left text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50">
+      <CollapsibleTrigger
+        aria-description={grouped ? stateLabel(tool.status) : undefined}
+        className="group/work-call relative -mt-2.5 ml-2 flex h-5 w-fit max-w-[calc(100%_-_1rem)] items-center gap-1.5 rounded-sm bg-background px-1.5 text-left text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+      >
         <span aria-hidden="true" className="shrink-0 [&_svg]:size-3">
-          {icon}
+          {grouped && (failed || running) ? statusIcon : icon}
         </span>
         <span className="truncate" title={mcpName ?? title}>
           {mcpName ?? title}
@@ -239,76 +252,105 @@ export function WorkToolCard({
           {result.facts.join(" · ")}
         </ToolSection>
       )}
-      {!open && !!tool.resources?.length && (
+      {!grouped && !open && !!tool.resources?.length && (
         <div className="px-1.5 pb-1">
           <LibraryResourceLinks resources={tool.resources} limit={2} />
         </div>
       )}
-      {failed && tool.detail && !open && (
+      {!grouped && failed && tool.detail && !open && (
         <p className="px-2.5 pb-1 wrap-anywhere text-destructive">
           {tool.detail}
         </p>
       )}
       <CollapsibleContent className="min-w-0">
-        {!!tool.resources?.length && (
-          <div className="px-1.5 pb-1">
-            <LibraryResourceLinks resources={tool.resources} />
-          </div>
-        )}
-        {tool.detail && (
-          <p className="px-2.5 pb-1 wrap-anywhere text-muted-foreground">
-            {tool.detail}
-          </p>
-        )}
-        {work.output && (
-          <ToolSection title={running ? t("实时输出") : t("输出")}>
-            {work.output}
-          </ToolSection>
-        )}
-        {work.diff && (
-          <ToolSection title={t("文件改动")}>
-            <DiffLines lines={work.diff.split("\n")} />
-          </ToolSection>
-        )}
-        {work.result && (
-          <ToolSection title={t("结果")}>
-            {displayJSON(work.result)}
-          </ToolSection>
-        )}
-        {work.request && (
-          <ToolSection title={t("参数")}>
-            {displayJSON(work.request)}
-          </ToolSection>
-        )}
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-2.5 pb-1 pt-0.5 text-[11px] text-muted-foreground">
-          <span>
-            {work.engine === "go" ? t("NeoRead 工具") : t("内置工具")}
-          </span>
-          {tool.url && /^https?:\/\//i.test(tool.url) && (
-            <a
-              className="text-current underline underline-offset-2"
-              href={tool.url}
-              target="_blank"
-              rel="noreferrer"
-              onClick={(event) => {
-                event.preventDefault();
-                void openExternalLink(event.currentTarget.href);
-              }}
-            >
-              {t("打开网页")}
-            </a>
+        <ToolTraceContent>
+          <ol className="divide-y divide-border/70">
+            {tools.map((item) => (
+              <li key={item.id} className="py-2 first:pt-0 last:pb-0">
+                {grouped && (
+                  <p
+                    className={`px-2.5 pb-1 ${item.status === "failed" ? "text-destructive" : "text-muted-foreground"}`}
+                  >
+                    {stateLabel(item.status)}
+                    {item.work?.exitCode !== undefined &&
+                      ` · ${t("退出码 {{code}}", { code: item.work.exitCode })}`}
+                  </p>
+                )}
+                <ToolDetails tool={item} grouped={grouped} />
+              </li>
+            ))}
+          </ol>
+        </ToolTraceContent>
+      </CollapsibleContent>
+      {!grouped && (
+        <div
+          className={`relative -mb-2 ml-2 flex w-fit max-w-[calc(100%_-_1rem)] flex-wrap items-center gap-x-1.5 bg-background px-1.5 text-[11px] leading-4 tabular-nums [&_svg]:size-3 ${failed ? "text-destructive" : "text-muted-foreground"}`}
+        >
+          <span aria-hidden="true">{statusIcon}</span>
+          <span>{stateLabel(tool.status)}</span>
+          {work?.exitCode !== undefined && (
+            <span>· {t("退出码 {{code}}", { code: work.exitCode })}</span>
           )}
         </div>
-      </CollapsibleContent>
-      <div
-        className={`relative -mb-2 ml-2 flex w-fit max-w-[calc(100%_-_1rem)] flex-wrap items-center gap-x-1.5 bg-background px-1.5 text-[11px] leading-4 tabular-nums [&_svg]:size-3 ${failed ? "text-destructive" : "text-muted-foreground"}`}
-      >
-        <span aria-hidden="true">{statusIcon}</span>
-        <span>{stateLabel(tool.status)}</span>
-        {work.exitCode !== undefined && (
-          <span>· {t("退出码 {{code}}", { code: work.exitCode })}</span>
-        )}
-      </div>
+      )}
     </Collapsible>
+  );
+}
+
+function ToolDetails({
+  tool,
+  grouped,
+}: {
+  tool: ToolActivity;
+  grouped: boolean;
+}) {
+  const { work } = tool;
+  const running = tool.status === "running";
+  return (
+    <>
+      {grouped && tool.target && (
+        <p className="px-2.5 pb-1 wrap-anywhere">{tool.target}</p>
+      )}
+      {!!tool.resources?.length && (
+        <div className="px-1.5 pb-1">
+          <LibraryResourceLinks resources={tool.resources} />
+        </div>
+      )}
+      {tool.detail && (
+        <p className="px-2.5 pb-1 wrap-anywhere text-muted-foreground">
+          {tool.detail}
+        </p>
+      )}
+      {work?.output && (
+        <ToolSection title={running ? t("实时输出") : t("输出")}>
+          {work.output}
+        </ToolSection>
+      )}
+      {work?.diff && (
+        <ToolSection title={t("文件改动")}>
+          <DiffLines lines={work.diff.split("\n")} />
+        </ToolSection>
+      )}
+      {work?.result && (
+        <ToolSection title={t("结果")}>{displayJSON(work.result)}</ToolSection>
+      )}
+      {work?.request && (
+        <ToolSection title={t("参数")}>{displayJSON(work.request)}</ToolSection>
+      )}
+      {tool.url && /^https?:\/\//i.test(tool.url) && (
+        <a
+          className="inline-block px-2.5 pb-1 text-[11px] text-muted-foreground underline underline-offset-2"
+          href={tool.url}
+          target="_blank"
+          rel="noreferrer"
+          onClick={(event) => {
+            event.preventDefault();
+            void openExternalLink(event.currentTarget.href);
+          }}
+        >
+          {t("打开网页")}
+        </a>
+      )}
+    </>
   );
 }

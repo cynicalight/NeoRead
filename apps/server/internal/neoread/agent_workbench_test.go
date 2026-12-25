@@ -26,9 +26,11 @@ func TestAgentCLIWorkbenchParity(t *testing.T) {
 	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 	for _, tc := range []struct {
 		permission, library string
-		web                 bool
+		web, extensions     bool
 	}{
-		{workReadOnly, "papers", true}, {workWorkspaceWrite, "books", false}, {"workspace-native", "papers,books", true}, {workFullAccess, "papers", true}, {workFullAccess, "books", false},
+		{workReadOnly, "papers", true, false}, {workWorkspaceWrite, "books", false, false},
+		{workDefault, "papers,books", true, false}, {workFullAccess, "papers", true, false},
+		{workFullAccess, "books", false, true},
 	} {
 		t.Run(tc.permission+"-"+tc.library, func(t *testing.T) {
 			payloads := make(chan map[string]any, 2)
@@ -74,13 +76,15 @@ func TestAgentCLIWorkbenchParity(t *testing.T) {
 			ws := registerWorkspaceTest(t, s, o.Workspace)
 			session := createWorkspaceSessionTest(t, s, workspaceGlobalChatsPath, ws.ID)
 			path := workspaceGlobalChatsPath + "/" + session.ID
-			fields := map[string]string{"workPermission": tc.permission}
-			if grantsNativeTools(tc.permission) {
+			fields := map[string]any{"workPermission": tc.permission}
+			if tc.permission == workFullAccess {
 				fields["trustedDirectory"] = ws.Directory
+				fields["workExtensions"] = tc.extensions
 				o.ConfirmWorkspace = ws.Directory
+				o.TrustExtensions = tc.extensions
 			}
 			workspaceRequest(t, s, "PATCH", path, jsonText(fields), 200)
-			input := map[string]any{"provider": "api", "context": "", "prompt": o.Prompt, "libraries": strings.Split(o.Library, ","), "webSearch": tc.web}
+			input := map[string]any{"provider": "api", "context": "", "prompt": o.Prompts[0], "libraries": strings.Split(o.Library, ","), "webSearch": tc.web}
 			run := decodeBody[ChatRun](t, workspaceRequest(t, s, "POST", path+"/chat", jsonText(input), 202))
 			events := workspaceRequest(t, s, "GET", path+"/runs/"+run.ID+"/events", "", 200)
 			if !bytes.Contains(events, []byte("event: done")) {
@@ -108,7 +112,7 @@ func TestAgentCLIWorkbenchParity(t *testing.T) {
 			}
 			t.Logf("web=%t tools=%v", tc.web, names)
 			for _, name := range []string{"fixture_extension", "mcp__fixture__ping"} {
-				if slices.Contains(names, name) != grantsNativeTools(o.Permission) {
+				if slices.Contains(names, name) != tc.extensions {
 					t.Errorf("unexpected dynamic tool policy: %s", name)
 				}
 			}
@@ -217,7 +221,13 @@ func TestAgentCLIWebImport(t *testing.T) {
 	o.SearchKey = searchKey
 	var out bytes.Buffer
 	approvals := 0
-	if err := RunAgent(t.Context(), o, modelKey, &out, func(_ context.Context, q string) bool { approvals++; return strings.Contains(q, "本次允许工具") }); err != nil {
+	if err := RunAgent(t.Context(), o, modelKey, &out, func(_ context.Context, q string, _ bool) string {
+		approvals++
+		if !strings.Contains(q, "本次允许工具") {
+			t.Fatal("unexpected confirmation")
+		}
+		return "approve"
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if approvals != 5 || web.Load() != 2 || calls.Load() != 6 || strings.Contains(out.String(), searchKey) || strings.Contains(out.String(), modelKey) {
@@ -237,8 +247,8 @@ func TestAgentCLIWebImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopened, err := store.chatSession("", sessionID)
-	if err != nil || reopened.WorkPermission != workReadOnly {
-		t.Fatal("retained library inherited native access", err)
+	if err != nil || reopened.WorkPermission != workReadOnly || reopened.WorkExtensions || reopened.WorkDirectory != o.Workspace {
+		t.Fatal("retained library inherited native access or lost the selected directory", err)
 	}
 	actual, err := os.ReadFile(store.File(docs[0]))
 	if err != nil {
@@ -256,7 +266,7 @@ func TestAgentCLIWorkbenchInputs(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		sent.Add(1)
-		for _, expected := range []string{"skill-proof", "attachment-proof", "data:image/png;base64,", "workspace_read", "library_status", "指定文档 ID"} {
+		for _, expected := range []string{"skill-proof", "attachment-proof", "data:image/png;base64,", `"read"`, "library_status", "指定文档 ID"} {
 			if !bytes.Contains(raw, []byte(expected)) {
 				t.Errorf("missing %q", expected)
 			}
@@ -295,10 +305,23 @@ func TestAgentCLIWorkbenchInputs(t *testing.T) {
 		t.Fatal("undeclared image capability")
 	}
 	o.APIVision = true
+	o.Prompts = []string{"first question", "follow up"}
+	o.LibraryOut = filepath.Join(t.TempDir(), "conversation")
 	var out bytes.Buffer
 	if err := RunAgent(t.Context(), o, "", &out, nil); err != nil {
 		t.Fatal(err)
 	}
+	store, err := OpenStore(o.LibraryOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.DB.Close()
+	history, err := store.chatHistory("")
+	if err != nil || len(history) != 4 || len(history[0].Attachments) != 2 || len(history[0].DocumentIDs) != 1 ||
+		len(history[2].Attachments) != 0 || history[2].Skill != "" || !slices.Equal(history[0].DocumentIDs, history[2].DocumentIDs) {
+		t.Fatal("follow-up repeated attachments or changed document scope", err)
+	}
+	o.LibraryOut = ""
 	o.Seeds = nil
 	for _, bad := range []string{"../note.md", "/outside.md", "missing.md"} {
 		o.Attachments = []string{bad}
@@ -307,7 +330,7 @@ func TestAgentCLIWorkbenchInputs(t *testing.T) {
 			t.Fatal("accepted out-of-scope file")
 		}
 	}
-	if sent.Load() != 1 {
+	if sent.Load() != 2 {
 		t.Fatalf("unexpected requests: %d", sent.Load())
 	}
 }
@@ -329,7 +352,7 @@ func TestAgentCLICheckpointAndProbe(t *testing.T) {
 		case 2:
 			writeAPIReply(w, fmt.Sprint(last.Content))
 		case 3:
-			writeToolReply(w, "workspace_read", `{"path":"proof.txt"}`)
+			writeToolReply(w, "read", `{"path":"proof.txt"}`)
 		case 4:
 			if !strings.Contains(jsonText(body), "saved-tool-result") {
 				t.Error("missing tool result")
@@ -356,8 +379,11 @@ func TestAgentCLICheckpointAndProbe(t *testing.T) {
 	}
 	var out bytes.Buffer
 	var questions []string
-	err := RunAgent(t.Context(), o, "", &out, func(_ context.Context, question string) bool { questions = append(questions, question); return true })
-	if err != nil || calls.Load() != 5 || len(questions) != 2 || !strings.Contains(questions[0], "workspace_read") || !strings.Contains(questions[1], "检查点") || !strings.Contains(out.String(), `"event":"continued"`) {
+	err := RunAgent(t.Context(), o, "", &out, func(_ context.Context, question string, _ bool) string {
+		questions = append(questions, question)
+		return "approve"
+	})
+	if err != nil || calls.Load() != 5 || len(questions) != 2 || !strings.Contains(questions[0], `"read"`) || !strings.Contains(questions[1], "检查点") || !strings.Contains(out.String(), `"event":"continued"`) {
 		t.Fatalf("resume: %v, calls=%d questions=%d", err, calls.Load(), len(questions))
 	}
 }
@@ -375,6 +401,11 @@ func TestAgentCLISteer(t *testing.T) {
 				t.Error("supplement missing")
 			}
 			writeAPIReply(w, "ok")
+		case 3:
+			if bytes.Count(data, []byte("steer-proof")) != 1 {
+				t.Error("follow-up lost or duplicated the applied instruction")
+			}
+			writeAPIReply(w, "followed")
 		default:
 			t.Error("unexpected replay")
 			w.WriteHeader(400)
@@ -383,8 +414,9 @@ func TestAgentCLISteer(t *testing.T) {
 	defer endpoint.Close()
 	o := agentAPIOptions(t, endpoint.URL)
 	o.Steer = []string{"steer-proof"}
+	o.Prompts = []string{"first", "next"}
 	var out bytes.Buffer
-	if err := RunAgent(t.Context(), o, "", &out, nil); err != nil || !strings.Contains(out.String(), `"status":"applied"`) || calls.Load() != 2 {
+	if err := RunAgent(t.Context(), o, "", &out, nil); err != nil || !strings.Contains(out.String(), `"status":"applied"`) || calls.Load() != 3 {
 		t.Fatalf("steer: %v calls=%d", err, calls.Load())
 	}
 }

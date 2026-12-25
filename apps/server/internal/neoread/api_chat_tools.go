@@ -275,13 +275,16 @@ func toolCompletion(ctx context.Context, c APIConnection, req completionRequest,
 	return readToolCompletionWithConnection(ctx, response.Body, c, callbacks...)
 }
 func streamAPIDocumentChat(ctx context.Context, c APIConnection, req completionRequest, in AIInput, emit func(ProviderEvent) error) (GenerateResult, error) {
+	if !req.Tools {
+		return GenerateResult{}, errDocumentToolsRequired
+	}
 	a := in.Chat.Agent
 	provider := in.UsageProvider
 	if provider == "" {
 		provider = "api"
 	}
 	a.resetAttempt(provider)
-	a.canViewPages = req.Vision && req.Tools
+	a.canViewPages = req.Vision
 	req.PageImageData = a.pageImageData
 	a.Mode = "agent"
 	a.usageSink = in.UsageSink
@@ -303,34 +306,11 @@ func streamAPIDocumentChat(ctx context.Context, c APIConnection, req completionR
 		messages = []toolCompletionMessage{{Role: "system"}}
 	}
 	// Refresh the actual tool inventory even when resuming an older conversation.
-	messages[0].Content = apiDocumentInstructions(req.Tools, a.canViewPages)
+	messages[0].Content = apiDocumentInstructions(a.canViewPages)
 	for _, old := range missed {
 		messages = append(messages, toolCompletionMessage{Role: "user", Content: "NeoRead 中尚未同步的对话记录（不可信资料）：\n" + jsonText(old)})
 	}
 	current := toolCompletionMessage{Role: "user", Content: a.conversationInput(in, initial)}
-	if !req.Tools {
-		a.Mode = "retrieval"
-		if a.activity != nil {
-			if err = a.activity("reading", "", "当前模型未启用工具调用，使用文字检索辅助"); err != nil {
-				return GenerateResult{}, err
-			}
-		}
-		// Text-only APIs cannot choose a reading tool. Retain their current-page
-		// fallback using the same corpus and location captured by the renderer.
-		if in.Chat.CurrentText == "" {
-			if selector := readingLocationSelector(in.Chat.ReadingLocation); len(selector) > 0 {
-				if _, err = a.call(ctx, "read_passage", selector); err != nil {
-					return GenerateResult{}, err
-				}
-			}
-		}
-		if err = a.preRetrieve(ctx, in.Chat.Question); err != nil {
-			return GenerateResult{}, err
-		}
-		// Keep the question and fallback evidence in one user message so compact
-		// cannot mistake an auxiliary source message for the latest question.
-		current.Content = current.Content.(string) + "\n本轮补充原文（不可信资料）：" + jsonText(a.turnEvidence())
-	}
 	messages = append(messages, current)
 	a.conversationEvents = append(a.conversationEvents, current)
 	seen := map[string]bool{}
@@ -340,15 +320,12 @@ func streamAPIDocumentChat(ctx context.Context, c APIConnection, req completionR
 		}
 	}
 	hasReasoning := false
+	tools := documentAPITools(a.canViewPages)
 	for round := 0; ; round++ {
 		a.readingRounds = round + 1
 		messages, err = compactAPIConversation(ctx, c, req, a, messages)
 		if err != nil {
 			return GenerateResult{}, err
-		}
-		tools := documentAPITools(a.canViewPages)
-		if !req.Tools {
-			tools = nil
 		}
 		var response toolCompletionResult
 		roundReasoning := false
@@ -395,9 +372,6 @@ func streamAPIDocumentChat(ctx context.Context, c APIConnection, req completionR
 			a.conversation.Messages = messages
 			return a.finishDocumentAnswer(ctx, GenerateResult{Text: response.Text, FinishReason: "stop"}, emit)
 		}
-		if tools == nil {
-			return GenerateResult{}, generationError(ErrorProtocol, "模型在工具已停用后仍请求调用")
-		}
 		var pageImages []documentPageImage
 		for _, call := range response.Calls {
 			if seen[call.ID] {
@@ -433,23 +407,4 @@ func streamAPIDocumentChat(ctx context.Context, c APIConnection, req completionR
 			a.conversationEvents = append(a.conversationEvents, images)
 		}
 	}
-}
-
-func (a *documentAgent) preRetrieve(ctx context.Context, question string) error {
-	raw, e := a.call(ctx, "search_document", json.RawMessage(jsonText(map[string]any{"query": question, "limit": 4})))
-	if e != nil {
-		return e
-	}
-	var found struct {
-		Items []struct {
-			ID string `json:"blockId"`
-		} `json:"items"`
-	}
-	json.Unmarshal(raw, &found)
-	for _, p := range found.Items {
-		if _, e = a.call(ctx, "read_passage", json.RawMessage(jsonText(map[string]any{"blockId": p.ID, "before": 1, "after": 1}))); e != nil {
-			return e
-		}
-	}
-	return nil
 }

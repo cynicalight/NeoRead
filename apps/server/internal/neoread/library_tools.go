@@ -453,7 +453,7 @@ func (c *chatInput) runLibraryTool(ctx context.Context, name string, raw json.Ra
 	case "library_attachments":
 		return c.libraryAttachments(ctx, raw, report)
 	case "library_import", "library_import_paper":
-		if c.AutomationID != "" {
+		if c.AutomationSession || c.AutomationID != "" {
 			return nil, libraryFailure("authorize", "tool_not_allowed", "自动化任务不能导入新文档。")
 		}
 		if !c.allowsLibraryImport(name) {

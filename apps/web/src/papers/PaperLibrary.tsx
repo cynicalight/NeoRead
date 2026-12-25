@@ -7,6 +7,7 @@ import {
   Fragment,
   Suspense,
   lazy,
+  use,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -154,6 +155,7 @@ import { LibraryWorkbenchButton } from "../LibraryWorkbenchButton";
 import { SearchInput } from "../SearchInput";
 import { locale, t } from "../i18n";
 import { useScrollMemoryOn } from "../panel-memory";
+import { RelatedNavigationContext } from "../related-navigation";
 const AttachmentPreview = lazy(() => import("./AttachmentPreview"));
 const PaperGraph = lazy(() => import("./PaperGraph"));
 
@@ -299,7 +301,9 @@ export function PaperLibrary({
   );
   const cardScale = prefs.cardScale || 1;
   const [listPane, setListPane] = useState<HTMLElement | null>(null);
-  useScrollMemoryOn(listPane, `library:papers:${view}:${layout}`);
+  const navigation = use(RelatedNavigationContext);
+  const depth = navigation?.depth ?? 0;
+  useScrollMemoryOn(listPane, `library:papers:${view}:${layout}:${depth}`);
   useCardZoom(
     listPane,
     !table && !graph && view !== "duplicates" && view !== "trash",
@@ -428,9 +432,12 @@ export function PaperLibrary({
   >({});
   const [tableSpace, setTableSpace] = useState(0);
   const visibleColumnKey = columnControls.visible.join(",");
+  // A gap dragged out at the last boundary belongs to this layout only.
+  const [manualGap, setManualGap] = useState(false);
   useLayoutEffect(() => {
     const root = listRef.current;
     if (loading || !table || !root) return;
+    let lastWidth = 0;
     const measure = () => {
       const measured = columnMinimums(root);
       setMinimumWidths((previous) =>
@@ -438,7 +445,12 @@ export function PaperLibrary({
           ? previous
           : measured,
       );
-      setTableSpace(root.clientWidth);
+      const width = root.clientWidth;
+      if (width !== lastWidth) {
+        lastWidth = width;
+        setManualGap(false);
+        setTableSpace(width);
+      }
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -466,16 +478,16 @@ export function PaperLibrary({
     columnControls.visible,
     tableSpace - 32 - (picking ? 32 : 0),
     minimumWidths,
+    manualGap,
   );
   // Columns squeezed by fitting are saved at their displayed width alongside a
   // resize, so releasing the drag does not refit the columns that just moved.
   const fittedWidths = Object.fromEntries(
     columnControls.visible
-      .filter((c) => columnWidths[c] !== savedWidths[c])
+      .filter((c) => (columnWidths[c] ?? 0) < (savedWidths[c] ?? 0))
       .map((c) => [c, columnWidths[c]]),
   );
-  // Once the title has an explicit width, spare space belongs to a blank
-  // column so resizing any boundary (including the last) stays under the pointer.
+  // With all widths fixed, a filler catches rounding and manual spare space.
   const fillTableSpace =
     columnWidths.title !== undefined ||
     !columnControls.visible.includes("title");
@@ -524,6 +536,7 @@ export function PaperLibrary({
         spareWidth = result.spareWidth;
         current = { ...current, ...result.widths };
         changedWidths = { ...changedWidths, ...result.widths };
+        if (!right.length) setManualGap(true);
         setDraftWidths({ ...fittedWidths, ...changedWidths });
       },
       () => {
@@ -542,6 +555,7 @@ export function PaperLibrary({
     if (!dx) return;
     e.preventDefault();
     const current = headerWidths(e.currentTarget);
+    if (!right.length) setManualGap(true);
     saveColumnWidths({
       ...fittedWidths,
       ...resizeBoundary(
@@ -734,20 +748,17 @@ export function PaperLibrary({
         onActivate={(e) => {
           if (picking || e.metaKey || e.ctrlKey || e.shiftKey)
             ui.togglePick(doc.id, e.shiftKey, visibleIds);
-          else if (e.detail > 0) {
+          else {
+            // Warm only the activated paper, using the double-click window.
+            if (selectedId !== doc.id) BookCoverImage.preload(doc);
             // A click waits out the double-click window; an open sheet
             // switches to the paper at once, as a double click opens it anyway.
-            if (selectedId && selectedId !== doc.id) {
+            const select = () => {
               useAttachments.setState({ selected: null });
-              ui.select(doc.id);
-            } else
-              clickIntent.defer(doc.id, () => {
-                useAttachments.setState({ selected: null });
-                ui.select(selectedId === doc.id ? null : doc.id);
-              });
-          } else {
-            useAttachments.setState({ selected: null });
-            ui.select(selectedId === doc.id ? null : doc.id);
+              ui.select(selectedId === doc.id ? null : doc.id);
+            };
+            if (!e.detail || (selectedId && selectedId !== doc.id)) select();
+            else clickIntent.defer(doc.id, select);
           }
         }}
         onOpen={() => {
@@ -952,6 +963,7 @@ export function PaperLibrary({
                 }
               >
                 <PaperGraph
+                  key={navigation?.graphKey}
                   documents={visible}
                   selectedId={selectedId}
                   showBilingualTitles={showBilingualTitles}

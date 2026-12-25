@@ -10,7 +10,7 @@ import (
 )
 
 func TestDiagramInstructions(t *testing.T) {
-	for _, system := range []string{readerSystemPrompt, apiDocumentInstructions(false, false), apiDocumentInstructions(true, false), apiDocumentInstructions(true, true)} {
+	for _, system := range []string{readerSystemPrompt, apiDocumentInstructions(false), apiDocumentInstructions(true)} {
 		if strings.Count(system, "Mermaid can't draw it (layout, mockup, geometry)? You SHOULD draw it in a svg block; it renders inline as an image.") != 1 {
 			t.Error("missing or duplicated SVG guidance")
 		}

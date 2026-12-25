@@ -1948,6 +1948,7 @@ export interface paths {
                         metadata?: {
                             /** @enum {unknown} */
                             itemType?: "journal" | "conference" | "preprint" | "thesis" | "book" | "chapter" | "report" | "other";
+                            dismissedRelated?: string[];
                             suggestedTitle?: string;
                             translatedTitle?: string;
                             shortTitle?: string;
@@ -2057,7 +2058,10 @@ export interface paths {
         /** @description Undo the latest annotation mutation from this window and document. Restores merged/deleted marks and original IDs atomically; rejects changes superseded by another client. History is in-memory, bounded to the latest 100 operations and 16 MiB across the server. */
         post: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Restrict undo to the latest added PDF stroke. */
+                    kind?: "ink";
+                };
                 header: {
                     "X-NeoRead-Undo-Session": string;
                 };
@@ -2163,7 +2167,7 @@ export interface paths {
                         id?: string;
                         documentId?: string;
                         /** @enum {unknown} */
-                        kind: "highlight" | "underline" | "note" | "bookmark";
+                        kind: "highlight" | "underline" | "ink" | "note" | "bookmark";
                         location: components["schemas"]["DocumentLocation"];
                         quote: string;
                         note: string;
@@ -4628,7 +4632,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    key: "library" | "guide" | "shortcuts" | "fonts" | "chat-prompts";
+                    key: "library" | "guide" | "shortcuts" | "fonts" | "chat-prompts" | "footnote-templates";
                 };
                 cookie?: never;
             };
@@ -4661,7 +4665,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    key: "library" | "guide" | "shortcuts" | "fonts" | "chat-prompts";
+                    key: "library" | "guide" | "shortcuts" | "fonts" | "chat-prompts" | "footnote-templates";
                 };
                 cookie?: never;
             };
@@ -5880,8 +5884,7 @@ export interface paths {
                         /** @description Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, references, attachments, reading location and skill. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients. */
                         userMessageId?: string;
                         prompt: string;
-                        /** @enum {string} */
-                        approvalPolicy?: "each";
+                        approvalPolicy?: components["schemas"]["ChatApprovalPolicy"];
                         /** @description Name from GET /api/skills, without the leading slash. Applies to this question only. */
                         skill?: string;
                         context: string;
@@ -6063,29 +6066,17 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        /** @enum {string} */
-                        decision: "approve" | "deny" | "cancel";
-                    };
-                };
-            };
+            requestBody: components["requestBodies"]["ChatApproval"];
             responses: {
-                /** @description Accepted once */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Expired or wrong session */
+                200: components["responses"]["ChatApproval"];
+                /** @description Expired, already resolved or wrong session */
                 409: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content?: never;
                 };
+                default: components["responses"]["WorkbenchError"];
             };
         };
         delete?: never;
@@ -6118,7 +6109,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Incremental ChatStream SSE; done follows successful persistence */
+                /** @description Incremental ChatStream SSE; approval and approval_end are included without items=1. Only respond to unexpired, unresolved requests matching this running session and turn. done follows successful persistence. */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -7367,8 +7358,7 @@ export interface paths {
                     "application/json": {
                         /** @enum {unknown} */
                         provider: "codex" | "claude" | "kimi" | "api";
-                        /** @enum {string} */
-                        approvalPolicy?: "each";
+                        approvalPolicy?: components["schemas"]["ChatApprovalPolicy"];
                         prompt: string;
                         /**
                          * @description Document-free runs require empty reader context.
@@ -7436,29 +7426,17 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        /** @enum {string} */
-                        decision: "approve" | "deny" | "cancel";
-                    };
-                };
-            };
+            requestBody: components["requestBodies"]["ChatApproval"];
             responses: {
-                /** @description Accepted once */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Expired or wrong session */
+                200: components["responses"]["ChatApproval"];
+                /** @description Expired, already resolved or wrong session */
                 409: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content?: never;
                 };
+                default: components["responses"]["WorkbenchError"];
             };
         };
         delete?: never;
@@ -7490,7 +7468,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Incremental ChatStream SSE; done follows successful persistence */
+                /** @description Incremental ChatStream SSE; approval and approval_end are included without items=1. Only respond to unexpired, unresolved requests matching this running session and turn. done follows successful persistence. */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -7844,7 +7822,9 @@ export interface components {
             /** @enum {unknown} */
             provider?: "api" | "codex" | "claude" | "kimi";
             workPermission?: components["schemas"]["WorkPermission"];
-            /** @description Canonical directory confirmed by the user for workspace-native or full-access. */
+            /** @description Independently trust project extensions and MCP in this full-access Work session only. Enabling requires explicit directory confirmation. */
+            workExtensions?: boolean;
+            /** @description Canonical workspace directory explicitly confirmed by the user when granting full-access or enabling workExtensions. */
             trustedDirectory?: string;
             /** @description Select a registered workspace. */
             workspaceId?: string;
@@ -7991,6 +7971,12 @@ export interface components {
         DocumentLocation: {
             /** @constant */
             type: "pdf";
+            ink?: {
+                /** @description Alternating x,y fractions of the displayed PDF page. */
+                points: number[];
+                /** @description Stroke width in points. */
+                width: number;
+            };
             sourceAnchors?: {
                 blockId: string;
                 source: string;
@@ -8062,7 +8048,7 @@ export interface components {
             id: string;
             documentId: string;
             /** @enum {unknown} */
-            kind: "highlight" | "underline" | "note" | "question" | "bookmark";
+            kind: "highlight" | "underline" | "ink" | "note" | "question" | "bookmark";
             location: components["schemas"]["DocumentLocation"];
             quote: string;
             note: string;
@@ -8280,8 +8266,50 @@ export interface components {
         Settings: {
             [key: string]: unknown;
         };
+        /**
+         * @description Omit to use the session permission policy. Use each to require approval for every tool call.
+         * @enum {string}
+         */
+        ChatApprovalPolicy: "each";
+        /**
+         * @description approve allows one call. session remembers this grant only when canRemember is true.
+         * @enum {string}
+         */
+        ChatApprovalDecision: "approve" | "session" | "deny" | "cancel";
+        ChatApproval: {
+            id: string;
+            /** @description Chat session ID. */
+            threadId: string;
+            /** @description Chat run ID. */
+            turnId: string;
+            attemptId: string;
+            itemId: string;
+            name: string;
+            /** @description Exact tool arguments. Display as untrusted plain text. */
+            args: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            deadline: string;
+            reason?: string;
+            /** @description Local script being reviewed, if applicable; plain text, never executable UI. */
+            script?: string;
+            canRemember?: boolean;
+        };
+        ChatApprovalEnd: {
+            id: string;
+            decision: components["schemas"]["ChatApprovalDecision"] | "timeout";
+        };
         /** @description Decoded SSE event union for documentation and generated types only. Wire uses event: NAME and data: JSON lines; no envelope is transmitted. Append delta text verbatim. Only done confirms successful persistence. EOF is not completion. After error/done ignore late data. No automatic POST replay. */
         ChatStreamEvent: {
+            /** @constant */
+            event: "approval";
+            data: components["schemas"]["ChatApproval"];
+        } | {
+            /** @constant */
+            event: "approval_end";
+            data: components["schemas"]["ChatApprovalEnd"];
+        } | {
             /** @constant */
             event: "read_sources";
             data: {
@@ -8663,6 +8691,7 @@ export interface components {
             /** @enum {unknown} */
             itemType?: "journal" | "conference" | "preprint" | "thesis" | "book" | "chapter" | "report" | "other";
             suggestedTitle?: string;
+            dismissedRelated?: string[];
             translatedTitle?: string;
             shortTitle?: string;
             creators?: components["schemas"]["Creator"][];
@@ -8788,8 +8817,7 @@ export interface components {
             sessionId: string;
             documentId: string;
             userMessageId: string;
-            /** @enum {string} */
-            approvalPolicy?: "each";
+            approvalPolicy?: components["schemas"]["ChatApprovalPolicy"];
             provider: string;
             /** @enum {unknown} */
             status: "running" | "completed" | "failed" | "cancelled" | "interrupted";
@@ -8805,8 +8833,11 @@ export interface components {
             name: string;
             isDefault: boolean;
         };
-        /** @enum {unknown} */
-        WorkPermission: "read-only" | "workspace-write" | "workspace-native" | "full-access";
+        /**
+         * @description New manual Work sessions use default (approval for sensitive operations, not a sandbox). Full access skips per-operation confirmation. read-only and workspace-write preserve restricted sessions. Chat mode does not enable workspace tools.
+         * @enum {unknown}
+         */
+        WorkPermission: "default" | "full-access" | "read-only" | "workspace-write";
         UpdateDocumentChatSession: {
             title?: string;
             /** @enum {unknown} */
@@ -8814,7 +8845,9 @@ export interface components {
             /** @enum {unknown} */
             mode?: "chat" | "work";
             workPermission?: components["schemas"]["WorkPermission"];
-            /** @description Canonical directory confirmed by the user for workspace-native or full-access. */
+            /** @description Independently trust project extensions and MCP in this full-access Work session only. Enabling requires explicit directory confirmation. */
+            workExtensions?: boolean;
+            /** @description Canonical workspace directory explicitly confirmed by the user when granting full-access or enabling workExtensions. */
             trustedDirectory?: string;
             /** @description Select a registered workspace. Work without a workspace ID or directory initializes or reuses the default. */
             workspaceId?: string;
@@ -8836,6 +8869,8 @@ export interface components {
             mode: "chat" | "work";
             workDirectory?: string;
             workPermission: components["schemas"]["WorkPermission"];
+            /** @description Project extensions and MCP trusted for this workspace. False when omitted, after changing directory, leaving full access or forking. */
+            workExtensions?: boolean;
             createdAt: string;
             updatedAt: string;
             latestRun?: components["schemas"]["ChatRun"];
@@ -8850,8 +8885,11 @@ export interface components {
             text: string;
         };
         WorkToolTrace: {
-            /** @enum {unknown} */
-            engine: "pi" | "go";
+            /**
+             * @description Optional historical trace metadata; not a tool or permission mode.
+             * @enum {unknown}
+             */
+            engine?: "pi" | "go";
             request?: string;
             output?: string;
             result?: string;
@@ -8922,6 +8960,18 @@ export interface components {
                 "application/json": components["schemas"]["WorkbenchAutomationRun"][];
             };
         };
+        /** @description Decision accepted for this pending request. */
+        ChatApproval: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    /** @constant */
+                    ok: true;
+                };
+            };
+        };
         /** @description Instruction accepted into this run; delivery is reported on the existing event stream. */
         ChatRunInstruction: {
             headers: {
@@ -8934,6 +8984,13 @@ export interface components {
     };
     parameters: never;
     requestBodies: {
+        ChatApproval: {
+            content: {
+                "application/json": {
+                    decision: components["schemas"]["ChatApprovalDecision"];
+                };
+            };
+        };
         ChatRunInstruction: {
             content: {
                 "application/json": {

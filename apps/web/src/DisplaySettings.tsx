@@ -30,37 +30,43 @@ import {
   useReaderStore,
 } from "./store";
 
-function BrandColorSetting({
+function ThemeColorSetting({
   theme,
   setTheme,
+  field,
 }: {
   theme: ReaderTheme;
   setTheme: (patch: Partial<ReaderTheme>) => void;
+  field: "brandColors" | "hoverColors";
 }) {
-  const { mode, defaultColor, customColor } = themeBrandColor(
+  const { mode, defaultColor, customColor, hoverColor } = themeBrandColor(
     useResolvedTheme(theme),
   );
+  const hover = field === "hoverColors";
+  const id = hover ? "reader-hover-color" : "brand-color";
+  const reset = hover ? t("恢复默认阅读悬停高亮色") : t("恢复默认主题色");
+  const color = hover ? hoverColor : customColor;
   return (
     <div className="flex items-center justify-between gap-3">
-      <label htmlFor="brand-color" className="text-sm">
-        {t("主题色")}
+      <label htmlFor={id} className="text-sm">
+        {hover ? t("阅读悬停高亮色") : t("主题色")}
       </label>
       <div className="flex items-center gap-2">
-        {customColor && (
+        {color && (
           <Button
             type="button"
             size="icon-sm"
             variant="ghost"
-            aria-label={t("恢复默认主题色")}
-            title={t("恢复默认主题色")}
+            aria-label={reset}
+            title={reset}
             className="pointer-coarse:size-11"
             onClick={() => {
-              const brandColors = Object.fromEntries(
-                Object.entries(theme.brandColors ?? {}).filter(
+              const colors = Object.fromEntries(
+                Object.entries(theme[field] ?? {}).filter(
                   ([key]) => key !== mode,
                 ),
               );
-              setTheme({ brandColors });
+              setTheme({ [field]: colors });
             }}
           >
             <RotateCcw />
@@ -68,16 +74,14 @@ function BrandColorSetting({
         )}
         <Input
           key={mode}
-          id="brand-color"
+          id={id}
           type="color"
-          value={customColor ?? defaultColor}
+          value={color ?? customColor ?? defaultColor}
           className="h-8 w-9 cursor-pointer p-[3px] pointer-coarse:size-11"
           onChange={(event) => {
-            const color = event.currentTarget.value;
-            if (validBrandColor(color))
-              setTheme({
-                brandColors: { ...theme.brandColors, [mode]: color },
-              });
+            const next = event.currentTarget.value;
+            if (validBrandColor(next))
+              setTheme({ [field]: { ...theme[field], [mode]: next } });
           }}
         />
       </div>
@@ -104,7 +108,16 @@ export function DisplaySettings() {
       >
         <h3 className="text-sm font-medium">{t("外观")}</h3>
         <AppearancePicker theme={theme} setTheme={setTheme} layout="settings" />
-        <BrandColorSetting theme={theme} setTheme={setTheme} />
+        <ThemeColorSetting
+          field="brandColors"
+          theme={theme}
+          setTheme={setTheme}
+        />
+        <ThemeColorSetting
+          field="hoverColors"
+          theme={theme}
+          setTheme={setTheme}
+        />
         <div className="flex items-center justify-between gap-3 text-sm">
           <span id="motion-label">{t("动态效果")}</span>
           <Switch

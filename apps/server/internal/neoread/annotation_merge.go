@@ -412,6 +412,9 @@ func (s *Store) saveAnnotation(a Annotation) (annotationSaveResult, error) {
 	if _, err = tx.Exec("INSERT INTO annotations VALUES(?,?,?)", a.ID, a.DocumentID, string(body)); err != nil {
 		return result, err
 	}
+	if a.Kind == "ink" {
+		return result, tx.Commit()
+	}
 	items, aliases, err := compactDocumentMarks(tx, a.DocumentID, a.ID, s.epubMergeBlocks)
 	if err != nil {
 		return result, err

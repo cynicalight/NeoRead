@@ -225,6 +225,34 @@ it("accepts large valid tool output and answer events without host size gates", 
   expect(seen.at(-1)?.event).toBe("done");
 });
 
+it("decodes approval requests and expirations, rejecting ambiguous grants", async () => {
+  const data = {
+    id: "approval", threadId: "s", turnId: "r", attemptId: "a", itemId: "i",
+    name: "read", args: { path: "../文件", offset: 2 }, reason: "工作区外",
+    deadline: "2026-12-07T07:30:04.123456789Z", canRemember: true,
+  };
+  const request = (patch = {}) =>
+    `event: approval\ndata: ${JSON.stringify({ ...data, ...patch })}\n\n`;
+  const seen: ChatStreamEvent[] = [];
+  await consumeChatStream(
+    stream([encode(request() +
+      'event: approval_end\ndata: {"id":"approval","decision":"timeout"}\n\n' +
+      'event: done\ndata: {"ok":true}\n\n')]),
+    new AbortController().signal,
+    (event) => seen.push(event),
+  );
+  expect(seen).toEqual([
+    { event: "approval", data },
+    { event: "approval_end", data: { id: data.id, decision: "timeout" } },
+    { event: "done", data: { ok: true } },
+  ]);
+  for (const patch of [
+    { threadId: "" }, { turnId: undefined }, { deadline: "invalid" },
+    { args: [] }, { canRemember: "false" }, { reason: {} }, { script: [] },
+  ]) expect(() => decodeFrame(request(patch))).toThrow();
+  expect(() => decodeFrame('event: approval_end\ndata: {"id":"a","decision":"allow"}')).toThrow();
+});
+
 it("distinguishes a Work draft promotion and a replay seed at the SSE boundary", () => {
   const frame = (event: string, data: object) =>
     decodeFrame(`event: ${event}\ndata: ${JSON.stringify(data)}`);

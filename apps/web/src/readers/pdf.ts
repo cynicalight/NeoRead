@@ -400,15 +400,25 @@ export class PDFReaderAdapter implements ReaderAdapter {
     return this.pdf?.numPages ?? 0;
   }
   getLocation(): PDFLocation {
-    const page = this.viewer.getPageView(this.location.page - 1)?.div as
-      HTMLElement | undefined;
-    const bounds = page?.getBoundingClientRect();
-    if (!bounds?.height || !bounds.width)
-      return { type: "pdf", page: this.location.page };
     const viewport = this.container.getBoundingClientRect();
+    let page = this.location.page;
+    const node = this.viewer.getPageView(page - 1)?.div as HTMLElement | undefined;
+    let bounds = node?.getBoundingClientRect();
+    // A completed outline jump can still name the previous page after the
+    // viewport has moved. Save the page under the top edge for link history.
+    if (bounds && (bounds.bottom <= viewport.top || bounds.top > viewport.top)) {
+      const visible = this.container.ownerDocument
+        .elementFromPoint(viewport.left + viewport.width / 2, viewport.top + 1)
+        ?.closest<HTMLElement>(".page[data-page-number]");
+      if (visible && this.container.contains(visible)) {
+        page = Number(visible.dataset.pageNumber);
+        bounds = visible.getBoundingClientRect();
+      }
+    }
+    if (!bounds?.height || !bounds.width) return { type: "pdf", page };
     return {
       type: "pdf",
-      page: this.location.page,
+      page,
       x: Math.max(0, Math.min(1, (viewport.left - bounds.left) / bounds.width)),
       y: Math.max(0, Math.min(1, (viewport.top - bounds.top) / bounds.height)),
     };
@@ -837,6 +847,9 @@ export class PDFReaderAdapter implements ReaderAdapter {
   };
   getSelection() {
     return this.selection;
+  }
+  setInkTool(tool?: Parameters<NonNullable<ReaderAdapter["setInkTool"]>>[0]) {
+    this.annotationLayer.ink.setTool(tool);
   }
   async highlight(annotations: Annotation[]) {
     this.annotationLayer.setAnnotations(annotations);

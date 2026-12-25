@@ -20,7 +20,7 @@
 
 各 Pi 模型连接共用同一搜索设置。使用自定义 API 模型时，联网工具需要通过工具调用检测。DeepSeek 备用请求在根地址追加 `/v1/tools/search` 或 `/v1/tools/fetch`，已以 `/v1` 结尾的地址追加 `/tools/search` 或 `/tools/fetch`。Keenable 公开接口使用 `POST /v1/search/public` 和 `GET /v1/fetch/public`；仅在最后使用密钥备用时才调用 `/v1/search` 和 `/v1/fetch` 并发送 `X-API-Key`。两者均带 `X-Keenable-Title: NeoRead`。
 
-切换搜索服务不会切换回答问题的聊天模型。自动模式下，不支持工具调用的模型仍可进行普通对话，但不能使用网页工具。
+切换搜索服务不会切换回答问题的聊天模型。文档问答需要模型支持工具调用，关闭联网搜索也不例外。
 
 Keenable 参考：[API 文档](https://docs.keenable.ai)。
 

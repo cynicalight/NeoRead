@@ -143,6 +143,7 @@ func (s *Server) purgeDocument(ctx context.Context, id string) (int, string) {
 	if err != nil {
 		return 500, "删除失败，文档已保留"
 	}
+	s.clearDocumentWorkGrants(id)
 	s.workWorkers.closeDocument(id)
 	// Only library-owned copies are removed; the imported source is untouched.
 	for _, path := range []string{s.Store.File(d), filepath.Join(s.Store.Root, "cache", id)} {
