@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+﻿import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "@neoread/api";
 import type {
   JournalRankBadge,
@@ -68,11 +68,12 @@ export function JournalRankBadges({
     };
   }, [id, venue, venueShort, config?.enabled, config?.hasKey]);
   const badges =
-    result?.badges.filter((badge) =>
-      config?.filterMode === "exclude"
-        ? !config.selected.includes(badge.key)
-        : !!config?.selected.includes(badge.key),
-    ) || [];
+    result?.badges.filter((badge) => {
+      const keys = [badge.key, ...(badge.aliases ?? [])];
+      return config?.filterMode === "exclude"
+        ? !keys.some((key) => config.selected.includes(key))
+        : keys.some((key) => config?.selected.includes(key));
+    }) || [];
   useLayoutEffect(() => {
     const container = ref.current;
     if (!container) return;
@@ -126,3 +127,4 @@ export function JournalRankBadges({
     </div>
   );
 }
+

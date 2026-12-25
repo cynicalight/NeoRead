@@ -8951,6 +8951,7 @@
                               "value": { "type": "string" },
                               "subject": { "type": "string" },
                               "year": { "type": "string" },
+                              "aliases": { "type": "array", "items": { "type": "string" } },
                             },
                           "required": ["key", "name", "value"],
                         },
