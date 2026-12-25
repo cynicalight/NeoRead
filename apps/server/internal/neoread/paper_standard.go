@@ -13,6 +13,7 @@ import (
 var (
 	standardNumber    = regexp.MustCompile(`(?i)^(IEEE(?:\s*Std\.?)?|GB(?:\s*/\s*T)?)\s*(\d+(?:\.\d+)*)\s*[-‐‑‒–—−]\s*((?:19|20)\d\d)\b`)
 	ieeeHeading       = regexp.MustCompile(`(?i)^IEEE\s+Standard\s+for(?:\s|$)`)
+	ieeeCoverDetail   = regexp.MustCompile(`(?i)^(?:IEEE\b|developed by\b|sponsored by\b|approved\b|published\b|copyright\b|©|doi\b|10\.1109/|https?://|ISBN\b|abstract\b|keywords\b|the institute of electrical|.*\b(?:committee|society|standards board)\b)`)
 	standardPublished = regexp.MustCompile(`(\d{4})\s*[-年]\s*(\d{1,2})\s*[-月]\s*(\d{1,2})日?\s*发\s*布`)
 	ieeePublished     = regexp.MustCompile(`(?i)Published\s+(\d{1,2} [a-z]+ \d{4})`)
 	standardLink      = regexp.MustCompile(`https?://(?:ieeexplore\.ieee\.org/document/\d+/?|(?:open)?std\.samr\.gov\.cn/[a-zA-Z0-9_./?=&%-]+)`)
@@ -33,9 +34,12 @@ func standardCoverTitle(lines []string, ieee bool) string {
 		line = strings.TrimSpace(line)
 		if ieee && ieeeHeading.MatchString(line) {
 			parts := []string{line}
-			for _, next := range lines[i+1 : min(i+5, len(lines))] {
+			for _, next := range lines[i+1:] {
 				next = strings.TrimSpace(next)
-				if next == "" || strings.HasPrefix(next, "IEEE") || strings.HasPrefix(next, "Developed") || strings.HasPrefix(next, "Sponsored") {
+				if next == "" {
+					continue
+				}
+				if ieeeCoverDetail.MatchString(next) {
 					break
 				}
 				parts = append(parts, next)

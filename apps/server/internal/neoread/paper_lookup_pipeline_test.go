@@ -89,6 +89,7 @@ func TestStandardEvidence(t *testing.T) {
 	for _, pdf := range []quickPaperMetadata{
 		{Metadata: map[string]any{"Title": complete}},
 		{Pages: []string{complete + "\nIEEE Std 1838-2019"}},
+		{Pages: []string{"IEEE Standard for\nTest Access Architecture\nfor Three-Dimensional\nStacked\nIntegrated\nCircuits\nTest Technology Standards Committee\nIEEE Std 1838-2019"}},
 		{Metadata: map[string]any{"Title": "Microsoft Word - draft.docx"}, Pages: []string{"IEEE Standard for\nTest Access Architecture for Three-Dimensional Stacked Integrated Circuits\nIEEE Std 1838-2019"}},
 	} {
 		if _, title := localStandard("IEEE Std 1838-2019 Test Access", pdf); title != "IEEE Std 1838-2019 "+complete {
