@@ -10,13 +10,31 @@ import (
 )
 
 func TestDiagramInstructions(t *testing.T) {
-	for _, system := range []string{readerSystemPrompt, apiDocumentInstructions(false), apiDocumentInstructions(true)} {
+	reader := AIInput{Chat: &chatInput{Agent: &documentAgent{}}}
+	for _, system := range []string{readerSystemPrompt, reader.chatSystemPrompt(chatTools{documents: true}), reader.chatSystemPrompt(chatTools{documents: true, pages: true})} {
 		if strings.Count(system, "Mermaid can't draw it (layout, mockup, geometry)? You SHOULD draw it in a svg block; it renders inline as an image.") != 1 {
 			t.Error("missing or duplicated SVG guidance")
 		}
 	}
 	if strings.Contains(translationSystemPrompt, "svg block") {
 		t.Error("diagram instructions leaked into translation")
+	}
+}
+
+func TestChatInstructionsRespectToolBoundaries(t *testing.T) {
+	in := AIInput{Chat: &chatInput{SessionID: "shared", WorkDirectory: "docs", WorkPermission: workReadOnly}}
+	limited := in.chatSystemPrompt(chatTools{library: true})
+	if !strings.Contains(limited, "工作区文件仅可查看") || !strings.Contains(limited, "未开启联网搜索") ||
+		strings.Contains(limited, "library_import") || strings.Contains(limited, "present_artifact") || strings.Contains(limited, "read_passage") {
+		t.Fatal("a restricted run advertised unavailable tools or lost a restriction")
+	}
+	in.Chat.WorkPermission = workDefault
+	in.Chat.DocumentID, in.Chat.Agent = "pdf", &documentAgent{}
+	full := in.chatSystemPrompt(chatTools{documents: true, pages: true, library: true, localImport: true, web: true, proposals: true})
+	if !strings.Contains(full, "read_pdf_pages 一次可查看") || !strings.Contains(full, "用 library_import 导入") ||
+		!strings.Contains(full, "present_artifact") || !strings.Contains(full, "已为本轮开启联网搜索") ||
+		strings.Contains(full, "工作区文件仅可查看") || strings.Contains(full, "read_pdf_pages 未注册") {
+		t.Fatal("document instructions contradicted the enabled tools")
 	}
 }
 

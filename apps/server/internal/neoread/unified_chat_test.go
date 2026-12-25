@@ -66,7 +66,18 @@ func TestUnifiedChatFocusChangesAndSharedArtifacts(t *testing.T) {
 		}
 		all := jsonText(body.Messages)
 		last := jsonText(body.Messages[len(body.Messages)-1])
-		switch calls.Add(1) {
+		call := calls.Add(1)
+		// Verify the final provider payload, including the turn that clears focus.
+		system, _ := body.Messages[0].Content.(string)
+		if body.Messages[0].Role != "system" || !strings.Contains(system, chatInstructions) || strings.Count(all, chatInstructions) != 1 {
+			t.Errorf("turn %d: assistant rules missing or duplicated in the message history", call)
+		}
+		unfocused := call == 4 || call == 5
+		if strings.Contains(system, "本轮没有聚焦文档") != unfocused || strings.Contains(system, "本轮当前文档 ID：") == unfocused ||
+			strings.Contains(system, documentReadingRules) == unfocused || !strings.Contains(system, "present_artifact") {
+			t.Errorf("turn %d: focus displaced common tools or leaked reading instructions", call)
+		}
+		switch call {
 		case 1:
 			writeToolReply(w, "read_passage", `{"full":true}`)
 		case 2:

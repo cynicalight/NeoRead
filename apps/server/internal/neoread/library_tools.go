@@ -42,23 +42,18 @@ const libraryImportHelp = "\n根据这段对话判断用户是否要执行导入
 const libraryLocalImportHelp = "用 library_import 导入本地 PDF 或 EPUB，传入已经知道的绝对路径。"
 const libraryPaperImportHelp = "用 library_import_paper 导入在线论文，传入找到的链接、DOI、arXiv 编号或完整论文标题。需要查找时，使用已提供的搜索工具。"
 
-func libraryInstructions(base string, localImport, paperImport bool) string {
-	base = strings.ReplaceAll(base, "本轮实际可调用工具仅有：", "本轮当前文档工具：")
-	base = strings.ReplaceAll(base, "只使用提供的只读文档工具。", "仅调用本轮提供的工具。")
-	base = strings.ReplaceAll(base, "不使用工具、读取文件或运行命令。", "仅调用本轮提供的工具。")
-	base = strings.ReplaceAll(base, "Do not use tools, read files, browse, or execute commands.", "Use only the tools provided for this turn.")
-	base += libraryToolRules + libraryResourceRules
+func writeLibraryInstructions(b *strings.Builder, localImport, paperImport bool) {
+	b.WriteString(libraryToolRules + libraryResourceRules)
 	if localImport || paperImport {
-		base += libraryImportHelp
+		b.WriteString(libraryImportHelp)
 		if localImport {
-			base += libraryLocalImportHelp
+			b.WriteString(libraryLocalImportHelp)
 		}
 		if paperImport {
-			base += libraryPaperImportHelp
+			b.WriteString(libraryPaperImportHelp)
 		}
-		base += "按实际结果报告入库状态。"
+		b.WriteString("按实际结果报告入库状态。")
 	}
-	return base
 }
 
 type libraryToolError struct {
