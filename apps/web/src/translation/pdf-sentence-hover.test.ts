@@ -94,6 +94,21 @@ it("clips highlights to the visible reader, honors reduced motion, and cleans up
   hover.destroy();
   expect(layers()).toHaveLength(0);
 });
+it("clips a long note to both its scroll viewport and the reader", () => {
+  host.innerHTML =
+    '<div class="pdf-footnote-panel"><div data-slot="scroll-area-viewport">note</div></div>';
+  const viewport = host.querySelector("[data-slot]")!;
+  viewport.getBoundingClientRect = () => new DOMRect(5, 20, 150, 120);
+  const note = document.createRange();
+  note.selectNodeContents(viewport);
+  vi.mocked(Range.prototype.getClientRects).mockReturnValue([
+    new DOMRect(10, 10, 120, 150),
+  ] as unknown as DOMRectList);
+  hover.show("note", [note]);
+  const layer = layers()[0] as HTMLElement;
+  expect(layer.style.top).toBe("20px");
+  expect(layer.style.height).toBe("80px");
+});
 it("blends each pane by its own paper and follows a page sampled during hover", () => {
   host.innerHTML =
     '<div class="pdf-container"><div class="page">original</div></div>' +

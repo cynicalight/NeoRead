@@ -28,6 +28,7 @@ import type {
   Document as ReaderDocument,
   DocumentLocation,
   PDFBlock,
+  PDFBlockAction,
   PDFReadingAnchor,
   Processing,
   ReaderAdapter,
@@ -107,6 +108,14 @@ import { t } from "../i18n";
 /** Scroll settling after a pinned jump or click does not move the chapter. */
 const pinHold = 800;
 const noTranslations: TranslationBlock[] = [];
+function focusNoteActions(trigger: HTMLElement) {
+  const button = trigger
+    .closest(".pdf-footnote-panel")
+    ?.querySelector<HTMLElement>(".block-actions button:enabled");
+  button?.focus();
+  return !!button;
+}
+
 export function PDFReadingView({
   document: doc,
   active = true,
@@ -187,11 +196,11 @@ export function PDFReadingView({
     undefined,
   );
   const hover = (origin: "source" | "translation", blockId?: string) => {
-    if (reflow) return;
+    if (reflow && origin === "source") return;
     if (!blockId && hoverOwner.current !== origin) return;
     hoverOwner.current = blockId ? origin : undefined;
     engine?.hoverBlock?.(
-      mode === "parallel" && origin === "translation"
+      !reflow && mode === "parallel" && origin === "translation"
         ? (blockId ?? null)
         : null,
     );
@@ -804,6 +813,16 @@ export function PDFReadingView({
   }, [engine, blocks, mode]);
   // Reflowed paragraphs share the EPUB paragraph box: hover outline, copy and
   // ask-AI actions, and an optional click-to-focus movement.
+  const reflowAction = (block: PDFBlock, action: PDFBlockAction) => {
+    if (action === "copy" && !block.image) {
+      const translation = state.current.translations.find(
+        (t) => t.blockId === block.id,
+      );
+      void copyText(reflowBlockText(block.text, translation));
+      return;
+    }
+    state.current.events.blockAction?.(block, action);
+  };
   const overlay = useRef<EPUBBlockOverlay<PDFBlock> | undefined>(undefined);
   useEffect(() => {
     const host = pane.current;
@@ -815,16 +834,7 @@ export function PDFReadingView({
         if (state.current.theme.blockFocus !== false) void value.focus(id);
       },
       () => state.current.blocks,
-      (block, action) => {
-        if (action === "copy" && !block.image) {
-          const translation = state.current.translations.find(
-            (t) => t.blockId === block.id,
-          );
-          void copyText(reflowBlockText(block.text, translation));
-          return;
-        }
-        state.current.events.blockAction?.(block, action);
-      },
+      reflowAction,
       paragraphToolsFor,
     );
     overlay.current = value;
@@ -835,16 +845,17 @@ export function PDFReadingView({
     };
   }, [reflow, doc.id]);
   useEffect(() => {
-    if (reflow) return;
     const value = new TranslationHover<PDFBlock>(
-      (block, action) =>
-        translationBlockAction(
-          block,
-          action,
-          state.current.translations.find((t) => t.blockId === block.id),
-          (b, a, translation) =>
-            state.current.events.blockAction?.(b, a, translation),
-        ),
+      reflow
+        ? reflowAction
+        : (block, action) =>
+            translationBlockAction(
+              block,
+              action,
+              state.current.translations.find((t) => t.blockId === block.id),
+              (b, a, translation) =>
+                state.current.events.blockAction?.(b, a, translation),
+            ),
       () => rowEvents.leave(),
       paragraphToolsFor,
     );
@@ -1871,21 +1882,13 @@ export function PDFReadingView({
                                 <section
                                   key={note.id}
                                   className="pdf-footnote-text"
-                                  onPointerEnter={
-                                    reflow
-                                      ? undefined
-                                      : (event) =>
-                                          rowEvents.pointer(event, note.id)
+                                  onPointerEnter={(event) =>
+                                    rowEvents.pointer(event, note.id)
                                   }
-                                  onPointerMove={
-                                    reflow
-                                      ? undefined
-                                      : (event) =>
-                                          rowEvents.pointer(event, note.id)
+                                  onPointerMove={(event) =>
+                                    rowEvents.pointer(event, note.id)
                                   }
-                                  onPointerLeave={
-                                    reflow ? undefined : rowEvents.leave
-                                  }
+                                  onPointerLeave={rowEvents.leave}
                                   data-reflow-block={
                                     reflow ? note.id : undefined
                                   }
@@ -1910,6 +1913,26 @@ export function PDFReadingView({
                                   ) : (
                                     source
                                   )}
+                                  <Button
+                                    className="sr-only absolute top-0 left-0 pdf-footnote-actions-trigger"
+                                    aria-label={t("脚注操作")}
+                                    onFocus={() =>
+                                      hover("translation", note.id)
+                                    }
+                                    onBlur={rowEvents.leave}
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      focusNoteActions(event.currentTarget);
+                                    }}
+                                    onKeyDown={(event) => {
+                                      if (
+                                        event.key === "Tab" &&
+                                        !event.shiftKey &&
+                                        focusNoteActions(event.currentTarget)
+                                      )
+                                        event.preventDefault();
+                                    }}
+                                  />
                                 </section>
                               );
                             })}

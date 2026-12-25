@@ -1523,14 +1523,29 @@ it("folds page notes once per group, with independent keyboard and toolbar contr
         (el) => el.textContent,
       ),
     ).toEqual(["注释p1-b5", "注释p1-b6"]);
-    if (mode !== "重排") {
-      const note = panel.querySelector('[data-translation-block="p1-b5"]')!;
-      await act(async () =>
-        note.dispatchEvent(new MouseEvent("pointerover", { bubbles: true })),
-      );
-      expect(note.querySelector('[aria-label="重新翻译此段"]')).not.toBeNull();
-      expect(note.querySelector('[data-block-action="copy"]')).not.toBeNull();
-    }
+    const noteRows = panel.querySelectorAll<HTMLElement>(".pdf-footnote-text");
+    await act(async () =>
+      noteRows[0]!.dispatchEvent(
+        new MouseEvent("pointerover", { bubbles: true }),
+      ),
+    );
+    expect(panel.querySelector('[aria-label="重新翻译此段"]')).not.toBeNull();
+    expect(
+      panel.querySelector('[data-slot="scroll-area-viewport"] .block-actions'),
+    ).toBeNull();
+    await act(async () =>
+      noteRows[1]!
+        .querySelector<HTMLElement>(".pdf-footnote-actions-trigger")!
+        .focus(),
+    );
+    await act(async () =>
+      panel
+        .querySelector<HTMLButtonElement>('[data-block-action="copy"]')!
+        .click(),
+    );
+    expect(vi.mocked(copyText)).toHaveBeenLastCalledWith(
+      expect.stringContaining("注释p1-b6"),
+    );
     const sources = panel.querySelectorAll("[data-reflow-source]");
     expect(sources).toHaveLength(mode === "重排" ? 2 : 0);
     if (mode === "重排") {

@@ -233,19 +233,15 @@
 .translation-document section.pdf-footnote-text {
   margin-bottom: 0;
 }
-/* Keep the shared toolbar inside the note's clipped scroll viewport. */
-.pdf-footnote-text[data-translation-block] {
-  padding-right: 76px;
-  min-height: 24px;
+.pdf-footnote-panel > .translation-block-actions .block-actions {
+  right: 0.85em;
+  bottom: 100%;
+  z-index: 2;
 }
-.pdf-footnote-text .translation-block-actions .block-actions {
-  top: 0;
-  bottom: auto;
-  right: 4px;
-  padding-bottom: 2px;
-}
-.pdf-footnote-text .block-actions::before {
-  bottom: 0;
+.translation-document
+  section.pdf-footnote-text:has(.pdf-footnote-actions-trigger:focus-visible) {
+  outline: 1px solid var(--primary);
+  outline-offset: -1px;
 }
 .pdf-footnote-text + .pdf-footnote-text {
   margin-block-start: 0.25em;
