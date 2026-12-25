@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type { AnnotationTool, AnnotationToolbarPosition } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
+import { Slider } from "@neoread/ui/components/slider";
 import {
   Popover,
   PopoverContent,
@@ -258,37 +259,41 @@ export function AnnotationToolDock({
           <TooltipContent side={side}>{t("标注颜色")}</TooltipContent>
         </Tooltip>
         <PopoverContent side={side} className="w-auto p-1.5">
-          {tool === "ink" && (
-            <ToggleGroup
-              className="mb-1"
-              aria-label={t("画笔粗细")}
-              value={[String(width)]}
-              onValueChange={(values) => {
-                if (values[0]) onWidth(Number(values[0]));
-              }}
-            >
-              {[1, 2, 4, 6].map((size) => (
-                <ToggleGroupItem
-                  key={size}
-                  value={String(size)}
-                  aria-label={size + " pt"}
-                >
-                  <span
-                    className="w-5 rounded-full bg-current"
-                    style={{ height: size }}
-                  />
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-          )}
           <ColorSwatches
             action={t("标注颜色")}
             current={color}
             onPick={(value) => {
               onColor(value);
-              setColorsOpen(false);
+              if (tool !== "ink") setColorsOpen(false);
             }}
           />
+          {tool === "ink" && (
+            <div className="w-40 space-y-2 px-1 pb-2">
+              <div className="flex h-6 items-center gap-3">
+                <span
+                  aria-hidden
+                  className="flex-1 rounded-full"
+                  style={{ background: color, height: width + "pt" }}
+                />
+                <span className="text-xs tabular-nums text-muted-foreground">
+                  {width} pt
+                </span>
+              </div>
+              <Slider
+                thumbLabel={t("画笔粗细")}
+                getAriaValueText={(_, value) => value + " pt"}
+                thumbAlignment="center"
+                min={0.5}
+                max={12}
+                step={0.1}
+                value={[width]}
+                onValueChange={(value) => {
+                  const next = typeof value === "number" ? value : value[0];
+                  if (next !== undefined) onWidth(next);
+                }}
+              />
+            </div>
+          )}
         </PopoverContent>
       </Popover>
     </div>
