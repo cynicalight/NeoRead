@@ -18,7 +18,8 @@ import {
 } from "react";
 import { useTranslations } from "./useTranslations";
 import { createPortal } from "react-dom";
-import { Crosshair } from "lucide-react";
+import { Crosshair, Move } from "lucide-react";
+import { usePDFMiddleScroll } from "./usePDFMiddleScroll";
 import type {
   Annotation,
   Document as ReaderDocument,
@@ -217,6 +218,12 @@ export function PDFReadingView({
     control = useRef(new ReadingSync()),
     side = useRef<"source" | "translation">("source"),
     reading = useRef<PDFReadingAnchor | undefined>(undefined);
+  const scrollOrigin = usePDFMiddleScroll(
+    root,
+    active ? doc.id : undefined,
+    mode,
+    reflow,
+  );
   const settled = useSettledSourceFollow(
     active && mode === "parallel" && !reflow && syncEnabled
       ? doc.id
@@ -1449,6 +1456,13 @@ export function PDFReadingView({
       data-theme={theme.mode}
       data-dark-contrast={theme.pdfDarkContrast ?? "soft"}
     >
+      {scrollOrigin && (
+        <Move
+          aria-hidden="true"
+          className="pdf-scroll-origin"
+          style={scrollOrigin}
+        />
+      )}
       {autoCenterHost && createPortal(autoCenterButton, autoCenterHost)}
       {toolbarHost ? createPortal(toolbar, toolbarHost) : toolbar}
       {(mode === "translation" || reflow) && (
