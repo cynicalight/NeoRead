@@ -105,6 +105,10 @@ func TestPatchPaperMetadataAndReadingStatus(t *testing.T) {
 	if got, _ = s.Store.Document(d.ID); got.ReadingStatus != "reading" {
 		t.Fatalf("progress did not start reading: %s", got.ReadingStatus)
 	}
+	request(t, s, "PATCH", "/api/documents/"+d.ID, strings.NewReader(`{"percentage":1}`))
+	if got, _ = s.Store.Document(d.ID); got.ReadingStatus != "reading" || got.Percentage != 1 {
+		t.Fatalf("full progress should still be in progress: %+v", got)
+	}
 	request(t, s, "PATCH", "/api/documents/"+d.ID, strings.NewReader(`{"readingStatus":"done"}`))
 	request(t, s, "PATCH", "/api/documents/"+d.ID, strings.NewReader(`{"percentage":0.3,"progress":{"type":"pdf","page":3}}`))
 	if got, _ = s.Store.Document(d.ID); got.ReadingStatus != "done" {
@@ -141,7 +145,7 @@ func TestReadingStatusMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.DB.Close()
-	for id, want := range map[string]string{"a": "unread", "b": "reading", "c": "done"} {
+	for id, want := range map[string]string{"a": "unread", "b": "reading", "c": "reading"} {
 		if d, _ := store.Document(id); d.ReadingStatus != want {
 			t.Fatalf("%s: %s", id, d.ReadingStatus)
 		}

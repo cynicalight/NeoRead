@@ -71,6 +71,7 @@ func TestBYOKWorkbenchShowsContentPolicyRefusal(t *testing.T) {
 
 func TestBYOKFailedRunContinuesWithoutRepeatingTools(t *testing.T) {
 	piTestRuntime(t)
+	failPublicWebRequests(t)
 	home := localSkillTestHome(t)
 	skillPath := writeLocalSkillTestFile(t, filepath.Join(home, ".agents", "skills", "check", "SKILL.md"), "---\nname: check\n---\nCHECKPOINT-SKILL-BODY")
 	s, a := prepareConversationFixture(t)
@@ -439,6 +440,7 @@ func TestCheckpointSaveFailureStopsBeforeModelRequest(t *testing.T) {
 }
 func TestUnsafeCheckpointCannotContinueAfterCancelledTool(t *testing.T) {
 	piTestRuntime(t)
+	failPublicWebRequests(t)
 	s, _ := prepareConversationFixture(t)
 	started := make(chan struct{})
 	releaseSearch := make(chan struct{})

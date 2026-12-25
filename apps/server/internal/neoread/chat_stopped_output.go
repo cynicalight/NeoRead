@@ -14,7 +14,44 @@ type chatStoppedOutput struct {
 	WorkTimeline []WorkTimelinePart `json:"workTimeline,omitempty"`
 }
 
-func replayChatStoppedOutput(journal []byte) *chatStoppedOutput {
+// Older workers omitted keep on the reset after an applied steer. Only
+// recover a confirmed assistant completion, never a failed or retried draft.
+// Keep event counts intact so replays and instruction offsets still agree.
+type steerBoundary struct {
+	complete bool
+	applied  bool
+	repaired bool
+}
+
+func (b *steerBoundary) restore(event *chatRunEvent) {
+	switch event.Event {
+	case "item":
+		var item struct{ Kind, Phase, Status string }
+		b.complete = json.Unmarshal(event.Data, &item) == nil && item.Kind == "assistant" &&
+			item.Phase == "completed" && item.Status == "complete"
+		b.applied = false
+		return
+	case "run_instruction":
+		if b.complete {
+			var instruction struct{ Status string }
+			if json.Unmarshal(event.Data, &instruction) == nil && instruction.Status == instructionApplied {
+				b.applied = true
+			}
+		}
+		return
+	case "draft":
+		if b.applied {
+			var reset struct{ Reset, Keep bool }
+			if json.Unmarshal(event.Data, &reset) == nil && reset.Reset && !reset.Keep {
+				event.Data = json.RawMessage(`{"text":"","reset":true,"keep":true}`)
+				b.repaired = true
+			}
+		}
+	}
+	b.complete, b.applied = false, false
+}
+
+func replayChatOutput(journal []byte, boundary *steerBoundary) *chatStoppedOutput {
 	if len(journal) == 0 {
 		return nil
 	}
@@ -32,6 +69,7 @@ func replayChatStoppedOutput(journal []byte) *chatStoppedOutput {
 		if dec.Decode(&event) != nil {
 			return nil
 		}
+		boundary.restore(&event)
 		switch event.Event {
 		case "status":
 			var start struct{ WorkTimeline []WorkTimelinePart }

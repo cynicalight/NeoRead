@@ -8,6 +8,64 @@ import (
 	"time"
 )
 
+func TestSteerRestoresCompletedDraftAcrossHistoryAndEventReplay(t *testing.T) {
+	s := testServer(t)
+	session := createWorkspaceSessionTest(t, s, workspaceGlobalChatsPath, "")
+	question := Message{ID: id(), SessionID: session.ID, Role: "user", Content: "question", CreatedAt: now()}
+	answer := Message{ID: id(), SessionID: session.ID, Role: "assistant", Content: "final", CreatedAt: now(),
+		WorkTimeline: []WorkTimelinePart{{Kind: "commentary", Text: "after"}}}
+	for _, m := range []Message{question, answer} {
+		if err := s.Store.saveMessage(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	input := chatRunInstruction{ID: id(), Text: "extra", Status: instructionApplied}
+	record := chatRunRecord{ChatRun: ChatRun{ID: id(), SessionID: session.ID, UserMessageID: question.ID,
+		Status: "completed", Instructions: []chatRunInstruction{input}}, Events: []chatRunEvent{
+		{"status", json.RawMessage(`{"status":"reading","workTimeline":[]}`)},
+		{"draft", json.RawMessage(`{"text":"before ","reset":false}`)},
+		{"run_instruction", json.RawMessage(`{"status":"queued"}`)},
+		{"draft", json.RawMessage(`{"text":"continued","reset":false}`)},
+		{"item", json.RawMessage(`{"kind":"assistant","phase":"completed","status":"complete"}`)},
+		{"run_instruction", json.RawMessage(jsonText(input))},
+		{"draft", json.RawMessage(`{"reset":true,"text":""}`)},
+		{"draft", json.RawMessage(`{"text":"after","reset":false}`)},
+		{"draft", json.RawMessage(`{"reset":true,"text":"","keep":true}`)},
+		{"draft", json.RawMessage(`{"text":"final","reset":false}`)},
+		{"delta", json.RawMessage(`{"text":"final"}`)},
+		{"done", json.RawMessage(`{"ok":true}`)},
+	}}
+	if _, err := s.Store.DB.Exec("INSERT INTO chat_runs(id,session_id,body) VALUES(?,?,?)", record.ID, session.ID, jsonText(record)); err != nil {
+		t.Fatal(err)
+	}
+	path := workspaceGlobalChatsPath + "/" + session.ID
+	messages := decodeBody[[]Message](t, workspaceRequest(t, s, "GET", path+"/messages", "", 200))
+	got := messages[1]
+	if got.Content != "final" || len(got.WorkTimeline) != 2 || got.WorkTimeline[0] != (WorkTimelinePart{Kind: "commentary", Text: "before continued"}) || got.WorkTimeline[1].Text != "after" || messages[0].ChatRun.StoppedOutput != nil {
+		t.Fatalf("wrong steered history: %+v", messages)
+	}
+	wire := workspaceRequest(t, s, "GET", path+"/runs/"+record.ID+"/events", "", 200)
+	if strings.Count(string(wire), `"keep":true`) != 2 {
+		t.Fatalf("wrong timeline offsets: %s", wire)
+	}
+	for _, test := range []struct {
+		at   int
+		data string
+	}{
+		{4, `{"kind":"assistant","phase":"completed","status":"failed"}`},
+		{5, `{"status":"not-applied"}`},
+		{6, `{"text":"","reset":true,"keep":true}`},
+	} {
+		events := append([]chatRunEvent(nil), record.Events...)
+		events[test.at].Data = json.RawMessage(test.data)
+		var b steerBoundary
+		replayChatOutput([]byte(jsonText(events)), &b)
+		if b.repaired {
+			t.Fatalf("incorrect repair: %s", test.data)
+		}
+	}
+}
+
 func TestWorkbenchSteerKeepsOneQuestionAndSavesRunDetails(t *testing.T) {
 	s := testServer(t)
 	session := createWorkspaceSessionTest(t, s, workspaceGlobalChatsPath, "")

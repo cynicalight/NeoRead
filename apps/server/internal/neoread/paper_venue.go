@@ -95,7 +95,7 @@ func (s *Server) finishPaperVenue(ctx context.Context, id string, previousErr er
 		return d, previousErr
 	}
 	config := s.aiConfig()
-	if !webSearchEnabled(config, config.Primary) || !primaryCapable(config, taskChat) {
+	if !backgroundWebSearchEnabled(config) || !primaryCapable(config, taskChat) {
 		return d, previousErr
 	}
 	chat := &chatInput{server: s, WebSearch: true, WebAPI: searchAPIConnection(config)}

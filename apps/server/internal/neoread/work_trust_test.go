@@ -6,12 +6,44 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 )
+
+func TestReaderWorkPreferenceRequiresExplicitMode(t *testing.T) {
+	for _, tc := range []struct{ history, want string }{
+		{"fresh", workDefault}, {"transcript", workReadOnly}, {"continuation", workReadOnly},
+	} {
+		t.Run(tc.history, func(t *testing.T) {
+			s, _ := prepareConversationFixture(t)
+			switch tc.history {
+			case "transcript":
+				if err := s.Store.saveMessage(Message{ID: "legacy", DocumentID: "doc", Role: "user", Content: "history"}); err != nil {
+					t.Fatal(err)
+				}
+			case "continuation":
+				if err := saveDocumentConversation(t.Context(), s.Store.DB, "doc", "api", documentConversation{ID: "state", ConnectionKey: "key", LastMessageID: "legacy"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			session := decodeBody[[]ChatSession](t, workspaceRequest(t, s, "GET", workspaceDocChatsPath, "", 200))[0]
+			if session.Mode != "chat" || session.WorkDirectory != "" || session.WorkPermission != workReadOnly || session.WorkExtensions {
+				t.Fatal("reader activated Work implicitly", session)
+			}
+			path := workspaceDocChatsPath + "/" + session.ID
+			workspaceRequest(t, s, "PATCH", path, `{"workPermission":"default"}`, 400)
+			workspaceRequest(t, s, "PATCH", path, `{"workExtensions":true}`, 400)
+			folder := registerWorkspaceTest(t, s, t.TempDir())
+			work := jsonText(map[string]string{"mode": "work", "workspaceId": folder.ID})
+			got := decodeBody[ChatSession](t, workspaceRequest(t, s, "PATCH", path, work, 200))
+			if got.Mode != "work" || got.WorkPermission != tc.want || got.WorkExtensions {
+				t.Fatalf("expected %s without extensions: %+v", tc.want, got)
+			}
+		})
+	}
+}
 
 func TestWorkTrustDoesNotFollowFoldersOrLegacyPermissions(t *testing.T) {
 	s, _ := prepareConversationFixture(t)
@@ -20,7 +52,7 @@ func TestWorkTrustDoesNotFollowFoldersOrLegacyPermissions(t *testing.T) {
 	for _, base := range []string{workspaceDocChatsPath, workspaceGlobalChatsPath} {
 		session := createWorkspaceSessionTest(t, s, base, first.ID)
 		path := base + "/" + session.ID
-		check := func(want string) {
+		check := func(want string, extensions bool) {
 			t.Helper()
 			reopened, err := OpenStore(s.Store.Root)
 			if err != nil {
@@ -28,41 +60,59 @@ func TestWorkTrustDoesNotFollowFoldersOrLegacyPermissions(t *testing.T) {
 			}
 			defer reopened.DB.Close()
 			got, err := reopened.chatSession(session.DocumentID, session.ID)
-			if err != nil || got.WorkPermission != want {
-				t.Fatalf("%s after reopening: %+v, want %s (%v)", base, got, want, err)
+			if err != nil || got.WorkPermission != want || got.WorkExtensions != extensions {
+				t.Fatalf("%s after reopening: %+v, want %s with extensions=%v (%v)", base, got, want, extensions, err)
 			}
 		}
-		check(workReadOnly)
+		check(workDefault, false)
 		if _, err := s.Store.DB.Exec(`DELETE FROM chat_work_permissions WHERE session_id=?`, session.ID); err != nil {
 			t.Fatal(err)
 		}
-		check(workReadOnly)
-		for _, legacy := range []string{workFullAccess, workWorkspaceWrite} {
-			if _, err := s.Store.DB.Exec(`INSERT OR REPLACE INTO chat_work_permissions(permission,session_id) VALUES(?,?)`, legacy, session.ID); err != nil {
-				t.Fatal(err)
-			}
-			if legacy == workFullAccess {
-				check(workReadOnly)
-			} else {
-				check(workWorkspaceWrite)
-			}
+		check(workReadOnly, false)
+		patch := func(body map[string]any, status int) {
+			t.Helper()
+			workspaceRequest(t, s, "PATCH", path, jsonText(body), status)
 		}
-		for _, grant := range []string{workNative, workFullAccess} {
-			patch := map[string]string{"workPermission": grant}
-			workspaceRequest(t, s, "PATCH", path, jsonText(patch), 409)
-			patch["trustedDirectory"] = second.Directory
-			workspaceRequest(t, s, "PATCH", path, jsonText(patch), 409)
-			patch["trustedDirectory"] = first.Directory
-			workspaceRequest(t, s, "PATCH", path, jsonText(patch), 200)
-			check(grant)
-			for _, target := range []chatWorkspace{second, first} {
-				move := map[string]string{"workspaceId": target.ID}
-				if session.DocumentID != "" {
-					move["mode"] = "work"
-				}
-				workspaceRequest(t, s, "PATCH", path, jsonText(move), 200)
-				check(workReadOnly)
+		patch(map[string]any{"workPermission": "workspace-native", "trustedDirectory": first.Directory}, 400)
+		patch(map[string]any{"workPermission": workDefault}, 200)
+		patch(map[string]any{"workExtensions": true, "trustedDirectory": first.Directory}, 409)
+		patch(map[string]any{"workPermission": workFullAccess}, 409)
+		patch(map[string]any{"workPermission": workFullAccess, "trustedDirectory": second.Directory}, 409)
+		check(workDefault, false)
+		grant := map[string]any{"workPermission": workFullAccess, "trustedDirectory": first.Directory}
+		patch(grant, 200)
+		patch(map[string]any{"workExtensions": true}, 409)
+		patch(map[string]any{"workExtensions": true, "trustedDirectory": second.Directory}, 409)
+		check(workFullAccess, false)
+		enable := map[string]any{"workExtensions": true, "trustedDirectory": first.Directory}
+		s.chatReservations = map[string]bool{session.ID: true}
+		patch(enable, 409)
+		delete(s.chatReservations, session.ID)
+		patch(enable, 200)
+		check(workFullAccess, true)
+		runID := id()
+		if _, err := s.Store.DB.Exec(`INSERT INTO chat_runs VALUES(?,?,'{"status":"failed","piCheckpoint":{"canContinue":true},"resumable":true}')`, runID, session.ID); err != nil {
+			t.Fatal(err)
+		}
+		patch(map[string]any{"workExtensions": false}, 200)
+		check(workFullAccess, false)
+		var cleared bool
+		if err := s.Store.DB.QueryRow(`SELECT json_type(body,'$.piCheckpoint') IS NULL AND json_type(body,'$.resumable') IS NULL FROM chat_runs WHERE id=?`, runID).Scan(&cleared); err != nil || !cleared {
+			t.Fatal("disabling extensions kept a resumable checkpoint", err)
+		}
+		patch(enable, 200)
+		patch(map[string]any{"workPermission": workDefault}, 200)
+		check(workDefault, false)
+		patch(grant, 200)
+		check(workFullAccess, false)
+		patch(enable, 200)
+		for _, target := range []chatWorkspace{second, first} {
+			move := map[string]any{"workspaceId": target.ID}
+			if session.DocumentID != "" {
+				move["mode"] = "work"
 			}
+			patch(move, 200)
+			check(workReadOnly, false)
 		}
 	}
 }
@@ -78,10 +128,7 @@ func TestWorkTrustPiCatalogAndChatRoundTrip(t *testing.T) {
 	if err := os.WriteFile(external, []byte("external-data"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	shell, cmd := "bash", "printf %s shell-ok > proof.txt"
-	if runtime.GOOS == "windows" {
-		shell, cmd = "powershell", "Set-Content -NoNewline -Encoding ascii -Path proof.txt -Value shell-ok"
-	}
+	const shell, cmd = "bash", "printf %s shell-ok > proof.txt"
 	var step atomic.Int32
 	catalogs := make(chan []string, 2)
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -123,7 +170,10 @@ func TestWorkTrustPiCatalogAndChatRoundTrip(t *testing.T) {
 			http.Error(w, "declined", http.StatusBadRequest)
 			return
 		default:
-			for _, name := range []string{shell, "read", "edit", "write", "codemode"} {
+			if slices.Contains(names, "read") != (step.Load() == 8) {
+				t.Errorf("only read-only Work should expose file reads on this step: %v", names)
+			}
+			for _, name := range []string{shell, "powershell", "edit", "write", "codemode"} {
 				if slices.Contains(names, name) {
 					t.Errorf("unexpected %s without native permission", name)
 				}
@@ -144,27 +194,21 @@ func TestWorkTrustPiCatalogAndChatRoundTrip(t *testing.T) {
 		return record
 	}
 	send(id(), "completed") // Chat has no folder or native tools.
-	workspaceRequest(t, s, "PATCH", path, `{"workPermission":"workspace-native"}`, 400)
 	work := jsonText(map[string]string{"mode": "work", "workspaceId": folder.ID})
 	workspaceRequest(t, s, "PATCH", path, work, 200)
-	grant := func(mode string) {
-		t.Helper()
-		workspaceRequest(t, s, "PATCH", path, jsonText(map[string]string{"workPermission": mode, "trustedDirectory": folder.Directory}), 200)
-	}
-	grant(workFullAccess)
-	send(id(), "completed")
-	grant(workNative)
+	send(id(), "completed") // Default exposes the same tools but asks before risky use.
+	workspaceRequest(t, s, "PATCH", path, jsonText(map[string]string{"workPermission": workFullAccess, "trustedDirectory": folder.Directory}), 200)
 	question := id()
 	failed := send(question, "failed")
 	if step.Load() != 6 {
 		t.Fatalf("expected the provider failure after all tools; got step %d", step.Load())
 	}
-	full, native := <-catalogs, <-catalogs
-	if !slices.Equal(full, native) {
-		t.Fatalf("different catalogs: %v and %v", full, native)
+	defaults, full := <-catalogs, <-catalogs
+	if !slices.Equal(defaults, full) {
+		t.Fatalf("different catalogs: %v and %v", defaults, full)
 	}
 	for _, required := range []string{shell, "read", "write", "edit", "library_import", "library_import_paper"} {
-		if !slices.Contains(native, required) {
+		if !slices.Contains(full, required) {
 			t.Errorf("missing %s", required)
 		}
 	}

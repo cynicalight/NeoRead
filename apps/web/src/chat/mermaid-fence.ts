@@ -79,16 +79,16 @@ function fenceContainer(ancestors: Nodes[], source: string): FenceContainer {
 }
 
 /**
- * Marks Mermaid fences whose closing fence has arrived. While a response is
+ * Marks diagram fences whose closing fence has arrived. While a response is
  * streaming, an open fence keeps showing its source instead of redrawing a
  * diagram on every token.
  */
-export function remarkMermaidFence() {
+export function remarkDiagramFence() {
   return (tree: Root, file: { toString(): string }) => {
     const source = String(file);
     const walk = (node: Nodes, ancestors: Nodes[]) => {
       if (node.type === "code") {
-        if (node.lang?.toLowerCase() !== "mermaid") return;
+        if (!/^(mermaid|svg)$/i.test(node.lang ?? "")) return;
         const start = node.position?.start.offset;
         const end = node.position?.end.offset;
         if (start === undefined || end === undefined) return;
@@ -98,7 +98,7 @@ export function remarkMermaidFence() {
           ...node.data,
           hProperties: {
             ...(node.data?.hProperties ?? {}),
-            dataMermaidClosed: "true",
+            dataDiagramClosed: "true",
           },
         };
         return;

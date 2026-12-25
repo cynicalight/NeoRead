@@ -196,6 +196,18 @@ func TestLibraryMigrationKeepsPapersTogether(t *testing.T) {
 		}
 	}
 }
+func TestFootnoteTemplates(t *testing.T) {
+	s := testServer(t)
+	path := "/api/preferences/footnote-templates"
+	body := `{"templates":[{"name":"学报","pattern":"第 {引文所在页码} 页"}]}`
+	if w := request(t, s, "PUT", path, strings.NewReader(body)); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	if w := request(t, s, "GET", path, nil); strings.TrimSpace(w.Body.String()) != body {
+		t.Fatal(w.Body.String())
+	}
+}
+
 func TestLibraryPreferences(t *testing.T) {
 	s := testServer(t)
 	if w := request(t, s, "GET", "/api/preferences/library", nil); w.Code != 200 || strings.TrimSpace(w.Body.String()) != "{}" {

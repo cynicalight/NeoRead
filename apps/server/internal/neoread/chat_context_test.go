@@ -2,8 +2,6 @@ package neoread
 
 import (
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,42 +9,12 @@ import (
 )
 
 func TestChatKeepsLongSourceWithoutRepeatingIt(t *testing.T) {
-	piTestRuntime(t)
-
-	s := testServer(t)
-	if _, err := s.Store.DB.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at) VALUES('doc','pdf','test','',1,?,?)", now(), now()); err != nil {
-		t.Fatal(err)
-	}
 	source := strings.Repeat("中文长资料。", 1800) + "独有原文事实：维修费用471元。"
-	for _, m := range []Message{{Role: "user", Content: "费用？", Context: source}, {Role: "assistant", Content: "471元"}, {Role: "user", Content: "再次核对", Context: source}, {Role: "assistant", Content: "471元"}} {
-		m.DocumentID = "doc"
-		if err := s.Store.saveMessage(m); err != nil {
-			t.Fatal(err)
-		}
-	}
-	captured := ""
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			Messages []struct {
-				Content string `json:"content"`
-			} `json:"messages"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			t.Error(err)
-		}
-		captured = req.Messages[1].Content
-		writeAPIReply(w, "471元")
-	}))
-	defer api.Close()
-	c := AIConfig{Primary: "codex", Models: map[string]string{}, TextAPI: APIConnection{URL: api.URL, Model: "test"}, Capabilities: map[string]Capability{}}
-	c.Capabilities["text-api"] = Capability{Text: true, Fingerprint: configPrint(c, "text-api")}
-	if err := s.writeAIConfig(c); err != nil {
-		t.Fatal(err)
-	}
-	r := request(t, s, "POST", "/api/documents/doc/chat", strings.NewReader(`{"provider":"codex","prompt":"根据原始依据确认费用","context":""}`))
-	if !strings.Contains(r.Body.String(), "event: done") {
-		t.Fatal(r.Body.String())
-	}
+	chat := &chatInput{SessionID: "workbench", Question: "根据原始依据确认费用", History: []Message{
+		{Role: "user", Content: "费用？", Context: source}, {Role: "assistant", Content: "471元"},
+		{Role: "user", Content: "再次核对", Context: source}, {Role: "assistant", Content: "471元"},
+	}}
+	captured := chat.legacyPrompt()
 	if n := strings.Count(captured, "独有原文事实：维修费用471元。"); n != 1 {
 		t.Errorf("original source fact occurs %d times, want once", n)
 	}
@@ -89,15 +57,19 @@ func TestChatHistorySourcesRemainCompleteBeyondOldBudget(t *testing.T) {
 }
 
 func TestChatAddsDocumentSummaryWithoutImplicitExcerpt(t *testing.T) {
-	s := testServer(t)
-	d := organizationDoc(t, s)
+	piTestRuntime(t)
+	s, _ := prepareConversationFixture(t)
+	d, err := s.Store.Document("doc")
+	if err != nil {
+		t.Fatal(err)
+	}
 	r := request(t, s, "PATCH", "/api/documents/"+d.ID, strings.NewReader(`{"metadata":{"abstract":"唯一摘要：讨论模型评估。"}}`))
 	if r.Code != 200 {
 		t.Fatal(r.Body)
 	}
 	upstream, calls := fakeAPI(t, func(int, apiCall) string { return "通用回答" })
 	c := AIConfig{Primary: "api", API: APIConnection{URL: upstream.URL + "/v1", Key: "sk-test"}, Models: map[string]string{"api": "plain"}}
-	passModels(&c, map[string]bool{"plain": false})
+	passDocumentModel(&c, "plain", false)
 	if err := s.writeAIConfig(c); err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +81,7 @@ func TestChatAddsDocumentSummaryWithoutImplicitExcerpt(t *testing.T) {
 	if !strings.Contains(prompt, "唯一摘要：讨论模型评估。") || !strings.Contains(prompt, "介绍一下Go的接口") {
 		t.Fatal(prompt)
 	}
-	if !strings.Contains(prompt, "Current source: \n") {
+	if strings.Contains(prompt, "当前摘录：") {
 		t.Fatal("summary was treated as a current excerpt", prompt)
 	}
 	if strings.Contains(calls()[0].Messages[0].Content.(string), "Answer only from supplied content") {
@@ -153,7 +125,7 @@ func TestEveryChatKindIncludesTitleAndSummary(t *testing.T) {
 			}
 			upstream, calls := fakeAPI(t, func(int, apiCall) string { return "回答" })
 			c := AIConfig{Primary: "api", API: APIConnection{URL: upstream.URL + "/v1", Key: "sk-test"}, Models: map[string]string{"api": "plain"}, VisionModels: map[string]string{"api": "plain"}}
-			passModels(&c, map[string]bool{"plain": true})
+			passDocumentModel(&c, "plain", true)
 			if err := s.writeAIConfig(c); err != nil {
 				t.Fatal(err)
 			}
@@ -178,11 +150,14 @@ func TestEveryChatKindIncludesTitleAndSummary(t *testing.T) {
 
 func TestChatAcceptsConfirmedLongContextUpToHardCap(t *testing.T) {
 	piTestRuntime(t)
-	s := testServer(t)
-	d := organizationDoc(t, s)
+	s, _ := prepareConversationFixture(t)
+	d, err := s.Store.Document("doc")
+	if err != nil {
+		t.Fatal(err)
+	}
 	upstream, calls := fakeAPI(t, func(int, apiCall) string { return "回答" })
 	c := AIConfig{Primary: "api", API: APIConnection{URL: upstream.URL + "/v1", Key: "sk-test"}, Models: map[string]string{"api": "plain"}}
-	passModels(&c, map[string]bool{"plain": false})
+	passDocumentModel(&c, "plain", false)
 	if err := s.writeAIConfig(c); err != nil {
 		t.Fatal(err)
 	}

@@ -132,6 +132,9 @@ func (a apiAgentAdapter) resolve(ctx context.Context, vision bool) (completionRe
 	}
 	for _, m := range models {
 		if m.ID == req.Model {
+			// Legacy chats can reuse a verified tool capability without issuing a
+			// separate, potentially billable probe just because search defaults on.
+			req.Tools = a.task == taskChat && m.Capability != nil && m.Capability.Tools == "passed" && m.Capability.ToolSchemaVersion == documentToolSchemaVersion
 			req.ContextWindow = m.ContextWindow
 			req.SupportedEfforts = m.SupportedEfforts
 			req.MaxOutput = m.MaxOutputTokens
@@ -178,7 +181,7 @@ func (a apiAgentAdapter) Stream(ctx context.Context, req GenerateRequest, emit f
 	if err != nil {
 		return GenerateResult{}, err
 	}
-	if req.Input.Chat != nil && req.Input.Chat.Agent != nil && a.task == taskChat && (len(req.Input.images()) == 0 || req.Input.Chat.SessionID != "") {
+	if req.Input.Chat != nil && req.Input.Chat.Agent != nil && a.task == taskChat {
 		agent := req.Input.Chat.Agent
 		capability, err := agent.server.ensureDocumentTools(ctx, a.conn, completion.Model, agent.activity)
 		if err != nil {
@@ -186,7 +189,7 @@ func (a apiAgentAdapter) Stream(ctx context.Context, req GenerateRequest, emit f
 		}
 		completion.Tools = capability.Tools == "passed"
 		completion.Vision = capability.Vision
-		if req.Input.Chat.SessionID != "" || req.Input.Chat.WebSearch {
+		if req.Input.Chat.SessionID != "" || req.Input.Chat.WebSearch || len(req.Input.images()) > 0 {
 			return streamPiChat(ctx, a.conn, completion, req.Input, emit)
 		}
 		return streamAPIDocumentChat(ctx, a.conn, completion, req.Input, emit)

@@ -137,6 +137,10 @@ func (s *Server) readAIConfig() AIConfig {
 		return c
 	}
 	c = stored.Config
+	if c.WebSearch != nil && c.WebSearch.Provider == "" {
+		// Legacy off joins automatic search on upgrade. New opt-outs use "off".
+		c.WebSearch.Provider = "auto"
+	}
 	c.piConnections = connections
 	if c.Models == nil {
 		c.Models = map[string]string{}
@@ -157,6 +161,10 @@ func (s *Server) readAIConfig() AIConfig {
 			v.Tools = ""
 			v.ToolError = ""
 			v.ToolSchemaVersion = ""
+		}
+		if v.Tools == "unsupported" && v.ToolError == legacyAnthropicToolError {
+			v.Tools = ""
+			v.ToolError = ""
 		}
 		c.Capabilities[k] = v
 	}

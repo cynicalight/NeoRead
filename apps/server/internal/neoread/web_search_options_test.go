@@ -27,7 +27,7 @@ func TestWebSearchContract(t *testing.T) {
 		{`{"query":"` + strings.Repeat(`\ud842\udfb7`, 10000) + `","ori_question":"` + strings.Repeat(`\ud842\udfb7`, 10000) + `"}`, 10, long, "", false},
 	} {
 		calls := 0
-		c := chatInput{Question: "PRIVATE", WebSearch: true, webTransport: webRoundTrip(func(r *http.Request) (*http.Response, error) {
+		c := chatInput{Question: "PRIVATE", WebSearch: true, webTransport: fallbackOnlyTransport(func(r *http.Request) (*http.Response, error) {
 			calls++
 			var fields map[string]any
 			var input map[string]any
@@ -74,7 +74,7 @@ func TestWebSearchWireAndBudget(t *testing.T) {
 		t.Fatal("lossy transport")
 	}
 	c := chatInput{}
-	reply, err := c.searchResults(data, searchOptions{Count: 2, Content: true})
+	reply, err := c.searchResults(wire, searchOptions{Count: 2, Content: true})
 	if err != nil || !reply.Truncated || len(jsonText(reply)) > searchResultBytes || !strings.HasPrefix(page, reply.Sources[0].Content) || reply.Sources[0].Content == "" || strings.Contains(jsonText(reply.Sources[1]), `"authority"`) {
 		t.Fatal("incorrect model projection", err)
 	}
@@ -89,7 +89,7 @@ func TestWebSearchFailures(t *testing.T) {
 		{400, "", "configuration"}, {401, "", "authentication"}, {402, "", "billing"}, {403, "", "permission"}, {429, "", "rate_limited"}, {503, "", "service_unavailable"}, {504, "", "timeout"},
 	} {
 		calls := 0
-		c := chatInput{WebSearch: true, webTransport: webRoundTrip(func(*http.Request) (*http.Response, error) {
+		c := chatInput{WebSearch: true, webTransport: fallbackOnlyTransport(func(*http.Request) (*http.Response, error) {
 			calls++
 			body := tc.body
 			if body == "" {
@@ -110,6 +110,7 @@ func TestWebSearchFailures(t *testing.T) {
 // tool result carried by the next model request, not an activity preview.
 func TestWebSearchWorkbenchAndCLI(t *testing.T) {
 	piTestRuntime(t)
+	failPublicWebRequests(t)
 	var calls, searches atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "GET" {

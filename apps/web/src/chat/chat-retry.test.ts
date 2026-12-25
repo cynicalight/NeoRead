@@ -84,7 +84,11 @@ it.each(["error", "eof"] as const)(
     expect(h.stream).toHaveBeenCalledTimes(1);
     await h.session.regenerate("api");
     expect(h.stream).toHaveBeenCalledTimes(2);
-    expect(h.requests[1]).toEqual({ ...h.requests[0], provider: "api" });
+    expect(h.requests[1]).toEqual({
+      ...h.requests[0],
+      provider: "api",
+      webSearch: false,
+    });
     expect(h.session.getSnapshot().archived).toEqual([]);
     h.session.dispose();
   },
@@ -111,10 +115,23 @@ it.each(["error", "eof"] as const)(
     expect(chatRetryAction(h.session.getSnapshot())).toBe("regenerate");
     await h.session.regenerate("api");
     expect(h.stream).toHaveBeenCalledTimes(2);
-    expect(h.requests[1]).toEqual({ ...h.requests[0], provider: "api" });
+    expect(h.requests[1]).toEqual({
+      ...h.requests[0],
+      provider: "api",
+      webSearch: false,
+    });
     h.session.dispose();
   },
 );
+
+it("respects the persisted permission if automatic search was unavailable", async () => {
+  const h = setup();
+  await h.session.load();
+  await h.session.send({ ...input, webSearch: true });
+  await h.session.regenerate("api");
+  expect(h.requests[1].webSearch).toBe(false);
+  h.session.dispose();
+});
 
 it("keeps a manual stop quiet when the saved-history check fails", async () => {
   const h = setup("cancel");
@@ -267,6 +284,12 @@ it("restores the unanswered tail after reopening without duplicating its row", a
   const savedUser = {
     ...user("11111111111111111111111111111111"),
     readingLocation: { type: "pdf" as const, page: 7 },
+    chatRun: {
+      id: "interrupted", documentId: "doc", sessionId: "session",
+      userMessageId: "11111111111111111111111111111111",
+      provider: "api", status: "interrupted" as const, startedAt: "",
+      approvalPolicy: "each" as const,
+    },
   };
   const history: Message[] = [savedUser];
   const stream = vi.fn<ChatTransport["stream"]>(
@@ -277,6 +300,8 @@ it("restores the unanswered tail after reopening without duplicating its row", a
         context: "source",
         readingLocation: savedUser.readingLocation,
         provider: "api",
+        webSearch: false,
+        approvalPolicy: "each",
       });
       history.push(answer);
       emit({ event: "done", data: { ok: true } });

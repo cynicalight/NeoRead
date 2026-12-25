@@ -160,14 +160,11 @@ export function SessionModePicker({
             </Button>
             {directory && (
               <WorkspacePermissionPicker
-                key={directory}
-                directory={directory}
-                value={session.workPermission}
+                key={`${session.id}:${directory}:${session.workPermission ?? ""}`}
+                session={session}
                 ariaPrefix={t("Work 权限")}
                 disabled={disabled || busy}
-                onChange={(workPermission, trustedDirectory) =>
-                  void perform(() => save({ workPermission, trustedDirectory }))
-                }
+                onChange={(patch) => void perform(() => save(patch))}
               />
             )}
           </div>,

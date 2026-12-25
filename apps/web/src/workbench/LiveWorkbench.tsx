@@ -58,6 +58,7 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@neoread/ui/components/dropdown-menu";
 import { toast } from "sonner";
@@ -81,6 +82,7 @@ import {
 import type { ChatSnapshot } from "../chat/chat-session";
 import { getChatSession } from "../chat/session-registry";
 import { webSearchEnabled } from "../chat/web-search";
+import { WorkspaceTrustDialog } from "../chat/WorkspacePermissionPicker";
 import { SidebarAppActions } from "../SidebarAppActions";
 import { LibrarySidebarResizer } from "../LibrarySidebarResizer";
 import {
@@ -132,7 +134,7 @@ const MessageMarkdown = lazy(() =>
 );
 
 type View =
-  | { kind: "new"; workspaceKey: string; draftActive: boolean }
+  | { kind: "new"; workspaceKey: string; draftActive: boolean; draftId?: string }
   | { kind: "schedules"; id?: string; runId?: string; creating?: true }
   | { kind: "artifacts"; id?: string }
   | { kind: "thread"; id: string; target?: WorkbenchThreadTarget };
@@ -153,11 +155,11 @@ type Confirmation = {
 };
 const defaultWorkspaceKey = "";
 const unregisteredAutomationWorkspace = "__unregistered_workspace__";
-const newTask: View = {
+const newTask = {
   kind: "new",
   workspaceKey: defaultWorkspaceKey,
   draftActive: false,
-};
+} satisfies View;
 
 function workspaceKey(directory?: string, defaultDirectory?: string) {
   return directory && directory !== defaultDirectory
@@ -277,14 +279,18 @@ export function LiveWorkbench({
   const automations = useWorkbenchAutomationCatalog(active && view.kind === "schedules");
   const sessionRuns = useWorkbenchSessionRuns(active && view.kind === "thread" ? view.id : undefined);
   const defaultWorkspace = workspaces.find((workspace) => workspace.isDefault);
+  const pendingSessions = useStore(composerStore, (state) => state.pendingSessions);
+  const pendingIds = useMemo(() => Object.values(pendingSessions), [pendingSessions]);
   const current =
     view.kind === "thread"
       ? sessions.find((s) => s.id === view.id)
-      : view.kind === "new"
+      : view.kind === "new" && !view.draftId
         ? sessions.find(
             (s) =>
               s.title === "新会话" &&
               !s.latestRun &&
+              !pendingSessions[`new:${view.workspaceKey}`] &&
+              !pendingIds.includes(s.id) &&
               workspaceKey(s.workDirectory, defaultWorkspace?.directory) ===
                 view.workspaceKey,
           )
@@ -308,14 +314,26 @@ export function LiveWorkbench({
   }, []);
   const refresh = useCallback(async () => {
     const serial = ++catalogSerial.current;
+    const reserved = composerStore.getState().pendingSessions;
     const items = await api.chatSessions("", AbortSignal.timeout(15_000));
     if (serial === catalogSerial.current) {
       setSessions(items);
       setLoading(false);
       setLoadError("");
+      // The complete catalog includes unfinished sessions. A workspace deletion
+      // returns only a count; never infer the affected drafts from their keys.
+      if (reserved === composerStore.getState().pendingSessions) {
+        let remaining = reserved;
+        for (const key in reserved) {
+          if (items.some((item) => item.id === reserved[key])) continue;
+          const { [key]: _deleted, ...kept } = remaining;
+          remaining = kept;
+        }
+        if (remaining !== reserved) composerStore.setState({ pendingSessions: remaining });
+      }
     }
     return items;
-  }, []);
+  }, [composerStore]);
   const refreshWorkspaces = useCallback(async (signal: AbortSignal) => {
     const serial = ++workspaceSerial.current;
     const entries = await api.chatWorkspaces(signal);
@@ -410,8 +428,27 @@ export function LiveWorkbench({
     view.kind === "new"
       ? view.workspaceKey
       : workspaceKey(current?.workDirectory, defaultWorkspace?.directory);
+  const draftId = view.kind === "new" ? view.draftId : undefined;
   const draftKey =
-    view.kind === "thread" ? view.id : `new:${selectedWorkspace}`;
+    view.kind === "thread" ? view.id : draftId ?? `new:${selectedWorkspace}`;
+  const requestedDraft = useStore(composerStore, (state) => state.requestedDraft);
+  const homeRef = useRef<HTMLDivElement>(null);
+  const followDraft = useEffectEvent((id: string) => {
+    composerStore.setState({ requestedDraft: undefined });
+    setView({ ...newTask, draftActive: true, draftId: id });
+  });
+  useEffect(() => {
+    if (active && !compact && requestedDraft) followDraft(requestedDraft);
+  }, [active, compact, requestedDraft]);
+  useEffect(() => {
+    if (!active || !draftId || loadError) return;
+    const frame = requestAnimationFrame(() => {
+      const input = homeRef.current?.querySelector("textarea");
+      input?.focus();
+      input?.setSelectionRange(input.value.length, input.value.length);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [active, draftId, loadError]);
   const draft =
     useStore(composerStore, (state) => state.drafts[draftKey]) ??
     (view.kind === "thread" ? sessionDraft(chat) : defaultDraft);
@@ -622,8 +659,20 @@ export function LiveWorkbench({
       composerStore.setState({ preparing: false });
     }
   };
-  const prepareSession = async () => {
-    if (current) return current;
+  // An existing session keeps its stored choice. A new draft is not a grant:
+  // only an explicit send can request trust for its actual workspace.
+  const draftPermission = view.kind === "new" && !current
+    ? draft.workPermission ?? "default"
+    : undefined;
+  const [trust, setTrust] = useState<{
+    view: View;
+    pendingId?: string;
+    draft: WorkbenchDraft;
+    provider: string;
+    library: LibraryMode;
+    directory: string;
+  }>();
+  const createSession = async () => {
     const chosen = workspaces.find(
       (workspace) => workspace.directory === selectedWorkspace,
     );
@@ -632,16 +681,51 @@ export function LiveWorkbench({
     const created = chosen
       ? await api.createChatSession("", provider, undefined, chosen.id)
       : await api.createChatSession("", provider);
+    // Reserve the ID before validation or PATCH can fail. Polling, quick chat
+    // and other drafts must not adopt an unfinished session by its title.
+    composerStore.setState(({ pendingSessions }) => ({
+      pendingSessions: { ...pendingSessions, [draftKey]: created.id },
+    }));
     if (!chosen && !defaultWorkspace && created.workDirectory) {
       void refreshWorkspaces(AbortSignal.timeout(15_000)).catch(
         (error: unknown) => toast.error(errorMessage(error)),
       );
     }
-    remember(created);
     return created;
   };
+  const prepareSession = async (
+    pending: DocumentChatSession | undefined,
+    trustedDirectory?: string,
+    workExtensions = false,
+  ) => {
+    if (current) return current;
+    if (!draftPermission) throw new Error(t("来源会话已不存在。"));
+    const record = pending ?? await createSession();
+    const directory = record.workDirectory || (pending &&
+      (selectedWorkspace || (await api.defaultChatWorkDirectory()).directory));
+    if (!directory) throw new Error(t("工作区已不可用，请选择其他工作区。"));
+    if (draftPermission === "full-access" && directory !== trustedDirectory)
+      throw new Error(t("工作区或权限已变化，请重新确认。"));
+    if (draftPermission === "default" && record.workPermission !== "default" &&
+        record.workPermission !== "full-access")
+      throw new Error(t("工作区或权限已变化，请重新确认。"));
+    if (record.workDirectory && draftPermission === "default" && record.workPermission === "default") {
+      remember(record);
+      return record;
+    }
+    const updated = await api.updateChatSession("", record.id, {
+      ...(!record.workDirectory && { workDirectory: directory }),
+      workPermission: draftPermission,
+      ...(trustedDirectory && { trustedDirectory, workExtensions }),
+    });
+    if (updated.id !== record.id || updated.workPermission !== draftPermission ||
+        updated.workDirectory !== directory || !!updated.workExtensions !== workExtensions)
+      throw new Error(t("工作区或权限已变化，请重新确认。"));
+    remember(updated);
+    return updated;
+  };
   const fileInput = chatFileInput(draft.files ?? [], files => changeDraft({ ...draft, files }), busy);
-  const send = () => {
+  const send = (trustedDirectory?: string, workExtensions = false) => {
     if (!canSend) return;
     if (
       draft.documentIds.some(
@@ -656,8 +740,24 @@ export function LiveWorkbench({
       return;
     }
     void withPreparation(async () => {
+      const pendingId = pendingSessions[draftKey];
+      const pending = pendingId
+        ? (await refresh()).find((item) => item.id === pendingId)
+        : undefined;
+      // If this read discovered the deletion, only a fresh send may proceed:
+      // a confirmation for a previous session cannot authorize its replacement.
+      if ((pendingId && !pending && (trustedDirectory || composerStore.getState().pendingSessions[draftKey])) ||
+          (pending && (pending.latestRun || pending.automation || pending.title !== "新会话")))
+        throw new Error(t("工作区或权限已变化，请重新确认。"));
+      if (!trustedDirectory && draftPermission === "full-access") {
+        const directory = pending?.workDirectory || selectedWorkspace || defaultWorkspace?.directory ||
+          (await api.defaultChatWorkDirectory()).directory;
+        if (!directory) throw new Error(t("工作区已不可用，请选择其他工作区。"));
+        setTrust({ view, draft, provider, library, directory, pendingId: pending?.id });
+        return;
+      }
       const uploads = await prepareChatFiles(draft.files ?? []);
-      const record = await prepareSession();
+      const record = await prepareSession(pending, trustedDirectory, workExtensions);
       const controller = getChatSession("", record.id);
       controller.activate();
       if (!controller.getSnapshot().loaded) await controller.load();
@@ -682,7 +782,8 @@ export function LiveWorkbench({
         const { [draftKey]: sent, ...drafts } = state.drafts;
         if (sent && sent !== draft) drafts[draftKey] = clearSent(sent);
         drafts[record.id] ??= clearSent(draft);
-        return { drafts };
+        const { [draftKey]: _prepared, ...pendingSessions } = state.pendingSessions;
+        return { drafts, pendingSessions };
       });
       void controller
         .send({
@@ -863,7 +964,8 @@ export function LiveWorkbench({
       placeholder={placeholder}
       canSend={canSend}
       busy={busy}
-      onSend={send}
+      draftPermission={draftPermission}
+      onSend={() => send()}
       onSendInstruction={
         !scheduledRun &&
         !instructionPending &&
@@ -880,10 +982,7 @@ export function LiveWorkbench({
       workSession={current}
       onPermissionChange={
         current && !current.automation
-          ? (workPermission, trustedDirectory) =>
-              void withPreparation(() =>
-                saveSession(current, { workPermission, trustedDirectory }),
-              )
+          ? (patch) => void withPreparation(() => saveSession(current, patch))
           : undefined
       }
       onSettings={onSettings}
@@ -950,6 +1049,21 @@ export function LiveWorkbench({
     <div
       className={`workbench live-workbench global-workbench${compact ? " workbench-compact" : ""}`}
     >
+      {active && trust && trust.view === view && trust.draft === draft && trust.library === library &&
+        trust.pendingId === pendingSessions[draftKey] &&
+        trust.provider === provider && draftPermission === "full-access" && (
+          <WorkspaceTrustDialog
+            sending
+            permission="full-access"
+            directory={trust.directory}
+            disabled={!canSend}
+            onCancel={() => setTrust(undefined)}
+            onConfirm={(workExtensions) => {
+              setTrust(undefined);
+              send(trust.directory, workExtensions);
+            }}
+          />
+        )}
       {!compact && <WorkbenchSidebar
         active={active}
         groups={groups}
@@ -1022,7 +1136,7 @@ export function LiveWorkbench({
           </section>
         ) : view.kind === "new" ? (
           <section className="workbench-island" aria-label={t("新任务")} {...fileInput.drop}>
-            <div className="workbench-new">
+            <div className="workbench-new" ref={homeRef}>
               <header className="workbench-greeting">
                 <WorkbenchLogo className="workbench-greeting-logo" />
                 <h1>{t("今天我们来做点什么？")}</h1>
@@ -1036,6 +1150,15 @@ export function LiveWorkbench({
                   onChange={startNew}
                   onAdd={() => void addWorkspace()}
                 />
+                {!compact && selectedWorkspace === defaultWorkspaceKey && (
+                  <OtherDrafts
+                    store={composerStore}
+                    current={draftKey}
+                    onSelect={(id) =>
+                      setView({ ...newTask, draftActive: true, draftId: id })
+                    }
+                  />
+                )}
                 <div className="ml-auto min-w-0">
                   <ModelSelector disabled={busy} onSettings={onSettings} />
                 </div>
@@ -1364,6 +1487,36 @@ export function LiveWorkbench({
         </AlertDialogContent>
       </AlertDialog>
     </div>
+  );
+}
+
+function OtherDrafts({ store, current, onSelect }: {
+  store: WorkbenchComposerStore;
+  current: string;
+  onSelect: (id?: string) => void;
+}) {
+  const drafts = useStore(store, (state) => state.drafts);
+  const others = Object.entries(drafts).filter(([key, draft]) =>
+    key !== current && (key === "new:" || key.startsWith("draft:")) &&
+    (draft?.prompt || draft?.files?.length || draft?.documentIds.length),
+  );
+  if (!others.length) return null;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<Button variant="ghost" size="sm" />}>
+        {t("其他草稿")}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="workbench-action-menu">
+        {others.map(([key, draft]) => (
+          <DropdownMenuItem
+            key={key}
+            onClick={() => onSelect(key === "new:" ? undefined : key)}
+          >
+            <span className="truncate">{draft?.prompt.trim() || t("新会话")}</span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

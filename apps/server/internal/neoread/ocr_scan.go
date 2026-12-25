@@ -22,15 +22,13 @@ type ocrProbes struct {
 	gate   sync.Mutex
 }
 
-// currentScanDetection is the worker's rule: a PDF is a scan when at least 80%
-// of its pages have no text layer. Version 1 also required painted images, so
-// text converted to vector outlines went undetected.
-const currentScanDetection = 2
+// Version 3 counts short native text layers that version 2 treated as scans.
+const currentScanDetection = 3
 
 // The worker's thresholds: a page has body text from this many letters and
 // digits, and a document is a scan when this share of its pages has none.
 const (
-	scanBodyCharacters = 200
+	scanBodyCharacters = 10
 	scanShare          = 0.8
 )
 

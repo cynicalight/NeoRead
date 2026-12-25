@@ -1,4 +1,10 @@
-import { lazy, Suspense, useState, type ComponentProps } from "react";
+import {
+  lazy,
+  Suspense,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import {
   ArrowUpRight,
   BookOpen,
@@ -29,6 +35,8 @@ import { locale, t } from "../i18n";
 import { openExternalLink } from "../reading-links";
 import { Thinking } from "./Thinking";
 import { WorkToolCard } from "./WorkToolCard";
+import { ToolTraceContent } from "./ToolTraceContent";
+import { workToolLabel, workToolName } from "./tool-text";
 
 const TimelineMarkdown = lazy(() =>
   import("./MessageMarkdown").then(({ MessageMarkdown }) => ({
@@ -96,31 +104,10 @@ function displayTarget(tool: ToolActivity) {
       first === last ? t("第 {{page}} 页", { page: first }) : match,
     );
 }
-const workToolLabels = () =>
-  new Map([
-    ["bash", t("运行命令")],
-    ["powershell", t("运行 PowerShell")],
-    ["read", t("读取文件")],
-    ["write", t("写入文件")],
-    ["edit", t("编辑文件")],
-    ["find", t("查找文件")],
-    ["grep", t("搜索文件内容")],
-    ["ls", t("列出目录")],
-    ["tool_search", t("查找工具")],
-    ["codemode", t("调用组合工具")],
-    ["workspace_list", t("列出目录")],
-    ["workspace_find", t("查找文件")],
-    ["workspace_read", t("读取文件")],
-    ["workspace_write", t("写入文件")],
-    ["workspace_edit", t("编辑文件")],
-  ]);
 const fileTools: Record<string, true> = {
   read: true,
   write: true,
   edit: true,
-  workspace_read: true,
-  workspace_write: true,
-  workspace_edit: true,
 };
 
 function workspaceToolTitle(tool: ToolActivity) {
@@ -128,7 +115,7 @@ function workspaceToolTitle(tool: ToolActivity) {
   if (tool.tool.startsWith("mcp__")) {
     return t("调用 MCP · {{name}}", { name: tool.tool.split("__").at(-1) });
   }
-  return workToolLabels().get(tool.tool);
+  return workToolLabel(tool.tool);
 }
 
 const action = (tool: ToolActivity) =>
@@ -143,7 +130,7 @@ function toolLabel(tool: ToolActivity, target: string | undefined) {
 }
 
 function targetName(tool: ToolActivity, target: string | undefined) {
-  if (!target || !Object.hasOwn(fileTools, tool.tool)) return target;
+  if (!target || !Object.hasOwn(fileTools, workToolName(tool.tool))) return target;
   const separator = Math.max(target.lastIndexOf("/"), target.lastIndexOf("\\"));
   return separator < target.length - 1 ? target.slice(separator + 1) : target;
 }
@@ -163,11 +150,12 @@ function ToolIcon({ tool }: { tool: ToolActivity }) {
   if (tool.kind === "search") return <Search />;
   if (tool.kind === "web") return <Globe />;
   if (workspaceToolTitle(tool)) {
-    if (tool.tool === "bash" || tool.tool === "powershell") return <Terminal />;
-    if (tool.tool.startsWith("mcp__")) return <Plug />;
-    if (tool.tool === "ls" || tool.tool === "workspace_list") return <Folder />;
-    if (Object.hasOwn(fileTools, tool.tool)) return <FileText />;
-    if (["find", "grep"].includes(tool.tool)) return <Search />;
+    const name = workToolName(tool.tool);
+    if (name === "bash" || name === "powershell") return <Terminal />;
+    if (name.startsWith("mcp__")) return <Plug />;
+    if (name === "ls") return <Folder />;
+    if (Object.hasOwn(fileTools, name)) return <FileText />;
+    if (name === "find" || name === "grep") return <Search />;
   }
   return /read|search|page|passage|pdf/i.test(tool.tool) ? (
     <BookOpen />
@@ -190,16 +178,21 @@ export function ToolActivities({
   const [open, setOpen] = useState<boolean>();
   if (timeline || tools.some((tool) => tool.work)) {
     const steps = new Map(tools.map((tool) => [tool.id, tool]));
-    const blocks = timeline?.map((part, index) => {
+    const blocks: ReactNode[] = [];
+    let consecutive: ToolActivity[] = [];
+    timeline?.forEach((part, index) => {
       if (part.kind === "tool") {
         const tool = steps.get(part.toolId);
         steps.delete(part.toolId);
-        return tool && <ToolStep key={tool.id} tool={tool} />;
+        if (tool) consecutive.push(tool);
+        return;
       }
-      if (!part.text.trim()) return null;
-      return (
+      if (!part.text.trim()) return;
+      blocks.push(...renderSteps(consecutive));
+      consecutive = [];
+      blocks.push(
         <div
-          key={index}
+          key={`text-${index}`}
           data-work-kind={part.kind}
           className={`min-w-0 text-sm ${part.kind === "reasoning" ? "italic text-muted-foreground" : ""}`}
         >
@@ -212,16 +205,15 @@ export function ToolActivities({
           >
             <TimelineMarkdown content={part.text} />
           </Suspense>
-        </div>
+        </div>,
       );
     });
+    for (const tool of steps.values()) consecutive.push(tool);
+    blocks.push(...renderSteps(consecutive));
     return (
       <Trace className="mb-3">
         {!timeline && thinking && <Thinking {...thinking} />}
         {blocks}
-        {Array.from(steps.values(), (tool) => (
-          <ToolStep key={tool.id} tool={tool} />
-        ))}
         {sources.map((source) => (
           <WebLink
             key={source.id}
@@ -302,9 +294,7 @@ export function ToolActivities({
         >
           <Trace>
             {thinking && <Thinking {...thinking} nested />}
-            {tools.map((tool) => (
-              <ToolStep key={tool.id} tool={tool} />
-            ))}
+            {renderSteps(tools)}
             {sources.map((source) => (
               <div key={source.id} className="min-w-0">
                 <WebLink url={source.url} title={source.title || source.url} />
@@ -331,12 +321,28 @@ export function ToolActivities({
   );
 }
 
-function ToolStep({ tool }: { tool: ToolActivity }) {
-  if (tool.work) {
+type ToolRun = [ToolActivity, ...ToolActivity[]];
+
+function renderSteps(tools: ToolActivity[]) {
+  const runs: ToolRun[] = [];
+  for (const tool of tools) {
+    const last = runs.at(-1);
+    if (last && last[0].tool === tool.tool && last[0].kind === tool.kind)
+      last.push(tool);
+    else runs.push([tool]);
+  }
+  return runs.map((run) => <ToolStep key={run[0].id} run={run} />);
+}
+
+function ToolStep({ run }: { run: ToolRun }) {
+  const [open, setOpen] = useState(false);
+  const tool = run[0];
+  if (tool.work || run.length > 1) {
     return (
       <WorkToolCard
-        tool={tool}
-        work={tool.work}
+        tools={run}
+        open={open}
+        onOpenChange={setOpen}
         title={action(tool)}
         target={displayTarget(tool)}
         icon={<ToolIcon tool={tool} />}
@@ -367,14 +373,14 @@ function ToolStep({ tool }: { tool: ToolActivity }) {
     </TraceLine>
   );
   const output = detail && (
-    <p className="max-h-40 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]">
-      {detail}
-    </p>
+    <ToolTraceContent>
+      <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{detail}</p>
+    </ToolTraceContent>
   );
   const collapsible = output && tool.status !== "failed";
   if (collapsible && !url) {
     return (
-      <TraceCollapsible>
+      <TraceCollapsible open={open} onOpenChange={setOpen}>
         <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
         <TraceCollapsibleContent className="text-xs">
           {output}
@@ -403,7 +409,11 @@ function ToolStep({ tool }: { tool: ToolActivity }) {
       )}
       {output &&
         (collapsible ? (
-          <TraceCollapsible className="mt-1 ml-6">
+          <TraceCollapsible
+            open={open}
+            onOpenChange={setOpen}
+            className="mt-1 ml-6"
+          >
             <TraceCollapsibleTrigger className="text-xs">
               {t("查看详情")}
             </TraceCollapsibleTrigger>

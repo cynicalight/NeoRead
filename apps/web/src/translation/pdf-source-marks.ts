@@ -12,6 +12,7 @@ import {
   reflowSourceElement,
   sentenceNodes,
 } from "./reflow";
+import { spanRanges } from "./reflow-alignment";
 import { reflowMarkRanges, reflowQuoteRanges } from "./reflow-marks";
 
 /**
@@ -43,13 +44,13 @@ export function pdfSourceMarkRanges(
       candidates.find((block) => block.id === anchor.blockId) ??
       (candidates.length === 1 ? candidates[0] : undefined);
     if (!block) return [];
-    const sourceOffset =
-      anchor.text === block.text && anchor.start !== undefined
-        ? compact(block.text.slice(0, anchor.start)).length
+    const prefix =
+      anchor.text &&
+      anchor.start !== undefined &&
+      compact(anchor.text) === compact(block.text)
+        ? compact(anchor.text.slice(0, anchor.start))
         : undefined;
-    return [
-      { blockId: block.id, sources: [anchor.source], anchor, sourceOffset },
-    ];
+    return [{ block, anchor, prefix }];
   });
   if (!passages.length) {
     // A text-layer mark: find its quote in the reflowed paragraphs under the
@@ -66,34 +67,37 @@ export function pdfSourceMarkRanges(
     );
     return reflowMarkRanges(host, covered, location.quote);
   }
-  const reflowed = passages.filter((p) => hasReflowSource(host, p.blockId));
-  // A reflow mark shown in the PDF view is found in the text layer.
-  if (!reflowed.length) return engine.sentenceRanges?.(passages) ?? [];
-  return reflowed.flatMap(({ blockId, anchor, sourceOffset }) => {
+  const reflowed = passages.filter((p) => hasReflowSource(host, p.block.id));
+  // Only the PDF text layer removes soft hyphens from its offsets.
+  if (!reflowed.length)
+    return (
+      engine.sentenceRanges?.(
+        passages.map(({ block, anchor, prefix }) => ({
+          blockId: block.id,
+          sources: [anchor.source],
+          sourceOffset: prefix?.replace(/\u00ad/g, "").length,
+        })),
+      ) ?? []
+    );
+  return reflowed.flatMap(({ block, anchor, prefix }) => {
+    const blockId = block.id;
     const node = reflowSourceElement(host, blockId);
-    if (
-      node?.hasAttribute("data-excerpts") &&
-      sourceOffset !== undefined &&
-      anchor.start !== undefined
-    ) {
-      // A mark can span several sentences, including ones omitted here.
-      const ranges: Range[] = [];
-      const end = anchor.end ?? anchor.start + anchor.source.length;
-      for (const part of sentenceNodes(node)) {
+    if (node?.hasAttribute("data-excerpts") && prefix !== undefined) {
+      // Intersect each visible sentence in the same space-free coordinates.
+      const length = compact(anchor.source).length;
+      return sentenceNodes(node).flatMap((part) => {
         const offset = Number(part.dataset.sourceStart);
         const text = part.textContent?.trimEnd();
         if (
           !Number.isFinite(offset) ||
           !text ||
-          !anchor.text?.startsWith(text, offset)
+          !block.text.startsWith(text, offset)
         )
-          continue;
-        const start = Math.max(0, anchor.start - offset);
-        const stop = Math.min(text.length, end - offset);
-        const range = textRange(part, start, stop);
-        if (range) ranges.push(range);
-      }
-      return ranges;
+          return [];
+        const start =
+          prefix.length - compact(block.text.slice(0, offset)).length;
+        return spanRanges([part], [compact(text)], start, start + length);
+      });
     }
     // Saved offsets hold only while the paragraph still renders the same text.
     const exact =
@@ -105,6 +109,6 @@ export function pdfSourceMarkRanges(
         : undefined;
     return exact
       ? [exact]
-      : reflowQuoteRanges(host, blockId, anchor.source, sourceOffset);
+      : reflowQuoteRanges(host, blockId, anchor.source, prefix?.length);
   });
 }

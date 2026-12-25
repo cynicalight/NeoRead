@@ -1,14 +1,13 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import { join } from "node:path";
+import type * as PiSdk from "@earendil-works/pi-coding-agent";
 import { RunDiagnostics } from "./run-diagnostics";
+import { providerPayload } from "./provider-payload";
 import { connectionRuntime } from "./connections";
 import type {
   AgentSession,
-  ExtensionFactory,
   ModelRuntime,
   SessionManager,
   ResourceLoader,
-  ToolDefinition,
   FileEntry,
 } from "@earendil-works/pi-coding-agent";
 import {
@@ -21,7 +20,6 @@ import {
   isContextOverflow,
   type Api,
   type Model,
-  type ImageContent,
   type ProviderStreams,
   type StreamOptions,
   type Usage,
@@ -30,15 +28,15 @@ import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completio
 import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { googleGenerativeAIApi } from "@earendil-works/pi-ai/api/google-generative-ai.lazy";
-import { Type } from "typebox";
-import { Value } from "typebox/value";
+import {
+  hostTools,
+  workGate,
+  type BeforeTool,
+  type CallTool,
+} from "./neoread-extension";
 import { traceJSON, traceResult } from "./work-trace";
 
 import type { AgentRequest } from "./protocol";
-type ToolResult = {
-  content: ({ type: "text"; text: string } | ImageContent)[];
-  details: undefined;
-};
 export interface AgentCheckpoint {
   entries: FileEntry[];
   canContinue: boolean;
@@ -86,20 +84,12 @@ function canContinueSession(manager: SessionManager): boolean {
   );
 }
 
-// Keep provider key/origin enforcement scoped to model traffic in Work sessions.
-export const modelFetchScope = new AsyncLocalStorage<boolean>();
-
 export type AgentEvent = { type: string; [key: string]: unknown };
-
-type CallTool = (
-  name: string,
-  args: unknown,
-  signal?: AbortSignal,
-  toolCallID?: string,
-) => Promise<ToolResult>;
 
 /** What one run hands to a session that may outlive it. */
 type RunBinding = {
+  workDir: string;
+  fetchModel: typeof fetch;
   input: AgentRequest;
   emit: (event: AgentEvent) => void;
   callTool: CallTool;
@@ -108,12 +98,8 @@ type RunBinding = {
   reportedCacheRead?: boolean;
   checkpointBarrier: Promise<void>;
   checkpointFailure?: Error;
-  beforeTool?: (
-    id: string,
-    name: string,
-    args: unknown,
-    abort?: AbortSignal,
-  ) => Promise<void>;
+  beforeTool?: BeforeTool;
+  operation?: WorkspaceOperation;
 };
 
 // Pi normalizes an absent cache count to zero. Check the original protocol
@@ -181,6 +167,17 @@ function observeProvider(current: StreamObservation, api: Api, event: unknown) {
     throw new Error("Responses 未返回有效完成状态");
 }
 
+// Keep the host-selected ID and account limits. Only exact SDK matches
+// contribute provider-specific wire compatibility.
+function applyKimiCompatibility(
+  model: AgentRequest["model"],
+  runtime: ModelRuntime,
+) {
+  if (model.provider !== "kimi-coding") return;
+  const known = runtime.getModel(model.provider, model.id);
+  if (known?.api === model.api && known.compat) model.compat = known.compat;
+}
+
 // A translation owns just one normalized prompt and stream. OAuth resolution
 // stays in Pi's per-connection storage, including its refresh lock and headers.
 export async function runTranslation(
@@ -188,21 +185,27 @@ export async function runTranslation(
   emit: (event: AgentEvent) => void,
   signal: AbortSignal,
   diagnostics: RunDiagnostics,
+  fetchModel: typeof fetch,
 ) {
   const { model, connection } = input;
   signal.throwIfAborted();
   let auth: AuthResult;
   if (connection) {
     const { runtime, provider } = await connectionRuntime(connection, signal);
-    if (
-      !(await runtime.listCredentials({ signal })).some(
-        (c) => c.providerId === provider.id && c.type === "oauth",
+    try {
+      if (
+        !(await runtime.listCredentials({ signal })).some(
+          (c) => c.providerId === provider.id && c.type === "oauth",
+        )
       )
-    )
-      throw new Error("请先连接模型服务");
-    const resolution = await runtime.getAuth(model, { signal });
-    if (!resolution) throw new Error("请重新连接模型服务");
-    auth = resolution;
+        throw new Error("请先连接模型服务");
+      applyKimiCompatibility(model, runtime);
+      const resolution = await runtime.getAuth(model, { signal });
+      if (!resolution) throw new Error("请重新连接模型服务");
+      auth = resolution;
+    } finally {
+      await runtime.dispose();
+    }
   } else auth = { auth: { apiKey: input.key || "neoread-keyless" } };
   signal.throwIfAborted();
   const state: StreamObservation = { diagnostics };
@@ -220,12 +223,14 @@ export async function runTranslation(
     ],
   });
   const stream = nativeApi(model.api).streamSimple(model, context, {
+    fetch: fetchModel,
     apiKey: auth.auth.apiKey,
     headers: auth.auth.headers,
     env: auth.env,
     signal,
     maxRetries: 0,
     onProviderStreamEvent: (event) => observeProvider(state, model.api, event),
+    onPayload: (payload) => providerPayload(input, undefined, payload),
   });
   for await (const event of stream) {
     signal.throwIfAborted();
@@ -276,6 +281,7 @@ export async function runTranslation(
 }
 
 type AgentState = {
+  sdkVersion: string;
   binding: { run?: RunBinding };
   workspace: boolean;
   session: AgentSession;
@@ -311,6 +317,7 @@ async function disposeState(state: AgentState) {
       });
   } finally {
     state.session.dispose();
+    await state.modelRuntime.dispose();
   }
 }
 
@@ -329,6 +336,11 @@ function reuseKey(input: AgentRequest) {
   ]);
 }
 
+type WorkspaceOperation = (
+  args: unknown,
+  signal?: AbortSignal,
+) => Promise<string>;
+
 /** The host owns the accepted entry tree. Only explicit Work sessions discover workspace resources. */
 export async function runAgent(
   input: AgentRequest,
@@ -340,10 +352,20 @@ export async function runAgent(
   workDir = process.cwd(),
   slot?: WorkSlot,
   steering?: AgentSteering,
-  approve?: (id: string, name: string, args: unknown) => Promise<void>,
+  approve?: (
+    id: string,
+    name: string,
+    args: unknown,
+    parent?: string,
+  ) => Promise<void>,
+  operation?: WorkspaceOperation,
+  fetchModel: typeof fetch = fetch,
 ) {
   const model = input.model;
   const run: RunBinding = {
+    operation,
+    workDir,
+    fetchModel,
     input,
     emit,
     callTool,
@@ -351,6 +373,7 @@ export async function runAgent(
     diagnostics,
     checkpointBarrier: Promise.resolve(),
   };
+  const initStarted = performance.now();
   const reuse =
     slot && input.workspace && input.mode !== "continue"
       ? reuseKey(input)
@@ -372,6 +395,12 @@ export async function runAgent(
     state = await createState(run, workDir);
   }
   const { session, manager } = state;
+  // Avoid pre-approving a later call against a file an earlier call in
+  // the same model response has not yet changed.
+  if (approve) session.agent.toolExecution = "sequential";
+  diagnostics.sdkVersion = state.sdkVersion;
+  diagnostics.reused = state === kept;
+  diagnostics.initMs = Math.round(performance.now() - initStarted);
   const workspace = input.workspace;
   const bridgedTools = new Set(input.tools.map((tool) => tool.name));
   const snapshot = (): FileEntry[] => {
@@ -421,14 +450,23 @@ export async function runAgent(
       void session.abort();
     });
   };
-  run.beforeTool = async (id, name, args, abort) => {
+  // Parallel and nested tools share the host's serial RPC consumer. Start
+  // the timeout only when this decision can be presented, not while queued.
+  let approvalQueue = Promise.resolve();
+  run.beforeTool = async (id, name, args, abort, parent) => {
     // Invalidate the saved position before executing anything that might have side effects.
     checkpoint(false);
     await run.checkpointBarrier;
     signal.throwIfAborted();
     abort?.throwIfAborted();
     if (approve) {
-      await approve(id, name, args);
+      const decision = approvalQueue.then(() => {
+        signal.throwIfAborted();
+        abort?.throwIfAborted();
+        return approve(id, name, args, parent);
+      });
+      approvalQueue = decision.catch(() => {});
+      await decision;
       signal.throwIfAborted();
       abort?.throwIfAborted();
     }
@@ -445,6 +483,7 @@ export async function runAgent(
   );
   const lastToolPreview = new Map<string, number>();
   let acceptingSteering = false;
+  let completedWorkDraft = false;
   let pendingSteering: Map<object, string> | undefined;
   const unsubscribe = session.subscribe((event) => {
     if (event.type === "agent_start") acceptingSteering = true;
@@ -488,6 +527,7 @@ export async function runAgent(
           type: "workspace_tool",
           id: event.toolCallId,
           name: event.toolName,
+          parentToolCallId: event.parentToolCallId,
           status: event.isError ? "failed" : "completed",
           durationMs: event.durationMs,
           ...traceResult(event.result, event.toolName),
@@ -519,6 +559,12 @@ export async function runAgent(
     ) {
       const message = event.message;
       const id = pendingSteering?.get(message);
+      // A steer can follow a normal stop, not just a tool turn. Commit that
+      // completed text to the timeline before checkpointing the new input.
+      if (id !== undefined && completedWorkDraft) {
+        completedWorkDraft = false;
+        emit({ type: "draft", reset: true, text: "", keep: true });
+      }
       queueMicrotask(() => {
         checkpoint(
           undefined,
@@ -537,7 +583,8 @@ export async function runAgent(
       (event.type === "compaction_end" && event.result)
     )
       checkpoint();
-    if (event.type === "auto_retry_start")
+    if (event.type === "auto_retry_start") {
+      diagnostics.retries++;
       emit({
         type: "activity",
         message: "模型连接暂时中断，正在继续当前请求",
@@ -545,6 +592,9 @@ export async function runAgent(
         maxAttempts: event.maxAttempts,
         delayMs: event.delayMs,
       });
+    }
+    if (event.type === "compaction_end" && event.result)
+      diagnostics.compactions++;
     if (event.type === "turn_start") ++rounds;
     if (
       event.type === "turn_end" &&
@@ -564,6 +614,7 @@ export async function runAgent(
       });
     }
     if (event.type === "message_start" && event.message.role === "assistant") {
+      completedWorkDraft = false;
       emit({ type: "draft", reset: true, text: "" });
     }
     if (event.type === "message_update") {
@@ -594,7 +645,9 @@ export async function runAgent(
               ? "failed"
               : "complete",
       });
-      if (m.content.some((part) => part.type === "toolCall"))
+      const hasTool = m.content.some((part) => part.type === "toolCall");
+      completedWorkDraft = !!input.workTrace && !hasTool && m.stopReason === "stop";
+      if (hasTool)
         emit({
           type: "draft",
           reset: true,
@@ -673,7 +726,7 @@ export async function runAgent(
     } else {
       await session.prompt(input.prompt, {
         images: input.images,
-        expandPromptTemplates: Boolean(workspace),
+        expandPromptTemplates: workspace?.extensions === true,
       });
     }
     await session.waitForIdle();
@@ -772,26 +825,17 @@ async function createState(
   run: RunBinding,
   workDir: string,
 ): Promise<AgentState> {
-  const {
-    createAgentSession,
-    createCodemodeExtension,
-    createMcpExtension,
-    createToolSearchExtension,
-    DefaultResourceLoader,
-    createExtensionRuntime,
-    ModelRuntime,
-    SessionManager,
-    SettingsManager,
-  } = await import("@earendil-works/pi-coding-agent");
+  const sdk = await import("@earendil-works/pi-coding-agent");
   const { input, signal } = run;
   signal.throwIfAborted();
   const model = input.model;
   const connected = input.connection
     ? await connectionRuntime(input.connection, signal)
     : undefined;
+  if (connected) applyKimiCompatibility(model, connected.runtime);
   const modelRuntime =
     connected?.runtime ??
-    (await ModelRuntime.create({
+    (await sdk.ModelRuntime.create({
       credentials: new InMemoryCredentialStore(),
       modelsStore: new InMemoryModelsStore(),
       modelsPath: null,
@@ -799,6 +843,33 @@ async function createState(
       allowModelNetwork: false,
       signal,
     }));
+  try {
+    return await initializeSession(run, workDir, modelRuntime, connected, sdk);
+  } catch (error) {
+    await modelRuntime.dispose();
+    throw error;
+  }
+}
+
+async function initializeSession(
+  run: RunBinding,
+  workDir: string,
+  modelRuntime: ModelRuntime,
+  connected: Awaited<ReturnType<typeof connectionRuntime>> | undefined,
+  sdk: typeof PiSdk,
+) {
+  const {
+    createAgentSession,
+    createCodemodeExtension,
+    createMcpExtension,
+    createToolSearchExtension,
+    DefaultResourceLoader,
+    createExtensionRuntime,
+    SessionManager,
+    SettingsManager,
+  } = sdk;
+  const { input, signal } = run;
+  const model = input.model;
   // Closures below read the current run: a kept session outlives this one.
   const binding: AgentState["binding"] = { run };
   const currentRun = () => {
@@ -807,13 +878,14 @@ async function createState(
     current.signal.throwIfAborted();
     return current;
   };
-  const native = nativeApi(model.api);
+  const streams = nativeApi(model.api);
   // SDK 在自己的重试/压缩循环中发起下一次请求；只在请求边界等待宿主持久化。
   const withCheckpoint = <T extends StreamOptions>(
     current: RunBinding,
     options?: T,
   ) => ({
     ...options,
+    fetch: current.fetchModel,
     ...(model.api === "openai-responses" && { maxRetries: 0 }),
     onProviderStreamEvent: async (event: unknown, currentModel: Model<Api>) => {
       observeProvider(current, model.api, event);
@@ -823,21 +895,22 @@ async function createState(
       current.reportedCacheRead = false;
       await current.checkpointBarrier;
       current.signal.throwIfAborted();
-      return options?.onPayload?.(payload, currentModel);
+      const transformed = await options?.onPayload?.(payload, currentModel);
+      return providerPayload(
+        current.input,
+        current.workDir,
+        transformed ?? payload,
+      );
     },
   });
   const api: ProviderStreams = {
     stream: (model, context, options) => {
       const current = currentRun();
-      return modelFetchScope.run(true, () =>
-        native.stream(model, context, withCheckpoint(current, options)),
-      );
+      return streams.stream(model, context, withCheckpoint(current, options));
     },
     streamSimple: (model, context, options) => {
       const current = currentRun();
-      return modelFetchScope.run(true, () =>
-        native.streamSimple(model, context, withCheckpoint(current, options)),
-      );
+      return streams.streamSimple(model, context, withCheckpoint(current, options));
     },
   };
   const provider = createProvider({
@@ -884,9 +957,14 @@ async function createState(
       keepRecentTokens: Math.min(12000, Math.floor(model.contextWindow / 3)),
     },
   } as const;
-  const settings = workspace
+  const native =
+    workspace?.permission === "default" ||
+    workspace?.permission === "full-access";
+  const trusted =
+    workspace?.permission === "full-access" && workspace.extensions === true;
+  const settings = trusted
     ? SettingsManager.create(cwd, agentDir, { projectTrusted: true })
-    : SettingsManager.inMemory(sessionSettings);
+    : SettingsManager.inMemory(sessionSettings, { projectTrusted: false });
   const readingResources: ResourceLoader = {
     getExtensions: () => ({
       extensions: [],
@@ -905,30 +983,36 @@ async function createState(
     reload: async () => {},
   };
   const bridgedTools = new Set(input.tools.map((tool) => tool.name));
-  const checkpointExtension: ExtensionFactory = (pi) => {
-    pi.on("tool_call", async (event) => {
-      if (bridgedTools.has(event.toolName)) return;
-      try {
-        const beforeTool = currentRun().beforeTool;
-        if (!beforeTool) throw new Error("运行尚未开始");
-        await beforeTool(event.toolCallId, event.toolName, event.input);
-      } catch {
-        return { block: true, reason: "工作区工具已取消或无法保存运行进度" };
-      }
-    });
+  const toolRun = () => {
+    const current = currentRun();
+    if (!current.beforeTool) throw new Error("运行尚未开始");
+    return { callTool: current.callTool, beforeTool: current.beforeTool };
   };
   const resourceLoader = workspace
     ? new DefaultResourceLoader({
-        cwd,
-        agentDir,
+        cwd: trusted ? cwd : workDir,
+        agentDir: trusted ? agentDir : workDir,
         settingsManager: settings,
+        ...(!trusted && {
+          noExtensions: true,
+          noSkills: true,
+          noPromptTemplates: true,
+          noThemes: true,
+          noContextFiles: true,
+          appendSystemPrompt: [],
+        }),
         systemPromptOverride: () => input.system,
         extensionFactories: [
-          { name: "neoread-checkpoint", factory: checkpointExtension },
-          // The host collects this file into diagnostics when the worker exits.
-          createMcpExtension({ logPath: join(process.cwd(), "mcp.log") }),
-          createCodemodeExtension({ mode: "on" }),
-          createToolSearchExtension(),
+          ...(trusted
+            ? [createMcpExtension({ logPath: join(process.cwd(), "mcp.log") })]
+            : []),
+          ...(native
+            ? [
+                createCodemodeExtension({ mode: "on", models: false }),
+                createToolSearchExtension(),
+              ]
+            : []),
+          { name: "neoread-gate", factory: workGate(bridgedTools, toolRun) },
         ],
       })
     : readingResources;
@@ -949,7 +1033,9 @@ async function createState(
       ],
     });
     signal.throwIfAborted();
-    const { errors } = resourceLoader.getExtensions();
+    const { errors, extensions } = resourceLoader.getExtensions();
+    if (extensions.at(-1)?.path !== "<inline:neoread-gate>")
+      throw new Error("无法安装工具审批检查");
     // stderr is collected verbatim into the host's diagnostic log.
     for (const failure of errors)
       console.error(
@@ -958,29 +1044,20 @@ async function createState(
     if (errors.length > 0)
       run.emit({ type: "activity", message: "部分 Pi 工作区扩展加载失败" });
   }
-  const tools: ToolDefinition[] = input.tools.map((tool) => ({
-    name: tool.name,
-    label: tool.name,
-    description: tool.description,
-    parameters: Type.Unsafe(tool.schema),
-    // Pi otherwise coerces wrong types and echoes rejected arguments.
-    prepareArguments:
-      tool.name === "web_search"
-        ? (args: unknown) => {
-            if (!Value.Check(Type.Unsafe(tool.schema), args))
-              throw new Error(
-                "invalid_arguments: check web_search fields and limits; omit optional fields if unsure.",
-              );
-            return args;
-          }
-        : undefined,
-    execute: async (id, args, abort) => {
-      const current = currentRun();
-      if (!current.beforeTool) throw new Error("运行尚未开始");
-      await current.beforeTool(id, tool.name, args, abort);
-      return current.callTool(tool.name, args, abort, id);
-    },
-  }));
+  const tools = hostTools(input, toolRun);
+  if (workspace && !native) {
+    const call = run.operation;
+    if (!call) throw new Error("缺少受限文件执行器");
+    const { scopedTools } = await import("./scoped-tools");
+    tools.push(
+      ...scopedTools(
+        sdk,
+        cwd,
+        workspace.permission === "workspace-write",
+        call,
+      ),
+    );
+  }
   const manager = SessionManager.inMemory(cwd, {}, input.entries);
   if (input.mode === "continue") {
     if (!input.entries?.length || !canContinueSession(manager))
@@ -1003,7 +1080,7 @@ async function createState(
     thinkingLevel: input.effort,
     settingsManager: settings,
     customTools: tools,
-    ...(!workspace && {
+    ...(!native && {
       tools: tools.map((tool) => tool.name),
       noTools: "builtin" as const,
     }),
@@ -1016,5 +1093,6 @@ async function createState(
     workspace: Boolean(workspace),
     connected: Boolean(connected),
     extensionsBound: false,
+    sdkVersion: sdk.VERSION,
   };
 }

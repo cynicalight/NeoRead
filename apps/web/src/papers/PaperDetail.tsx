@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import {
   BookOpen,
   Check,
+  CircleCheck,
   ExternalLink,
   FolderPlus,
   Globe,
@@ -22,7 +24,7 @@ import type {
   PaperMetadataField,
 } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
-import { Badge } from "@neoread/ui/components/badge";
+import { DetailSuggestion } from "../DetailSuggestion";
 import { api, publicationURL } from "@neoread/api";
 import {
   Dialog,
@@ -57,6 +59,7 @@ import {
   removeFromCategory,
   removeTag,
   savePaperPreferences,
+  setReadingStatus,
   setStarred,
 } from "./actions";
 import { copyText } from "../chat/clipboard";
@@ -80,7 +83,8 @@ import {
 import { usePaperUI } from "./state";
 import { PaperMenuItems, type PaperMenuActions } from "./PaperMenu";
 import { CitationMenuItems } from "./CitationMenu";
-import { RelatedPapers } from "./RelatedPapers";
+import { RelatedBack, RelatedDocuments } from "../RelatedDocuments";
+import { useDetailScroll } from "../related-navigation";
 import { PaperAttachments } from "./PaperAttachments";
 import { PaperNotes } from "./PaperNotes";
 import { conferenceVenue } from "./conferences";
@@ -205,6 +209,42 @@ export function Field({
   return multiline ? <Textarea rows={1} {...props} /> : <Input {...props} />;
 }
 
+export function MarkReadButton({ doc }: { doc: Document }) {
+  const [saving, setSaving] = useState(false);
+  const done = doc.readingStatus === "done";
+  const toggle = async () => {
+    const status = !done ? "done" : doc.percentage > 0 ? "reading" : "unread";
+    setSaving(true);
+    try {
+      if (await setReadingStatus([doc], status)) {
+        toast.success(done ? t("已取消已读标记") : t("已标记为已读"), {
+          id: "document-read-status",
+        });
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      className="detail-mark-read absolute top-3 left-3 z-10 rounded-full"
+      aria-label={t("标记为已读")}
+      aria-pressed={done}
+      title={done ? t("取消已读标记") : t("标记为已读")}
+      disabled={saving}
+      onClick={() => void toggle()}
+    >
+      <CircleCheck
+        className={
+          done ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground"
+        }
+      />
+    </Button>
+  );
+}
+
 export function PaperDetail({
   doc,
   actions,
@@ -222,7 +262,7 @@ export function PaperDetail({
     : undefined;
   const papers = all.filter((d) => d.library === "papers");
   const categories = paperCategories(prefs, papers);
-  const [abstractOpen, setAbstractOpen] = useState(false);
+  const { ref, expanded, setExpanded } = useDetailScroll(doc.id);
   const [editingAbstract, setEditingAbstract] = useState(false);
   const [lookingUp, setLookingUp] = useState(false);
   const [snapshotAvailable, setSnapshotAvailable] = useState(false);
@@ -252,7 +292,12 @@ export function PaperDetail({
       ? t("编辑摘要")
       : t("添加摘要");
   return (
-    <aside className="paper-detail" aria-label={t("论文详情")}>
+    <aside
+      ref={ref}
+      className="paper-detail"
+      aria-label={t("论文详情")}
+    >
+      <RelatedBack doc={doc} />
       <Dialog open={snapshotOpen} onOpenChange={setSnapshotOpen}>
         <DialogContent className="max-w-5xl h-[85vh] flex flex-col">
           <DialogHeader>
@@ -268,6 +313,7 @@ export function PaperDetail({
           />
         </DialogContent>
       </Dialog>
+      <MarkReadButton key={doc.id} doc={doc} />
       <div className="paper-detail-body">
         <div className="book-detail-cover">
           <BookCoverImage doc={doc} />
@@ -292,9 +338,11 @@ export function PaperDetail({
         />
         {translated && <p className="detail-title-translation">{translated}</p>}
         {m.suggestedTitle && m.suggestedTitle !== doc.title && (
-          <Badge
-            variant="secondary"
-            className="paper-title-suggestion !h-auto !overflow-visible !p-0 !whitespace-normal"
+          <DetailSuggestion
+            dismissLabel={t("删除 AI 建议标题")}
+            dismiss={() =>
+              void patchPapers([[doc, { metadata: { suggestedTitle: "" } }]])
+            }
           >
             <Button
               variant="ghost"
@@ -321,18 +369,7 @@ export function PaperDetail({
                 {t("AI 建议：{{title}}", { title: m.suggestedTitle })}
               </span>
             </Button>
-            <Button
-              variant="destructive-ghost"
-              size="icon"
-              className="paper-title-suggestion-dismiss"
-              aria-label={t("删除 AI 建议标题")}
-              onClick={() =>
-                void patchPapers([[doc, { metadata: { suggestedTitle: "" } }]])
-              }
-            >
-              <X />
-            </Button>
-          </Badge>
+          </DetailSuggestion>
         )}
         <Button className="paper-detail-open" onClick={() => actions.open(doc)}>
           <BookOpen />
@@ -526,16 +563,13 @@ export function PaperDetail({
             <Field doc={doc} name="abstract" multiline />
           ) : m.abstract ? (
             <>
-              <p data-open={abstractOpen}>{m.abstract}</p>
-              <ExpandToggle
-                open={abstractOpen}
-                onOpenChange={setAbstractOpen}
-              />
+              <p data-open={expanded}>{m.abstract}</p>
+              <ExpandToggle open={expanded} onOpenChange={setExpanded} />
             </>
           ) : null}
         </section>
         <PaperAttachments key={doc.id} doc={doc} />
-        <RelatedPapers doc={doc} />
+        <RelatedDocuments doc={doc} />
         <PaperNotes key={`notes:${doc.id}`} doc={doc} />
       </div>
     </aside>

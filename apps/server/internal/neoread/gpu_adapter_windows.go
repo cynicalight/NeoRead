@@ -46,6 +46,13 @@ type d3d12Architecture struct {
 	nodeIndex, tileBasedRenderer, uma, cacheCoherentUMA int32
 }
 
+// comCall passes pointers as uintptr, so callers' out-parameters (&adapter,
+// &desc) must stay at a fixed address until the COM method returns. The
+// directive moves them to the heap and keeps them alive for the call, as it
+// does for syscall.SyscallN; without it a stack growth inside comCall could
+// move them and COM would write into the freed old stack.
+//
+//go:uintptrescapes
 func comCall(object unsafe.Pointer, slot int, args ...uintptr) uintptr {
 	vtbl := *(*unsafe.Pointer)(object)
 	method := *(*uintptr)(unsafe.Add(vtbl, uintptr(slot)*unsafe.Sizeof(uintptr(0))))

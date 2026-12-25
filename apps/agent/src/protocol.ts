@@ -57,6 +57,13 @@ export const AgentRequest = z
       .strictObject({
         directory: z.string().min(1),
         agentDir: z.string().min(1),
+        permission: z.enum([
+          "default",
+          "full-access",
+          "read-only",
+          "workspace-write",
+        ]),
+        extensions: z.boolean().optional(),
       })
       .optional(),
     workTrace: z.boolean().optional(),

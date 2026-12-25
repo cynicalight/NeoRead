@@ -1,4 +1,4 @@
-import { loadModelCatalog } from "./model-catalog";
+import { loadModelCatalog, subscribeModelCatalog } from "./model-catalog";
 import { useEffect, useState } from "react";
 import { api } from "@neoread/api";
 import type {
@@ -81,6 +81,14 @@ export function TaskModels({
   const [error, setError] = useState("");
   const [openPicker, setOpenPicker] = useState("");
   useEffect(() => {
+    if (provider !== "kimi") return;
+    return subscribeModelCatalog((source, models) => {
+      if (source !== provider) return;
+      setCatalog({ provider, models });
+      setError("");
+    });
+  }, [provider]);
+  useEffect(() => {
     if (!provider) {
       setLoading(false);
       return;
@@ -95,7 +103,7 @@ export function TaskModels({
       !openPicker,
     )
       .then((models) => {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && provider !== "kimi") {
           if (provider === "api") onAPIModelsLoaded?.(models);
           setCatalog({
             provider,
@@ -187,21 +195,31 @@ export function TaskModels({
           !!current &&
           !usable.some((m) => m.id === current.id);
         const empty =
-          provider === "api" && !loading && !error && usable.length === 0;
+          (provider === "api" || provider === "kimi") &&
+          !loading &&
+          !error &&
+          usable.length === 0;
         const defaultLabel = insights
           ? t("跟随问答")
           : (recommended?.name ??
             (!empty
               ? t("默认模型")
-              : untested
+              : provider === "api" && untested
                 ? t("等待检测")
                 : t("无可用模型")));
-        const effortInfo = (current ?? recommended)?.effortInfo;
+        const effortInfo = (
+          current ??
+          recommended ??
+          (provider === "kimi" ? usable[0] : undefined)
+        )?.effortInfo;
         const fixedEffort =
-          effortInfo?.mode === "fixed" || effortInfo?.mode === "unknown";
+          (provider === "kimi" && !effortInfo) ||
+          effortInfo?.mode === "fixed" ||
+          effortInfo?.mode === "unknown";
         const options =
           current &&
           provider !== "api" &&
+          provider !== "kimi" &&
           !models.some((m) => m.id === current.id)
             ? [current, ...usable]
             : usable;
@@ -242,7 +260,7 @@ export function TaskModels({
                   )}
                   <SelectValue>
                     {current
-                      ? `${current.name}${unavailable ? t("（未通过检测）") : ""}`
+                      ? `${current.name}${unavailable ? t("（未通过检测）") : provider === "kimi" && !loading && !models.includes(current) ? t("（不可用）") : ""}`
                       : loading
                         ? t("加载模型…")
                         : defaultLabel}

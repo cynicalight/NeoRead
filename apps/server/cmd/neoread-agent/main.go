@@ -27,23 +27,40 @@ import (
 var input = bufio.NewReader(os.Stdin)
 var promptLock sync.Mutex
 
-func confirm(ctx context.Context, message string) bool {
+func confirm(ctx context.Context, message string, canRemember bool) string {
 	if !term.IsTerminal(int(os.Stdin.Fd())) || ctx.Err() != nil || !promptLock.TryLock() {
-		return false
+		return "deny"
 	}
-	fmt.Fprint(os.Stderr, message, " [y/N] ")
-	line := make(chan bool, 1)
+	options := "y 允许一次 / N 拒绝 / c 取消本轮"
+	if canRemember {
+		options += " / s 本会话记住"
+	}
+	fmt.Fprintf(os.Stderr, "%s [%s] ", message, options)
+	line := make(chan string, 1)
 	go func() {
 		v, err := input.ReadString('\n')
 		promptLock.Unlock()
-		line <- err == nil && strings.EqualFold(strings.TrimSpace(v), "y")
+		if err == nil {
+			line <- strings.ToLower(strings.TrimSpace(v))
+		} else {
+			close(line)
+		}
 	}()
 	select {
-	case ok := <-line:
-		return ok
+	case v := <-line:
+		switch v {
+		case "y":
+			return "approve"
+		case "s":
+			if canRemember {
+				return "session"
+			}
+		case "c":
+			return "cancel"
+		}
 	case <-ctx.Done():
-		return false
 	}
+	return "deny"
 }
 func failure(out io.Writer, start time.Time, err error) {
 	_ = json.NewEncoder(out).Encode(map[string]any{"event": "error", "error": err.Error(), "durationMs": time.Since(start).Milliseconds()})
@@ -53,30 +70,38 @@ func parse(args []string) (neoread.AgentOptions, bool, error) {
 	var keyIn bool
 	f := flag.NewFlagSet("agent:run", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
-	f.StringVar(&o.Provider, "provider", "api", "api")
-	f.StringVar(&o.Model, "model", "", "exact model ID")
-	f.StringVar(&o.Prompt, "prompt", "", "one user question")
-	f.StringVar(&o.Workspace, "workspace", "", "working directory")
-	f.StringVar(&o.Permission, "permission", "read-only", "read-only | workspace-write | workspace-native | full-access")
-	f.StringVar(&o.ConfirmWorkspace, "confirm-workspace", "", "trusted canonical absolute path for native tools")
-	f.StringVar(&o.Approval, "approval", "default", "default | each")
+	f.StringVar(&o.Provider, "provider", "api", "仅支持自配 API")
+	f.StringVar(&o.Model, "model", "", "模型 ID")
+	f.StringVar(&o.Prompt, "prompt", "", "本次问题")
+	f.StringVar(&o.Workspace, "workspace", "", "工作目录，省略时使用临时空目录")
+	f.StringVar(&o.Permission, "permission", "default", "default 按风险询问（不是沙箱） | full-access 完全系统权限 | read-only 受限只读 | workspace-write 受限读写；full-access 和 workspace-write 需要 --workspace")
+	f.StringVar(&o.Approval, "approval", "default", "default 跟随权限策略 | each 逐次确认所有工具")
+	f.Func("approval-answer", "仅用于可信测试：approve | deny | session | cancel，可重复，依次回答，耗尽后拒绝", func(answer string) error {
+		o.ApprovalAnswers = append(o.ApprovalAnswers, answer)
+		return nil
+	})
+	f.BoolVar(&o.TrustExtensions, "trust-extensions", false, "信任并加载项目扩展和 MCP（可在加载时执行代码，仅限 full-access）")
 	f.StringVar(&o.Library, "library", "papers", "papers | books | papers,books")
-	f.StringVar(&o.LibraryOut, "library-out", "", "new directory in which to retain this run's library")
-	f.StringVar(&o.APIURL, "api-url", "", "API base URL without key or query")
+	f.StringVar(&o.LibraryOut, "library-out", "", "将本次书库保留在指定的新目录")
+	f.StringVar(&o.APIURL, "api-url", "", "API 根地址，不含密钥或查询参数")
 	f.StringVar(&o.Protocol, "protocol", "", "openai | responses | anthropic | gemini")
-	f.BoolVar(&o.APITools, "api-tools", false, "declare support for streaming text and tools; no paid probe")
-	f.BoolVar(&o.APICheckTools, "api-check-tools", false, "explicitly run the model tool probe before this task (may be billed)")
-	f.BoolVar(&o.APICatalog, "api-catalog", false, "load API model metadata from the configured endpoint")
-	f.BoolVar(&o.APIVision, "api-vision", false, "declare image input support for this API model")
+	f.BoolVar(&o.APITools, "api-tools", false, "声明模型支持流式文本和工具，不发送能力探测请求")
+	f.BoolVar(&o.APICheckTools, "api-check-tools", false, "运行前实际请求 API 探测模型工具能力")
+	f.BoolVar(&o.APICatalog, "api-catalog", false, "从 API 查询模型目录")
+	f.BoolVar(&o.APIVision, "api-vision", false, "声明模型支持图片输入")
 	f.StringVar(&o.Effort, "effort", "medium", "low | medium | high | max")
-	search := f.Bool("web-search", false, "enable web tools; --web-search=false disables them; omitted follows workbench configuration")
-	f.StringVar(&o.SearchProvider, "search-provider", "", "deepseek | keenable (custom API only)")
-	f.StringVar(&o.SearchURL, "search-url", "", "DeepSeek search base URL, without credentials")
-	f.BoolVar(&o.SearchKeyStdin, "search-key-stdin", false, "read the separate search key privately after any model key")
-	f.StringVar(&o.Skill, "skill", "", "workspace skill name")
-	f.BoolVar(&o.AskContinue, "ask-continue", false, "offer to resume an interrupted checkpoint after confirmation")
+	search := f.Bool("web-search", false, "启用网页工具；--web-search=false 关闭，省略时跟随工作台")
+	f.StringVar(&o.SearchProvider, "search-provider", "", "公共搜索失败后的备用服务：auto（无）| deepseek | keenable")
+	f.StringVar(&o.SearchURL, "search-url", "", "DeepSeek 搜索根地址，不含凭据")
+	f.BoolVar(&o.SearchKeyStdin, "search-key-stdin", false, "从标准输入读取独立的搜索密钥，排在模型密钥之后")
+	f.StringVar(&o.Skill, "skill", "", "工作区技能名称")
+	f.BoolVar(&o.AskContinue, "ask-continue", false, "运行中断后询问是否从检查点继续")
 	for name, dest := range map[string]*[]string{"attach": &o.Attachments, "document": &o.Documents, "seed": &o.Seeds, "steer": &o.Steer} {
-		f.Func(name, "repeatable: workspace-relative file or, for --steer, a supplemental instruction", func(value string) error {
+		description := "工作区内的相对文件路径，可重复"
+		if name == "steer" {
+			description = "本轮开始后追加的指令，可重复"
+		}
+		f.Func(name, description, func(value string) error {
 			if value == "" {
 				return errors.New("empty argument")
 			}
@@ -84,9 +109,12 @@ func parse(args []string) (neoread.AgentOptions, bool, error) {
 			return nil
 		})
 	}
-	f.BoolVar(&keyIn, "api-key-stdin", false, "read the API key from a private pipe")
+	f.BoolVar(&keyIn, "api-key-stdin", false, "通过终端隐藏输入或专用管道提供模型密钥")
 	if err := f.Parse(args); err != nil || f.NArg() != 0 {
 		if errors.Is(err, flag.ErrHelp) {
+			fmt.Fprintln(os.Stdout, `离线自测：pnpm -s agent:run --smoke（需 Python 3）
+自配模型：pnpm -s agent:run --provider api --api-url http://127.0.0.1:8080/v1 --model ID --api-tools --prompt '你好'
+默认仅在需要时询问；非交互时没有明确回答就拒绝。模型密钥请用 --api-key-stdin，勿写入参数。`)
 			f.SetOutput(os.Stdout)
 			f.PrintDefaults()
 			return o, false, flag.ErrHelp
@@ -112,6 +140,22 @@ func parse(args []string) (neoread.AgentOptions, bool, error) {
 			}
 			*field = path
 		}
+	}
+	if err := o.ValidateWorkOptions(); err != nil {
+		return o, false, err
+	}
+	if o.Permission == "full-access" {
+		// Bind this invocation before any network call. RunAgent checks the
+		// resolved directory again before assigning native permissions.
+		dir, err := filepath.EvalSymlinks(o.Workspace)
+		if os.IsNotExist(err) {
+			dir, err = filepath.EvalSymlinks(filepath.Dir(o.Workspace))
+			dir = filepath.Join(dir, filepath.Base(o.Workspace))
+		}
+		if err != nil {
+			return o, false, errors.New("无法解析工作区目录")
+		}
+		o.ConfirmWorkspace = dir
 	}
 	return o, keyIn, nil
 }

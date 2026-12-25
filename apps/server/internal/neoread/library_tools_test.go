@@ -30,11 +30,9 @@ func TestSearchToolsCountQueryCharacters(t *testing.T) {
 	}
 }
 
-func TestPiChatLibraryToolsWithoutCurrentCorpus(t *testing.T) {
+func TestPiChatLibraryToolsAlongsideDocumentTools(t *testing.T) {
 	piTestRuntime(t)
 	s := textFixture(t)
-	// There is a layout fixture to read across the library, but no original
-	// for the active document, so its document-specific tools cannot start.
 	const importedAt = "2026-12-06T09:12:34Z"
 	if _, err := s.Store.DB.Exec("UPDATE documents SET tags='[\"db\"]',folders='[\"systems/database\"]',metadata='{\"translatedTitle\":\"并发控制\",\"abstract\":\"A test abstract\",\"date\":\"2020-12-21\"}',created_at=? WHERE id='doc'", importedAt); err != nil {
 		t.Fatal(err)
@@ -78,8 +76,17 @@ func TestPiChatLibraryToolsWithoutCurrentCorpus(t *testing.T) {
 			w.WriteHeader(400)
 			return
 		}
-		if len(payload.Tools) != len(libraryToolDefinitions) {
-			t.Errorf("expected library tools, got %+v", payload.Tools)
+		offered := make(map[string]bool, len(payload.Tools))
+		for _, tool := range payload.Tools {
+			offered[tool.Function.Name] = true
+		}
+		for _, step := range steps {
+			if !offered[step.tool] {
+				t.Errorf("missing library tool %s", step.tool)
+			}
+		}
+		if !offered["web_search"] || !offered["web_fetch"] || !offered["read_passage"] {
+			t.Errorf("expected search and document tools, got %+v", payload.Tools)
 		}
 		if calls > 0 && calls <= len(steps) {
 			last := payload.Messages[len(payload.Messages)-1]
@@ -109,13 +116,6 @@ func TestPiChatLibraryToolsWithoutCurrentCorpus(t *testing.T) {
 	}))
 	defer upstream.Close()
 	configureDocumentAPI(t, s, upstream.URL)
-	current, err := s.Store.Document("doc")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(s.Store.File(current)); err != nil {
-		t.Fatal(err)
-	}
 	session := createSessionTest(t, s)
 	result := awaitRunTest(t, s, startSessionTest(t, s, session, "在书库查询这些文档和笔记"))
 	if result.Status != "completed" || calls != len(steps)+1 {
@@ -251,6 +251,7 @@ func TestPiChatImportsPathsChosenByAgent(t *testing.T) {
 
 func TestPiChatImportsOnlinePaperThroughAgentTool(t *testing.T) {
 	piTestRuntime(t)
+	failPublicWebRequests(t)
 	s := textFixture(t)
 	downloads := scholarFixture(t, s)
 	const userImport = "在网上找那篇提出 Transformer 的论文。\n找到后也放进我的文库。"
@@ -301,7 +302,12 @@ func TestPiChatImportsOnlinePaperThroughAgentTool(t *testing.T) {
 		writeToolReply(w, "web_search", `{"query":"Transformer original paper"}`)
 	}))
 	defer upstream.Close()
-	configureContinueTestAPI(t, s, upstream.URL)
+	configureDocumentAPI(t, s, upstream.URL)
+	config := s.readAIConfig()
+	config.WebSearch = &WebSearchConfig{Provider: "deepseek", URL: upstream.URL, Key: "search-fixture"}
+	if err := s.writeAIConfig(config); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.Store.DB.Exec("UPDATE documents SET metadata=? WHERE id='doc'", jsonText(map[string]string{"abstract": untrusted})); err != nil {
 		t.Fatal(err)
 	}

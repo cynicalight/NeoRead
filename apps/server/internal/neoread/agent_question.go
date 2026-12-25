@@ -20,6 +20,12 @@ func (o AgentOptions) configureSearch(cfg *AIConfig) error {
 	if o.SearchProvider == "" && o.SearchURL == "" && o.SearchKey == "" && !o.SearchKeyStdin {
 		return nil
 	}
+	if o.SearchProvider == "deepseek" && strings.TrimSpace(o.SearchKey) == "" {
+		return errors.New("DeepSeek 备用搜索 API 需要独立密钥")
+	}
+	if o.SearchProvider == "auto" && (o.SearchURL != "" || o.SearchKey != "" || o.SearchKeyStdin) {
+		return errors.New("自动联网搜索不接受搜索地址或密钥")
+	}
 	if o.SearchProvider == "" || o.SearchProvider == "keenable" && o.SearchURL != "" {
 		return errors.New("请指定 --search-provider；Keenable 使用固定地址")
 	}
@@ -44,7 +50,7 @@ type agentForm struct {
 }
 
 // Use the same JSON / multipart request as the renderer. Explicit input files
-// are confined to the selected workspace, including on the socket path.
+// are confined to the selected workspace.
 func (s *Server) agentQuestion(ctx context.Context, turn *agentTurn, o AgentOptions, dir string, libraries []string) (any, error) {
 	if o.searchEnabled(turn.config) {
 		if err := validateWebSearchConfig(turn.config); err != nil {
@@ -224,6 +230,7 @@ func (s *Server) agentImport(ctx context.Context, root *os.Root, name, library s
 
 func (w *agentStream) follow(o AgentOptions, store *Store, run ChatRun) error {
 	w.steer = o.Steer
+	w.answers = o.ApprovalAnswers
 	for {
 		path := fmt.Sprintf("%s/events?items=1&after=%d", w.base, w.seq)
 		if err := w.client.request(w.ctx, "GET", path, nil, w); err != nil {
@@ -236,7 +243,7 @@ func (w *agentStream) follow(o AgentOptions, store *Store, run ChatRun) error {
 			return w.failure
 		}
 		latest, err := store.latestChatRun(run.SessionID)
-		if err != nil || latest.ID != run.ID || !latest.Resumable || !w.confirm(w.ctx, "本轮已中断，从已确认的检查点继续（可能产生额外费用）？") {
+		if err != nil || latest.ID != run.ID || !latest.Resumable || w.confirm(w.ctx, "本轮已中断，从已确认的检查点继续（可能产生额外费用）？", false) != "approve" {
 			return w.failure
 		}
 		if err := w.client.call(w.ctx, "POST", w.base+"/continue", nil, nil); err != nil {

@@ -79,6 +79,7 @@ func TestLiveWebSearchLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	piTestRuntime(t)
+	failPublicWebRequests(t)
 	server := httptest.NewServer(s.Handler())
 	defer server.Close()
 	client := &http.Client{Timeout: 4 * time.Minute}

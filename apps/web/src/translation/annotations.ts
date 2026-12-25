@@ -40,14 +40,21 @@ export function translatedAnnotationRanges(
           (t) =>
             t.blockId === part.blockId &&
             t.sourceHash === part.sourceHash &&
-            t.status === "complete",
+            (t.status === "complete" || t.status === "failed") &&
+            (!part.targetText ||
+              part.targetText === t.sentences.map((s) => s.target).join("")),
         )
       )
         continue;
       const node = Array.from(
         host.querySelectorAll<HTMLElement>("[data-translation-block]"),
       ).find((n) => n.dataset.translationBlock === part.blockId);
-      if (!node) continue;
+      if (
+        !node ||
+        node.closest("[data-preview]") ||
+        node.querySelector("[data-preview]")
+      )
+        continue;
       if (part.recovered) {
         const range = recoveredAnnotationRange(
           node,
