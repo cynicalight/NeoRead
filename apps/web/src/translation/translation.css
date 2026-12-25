@@ -8,6 +8,20 @@
   min-height: 0;
   background: var(--background);
 }
+.pdf-scroll-origin {
+  position: fixed;
+  z-index: 5;
+  translate: -50% -50%;
+  pointer-events: none;
+  width: 30px;
+  height: 30px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  color: var(--foreground);
+  background: var(--background);
+  box-shadow: 0 1px 4px #0002;
+}
 .translation-toolbar {
   display: flex;
   align-items: center;

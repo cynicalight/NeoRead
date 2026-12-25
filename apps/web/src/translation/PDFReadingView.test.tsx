@@ -239,6 +239,36 @@ async function renderView(
     await act(async () => fixture.setReadingMode!(requestedMode));
 }
 
+it("leaves interactive middle clicks alone and stops scrolling on a mode change", async () => {
+  await click("对照");
+  const pane = host.querySelector<HTMLElement>(".translation-document")!;
+  Object.defineProperty(pane, "scrollHeight", { value: 1000 });
+  const middle = (target: Element) => {
+    const event = new MouseEvent("mousedown", {
+      button: 1,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      target.dispatchEvent(event);
+    });
+    return event.defaultPrevented;
+  };
+  for (const tag of ["button", "a", "input", "textarea", "select"]) {
+    const control = document.createElement(tag);
+    pane.append(control);
+    expect(middle(control)).toBe(false);
+    expect(host.querySelector(".pdf-scroll-origin")).toBeNull();
+    control.remove();
+  }
+  expect(middle(pane)).toBe(true);
+  expect(host.querySelector(".pdf-scroll-origin")).toBeTruthy();
+  expect(middle(pane)).toBe(true);
+  expect(host.querySelector(".pdf-scroll-origin")).toBeNull();
+  expect(middle(pane)).toBe(true);
+  await act(async () => fixture.setReadingMode!("source"));
+  expect(host.querySelector(".pdf-scroll-origin")).toBeNull();
+});
 it("uses repaired text for search and focuses the matching block", async () => {
   const results = await fixture.ready!.search("第二句");
   expect(results).toHaveLength(1);
