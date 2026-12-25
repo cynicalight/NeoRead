@@ -7,10 +7,11 @@ pnpm agent:run --smoke
 pnpm -s agent:run --help
 ```
 
-在仓库根运行。需预先安装 pnpm 依赖、Go 依赖和 Python 3（macOS/Linux 用 `python3` 和 Bash，Windows 用 `python` 和 PowerShell）。`--smoke` 单独使用，不用密钥、不访问公网，也不需要桌面版、前端或文档处理器。它构建一次 Go 宿主和内嵌 Pi SDK 的 Agent，只有模型由本机回环上的固定 SSE 服务代替。每个场景通过正式 CLI 提交一轮，退出后清理临时目录。
+在仓库根运行。需预先安装 pnpm 依赖、Go 依赖和 Python 3（macOS/Linux 用 `python3` 和 Bash，Windows 用 `python` 和 PowerShell）。`--smoke` 单独使用，不用密钥、不访问公网，也不需要桌面版、前端或预先构建文档处理器。它构建一次 Go 宿主、内嵌 Pi SDK 的 Agent 和 PDF.js 文字索引程序，只有模型由本机回环上的固定 SSE 服务代替。每个场景通过正式 CLI 提交一轮，退出后清理临时目录。
 
-- `default`：通过 `read` 读取 PNG 并核对模型收到的图片；定位和修改 Markdown 第 4097 行，核对全文其余部分不变。再用 `write` 生成 Python 标准库脚本，先拒绝执行并确认没有文件，再批准执行，解包检查 Excel 工作簿、单元格和工作台文件产出。连续导入同一份本地 PDF，核对首次新增、再次命中同一文档、库内只有一份且原件一致。
+- `default`：通过 `read` 读取 PNG 并核对模型收到的图片；定位和修改 Markdown 第 4097 行，核对全文其余部分不变。再用 `write` 生成 Python 标准库脚本，先拒绝执行并确认没有文件，再批准执行，解包检查 Excel 工作簿、单元格和工作台文件产出。连续导入同一份本地 PDF，核对首次新增、再次命中同一文档、库内只有一份且原件一致。没有焦点时，按导入返回的文档 ID 读取第 1 页并核对原文和来源。
 - `read-only`：逐次批准读取刚才修改的内容，检查模型没有写入、命令或本地导入工具。`full-access`：无需审批执行命令并核对落盘文件。
+- 聚焦 PDF：导入 PDF 和 EPUB，定位 PDF 第 2 页。核对书库工具仍可看到两份文档，`read_passage` 返回该页原文，最终回答的引用与工具返回的来源、版本、内容指纹一致，报告保存在同一会话。
 - `pnpm -s agent:run --smoke` 输出 JSONL，每项通过后输出 `smoke`，最后输出 `done`。失败输出 `error` 并非零退出。用自己的文件或模型请改用下方[正式无头命令](#正式无头命令)。
 
 ## 协议与基准
@@ -69,6 +70,22 @@ pnpm -s agent:run --provider api --api-url http://127.0.0.1:8080/v1 --protocol o
 - 按 Ctrl+C 取消。仅提交一个问题，不盲重发；工具续轮仍可能产生费用，失败或取消不会撤销已发生的外部操作。
 - stdout 为 JSONL：`started` 含权限、审批策略、工作区和扩展开关；`approval` 给出工具名、原因、截止时间和是否可记住，`approval_end` 按相同 ID 给出实际决定。交互提示写入 stderr，审批参数和脚本原文不写入审批事件的 JSONL。工具事件按 ID 更新，`running` 不是重复执行。最终 `done` 含已保存正文、用量（未知为 null）、耗时、书库文档与工作台产出，失败输出 `error` 并非零退出。使用 `pnpm -s` 防止包管理器提示混入输出。不要将 stdout 当成可公开的诊断日志。
 
+### 聚焦文档与限定范围
+
+阅读器、工作台与 CLI 都向 `/api/chat-sessions/{session}/chat` 提交问题。`--focus-document` 自动导入一份工作区内的文档，将其 ID 作为本轮 `focusedDocumentId`。可省略位置，或对 PDF 用从 1 开始的 `--page`，对 EPUB 用阅读顺序中的 `--href`（可带 `#片段`）。位置作为 `readingLocation` 保存，只用于导航，不会自动把这一页或这一章当成已读证据。读取原文后，回答可引用实际工具返回的来源。聚焦文档无法建立索引或模型不支持工具时，不会退回普通聊天。
+
+```sh
+# 适用于本机已运行的兼容 API；把 test 换成支持工具的模型 ID。
+pnpm -s agent:run --provider api --api-url http://127.0.0.1:8080/v1 --model test --api-tools --workspace ./test-workspace --focus-document paper.pdf --page 8 --prompt '这一页用什么证据支持结论？请标注来源。'
+pnpm -s agent:run --provider api --api-url http://127.0.0.1:8080/v1 --model test --api-tools --workspace ./apps/web/public/samples --library books --focus-document the-art-of-reading.epub --href EPUB/chapter2.xhtml --prompt '总结这一章，引用原文。'
+```
+
+- `--focus-document` 只指定优先阅读的文档。`--seed` 只把文件放进书库。两者都不会把检索范围缩小到该文件。
+- 无论是否聚焦，模型都可以使用 `get_outline`、`search_document` 和 `read_passage`。没有焦点时须向工具传入范围内的 `documentId`；有焦点时可省略该参数读取当前文档，或显式指定范围内的其他文档。
+- `--library` 和可重复的 `--document` 严格限制书库工具可用的资料。只允许检索当前论文时，同时传入 `--focus-document paper.pdf --document paper.pdf`。如果焦点不在指定范围内，会在提交前报错。书库范围不限制工作区文件工具，目录权限仍由 `--permission` 控制。
+- 多书库输入例如 `--library papers,books --focus-document papers:paper.pdf --seed books:book.epub`。路径相对于 `--workspace`。EPUB 请放入 `books`。PDF 文字索引使用与桌面相同的提取程序，命令会自动打包；要查看 PDF 页面图片，还需先运行 `pnpm build:processor`，并使用支持视觉的模型。
+- `started` 和 `done` 输出 `sessionId`、`runId`、`focusedDocumentId`（未聚焦为空字符串）；`done` 还包括回答 `messageId`、提问位置 `readingLocation` 和已保存的原文 `references`。这些字段可能含文档正文，请妥善保管。
+
 ### 与工作台对照
 
 `--web-search` 开启网页搜索和读取，`--web-search=false` 关闭。省略时跟随本次连接的工作台默认值，和 `--permission` 无关。关闭只会撤下网页工具，不能阻止已获系统权限的 Shell 或扩展自行联网。
@@ -97,4 +114,4 @@ npm run agent:run -- --provider api --api-url http://127.0.0.1:8080/v1 --model e
 node scripts/agent-parity.mjs
 ```
 
-差分用同一目录、权限、模型和资料范围对照工作台 HTTP 请求与 CLI 的真实 Pi 出站 JSON（含全部工具定义和上下文）。本地搜索和网页读取返回受控样例，下载从回环地址获取仓库自带 PDF。计费、真实公网可达性及用户自行安装的扩展不在离线验证范围内。
+差分用同一目录、权限、模型和资料范围对照统一会话 HTTP 请求与 CLI 的真实 Pi 出站 JSON（含工具定义和阅读位置），覆盖有、无当前文档的提问。另用 EPUB 真实章节核对限定范围、原文引用和重新打开书库后的来源。本地搜索和网页读取返回受控样例，下载从回环地址获取仓库自带 PDF。计费、真实公网可达性及用户自行安装的扩展不在离线验证范围内。
