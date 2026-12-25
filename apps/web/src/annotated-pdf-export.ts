@@ -59,13 +59,16 @@ export async function annotatedPDFBlob(
     {
       answers: Object.fromEntries(messages.map((m) => [m.id, m.content])),
       figures: new Set([...figureNotes(marks, blocks).values()].flat()),
-      navigation: async (pdf) =>
-        buildNavigation(
-          await readPDFOutline(pdf),
-          blocks,
-          annotations,
-          navigation,
-        ).filter((item) => !item.id.startsWith("page-")),
+      // Keep the original bytes (including the outline) for annotation-only exports.
+      navigation: !edited
+        ? undefined
+        : async (pdf) =>
+            buildNavigation(
+              await readPDFOutline(pdf),
+              blocks,
+              annotations,
+              navigation,
+            ).filter((item) => !item.id.startsWith("page-")),
     },
   );
   signal.throwIfAborted();

@@ -2058,7 +2058,10 @@ export interface paths {
         /** @description Undo the latest annotation mutation from this window and document. Restores merged/deleted marks and original IDs atomically; rejects changes superseded by another client. History is in-memory, bounded to the latest 100 operations and 16 MiB across the server. */
         post: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Restrict undo to the latest added PDF stroke. */
+                    kind?: "ink";
+                };
                 header: {
                     "X-NeoRead-Undo-Session": string;
                 };
@@ -2164,7 +2167,7 @@ export interface paths {
                         id?: string;
                         documentId?: string;
                         /** @enum {unknown} */
-                        kind: "highlight" | "underline" | "note" | "bookmark";
+                        kind: "highlight" | "underline" | "ink" | "note" | "bookmark";
                         location: components["schemas"]["DocumentLocation"];
                         quote: string;
                         note: string;
@@ -7968,6 +7971,12 @@ export interface components {
         DocumentLocation: {
             /** @constant */
             type: "pdf";
+            ink?: {
+                /** @description Alternating x,y fractions of the displayed PDF page. */
+                points: number[];
+                /** @description Stroke width in points. */
+                width: number;
+            };
             sourceAnchors?: {
                 blockId: string;
                 source: string;
@@ -8039,7 +8048,7 @@ export interface components {
             id: string;
             documentId: string;
             /** @enum {unknown} */
-            kind: "highlight" | "underline" | "note" | "question" | "bookmark";
+            kind: "highlight" | "underline" | "ink" | "note" | "question" | "bookmark";
             location: components["schemas"]["DocumentLocation"];
             quote: string;
             note: string;

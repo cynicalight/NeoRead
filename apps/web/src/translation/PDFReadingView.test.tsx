@@ -240,6 +240,116 @@ async function renderView(
     await act(async () => fixture.setReadingMode!(requestedMode));
 }
 
+it("leaves interactive middle clicks alone and stops scrolling on a mode change", async () => {
+  await click("对照");
+  const pane = host.querySelector<HTMLElement>(".translation-document")!;
+  Object.defineProperty(pane, "scrollHeight", { value: 1000 });
+  const middle = (target: Element) => {
+    const event = new MouseEvent("mousedown", {
+      button: 1,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      target.dispatchEvent(event);
+    });
+    return event.defaultPrevented;
+  };
+  for (const tag of ["button", "a", "input", "textarea", "select"]) {
+    const control = document.createElement(tag);
+    pane.append(control);
+    expect(middle(control)).toBe(false);
+    expect(host.querySelector(".pdf-scroll-origin")).toBeNull();
+    control.remove();
+  }
+  expect(middle(pane)).toBe(true);
+  expect(host.querySelector(".pdf-scroll-origin")).toBeTruthy();
+  expect(middle(pane)).toBe(true);
+  expect(host.querySelector(".pdf-scroll-origin")).toBeNull();
+  expect(middle(pane)).toBe(true);
+  await act(async () => fixture.setReadingMode!("source"));
+  expect(host.querySelector(".pdf-scroll-origin")).toBeNull();
+});
+
+it("scrolls only overflowing axes, accelerates and pauses near the middle click", async () => {
+  await click("对照");
+  const pane = host.querySelector<HTMLElement>(".translation-document")!;
+  Object.defineProperty(pane, "scrollHeight", { value: 1000 });
+  const scroll = vi.fn<(options: ScrollToOptions) => void>();
+  Object.defineProperty(pane, "scrollBy", { value: scroll });
+  const request = vi.fn<(callback: FrameRequestCallback) => number>(() => 42);
+  const cancel = vi.fn();
+  vi.stubGlobal("requestAnimationFrame", request);
+  vi.stubGlobal("cancelAnimationFrame", cancel);
+  const move = (clientX: number, clientY: number) =>
+    window.dispatchEvent(new MouseEvent("mousemove", { clientX, clientY }));
+  let time = performance.now() - 100;
+  const tick = () => request.mock.calls.at(-1)![0]((time += 20));
+  const middle = { button: 1, bubbles: true, cancelable: true };
+  act(() => {
+    pane.dispatchEvent(new MouseEvent("mousedown", middle));
+    pane.dispatchEvent(new MouseEvent("mouseup", middle));
+  });
+  expect(pane.dispatchEvent(new MouseEvent("auxclick", middle))).toBe(false);
+  request.mockClear();
+  move(100, 0);
+  expect(request).not.toHaveBeenCalled();
+  move(0, 40);
+  tick();
+  expect(scroll).not.toHaveBeenCalled();
+  tick();
+  const near = scroll.mock.lastCall![0].top!;
+  expect(near).toBeGreaterThan(0);
+  move(0, 140);
+  tick();
+  expect(scroll.mock.lastCall![0].top).toBeGreaterThan(near);
+  move(0, -60);
+  tick();
+  expect(scroll.mock.lastCall![0].top).toBeLessThan(0);
+  move(1, 1);
+  expect(cancel).toHaveBeenCalledWith(42);
+  Object.defineProperty(pane, "scrollWidth", { value: 1000 });
+  time = performance.now();
+  for (const x of [90, -90]) {
+    move(x, 0);
+    tick();
+    expect(scroll.mock.lastCall![0].left! * x).toBeGreaterThan(0);
+  }
+});
+
+it.each(["mousedown", "Escape", "wheel", "blur"])(
+  "stops middle scrolling on %s until the next middle click",
+  async (action) => {
+    await click("对照");
+    const pane = host.querySelector<HTMLElement>(".translation-document")!;
+    Object.defineProperty(pane, "scrollHeight", { value: 1000 });
+    const request = vi.fn(() => 42);
+    const cancel = vi.fn();
+    vi.stubGlobal("requestAnimationFrame", request);
+    vi.stubGlobal("cancelAnimationFrame", cancel);
+    const move = new MouseEvent("mousemove", { clientY: 80 });
+    act(() => {
+      pane.dispatchEvent(
+        new MouseEvent("mousedown", { button: 1, bubbles: true }),
+      );
+      window.dispatchEvent(move);
+    });
+    expect(host.querySelector(".pdf-scroll-origin")).toBeTruthy();
+    act(() => {
+      window.dispatchEvent(
+        action === "Escape"
+          ? new KeyboardEvent("keydown", { key: action })
+          : new MouseEvent(action),
+      );
+    });
+    expect(cancel).toHaveBeenCalledWith(42);
+    expect(host.querySelector(".pdf-scroll-origin")).toBeNull();
+    request.mockClear();
+    window.dispatchEvent(move);
+    expect(request).not.toHaveBeenCalled();
+  },
+);
+
 it("uses repaired text for search and focuses the matching block", async () => {
   const results = await fixture.ready!.search("第二句");
   expect(results).toHaveLength(1);
