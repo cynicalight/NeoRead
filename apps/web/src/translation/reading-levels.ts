@@ -1,0 +1,277 @@
+import type { ReadingLevel, ReadingLevelParagraph } from "@neoread/api";
+import {
+  isPDFPageDecoration,
+  sentenceAnchor,
+  type PDFBlock,
+  type TranslationBlock,
+} from "@neoread/core";
+import { segmentSentences, needsSpace } from "./reflow";
+
+export type Detail = "full" | "brief" | "key" | "point" | "topic";
+
+/** Keep the exact substrings, including spaces, for server-side source verification. */
+export function paperSentences(text: string) {
+  const parts: string[] = [];
+  let pending = "";
+  for (const { source } of segmentSentences(text)) {
+    const previous = parts.at(-1);
+    if (
+      previous &&
+      (/\b(?:figs?|eqs?|refs?|secs?|dr|prof|et al|e\.g|i\.e|[A-Z])\.\s*$/i.test(
+        previous,
+      ) ||
+        (/\d\s*\.\s*$/.test(previous) && /^\s*\d/.test(source)) ||
+        (previous.match(/(?<!\\)\$/g)?.length ?? 0) % 2 === 1 ||
+        !source.trim())
+    ) {
+      parts[parts.length - 1] += source;
+    } else if (source.trim()) {
+      parts.push(pending + source);
+      pending = "";
+    } else pending += source;
+  }
+  return parts;
+}
+
+export function levelParagraphs(blocks: PDFBlock[]) {
+  const paragraphs = new Map<string, ReadingLevelParagraph>();
+  for (const b of blocks) {
+    if (
+      b.image ||
+      !["abstract", "text"].includes(b.label) ||
+      isPDFPageDecoration(b) ||
+      !b.text.trim() ||
+      b.text.length > 12000 ||
+      /\S+@\S+\.\w+/.test(b.text)
+    )
+      continue;
+    const sentences = paperSentences(b.text);
+    if (sentences.length && sentences.length <= 256)
+      paragraphs.set(b.id, { blockId: b.id, sentences });
+  }
+  return paragraphs;
+}
+
+// Keep the original block ids even when a run of credits is collapsed.
+export function paperExtras(blocks: PDFBlock[]) {
+  const extras = new Map<
+    string,
+    { first: string; kind: "authors" | "footnotes" }
+  >();
+  let previous: ReturnType<typeof extras.get>;
+  for (const block of blocks) {
+    const kind =
+      block.label === "footnote"
+        ? "footnotes"
+        : block.label === "text" && /\S+@\S+\.\w+/.test(block.text)
+          ? "authors"
+          : undefined;
+    if (!kind) {
+      previous = undefined;
+      continue;
+    }
+    if (previous?.kind !== kind) previous = { first: block.id, kind };
+    extras.set(block.id, previous);
+  }
+  return extras;
+}
+
+export function levelBatches(
+  blocks: PDFBlock[],
+  paragraphs: Map<string, ReadingLevelParagraph>,
+  saved: Map<string, ReadingLevel>,
+) {
+  const batches: ReadingLevelParagraph[][] = [];
+  let batch: ReadingLevelParagraph[] = [];
+  let size = 0;
+  for (const block of blocks) {
+    if (block.label === "paragraph_title") batch = [];
+    const paragraph = paragraphs.get(block.id);
+    if (!paragraph || saved.get(block.id)?.source === block.text) continue;
+    if (
+      !batch.length ||
+      batch.length >= 8 ||
+      size + block.text.length > 12000
+    ) {
+      batch = [];
+      batches.push(batch);
+      size = 0;
+    }
+    batch.push(paragraph);
+    size += block.text.length;
+  }
+  return batches;
+}
+
+// A local extract, available before any model call. Prefer repeated content words,
+// quantitative findings and explicit contributions, keeping ties in reading order.
+const stop =
+  /^(?:about|after|also|and|are|been|between|both|but|can|each|for|from|has|have|here|however|into|its|more|most|one|only|our|over|section|see|such|that|the|their|these|they|this|than|then|thus|use|used|using|was|were|when|where|which|while|will|with|work|我们|这些|这种|这个|它们|这样|大多数|主要|可能|例如|提出|采用|不同|一个|需要|因为|然而|可以|通过|进行|以及|本文|基于|其中|因此|使用|方法|能够|结果)$/i;
+export const words =
+  typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
+    ? new Intl.Segmenter(undefined, { granularity: "word" })
+    : undefined;
+/** Classify the main claim, not every number (a batch size is not a result). */
+function paragraphRole(text: string): ReadingLevel["role"] {
+  if (
+    /[?？]\s*$|\b(?:we ask|research question|we investigate whether)\b|研究问题|探究是否/i.test(
+      text,
+    )
+  )
+    return "question";
+  if (
+    /\b(?:limitation[s]?|cannot|unable to|suffers? from|precludes?|bottleneck|fails? to)\b|局限|不足之处|无法|难以|受限于/i.test(
+      text,
+    )
+  )
+    return "limitation";
+  if (
+    /\b(?:achieves?|outperforms?|improves?|we find|results? (?:show|indicate)|BLEU score of)\b|结果表明|实验表明|提高了|超过了|优于|取得了/i.test(
+      text,
+    )
+  )
+    return "result";
+  if (
+    /\b(?:we (?:use|train|propose|apply|introduce|evaluate|compute|employ)|consists? of|is composed of|is computed|follows this|can be described as|is defined as)\b|提出|我们(?:用|将|采用|使用|训练|引入)|由.+组成|计算公式/i.test(
+      text,
+    )
+  )
+    return "method";
+  if (
+    /\b(?:previous|prior|earlier|traditionally|existing|recent work|have become|has been)\b|前人|已有|以往|此前|现有|通常/i.test(
+      text,
+    )
+  )
+    return "background";
+  return "other";
+}
+
+// Prefer an author's named phrase to disconnected tokens. Keep abbreviations
+// and hyphens in names, and avoid treating a whole clause as a topic.
+function namedTopic(text: string) {
+  const term =
+    text.match(
+      /(?:称为|命名为|定义为|称作)[“「"]([^”」"]{2,30})[”」"]/u,
+    )?.[1] ??
+    text.match(
+      /^\s*([\p{L}-]{2,16}?)(?=可以描述为|是指|定义为|可表示为)/u,
+    )?.[1] ??
+    text.match(/^\s*([\p{L}-]{2,12})[：:]/u)?.[1] ??
+    text.match(
+      /[\p{Script=Han}]{2,6}[—–-][\p{Script=Han}]{2,6}?(?=结构|模型|网络|\s|[，。])/u,
+    )?.[0];
+  if (term) return term.replace(/^.*(?:采用|使用|通过)/, "");
+  const phrase =
+    text.match(
+      /\b(?:propose|introduce|present|call(?:ed)?)\s+(?:(?:a|an|the|novel|new)\s+)*([\w-]+(?:\s+[\w-]+){0,3}?)(?=\s+(?:for|that|which|to|with|as)\b|[,.:;]|$)/i,
+    )?.[1] ??
+    text.match(
+      /(?:提出|称为|引入|使用|采用)(?:了)?(?:一种|一个)?(?:新的)?([\p{Script=Han}A-Za-z-]{2,12})(?=[，。：；、\s]|$)/u,
+    )?.[1];
+  if (phrase && !/^(与|对|将|和|在)|[的了与将和为]$/.test(phrase))
+    return phrase.trim();
+  const name = text.match(
+    /\b[A-Z][a-zA-Z0-9-]{3,}(?=\s*(?:遵循|模型|架构|算法|使用|是|可以))/u,
+  )?.[0];
+  if (name) return name;
+  const candidate = text
+    .match(
+      /[\p{Script=Han}]{2,6}(?:性函数|求和|损失|矩阵|分布|变换|算法|指标|策略|系数|参数)(?=[，。；\s]|$)/u,
+    )?.[0]
+    ?.replace(/^.*(?:通过|进行|采用|计算|使用|的)/, "");
+  return candidate && !/(合并为|我们|描述为|转换为|是个|包含)/.test(candidate)
+    ? candidate
+    : undefined;
+}
+
+export function localExtract(sentences: string[]) {
+  const frequency = new Map<string, number>();
+  const terms = sentences.map((sentence) => {
+    const tokens = new Map<string, string>();
+    for (const token of words?.segment(sentence.replace(/\$[^$]*\$/g, " ")) ??
+      []) {
+      const word = token.segment;
+      if (
+        !token.isWordLike ||
+        word.length < 2 ||
+        word.includes("_") ||
+        /^[A-Za-z][a-z]$/.test(word) ||
+        !/\p{L}/u.test(word) ||
+        stop.test(word)
+      )
+        continue;
+      const key = word.toLowerCase();
+      if (!tokens.has(key)) frequency.set(key, (frequency.get(key) ?? 0) + 1);
+      tokens.set(key, word);
+    }
+    return tokens;
+  });
+  const weight = (key: string) => frequency.get(key) ?? 0;
+  const scores = sentences
+    .map((source, i) => {
+      const keys = Array.from(terms[i].keys());
+      const repeated = keys.reduce((n, k) => n + weight(k) - 1, 0);
+      const claim =
+        /\b(propose|introduce|outperforms?|achieves?|show that|demonstrate|however|improves?|find that)\b|提出|表明|发现|提高|优于|然而|局限/i.test(
+          source,
+        );
+      return {
+        i,
+        score:
+          repeated / Math.max(1, keys.length) +
+          Number(claim) * 2 +
+          Number(/\d\s*(?:%|\.\s*\d|倍|分|BLEU\b)/i.test(source)),
+      };
+    })
+    .sort((a, b) => b.score - a.score);
+  const best = scores[0].i;
+  const evidenceIndexes = scores
+    .slice(0, Math.min(3, Math.max(2, Math.ceil(sentences.length / 2))))
+    .sort((a, b) => a.i - b.i)
+    .map(({ i }) => i);
+  const rank = ([key, word]: [string, string]) =>
+    weight(key) +
+    2 * Number(/^[A-Z]{2,}/.test(word)) +
+    Math.min(word.length, 10) / 20;
+  const topic = [...terms[best]]
+    .sort((a, b) => rank(b) - rank(a))
+    .slice(0, 3)
+    .map(([, word]) => word)
+    .join(" · ");
+  const takeaway = sentences[best].trim();
+  const role = paragraphRole(takeaway);
+  return {
+    evidenceIndexes,
+    evidence: evidenceIndexes.map((i) => sentences[i].trim()),
+    takeaway,
+    topic:
+      namedTopic(sentences[0]) || namedTopic(takeaway) || topic || takeaway,
+    role: role === "other" ? paragraphRole(sentences[0]) : role,
+  };
+}
+
+/** Always match the extracted anchor, never a translation model's repaired source. */
+export function quoteTranslation(
+  quote: string,
+  translation?: TranslationBlock,
+) {
+  if (translation?.status !== "complete") return;
+  const compact = (s: string) => s.replace(/\s+/g, "");
+  const wanted = compact(quote);
+  let source = "",
+    target = "";
+  for (const sentence of translation.sentences) {
+    const part = compact(sentenceAnchor(sentence));
+    if (!part) continue;
+    if (!wanted.startsWith(source + part)) {
+      source = "";
+      target = "";
+    }
+    if (!wanted.startsWith(source + part)) continue;
+    source += part;
+    target +=
+      (target && needsSpace(target, sentence.target) ? " " : "") +
+      sentence.target;
+    if (source === wanted) return target;
+  }
+}

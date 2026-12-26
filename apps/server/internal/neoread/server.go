@@ -201,6 +201,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/libraries/papers/title-translations", s.backfillPaperTitles)
 	mux.HandleFunc("GET /api/processing", s.processingList)
 	mux.HandleFunc("POST /api/translate-selection", s.translateSelection)
+	mux.HandleFunc("GET /api/documents/{id}/reading-levels", s.readingLevels)
+	mux.HandleFunc("POST /api/documents/{id}/reading-levels", s.readingLevels)
 	mux.HandleFunc("GET /api/overviews", s.listOverviewStatuses)
 	mux.HandleFunc("GET /api/documents/{id}/overview", s.getDocumentOverview)
 	mux.HandleFunc("POST /api/documents/{id}/overview", s.requestDocumentOverview)

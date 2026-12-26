@@ -7,16 +7,16 @@ import {
   TooltipTrigger,
 } from "@neoread/ui/components/tooltip";
 import { t } from "../i18n";
-import type { ReadingMode } from "./reading-mode";
+import type { ReadingMode, ToolbarMode } from "./reading-mode";
 
-const modeIcons: Record<ReadingMode, LucideIcon> = {
+const modeIcons: Record<ToolbarMode, LucideIcon> = {
   source: FileText,
   parallel: Columns2,
   reflow: WrapText,
   translation: Languages,
 };
 
-const modeLabel = (mode: ReadingMode) =>
+const modeLabel = (mode: ToolbarMode) =>
   ({
     source: t("原文"),
     parallel: t("对照"),
@@ -32,13 +32,13 @@ export function ReadingModeTabs({
   onChange,
 }: {
   value: ReadingMode;
-  modes: ReadingMode[];
+  modes: ToolbarMode[];
   iconOnly: boolean;
   onChange: (mode: ReadingMode) => void;
 }) {
   return (
     <Tabs
-      value={value}
+      value={value === "levels" ? null : value}
       onValueChange={(next) => {
         const mode = modes.find((m) => m === next);
         if (mode) onChange(mode);

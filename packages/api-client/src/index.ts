@@ -35,6 +35,9 @@ import { consumeCiteEvents, type CiteEvent } from "./cite-events";
 export type { CiteEvent } from "./cite-events";
 import createClient from "openapi-fetch";
 import type { components, paths } from "./schema";
+export type ReadingLevel = components["schemas"]["ReadingLevel"];
+export type ReadingLevelParagraph =
+  components["schemas"]["ReadingLevelParagraph"];
 import type {
   ChatRun,
   ChatRunInstruction,
@@ -688,6 +691,18 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ action }),
     }),
+  readingLevels: (
+    id: string,
+    lang: "zh" | "en",
+    signal: AbortSignal,
+    batch?: ReadingLevelParagraph[],
+  ) =>
+    request<ReadingLevel[]>(
+      `/api/documents/${encodeURIComponent(id)}/reading-levels?lang=${lang}`,
+      batch
+        ? { method: "POST", signal, body: JSON.stringify(batch) }
+        : { signal },
+    ),
   overviewJobs: () => request<OverviewJob[]>("/api/overviews"),
   documentOverview: (id: string) =>
     request<DocumentOverview>(

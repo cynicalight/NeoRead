@@ -23,6 +23,7 @@ import type {
   SearchResult,
   TranslationBlock,
 } from "@neoread/core";
+import { levelAnnotationRanges } from "./level-annotations";
 import { translatedAnnotationRanges } from "./annotations";
 import { pairedMarks } from "./paired-marks";
 import { sentencePassages, translatedSentenceRanges } from "./sentence-links";
@@ -215,13 +216,15 @@ export function useSentenceMarks(
       clearFormulaMarks(host, prefix);
       names = [];
       marks = translatedAnnotationRanges(host, annotations, translations);
+      if (mode === "levels")
+        marks.push(...levelAnnotationRanges(host, annotations));
       for (const annotation of annotations)
         for (const range of pdfSourceMarkRanges(
           host,
           annotation,
           blocks,
           engine,
-          translations,
+          mode === "levels" ? undefined : translations,
         ))
           marks.push({ annotation, range });
       const originals = marks.length;
@@ -662,7 +665,8 @@ export function useSentenceMarks(
             record.target instanceof Element
               ? record.target
               : record.target.parentElement;
-          if (element?.closest(textSelector)) return true;
+          if (record.type === "attributes" || element?.closest(textSelector))
+            return true;
           return [...record.addedNodes, ...record.removedNodes].some(
             containsText,
           );
@@ -674,7 +678,11 @@ export function useSentenceMarks(
       childList: true,
       subtree: true,
       characterData: true,
-      attributeFilter: ["data-preview", "data-sentence"],
+      attributeFilter: [
+        "data-preview",
+        "data-sentence",
+        ...(mode === "levels" ? ["data-detail", "data-side"] : []),
+      ],
     });
     const resize = new ResizeObserver(schedule);
     resize.observe(host);
