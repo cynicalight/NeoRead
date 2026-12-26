@@ -1947,7 +1947,7 @@ export interface paths {
                         /** @description Fields to replace; each becomes a manual value. Empty strings clear a field. */
                         metadata?: {
                             /** @enum {unknown} */
-                            itemType?: "journal" | "conference" | "preprint" | "thesis" | "book" | "chapter" | "report" | "other";
+                            itemType?: "journal" | "conference" | "preprint" | "thesis" | "book" | "chapter" | "report" | "standard" | "other";
                             dismissedRelated?: string[];
                             suggestedTitle?: string;
                             translatedTitle?: string;
@@ -8702,7 +8702,7 @@ export interface components {
         };
         PaperMetadata: {
             /** @enum {unknown} */
-            itemType?: "journal" | "conference" | "preprint" | "thesis" | "book" | "chapter" | "report" | "other";
+            itemType?: "journal" | "conference" | "preprint" | "thesis" | "book" | "chapter" | "report" | "standard" | "other";
             suggestedTitle?: string;
             dismissedRelated?: string[];
             translatedTitle?: string;

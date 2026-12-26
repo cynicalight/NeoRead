@@ -447,6 +447,8 @@ export function duplicateGroups(
   const parent = docs.map((_, i) => i);
   const find = (i: number): number =>
     parent[i] === i ? i : (parent[i] = find(parent[i]));
+  // Keep the edition on the union root so an unnumbered copy cannot bridge two editions.
+  const editions = new Map<number, string>();
   const buckets = new Map<string, number[]>();
   const add = (key: string, i: number) => {
     const list = buckets.get(key);
@@ -455,6 +457,19 @@ export function duplicateGroups(
   };
   docs.forEach((doc, i) => {
     const m = doc.metadata;
+    if (m.itemType === "standard") {
+      const match = doc.title
+        .normalize("NFKC")
+        .match(
+          /^(IEEE(?:\s*Std\.?)?|GB(?:\s*\/\s*T)?)\s*(\d+(?:\.\d+)*)\s*[-‐‑‒–—−]\s*(\d{4})(?!\d)/i,
+        );
+      if (match?.[1]) {
+        const source = match[1].toUpperCase().replace(/\s|STD\.?/g, "");
+        const edition = `${source}:${match[2]}:${match[3]}`;
+        editions.set(i, edition);
+        add(`standard:${edition}`, i);
+      }
+    }
     if (publishedDOI(m.doi)) add(`doi:${publishedDOI(m.doi)}`, i);
     if (m.arxiv) add(`arxiv:${m.arxiv.toLowerCase().replace(/v\d+$/, "")}`, i);
     const title = comparableTitle(doc.title);
@@ -467,7 +482,13 @@ export function duplicateGroups(
         const b = docs[list[y]];
         if (distinct.has(pairKey(a.id, b.id))) continue;
         if (key.startsWith("title:") && !compatibleTitles(a, b)) continue;
-        parent[find(list[x])] = find(list[y]);
+        const left = find(list[x]);
+        const right = find(list[y]);
+        const edition = editions.get(left);
+        if (edition && editions.has(right) && edition !== editions.get(right))
+          continue;
+        if (edition) editions.set(right, edition);
+        parent[left] = right;
       }
   const groups = new Map<number, Document[]>();
   docs.forEach((doc, i) => {
