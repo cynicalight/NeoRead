@@ -6,7 +6,7 @@ const query = "(prefers-color-scheme: dark)";
 type BrandMode = keyof NonNullable<ReaderTheme["brandColors"]>;
 type ThemePalette = Pick<
   ReaderTheme,
-  "mode" | "pdfDarkContrast" | "brandColors"
+  "mode" | "pdfDarkContrast" | "brandColors" | "hoverColors"
 >;
 
 // Native color inputs need sRGB hex; the grays match the CSS OKLCH defaults.
@@ -40,10 +40,12 @@ export function themeBrandColor(theme: ThemePalette) {
       ? "black"
       : theme.mode;
   const saved = theme.brandColors?.[mode];
+  const hover = theme.hoverColors?.[mode];
   return {
     mode,
     defaultColor: defaultBrandColors[mode],
     customColor: validBrandColor(saved) ? saved : undefined,
+    hoverColor: validBrandColor(hover) ? hover : undefined,
   };
 }
 
@@ -55,7 +57,10 @@ export function applyDocumentTheme(theme: ThemePalette) {
   if (dark) root.dataset.darkContrast = theme.pdfDarkContrast ?? "soft";
   else delete root.dataset.darkContrast;
   root.style.colorScheme = dark ? "dark" : "light";
-  const { customColor } = themeBrandColor(theme);
+  const { customColor, hoverColor } = themeBrandColor(theme);
+  root.toggleAttribute("data-custom-hover", !!hoverColor);
+  if (hoverColor) root.style.setProperty("--reader-hover", hoverColor);
+  else root.style.removeProperty("--reader-hover");
   if (customColor) {
     root.style.setProperty("--brand", customColor);
     root.style.setProperty(

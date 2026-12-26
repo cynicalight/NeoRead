@@ -16,7 +16,10 @@ export async function digest(path: string) {
   return hash.digest("hex");
 }
 
-export async function verifyModel(path: string, expected = model) {
+export async function verifyModel(
+  path: string,
+  expected: Pick<typeof model, "bytes" | "sha256"> = model,
+) {
   if (
     (await stat(path)).size !== expected.bytes ||
     (await digest(path)) !== expected.sha256

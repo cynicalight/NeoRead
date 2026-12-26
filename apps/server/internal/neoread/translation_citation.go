@@ -149,3 +149,37 @@ func (ref pdfCitation) restore(text *string, at int) bool {
 	*text = before + `$^{\text{` + ref.number + `}}$` + after
 	return true
 }
+
+// restoreCitationsBestEffort replaces any recognized [[cite:...]] markers even
+// when a model moved, duplicated, or dropped a citation, so a valid translation
+// is never discarded over superscript alignment.
+func (p translationParagraph) restoreCitationsBestEffort(sentences []TranslationSentence) {
+	replace := func(text string) string {
+		for _, ref := range p.citations {
+			for {
+				at := strings.Index(text, ref.marker)
+				if at < 0 {
+					break
+				}
+				before, after := text[:at], text[at+len(ref.marker):]
+				inMath := strings.Count(before, "$")%2 != strings.Count(before, `\$`)%2
+				if inMath {
+					text = before + `^{\text{` + ref.number + `}}` + after
+					continue
+				}
+				if strings.HasSuffix(before, "$") {
+					before += " "
+				}
+				if strings.HasPrefix(after, "$") {
+					after = " " + after
+				}
+				text = before + `$^{\text{` + ref.number + `}}$` + after
+			}
+		}
+		return text
+	}
+	for i := range sentences {
+		sentences[i].Source = replace(sentences[i].Source)
+		sentences[i].Target = replace(sentences[i].Target)
+	}
+}

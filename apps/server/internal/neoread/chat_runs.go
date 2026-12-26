@@ -350,12 +350,12 @@ func (s *Server) finishChatRun(ctx context.Context, run *chatRun) {
 	run.events = append(run.events, *terminal)
 	run.settled = true
 	run.notify()
-	close(run.done)
 	run.mu.Unlock()
 	s.chatMu.Lock()
 	if s.chatRuns[run.record.SessionID] == run {
 		delete(s.chatRuns, run.record.SessionID)
 	}
+	close(run.done)
 	s.chatMu.Unlock()
 	s.wakeWorkbenchAutomations()
 }
@@ -463,6 +463,10 @@ func (s *Server) sessionRunEvents(w http.ResponseWriter, r *http.Request) {
 		cursor = len(run.events)
 		settled, changed := run.settled, run.changed
 		run.mu.Unlock()
+		if settled {
+			// 收到终态后可立即追问或继续，不能仍被上一轮占用会话。
+			<-run.done
+		}
 		for _, e := range batch {
 			if send(e) != nil {
 				return

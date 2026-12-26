@@ -59,7 +59,11 @@ export function quotedSelection(question: Message) {
 
 /** Whether a chat answer can be appended to this annotation's note. */
 export function takesAnswerNote(annotation: Annotation) {
-  return annotation.kind !== "question" && annotation.kind !== "bookmark";
+  return (
+    annotation.kind !== "question" &&
+    annotation.kind !== "bookmark" &&
+    annotation.kind !== "ink"
+  );
 }
 
 /** One quoted question and its answer, written as a single note. */

@@ -352,7 +352,10 @@ export function Workspace({
   useEffect(() => loadNavigation(doc.id), [doc.id]);
   // A bookmark turned into an outline entry is listed in the outline only.
   const listedAnnotations = useMemo(
-    () => annotations.filter((a) => !isOutlineBookmark(a, navigation.state)),
+    () =>
+      annotations.filter(
+        (a) => a.kind !== "ink" && !isOutlineBookmark(a, navigation.state),
+      ),
     [annotations, navigation.state],
   );
   const notedFigures = useMemo(
@@ -810,7 +813,7 @@ export function Workspace({
     );
   };
   const annotate = async (
-    kind: Annotation["kind"],
+    kind: Exclude<Annotation["kind"], "ink">,
     noteText = "",
     color = markColor,
     // A selection an annotation tool marks as soon as it is made; the reader
@@ -934,7 +937,53 @@ export function Workspace({
       });
     }
   };
-  useAnnotationUndo(
+  const annotationToolbarShown = theme.annotationToolbarShown !== false;
+  const chosenTool = useAnnotationTool((s) => s.tool);
+  const canDraw =
+    !!adapter?.setInkTool && !reflow && readingMode !== "translation";
+  const annotationTool =
+    annotationToolbarShown && (chosenTool !== "ink" || canDraw)
+      ? chosenTool
+      : "select";
+  const [inkWidth, setInkWidth] = useState(2);
+  useEffect(() => {
+    if (
+      !active ||
+      !annotationsLoaded ||
+      annotationTool !== "ink" ||
+      !adapter?.setInkTool
+    )
+      return;
+    adapter.clearSelection();
+    adapter.setInkTool({
+      color: markColor,
+      width: inkWidth,
+      save: async (location) => {
+        try {
+          const saved = await api.annotate(doc.id, {
+            kind: "ink",
+            location,
+            color: markColor,
+            quote: "",
+            note: "",
+          });
+          setAnnotations((items) => applySavedAnnotation(items, saved));
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : String(error));
+        }
+      },
+    });
+    return () => adapter.setInkTool?.();
+  }, [
+    active,
+    adapter,
+    annotationsLoaded,
+    annotationTool,
+    doc.id,
+    inkWidth,
+    markColor,
+  ]);
+  const undoAnnotation = useAnnotationUndo(
     doc.id,
     (items) => {
       setAnnotations(items);
@@ -943,6 +992,7 @@ export function Workspace({
       setSelection(null);
     },
     () => !active || !annotationsLoaded || annotationSaving.current || noteOpen,
+    annotationTool === "ink",
   );
 
   const [hoveredAnnotation, setHoveredAnnotation] =
@@ -960,9 +1010,6 @@ export function Workspace({
     selectionClipboard.annotation(annotation);
   };
   // Hiding the tool bar leaves the annotation tools; selecting is all there is.
-  const annotationToolbarShown = theme.annotationToolbarShown !== false;
-  const chosenTool = useAnnotationTool((s) => s.tool);
-  const annotationTool = annotationToolbarShown ? chosenTool : "select";
   const setAnnotationTool = useAnnotationTool((s) => s.setTool);
   useEffect(() => {
     if (!annotationToolbarShown) setAnnotationTool("select");
@@ -981,7 +1028,7 @@ export function Workspace({
   }, [active]);
   /** Annotates a selection with the current tool instead of offering tools. */
   const applyTool = (value: ReaderSelection) => {
-    if (annotationTool === "select") return;
+    if (annotationTool === "select" || annotationTool === "ink") return;
     setHoveredAnnotation(null);
     setTranslationSelection(null);
     setAnnotationTarget(null);
@@ -1030,6 +1077,7 @@ export function Workspace({
     if (
       next &&
       annotationTool !== "select" &&
+      annotationTool !== "ink" &&
       selectionInput.current?.pointer
     ) {
       if (repeatedSelection(next, selectionInput.current.gesture)) return;
@@ -2256,8 +2304,18 @@ export function Workspace({
                   theme.annotationToolbarPosition,
                 )}
                 tool={annotationTool}
+                canDraw={canDraw}
+                width={inkWidth}
+                onWidth={setInkWidth}
+                onUndo={undoAnnotation}
                 color={markColor}
-                onTool={setAnnotationTool}
+                onTool={(tool) => {
+                  if (tool === "ink") {
+                    setSelection(null);
+                    setAnnotationTarget(null);
+                  }
+                  setAnnotationTool(tool);
+                }}
                 onColor={chooseColor}
               />
             )}

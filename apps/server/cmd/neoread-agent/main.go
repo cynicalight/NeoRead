@@ -1,4 +1,4 @@
-// Command neoread-agent drives one real managed turn without a renderer.
+// Command neoread-agent drives an isolated managed conversation without a renderer.
 package main
 
 import (
@@ -25,7 +25,7 @@ import (
 	"neoread.local/server/internal/runtimeenv"
 )
 
-var input = bufio.NewReader(os.Stdin)
+var input = bufio.NewReaderSize(os.Stdin, 8192+2)
 var promptLock sync.Mutex
 
 func confirm(ctx context.Context, message string, canRemember bool) string {
@@ -71,9 +71,13 @@ func parse(args []string) (neoread.AgentOptions, bool, error) {
 	var keyIn bool
 	f := flag.NewFlagSet("agent:run", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
+	mode := f.String("mode", "", "rpc：通过标准输入输出与父进程双向通信（JSONL）")
 	f.StringVar(&o.Provider, "provider", "api", "仅支持自配 API")
 	f.StringVar(&o.Model, "model", "", "模型 ID")
-	f.StringVar(&o.Prompt, "prompt", "", "本次问题")
+	f.Func("prompt", "问题，可重复指定；按顺序在同一会话中提问，每轮最多 16000 字节", func(prompt string) error {
+		o.Prompts = append(o.Prompts, prompt)
+		return nil
+	})
 	f.StringVar(&o.Workspace, "workspace", "", "工作目录，省略时使用临时空目录")
 	f.StringVar(&o.Permission, "permission", "default", "default 按风险询问（不是沙箱） | full-access 完全系统权限 | read-only 受限只读 | workspace-write 受限读写；full-access 和 workspace-write 需要 --workspace")
 	f.StringVar(&o.Approval, "approval", "default", "default 跟随权限策略 | each 逐次确认所有工具")
@@ -138,6 +142,9 @@ func parse(args []string) (neoread.AgentOptions, bool, error) {
 	if err := f.Parse(args); err != nil || f.NArg() != 0 {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(os.Stdout, `离线自测：pnpm -s agent:run --smoke（需 Python 3）
+交互对话：省略 --prompt，回车发送，/exit 退出
+子进程：使用 --mode rpc（等待 ready，按行收发 JSON）
+脚本：指定 --prompt 输出 JSONL，可重复指定。附件、技能和补充指令仅首轮提交。
 自配模型：pnpm -s agent:run --provider api --api-url http://127.0.0.1:8080/v1 --model ID --api-tools --prompt '你好'
 聚焦文档：pnpm -s agent:run --api-url http://127.0.0.1:8080/v1 --model ID --api-tools --workspace ./work --focus-document paper.pdf --page 8 --prompt '解释这一页'
 默认仅在需要时询问；非交互时没有明确回答就拒绝。模型密钥请用 --api-key-stdin，勿写入参数。`)
@@ -152,11 +159,20 @@ func parse(args []string) (neoread.AgentOptions, bool, error) {
 			o.WebSearch = search
 		}
 	})
-	if strings.TrimSpace(o.Prompt) == "" && len(o.Attachments) > 0 {
-		o.Prompt = "请分析这些附件。"
+	switch *mode {
+	case "rpc":
+		o.RPCInput = input
+	case "":
+		if len(o.Prompts) == 0 && term.IsTerminal(int(os.Stdin.Fd())) {
+			o.Terminal = newChatTerminal(o.Model)
+		} else if len(o.Attachments) > 0 && (len(o.Prompts) == 0 || len(o.Prompts) == 1 && strings.TrimSpace(o.Prompts[0]) == "") {
+			o.Prompts = []string{"请分析这些附件。"}
+		}
+	default:
+		return o, false, errors.New("未知模式；仅支持 --mode rpc 或省略 --mode")
 	}
-	if o.Model == "" || o.Prompt == "" || (keyIn || o.SearchKeyStdin) && o.Provider != "api" {
-		return o, false, errors.New("需要 --model 与 --prompt；仅自配 API 支持 --api-key-stdin")
+	if (keyIn || o.SearchKeyStdin) && o.Provider != "api" {
+		return o, false, errors.New("仅自配 API 支持从标准输入读取密钥")
 	}
 	for _, field := range []*string{&o.Workspace, &o.LibraryOut} {
 		if *field != "" {
@@ -199,7 +215,7 @@ func run(ctx context.Context, args []string) error {
 	if o.Provider != "api" {
 		return errors.New("不支持该模型来源")
 	}
-	key, searchKey, err := readKeys(ctx, keyIn, o.SearchKeyStdin)
+	key, searchKey, err := readAgentKeys(ctx, keyIn, o.SearchKeyStdin, o.RPCInput != nil)
 	if err != nil {
 		return err
 	}

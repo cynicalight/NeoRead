@@ -950,9 +950,9 @@ export const api = {
       `/api/documents/${encodeURIComponent(id)}/note`,
     ),
   saveDocumentNote,
-  undoAnnotation: (id: string) =>
+  undoAnnotation: (id: string, kind?: "ink") =>
     annotationRequest<{ undone: boolean; annotations: Annotation[] }>(
-      `/api/documents/${encodeURIComponent(id)}/annotations/undo`,
+      `/api/documents/${encodeURIComponent(id)}/annotations/undo${kind ? "?kind=ink" : ""}`,
       { method: "POST" },
     ),
   removeAnnotation: (id: string, annotation: string) =>

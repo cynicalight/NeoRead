@@ -55,6 +55,24 @@ func TestAgentCLIFocusFlags(t *testing.T) {
 	}
 }
 
+func TestPromptSequence(t *testing.T) {
+	args := []string{"--model", "test", "--prompt", "first", "--attach", "note.txt", "--prompt"}
+	for _, invalid := range []string{"", "  ", strings.Repeat("x", 16001)} {
+		if _, _, err := parse(append(args, invalid)); err == nil {
+			t.Fatal("invalid follow-up accepted before starting the session")
+		}
+	}
+	last := strings.Repeat("x", 16000)
+	o, _, err := parse(append(args, last))
+	if err != nil || len(o.Prompts) != 2 || o.Prompts[0] != "first" || o.Prompts[1] != last {
+		t.Fatal("lost prompt order or rejected the byte limit", err)
+	}
+	o, _, err = parse([]string{"--model", "test", "--attach", "note.txt"})
+	if err != nil || len(o.Prompts) != 1 || o.Prompts[0] == "" {
+		t.Fatal("attachment-only invocation needs a single question", err)
+	}
+}
+
 func TestCLIWorkspaceScope(t *testing.T) {
 	dir := t.TempDir()
 	canonical, err := filepath.EvalSymlinks(dir)
@@ -90,7 +108,7 @@ func TestCLIWorkspaceScope(t *testing.T) {
 
 func TestAPITerminalOptions(t *testing.T) {
 	o, viaPipe, err := parse([]string{"--provider", "api", "--model", "test", "--workspace", "./test-workspace", "--prompt", "a whole question", "--api-key-stdin"})
-	if err != nil || !viaPipe || o.Prompt != "a whole question" || !filepath.IsAbs(o.Workspace) || o.Permission != "default" || o.Approval != "default" || o.ConfirmWorkspace != "" || o.Library != "papers" {
+	if err != nil || !viaPipe || len(o.Prompts) != 1 || o.Prompts[0] != "a whole question" || !filepath.IsAbs(o.Workspace) || o.Permission != "default" || o.Approval != "default" || o.ConfirmWorkspace != "" || o.Library != "papers" {
 		t.Fatal("unexpected API defaults")
 	}
 	for _, flags := range [][]string{{"--api-key", "must-not-be-echoed"}, {"--access-token=must-not-be-echoed"}, {"--prompt", "split", "argument"}} {

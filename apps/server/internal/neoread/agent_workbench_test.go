@@ -85,7 +85,7 @@ func TestAgentCLIWorkbenchParity(t *testing.T) {
 				o.TrustExtensions = tc.extensions
 			}
 			workspaceRequest(t, s, "PATCH", path, jsonText(fields), 200)
-			input := map[string]any{"provider": "api", "context": "", "prompt": o.Prompt, "libraries": strings.Split(o.Library, ","), "webSearch": tc.web}
+			input := map[string]any{"provider": "api", "context": "", "prompt": o.Prompts[0], "libraries": strings.Split(o.Library, ","), "webSearch": tc.web}
 			if tc.focus {
 				o.FocusDocument, o.Href = "the-art-of-reading.epub", "EPUB/chapter2.xhtml"
 				agentSample(t, o.Workspace, o.FocusDocument)
@@ -213,6 +213,11 @@ func TestAgentCLIFocusedEPUB(t *testing.T) {
 			}
 			t.Error("missing original EPUB passage and source ID")
 			w.WriteHeader(400)
+		case 4:
+			if !strings.Contains(jsonText(body.Messages[len(body.Messages)-1]), "follow-up question") || !strings.Contains(jsonText(body.Messages), "相关性不等于因果关系") {
+				t.Error("follow-up lost the previous answer or current question")
+			}
+			writeAPIReply(w, "follow-up answer")
 		default:
 			t.Error("unexpected replay")
 			w.WriteHeader(400)
@@ -222,6 +227,7 @@ func TestAgentCLIFocusedEPUB(t *testing.T) {
 	o := agentAPIOptions(t, server.URL)
 	o.Library, o.LibraryOut = "papers,books", filepath.Join(t.TempDir(), "library")
 	o.FocusDocument, o.Href = "books:the-art-of-reading.epub", chapter+"#part"
+	o.Prompts = append(o.Prompts, "follow-up question")
 	o.Documents = []string{o.FocusDocument}
 	o.Seeds = []string{"papers:reading-notes.pdf"}
 	o.Attachments = []string{"note.md"}
@@ -234,17 +240,34 @@ func TestAgentCLIFocusedEPUB(t *testing.T) {
 	if err := RunAgent(t.Context(), o, "", &out, nil); err != nil {
 		t.Fatal(err, out.String())
 	}
-	var done struct {
-		Event, SessionID, MessageID, FocusedDocumentID string
-		ReadingLocation                              struct{ Type, Href string }
-		References                                   []documentEvidence
-		Documents                                    []Document
+	type result struct {
+		Event, SessionID, RunID, MessageID, FocusedDocumentID, Text string
+		Turn, TurnCount                                             int
+		ReadingLocation                                             struct{ Type, Href string }
+		References                                                  []documentEvidence
+		Documents                                                   []Document
 	}
-	data := bytes.TrimSpace(out.Bytes())
-	if err := json.Unmarshal(data[bytes.LastIndexByte(data, '\n')+1:], &done); err != nil {
-		t.Fatal(err)
+	var replies []result
+	dec := json.NewDecoder(&out)
+	for dec.More() {
+		var frame result
+		if err := dec.Decode(&frame); err != nil {
+			t.Fatal(err)
+		}
+		if frame.Event == "done" {
+			replies = append(replies, frame)
+		}
 	}
-	if done.Event != "done" || done.FocusedDocumentID == "" || len(done.Documents) != 2 || done.ReadingLocation.Type != "epub" || done.ReadingLocation.Href != o.Href {
+	if len(replies) != 2 {
+		t.Fatalf("expected two completed turns, got %d", len(replies))
+	}
+	done, follow := replies[0], replies[1]
+	if done.Turn != 1 || follow.Turn != 2 || follow.TurnCount != 2 || follow.SessionID != done.SessionID ||
+		follow.RunID == done.RunID || follow.FocusedDocumentID != done.FocusedDocumentID || follow.ReadingLocation != done.ReadingLocation ||
+		follow.MessageID == done.MessageID || follow.Text != "follow-up answer" || len(follow.References) != 0 {
+		t.Fatal("follow-up lost focus or reused the previous turn's answer or references", follow)
+	}
+	if done.FocusedDocumentID == "" || len(done.Documents) != 2 || done.ReadingLocation.Type != "epub" || done.ReadingLocation.Href != o.Href {
 		t.Fatal("missing focused document or native position", done)
 	}
 	if len(done.References) != 1 || !strings.Contains(done.References[0].Text, proof) || !strings.Contains(string(done.References[0].Location), chapter) {
@@ -259,7 +282,8 @@ func TestAgentCLIFocusedEPUB(t *testing.T) {
 	defer s.Close()
 	path := workspaceGlobalChatsPath + "/" + done.SessionID
 	messages := decodeBody[[]Message](t, workspaceRequest(t, s, "GET", path+"/messages", "", 200))
-	if len(messages) != 2 || !slices.Equal(messages[0].DocumentIDs, []string{done.FocusedDocumentID}) || messages[1].ID != done.MessageID {
+	if len(messages) != 4 || !slices.Equal(messages[0].DocumentIDs, []string{done.FocusedDocumentID}) || messages[1].ID != done.MessageID ||
+		!slices.Equal(messages[2].DocumentIDs, messages[0].DocumentIDs) || len(messages[2].Attachments) != 0 || messages[3].ID != follow.MessageID {
 		t.Fatal("reopened session lost the scope or answer")
 	}
 	workspaceRequest(t, s, "GET", "/api/documents/"+done.FocusedDocumentID+"/messages/"+done.MessageID+"/sources/"+done.References[0].SourceID, "", 200)
@@ -447,10 +471,23 @@ func TestAgentCLIWorkbenchInputs(t *testing.T) {
 		t.Fatal("undeclared image capability")
 	}
 	o.APIVision = true
+	o.Prompts = []string{"first question", "follow up"}
+	o.LibraryOut = filepath.Join(t.TempDir(), "conversation")
 	var out bytes.Buffer
 	if err := RunAgent(t.Context(), o, "", &out, nil); err != nil {
 		t.Fatal(err)
 	}
+	store, err := OpenStore(o.LibraryOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.DB.Close()
+	history, err := store.chatHistory("")
+	if err != nil || len(history) != 4 || len(history[0].Attachments) != 2 || len(history[0].DocumentIDs) != 1 ||
+		len(history[2].Attachments) != 0 || history[2].Skill != "" || !slices.Equal(history[0].DocumentIDs, history[2].DocumentIDs) {
+		t.Fatal("follow-up repeated attachments or changed document scope", err)
+	}
+	o.LibraryOut = ""
 	o.Seeds = nil
 	for _, bad := range []string{"../note.md", "/outside.md", "missing.md"} {
 		o.Attachments = []string{bad}
@@ -459,7 +496,7 @@ func TestAgentCLIWorkbenchInputs(t *testing.T) {
 			t.Fatal("accepted out-of-scope file")
 		}
 	}
-	if sent.Load() != 1 {
+	if sent.Load() != 2 {
 		t.Fatalf("unexpected requests: %d", sent.Load())
 	}
 }
@@ -530,6 +567,11 @@ func TestAgentCLISteer(t *testing.T) {
 				t.Error("supplement missing")
 			}
 			writeAPIReply(w, "ok")
+		case 3:
+			if bytes.Count(data, []byte("steer-proof")) != 1 {
+				t.Error("follow-up lost or duplicated the applied instruction")
+			}
+			writeAPIReply(w, "followed")
 		default:
 			t.Error("unexpected replay")
 			w.WriteHeader(400)
@@ -538,8 +580,9 @@ func TestAgentCLISteer(t *testing.T) {
 	defer endpoint.Close()
 	o := agentAPIOptions(t, endpoint.URL)
 	o.Steer = []string{"steer-proof"}
+	o.Prompts = []string{"first", "next"}
 	var out bytes.Buffer
-	if err := RunAgent(t.Context(), o, "", &out, nil); err != nil || !strings.Contains(out.String(), `"status":"applied"`) || calls.Load() != 2 {
+	if err := RunAgent(t.Context(), o, "", &out, nil); err != nil || !strings.Contains(out.String(), `"status":"applied"`) || calls.Load() != 3 {
 		t.Fatalf("steer: %v calls=%d", err, calls.Load())
 	}
 }

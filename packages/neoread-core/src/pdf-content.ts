@@ -5,9 +5,14 @@ export function isPDFPageDecoration(
   block: Pick<PDFBlock, "label" | "text" | "bounds">,
 ): boolean {
   if (
-    ["header", "footer", "number", "header_image", "footer_image"].includes(
-      block.label,
-    )
+    [
+      "header",
+      "footer",
+      "number",
+      "header_image",
+      "footer_image",
+      "aside_text",
+    ].includes(block.label)
   )
     return true;
   // Explicit semantic labels take precedence over the pre-parsing fallback.

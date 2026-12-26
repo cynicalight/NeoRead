@@ -14,29 +14,53 @@ import (
 	"time"
 )
 
-// AgentOptions describes one isolated chat turn. Secrets never cross
+// AgentOptions describes one isolated chat conversation. Secrets never cross
 // the JSON boundary or get saved as desktop settings.
 type AgentOptions struct {
-	Provider, Model, Prompt, Workspace, Permission, ConfirmWorkspace, Approval, Library, LibraryOut string
-	APIURL, Protocol                                                                                string
-	APITools                                                                                        bool
-	APIVision, APICatalog, APICheckTools                                                            bool
-	Effort, Skill                                                                                   string
-	WebSearch                                                                                       *bool
-	SearchProvider, SearchURL                                                                       string
-	SearchKeyStdin                                                                                  bool   `json:"-"`
-	SearchKey                                                                                       string `json:"-"`
-	Attachments, Documents, Seeds, Steer                                                            []string
-	FocusDocument, Href                                                                             string
-	Page                                                                                            int
-	AskContinue, TrustExtensions                                                                    bool
-	ApprovalAnswers                                                                                 []string
+	Provider, Model, Workspace, Permission, ConfirmWorkspace, Approval, Library, LibraryOut string
+	Prompts                                                                                 []string
+	APIURL, Protocol                                                                        string
+	APITools                                                                                bool
+	APIVision, APICatalog, APICheckTools                                                    bool
+	Effort, Skill                                                                           string
+	WebSearch                                                                               *bool
+	SearchProvider, SearchURL                                                               string
+	SearchKeyStdin                                                                          bool   `json:"-"`
+	SearchKey                                                                               string `json:"-"`
+	Attachments, Documents, Seeds, Steer                                                    []string
+	FocusDocument, Href                                                                     string
+	Page                                                                                    int
+	AskContinue, TrustExtensions                                                            bool
+	ApprovalAnswers                                                                         []string
+	Terminal                                                                                AgentTerminal `json:"-"`
+	RPCInput                                                                                io.Reader     `json:"-"`
 }
 
 type AgentConfirm func(ctx context.Context, message string, canRemember bool) string
 
+// AgentTerminal owns the user-facing prompt and rendering, never the model connection.
+type AgentTerminal interface {
+	Prompt(context.Context) (string, error)
+	Event(map[string]any) error
+}
+
 // ValidateWorkOptions rejects invalid permissions before the CLI reads credentials.
 func (o AgentOptions) ValidateWorkOptions() error {
+	if strings.TrimSpace(o.Model) == "" || len(o.Model) > 200 {
+		return errors.New("请指定 --model")
+	}
+	if o.RPCInput != nil {
+		if len(o.Prompts) > 0 || o.Terminal != nil || o.AskContinue || len(o.ApprovalAnswers) > 0 {
+			return errors.New("--mode rpc 请通过协议提问和审批，不能预设问题、审批答案或交互续跑")
+		}
+	} else if o.Terminal == nil && len(o.Prompts) == 0 {
+		return errors.New("非交互终端请指定 --prompt 或 --mode rpc")
+	}
+	for i, prompt := range o.Prompts {
+		if !validAgentPrompt(prompt) {
+			return fmt.Errorf("第 %d 个 --prompt 不能为空、含空字符或超过 16000 字节", i+1)
+		}
+	}
 	if !validWorkPermission(o.Permission) {
 		return errors.New("--permission 必须是 default、full-access、read-only 或 workspace-write")
 	}
@@ -128,7 +152,8 @@ type agentStream struct {
 	client   agentClient
 	ctx      context.Context
 	base     string
-	output   *json.Encoder
+	output   func(map[string]any) error
+	rpc      bool
 	confirm  AgentConfirm
 	answers  []string
 	terminal bool
@@ -177,14 +202,14 @@ func (w *agentStream) Flush() {
 		w.failure = errors.New(e.Error)
 		w.failed = true
 	case "draft", "delta", "status", "activity", "item", "run_instruction", "attempt_end":
-		w.failure = w.output.Encode(map[string]any{"event": event, "data": json.RawMessage(data)})
+		w.failure = w.output(map[string]any{"event": event, "data": json.RawMessage(data)})
 	case "tool":
 		var v ToolActivity
 		if err := json.Unmarshal([]byte(data), &v); err != nil {
 			w.failure = err
 			return
 		}
-		w.failure = w.output.Encode(map[string]any{"event": "tool", "id": v.ID, "name": v.Tool, "status": v.Status, "detail": safeToolText(v.Detail), "resources": v.Resources})
+		w.failure = w.output(map[string]any{"event": "tool", "id": v.ID, "name": v.Tool, "status": v.Status, "detail": safeToolText(v.Detail), "resources": v.Resources})
 	case "approval":
 		w.failure = w.approve([]byte(data))
 	case "approval_end":
@@ -193,7 +218,7 @@ func (w *agentStream) Flush() {
 			w.failure = err
 			return
 		}
-		w.failure = w.output.Encode(map[string]string{"event": event, "id": end.ID, "decision": end.Decision})
+		w.failure = w.output(map[string]any{"event": event, "id": end.ID, "decision": end.Decision})
 	}
 }
 
@@ -208,7 +233,7 @@ func (w *agentStream) approve(data []byte) error {
 		return err
 	}
 	reason := safeToolText(a.Reason)
-	if err := w.output.Encode(map[string]any{"event": "approval", "id": a.ID, "name": a.Name, "deadline": a.Deadline, "reason": reason, "canRemember": a.CanRemember}); err != nil {
+	if err := w.output(map[string]any{"event": "approval", "id": a.ID, "name": a.Name, "deadline": a.Deadline, "reason": reason, "canRemember": a.CanRemember}); err != nil || w.rpc {
 		return err
 	}
 	ctx, cancel := context.WithDeadline(w.ctx, a.Deadline)
@@ -250,9 +275,6 @@ func (w *agentStream) FlushError() error { w.Flush(); return w.failure }
 // store; only an explicitly requested, previously absent output directory survives.
 func RunAgent(ctx context.Context, o AgentOptions, apiKey string, out io.Writer, confirm AgentConfirm) error {
 	start := time.Now()
-	if strings.TrimSpace(o.Model) == "" || len(o.Model) > 200 || strings.TrimSpace(o.Prompt) == "" || len(o.Prompt) > 16000 {
-		return errors.New("请指定 --model 和 --prompt（最多 16000 字节）")
-	}
 	if err := o.ValidateWorkOptions(); err != nil {
 		return err
 	}
@@ -382,7 +404,11 @@ func RunAgent(ctx context.Context, o AgentOptions, apiKey string, out io.Writer,
 	}
 	turn.config = cfg
 	ctx = context.WithValue(ctx, agentRunKey{}, turn)
-	question, err := s.agentQuestion(ctx, turn, o, dir, libraries)
+	q := chatRequest{Provider: o.Provider, Context: new(string), Libraries: libraries, WebSearch: o.WebSearch, Skill: o.Skill}
+	if o.Approval == "each" {
+		q.ApprovalPolicy = "each"
+	}
+	form, err := s.prepareAgentInputs(ctx, turn, o, dir, &q)
 	if err != nil {
 		return err
 	}
@@ -395,38 +421,137 @@ func RunAgent(ctx context.Context, o AgentOptions, apiKey string, out io.Writer,
 		}
 		turn.tools = true
 	}
-	var run ChatRun
-	if err = client.call(ctx, "POST", path+"/chat", question, &run); err != nil {
-		return err
+	a := agentConversation{
+		options: o, client: client, store: store, path: path, session: session, question: q, form: form,
+		confirm: confirm, protocol: protocol, webSearch: o.searchEnabled(cfg),
 	}
-	base := path + "/runs/" + run.ID
 	enc := json.NewEncoder(out)
-	stream := &agentStream{agentResponse: agentResponse{headers: make(http.Header)}, ctx: ctx, client: client, base: base, output: enc, confirm: confirm}
-	if err = enc.Encode(map[string]any{
-		"event": "started", "sessionId": session.ID, "runId": run.ID, "focusedDocumentId": run.DocumentID,
-		"model": o.Model, "provider": o.Provider, "protocol": protocol, "effort": o.Effort, "webSearch": o.searchEnabled(cfg),
-		"permission": session.WorkPermission, "workspace": dir, "workExtensions": session.WorkExtensions,
-		"approval": o.Approval, "library": o.Library, "temporary": o.LibraryOut == "",
-	}); err == nil {
-		err = stream.follow(o, store, run)
+	if o.RPCInput != nil {
+		return a.rpc(ctx, enc)
 	}
-	if err != nil || !stream.terminal || stream.failure != nil {
+	emit := func(event map[string]any) error { return enc.Encode(event) }
+	if o.Terminal != nil {
+		emit = o.Terminal.Event
+	}
+	for i := 0; ; i++ {
+		var prompt string
+		switch {
+		case o.Terminal != nil:
+			prompt, err = o.Terminal.Prompt(ctx)
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+		case i < len(o.Prompts):
+			prompt = o.Prompts[i]
+		default:
+			return nil
+		}
+		if i > 0 || o.Terminal != nil {
+			start = time.Now()
+		}
+		run, err := a.begin(ctx, prompt)
+		if err == nil {
+			err = a.answer(ctx, run, start, emit)
+		}
+		if err != nil {
+			if o.Terminal == nil || ctx.Err() != nil {
+				return err
+			}
+			if err := emit(map[string]any{"event": "error", "error": err.Error()}); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+type agentConversation struct {
+	options        AgentOptions
+	client         agentClient
+	store          *Store
+	path, protocol string
+	session        ChatSession
+	question       chatRequest
+	form           *agentForm
+	confirm        AgentConfirm
+	webSearch      bool
+	number         int
+}
+
+func validAgentPrompt(prompt string) bool {
+	return len(prompt) <= 16000 && strings.TrimSpace(prompt) != "" && !strings.ContainsRune(prompt, 0)
+}
+
+func (a *agentConversation) begin(ctx context.Context, prompt string) (ChatRun, error) {
+	var run ChatRun
+	if err := ctx.Err(); err != nil {
+		return run, err
+	}
+	if !validAgentPrompt(prompt) {
+		return run, errors.New("问题不能为空、含空字符或超过 16000 字节")
+	}
+	a.question.Prompt = strings.TrimSpace(prompt)
+	var body any = &a.question
+	if a.form != nil {
+		if err := a.form.writer.WriteField("input", jsonText(a.question)); err != nil {
+			return run, err
+		}
+		if err := a.form.writer.Close(); err != nil {
+			return run, err
+		}
+		body, a.form = a.form, nil
+	}
+	if err := a.client.call(ctx, "POST", a.path+"/chat", body, &run); err != nil {
+		return run, err
+	}
+	a.number++
+	a.question.Skill = ""
+	return run, nil
+}
+
+func (a *agentConversation) answer(ctx context.Context, run ChatRun, start time.Time, emit func(map[string]any) error) error {
+	o := &a.options
+	stream := agentStream{
+		agentResponse: agentResponse{headers: make(http.Header)}, ctx: ctx, client: a.client,
+		base: a.path + "/runs/" + run.ID, output: emit, confirm: a.confirm, rpc: o.RPCInput != nil,
+	}
+	err := emit(map[string]any{
+		"event": "started", "turn": a.number, "turnCount": len(o.Prompts), "sessionId": run.SessionID, "runId": run.ID,
+		"focusedDocumentId": run.DocumentID,
+		"model":             o.Model, "provider": o.Provider, "protocol": a.protocol, "effort": o.Effort, "webSearch": a.webSearch,
+		"permission": a.session.WorkPermission, "workspace": a.session.WorkDirectory, "workExtensions": a.session.WorkExtensions,
+		"approval": o.Approval, "library": o.Library, "temporary": o.LibraryOut == "",
+	})
+	if err == nil {
+		err = stream.follow(*o, a.store, run)
+		// 脚本审批答案按会话消费，失败后也不能重复使用。
+		o.ApprovalAnswers = stream.answers
+		o.Steer = nil
+	}
+	if err != nil || !stream.terminal {
 		stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		_ = client.call(stop, "POST", base+"/cancel", nil, nil)
+		_ = a.client.call(stop, "POST", stream.base+"/cancel", nil, nil)
 		if err != nil {
 			return err
 		}
-		if stream.failure != nil {
-			return stream.failure
-		}
 		return errors.New("未收到已持久化的终态")
 	}
-	var messages []Message
-	if err = client.call(ctx, "GET", path+"/messages", nil, &messages); err != nil {
-		return err
-	}
-	if len(messages) != 2 || messages[0].Role != "user" || messages[1].Role != "assistant" || messages[0].DocumentID != run.DocumentID || messages[1].DocumentID != run.DocumentID {
+	return stream.writeResult(a.store, run, a.number, len(o.Prompts), o.LibraryOut, start)
+}
+
+func (w *agentStream) writeResult(store *Store, run ChatRun, turn, count int, libraryOut string, start time.Time) error {
+	// 只取当前问题紧邻的已保存回答，不能把上一轮的成功当作本轮结果。
+	var raw, location []byte
+	var answer Message
+	err := store.DB.QueryRowContext(w.ctx, `SELECT a.body, json_extract(q.body,'$.readingLocation')
+		FROM messages q JOIN messages a ON a.rowid > q.rowid
+		WHERE q.id=?1 AND json_extract(q.body,'$.sessionId')=?2 AND json_extract(q.body,'$.role')='user'
+		AND COALESCE(q.document_id,'')=?3 AND json_extract(a.body,'$.sessionId')=?2
+		ORDER BY a.rowid LIMIT 1`, run.UserMessageID, run.SessionID, run.DocumentID).Scan(&raw, &location)
+	if err != nil || json.Unmarshal(raw, &answer) != nil || answer.Role != "assistant" || answer.DocumentID != run.DocumentID {
 		return errors.New("无法确认已保存的回答")
 	}
 	docs, err := store.Documents()
@@ -437,16 +562,20 @@ func RunAgent(ctx context.Context, o AgentOptions, apiKey string, out io.Writer,
 	for _, d := range docs {
 		items = append(items, map[string]string{"id": d.ID, "title": d.Title, "author": d.Author, "library": d.Library})
 	}
-	answer := messages[1]
 	var artifacts []workbenchArtifact
-	if err := client.call(ctx, "GET", "/api/workbench/artifacts", nil, &artifacts); err != nil {
+	if err := w.client.call(w.ctx, "GET", "/api/workbench/artifacts", nil, &artifacts); err != nil {
 		return err
 	}
-	return enc.Encode(map[string]any{
-		"event": "done", "sessionId": session.ID, "runId": run.ID, "messageId": answer.ID,
-		"focusedDocumentId": answer.DocumentID, "readingLocation": messages[0].ReadingLocation,
-		"text": answer.Content, "references": answer.References, "webSources": answer.WebSources,
-		"durationMs": time.Since(start).Milliseconds(), "tokens": answer.Usage, "documents": items, "libraryOut": o.LibraryOut,
-		"artifacts": artifacts, "report": answer.WorkbenchReportDraft, "plan": answer.WorkbenchFolderPlan, "instructions": answer.AppliedInstructions,
+	var cacheHitRate *float64
+	if u := answer.Usage; u != nil && u.InputTokens > 0 && u.CachedInputTokens != nil && *u.CachedInputTokens <= u.InputTokens {
+		cacheHitRate = new(float64(*u.CachedInputTokens) / float64(u.InputTokens))
+	}
+	return w.output(map[string]any{
+		"event": "done", "turn": turn, "turnCount": count, "sessionId": run.SessionID, "runId": run.ID,
+		"messageId": answer.ID, "focusedDocumentId": answer.DocumentID,
+		"readingLocation": json.RawMessage(location), "references": answer.References,
+		"text": answer.Content, "durationMs": time.Since(start).Milliseconds(), "tokens": answer.Usage, "cacheHitRate": cacheHitRate,
+		"documents": items, "libraryOut": libraryOut, "webSources": answer.WebSources, "artifacts": artifacts,
+		"report": answer.WorkbenchReportDraft, "plan": answer.WorkbenchFolderPlan, "instructions": answer.AppliedInstructions,
 	})
 }

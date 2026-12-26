@@ -65,6 +65,7 @@ export function notesMarkdown(
         note: t("批注", { context: "kind" }),
         question: t("问题", { context: "kind" }),
         bookmark: t("书签", { context: "kind" }),
+        ink: t("画笔"),
       }[a.kind];
       const heading = `### ${locationText(a.location)} · ${label}`;
       const target = link?.(a);
@@ -147,6 +148,7 @@ export function annotationDigest(
     .filter(
       (a) =>
         a.kind !== "bookmark" &&
+        a.kind !== "ink" &&
         (a.quote.trim() || a.note.trim()) &&
         !note.includes(link(a)),
     )

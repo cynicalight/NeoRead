@@ -23,6 +23,8 @@ function appearanceOnly(settings: unknown): Partial<ReaderTheme> {
   );
   const brandColors = safeBrandColors(values.brandColors);
   if (brandColors) appearance.brandColors = brandColors;
+  const hoverColors = safeBrandColors(values.hoverColors);
+  if (hoverColors) appearance.hoverColors = hoverColors;
   return appearance;
 }
 
