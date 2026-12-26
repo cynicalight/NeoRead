@@ -133,7 +133,8 @@ func TestTranslationRunsThreeBatchesAndSavesBeforeProviderCompletes(t *testing.T
 	m.Blocks[2].ID = "p1-b3"
 	m.Blocks[3].ID = "p1-b4"
 	for i := range m.Blocks {
-		m.Blocks[i].Text = strings.Repeat(fmt.Sprintf("段%d", i), 5001)
+		// End each oversized paragraph so PDF continuation batching keeps it independent.
+		m.Blocks[i].Text = strings.Repeat(fmt.Sprintf("段%d", i), 5001) + "。"
 	}
 	started := make(chan string, 4)
 	released := make(chan struct{})
@@ -319,7 +320,7 @@ func TestGenerationRetainsBackgroundDeadlines(t *testing.T) {
 			deadline, ok := ctx.Deadline()
 			want := timeout
 			if want == 0 {
-				want = 3 * time.Minute
+				want = 15 * time.Minute
 			}
 			if !ok || time.Until(deadline) > want || time.Until(deadline) < want-time.Second {
 				t.Errorf("unexpected timeout: %v", time.Until(deadline))
