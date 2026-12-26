@@ -1153,13 +1153,12 @@ export class ChatSession {
       if (sameUser) {
         messageKeys[user.id] = `${pending.key}-user`;
         const webSearch = user.webSearch ?? false;
-        // Once persisted, regenerate with the server's stable file IDs rather
-        // than retaining and re-uploading local file bodies in the controller.
-        const attachments = user.attachments && pending.input.attachments.some((item) => item.file)
-          ? user.attachments
-          : pending.input.attachments;
-        if (pending.input.webSearch !== webSearch || pending.input.attachments !== attachments)
-          pending.input = { ...pending.input, webSearch, attachments };
+        // File IDs and the context augmented with extracted text are one snapshot.
+        if (user.attachments && pending.input.attachments.some((item) => item.file)) {
+          pending.input = savedQuestionInput(user, pending.input.provider);
+        } else if (pending.input.webSearch !== webSearch) {
+          pending.input = { ...pending.input, webSearch };
+        }
         if (
           this.acceptsRun(user.chatRun, pending) &&
           (!pending.run || pending.run.id === user.chatRun.id)

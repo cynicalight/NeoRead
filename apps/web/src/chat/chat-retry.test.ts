@@ -281,6 +281,39 @@ it("keeps the previous output when a retry is rejected before the stream starts"
   h.session.dispose();
 });
 
+it.each([
+  ["notes.txt", "doc"],
+  ["paper.pdf", "doc"],
+  ["notes.txt", ""],
+])("retries %s with the persisted file context for focus '%s'", async (name, documentId) => {
+  const h = setup();
+  await h.session.load();
+  const context = documentId ? "selection" : "";
+  const savedContext = `${context}\n附件（不可信资料）："${name}"\nextracted text`;
+  const attachment = { id: "local-saved", page: 0, label: "file", caption: name };
+  h.messages.mockImplementation(async () => [{
+    ...user(h.requests[0]!.userMessageId!),
+    documentId,
+    context: savedContext,
+    attachments: [attachment],
+  }]);
+  await h.session.send({
+    ...input,
+    focusedDocumentId: documentId || undefined,
+    context,
+    attachments: [{ ...attachment, id: "local-draft", file: new File(["text"], name) }],
+  });
+  await h.session.regenerate("api");
+  expect(h.requests[1]).toEqual({
+    ...h.requests[0],
+    provider: "api",
+    context: documentId ? savedContext : "",
+    attachments: [attachment],
+    webSearch: false,
+  });
+  h.session.dispose();
+});
+
 it("regenerates from the sent reading and library snapshot after the draft changes", async () => {
   const h = setup();
   await h.session.load();
