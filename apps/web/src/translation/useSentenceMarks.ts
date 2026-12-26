@@ -403,6 +403,7 @@ export function useSentenceMarks(
         const view = pane.getBoundingClientRect();
         const marker = document.createElement("span");
         marker.className = "neoread-note-marker";
+        marker.dataset.annotationId = annotation.id;
         marker.style.setProperty("--annotation-color", annotation.color);
         const left = rect.right - view.left + pane.scrollLeft;
         marker.style.left = pane.classList.contains("pdf-footnote-text")
@@ -815,6 +816,12 @@ export function useSentenceMarks(
           : 0;
         return {
           rect: visible,
+          textMarker: {
+            point: line && { x: line.right, y: line.top },
+            element: pane.querySelector<HTMLElement>(
+              `:scope > :is(.neoread-note-layer, .epub-web-note-layer) > .neoread-note-marker[data-annotation-id="${CSS.escape(id)}"]`,
+            ),
+          },
           scale: factor > 0 ? factor / (96 / 72) : 1,
           container: cardLayer(pane),
           element: end.element,

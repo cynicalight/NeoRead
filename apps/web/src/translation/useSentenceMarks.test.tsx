@@ -1075,6 +1075,14 @@ it("anchors noted reflow highlights above their paragraph's right edge", async (
   expect(found.scale).toBe(1);
   expect(found.container.parentElement).toBe(pane);
   expect(found.container.className).toBe("neoread-card-layer");
+  const marker = pane.querySelector(
+    '[data-annotation-id="noted"].neoread-note-marker',
+  );
+  expect(marker).not.toBeNull();
+  expect(found.textMarker?.element).toBe(marker);
+  expect(found.textMarker?.point?.x).toBe(
+    parseFloat((marker as HTMLElement).style.left),
+  );
   const viewport = pane.querySelector<HTMLElement>("section")!;
   pane.classList.add("pdf-footnote-panel");
   viewport.dataset.slot = "scroll-area-viewport";
@@ -1130,6 +1138,7 @@ it("anchors image-block notes above their block's right edge", async () => {
   );
   addBadge();
   const found = noteAnchor("figure")!;
+  expect(found.textMarker).toBeUndefined();
   expect(found.container.parentElement).toBe(
     host.querySelector(".translation-document"),
   );

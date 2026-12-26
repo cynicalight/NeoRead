@@ -1,9 +1,13 @@
 import { t } from "./i18n";
 import {
+  Fragment,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
+  type ComponentProps,
+  type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -15,7 +19,15 @@ import type {
   ReaderTheme,
   SelectionAnchor,
 } from "@neoread/core";
-import { Check, GripVertical, Pencil, Sparkles, Trash2 } from "lucide-react";
+import {
+  Check,
+  GripVertical,
+  MessageSquareText,
+  Pencil,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
+import { createPortal } from "react-dom";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -113,6 +125,7 @@ const inPane = {
   align: "shift",
   fallbackAxisSide: "none",
 } as const;
+const nearMarker = { ...inPane, side: "flip" } as const;
 
 function CardButton({
   label,
@@ -163,7 +176,7 @@ type Placement =
   | { element: NoteAnchorElement; x: number; y: number }
   | { above: NoteAnchorElement }
   | { block: NoteAnchorElement; key: string; u: number; v: number }
-  | { topRight: NoteAnchorElement }
+  | { topRight: NoteAnchorElement | HTMLElement }
   | { beside: SelectionAnchor };
 
 /**
@@ -233,6 +246,7 @@ function settle(positioner: HTMLElement) {
 }
 
 function NoteCard({
+  id,
   notes,
   place,
   scale,
@@ -245,10 +259,12 @@ function NoteCard({
   onDelete,
   onMoved,
   onHold,
+  onInteractionChange,
   onDismiss,
   onPointerEnter,
   onPointerLeave,
 }: {
+  id?: string;
   notes: Annotation[];
   place: Placement;
   /** CSS px per card unit. */
@@ -272,6 +288,11 @@ function NoteCard({
   onMoved?: (rect: DOMRect, box: CardBox | undefined, moved: boolean) => void;
   /** A drag, resize or menu began; hover cards then stay until dismissed. */
   onHold?: () => void;
+  onInteractionChange?: (
+    kind: CardInteraction,
+    active: boolean,
+    hit?: Element | null,
+  ) => void;
   onDismiss?: () => void;
   onPointerEnter?: () => void;
   onPointerLeave?: () => void;
@@ -294,6 +315,7 @@ function NoteCard({
   // default place until first dragged.
   const block = "block" in place ? place : undefined;
   const topRight = "topRight" in place ? place.topRight : undefined;
+  const nearBubble = topRight instanceof HTMLElement;
   const at =
     "beside" in place
       ? place.beside
@@ -318,7 +340,7 @@ function NoteCard({
   /** The one pointer a drag or resize follows, and how to finish it. */
   const gesture = useRef<{
     pointerId: number;
-    end: () => void;
+    end: (event?: Event) => void;
     cancel: () => void;
   } | null>(null);
   /** Drops the last drag's translation once its place is committed. */
@@ -398,7 +420,7 @@ function NoteCard({
     };
     let finished = false;
     dragged.current = false;
-    const end = () => {
+    const end = (event?: Event) => {
       if (finished) return;
       finished = true;
       controller.abort();
@@ -408,22 +430,37 @@ function NoteCard({
       const captured = handle ?? card;
       if (captured.hasPointerCapture?.(pointerId))
         captured.releasePointerCapture?.(pointerId);
-      if (!dragged.current) return;
-      // A drag translates the card; a resize does not.
-      const moved = !!offset;
-      if (offset) translate();
-      const rect = card.getBoundingClientRect();
-      if (offset && positioner) {
-        settling.current = settle(positioner);
-        setDelta({ x: delta.x + offset.x, y: delta.y + offset.y });
+      if (dragged.current) {
+        // A drag translates the card; a resize does not.
+        const moved = !!offset;
+        if (offset) translate();
+        const rect = card.getBoundingClientRect();
+        if (offset && positioner) {
+          settling.current = settle(positioner);
+          setDelta({ x: delta.x + offset.x, y: delta.y + offset.y });
+        }
+        // Pinned, paragraph and default cards keep their delta until the stored
+        // card moves their offsets; other cards re-anchor where they landed.
+        if (!element && !above && !topRight && !block) {
+          setDropped({ left: rect.left, top: rect.top });
+          setDelta({ x: 0, y: 0 });
+        }
+        onMoved?.(rect, next, moved);
       }
-      // Pinned, paragraph and default cards keep their delta until the stored
-      // card moves their offsets; other cards re-anchor where they landed.
-      if (!element && !above && !topRight && !block) {
-        setDropped({ left: rect.left, top: rect.top });
-        setDelta({ x: 0, y: 0 });
+      if (onInteractionChange) {
+        // The event target may still be the captured handle after an outside release.
+        const hit =
+          event instanceof MouseEvent
+            ? document.elementFromPoint
+              ? document.elementFromPoint(event.clientX, event.clientY)
+              : event.target
+            : null;
+        onInteractionChange(
+          "gesture",
+          false,
+          hit instanceof Element ? hit : null,
+        );
       }
-      onMoved?.(rect, next, moved);
     };
     gesture.current = {
       pointerId,
@@ -434,7 +471,7 @@ function NoteCard({
       },
     };
     const release = (pointer: PointerEvent) => {
-      if (pointer.pointerId === pointerId) end();
+      if (pointer.pointerId === pointerId) end(pointer);
     };
     // Resize handles need no click disambiguation: capture immediately on the
     // handle so outward drags from the very edge keep the resize cursor and
@@ -446,7 +483,7 @@ function NoteCard({
     const move = (pointer: PointerEvent) => {
       if (pointer.pointerId !== pointerId) return;
       if (trackButtons && (pointer.buttons & 1) === 0) {
-        end();
+        end(pointer);
         return;
       }
       const x = pointer.clientX - origin.x,
@@ -507,6 +544,7 @@ function NoteCard({
       signal,
     });
     window.addEventListener("blur", end, { signal });
+    onInteractionChange?.("gesture", true);
   };
   const click = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (dragged.current) {
@@ -542,6 +580,7 @@ function NoteCard({
       }}
     >
       <PopoverContent
+        id={id}
         ref={popup}
         container={container}
         // Drags move the anchor or its offsets, so positioning and zoom stay
@@ -562,7 +601,9 @@ function NoteCard({
               }
             : topRight
               ? {
-                  contextElement: topRight.contextElement,
+                  contextElement: nearBubble
+                    ? topRight
+                    : topRight.contextElement,
                   getBoundingClientRect: () => {
                     const rect = topRight.getBoundingClientRect();
                     return new DOMRect(
@@ -605,14 +646,16 @@ function NoteCard({
           // default card stays put like a pinned one, which it becomes.
           element || block || (above && (delta.x || delta.y))
             ? atMarker
-            : above || topRight
-              ? // Default cards stay above their line and shift sideways, like
-                // pinned ones; flipping would move them to the block's side
-                // whenever the page is scrolled horizontally.
-                inPane
-              : dropped
-                ? shiftOnly
-                : undefined
+            : nearBubble
+              ? nearMarker
+              : above || topRight
+                ? // Default cards stay above their line and shift sideways, like
+                  // pinned ones; flipping would move them to the block's side
+                  // whenever the page is scrolled horizontally.
+                  inPane
+                : dropped
+                  ? shiftOnly
+                  : undefined
         }
         initialFocus={false}
         finalFocus={false}
@@ -632,6 +675,7 @@ function NoteCard({
         <ContextMenu
           onOpenChange={(open) => {
             if (open) onHold?.();
+            onInteractionChange?.("menu", open);
           }}
         >
           <ContextMenuTrigger
@@ -717,6 +761,181 @@ function alwaysShown(annotations: Annotation[], editing?: string) {
   });
 }
 
+const BUBBLE_SIZE = 24;
+const BUBBLE_STEP = BUBBLE_SIZE + 2;
+const BUBBLE_SELECTOR = "[data-annotation-bubble]";
+type BubblePosition = { left: number; top: number };
+
+function bubblePositions(notes: ReturnType<typeof alwaysShown>) {
+  const layers = new Map<
+    HTMLElement,
+    { rect: DOMRect; positions: BubblePosition[] }
+  >();
+  const positions = new Map<string, BubblePosition>();
+  for (const { annotation, container, textMarker } of notes) {
+    const point = textMarker?.point;
+    if (!point) continue;
+    let layer = layers.get(container);
+    if (!layer) {
+      layer = { rect: container.getBoundingClientRect(), positions: [] };
+      layers.set(container, layer);
+    }
+    const { rect, positions: used } = layer;
+    const right = Math.max(0, rect.width - BUBBLE_SIZE);
+    const preferred = Math.max(0, Math.min(right, point.x - rect.left));
+    let top = Math.max(0, point.y - rect.top - 6);
+    // Try the closest free spot on the line before moving down a row.
+    for (;;) {
+      const row = used.filter((p) => Math.abs(p.top - top) < BUBBLE_STEP);
+      const left = [
+        preferred,
+        ...row.flatMap((p) => [p.left - BUBBLE_STEP, p.left + BUBBLE_STEP]),
+      ]
+        .sort((a, b) => Math.abs(a - preferred) - Math.abs(b - preferred))
+        .find(
+          (x) =>
+            x >= 0 &&
+            x <= right &&
+            row.every((p) => Math.abs(p.left - x) >= BUBBLE_STEP),
+        );
+      if (left !== undefined) {
+        const position = { left, top };
+        used.push(position);
+        positions.set(annotation.id, position);
+        break;
+      }
+      top = Math.min(...row.map((p) => p.top + BUBBLE_STEP));
+    }
+  }
+  return positions;
+}
+
+function AnnotationBubble({
+  marker,
+  ...props
+}: ComponentProps<typeof Button> & {
+  marker?: HTMLElement | null;
+}) {
+  useLayoutEffect(() => {
+    marker?.setAttribute("data-replaced-by-bubble", "");
+    return () => marker?.removeAttribute("data-replaced-by-bubble");
+  }, [marker]);
+  return (
+    <Button
+      size="icon-xs"
+      variant="outline"
+      className="neoread-annotation-bubble"
+      aria-label={t("查看批注")}
+      aria-haspopup="dialog"
+      {...props}
+    >
+      <MessageSquareText className="size-3.5" />
+    </Button>
+  );
+}
+
+type CardInteraction = "gesture" | "menu";
+type HoverTimer = ReturnType<typeof setTimeout>;
+
+function useBubblePreview(
+  positions: ReadonlyMap<string, BubblePosition>,
+  editing: boolean,
+) {
+  const [id, setId] = useState<string>();
+  const over = useRef<string>(undefined);
+  const latched = useRef(false);
+  const held = useRef(new Set<CardInteraction>());
+  const opening = useRef<{ id: string; timer: HoverTimer }>(undefined);
+  const closing = useRef<HoverTimer>(undefined);
+
+  const cancelOpen = () => {
+    clearTimeout(opening.current?.timer);
+    opening.current = undefined;
+  };
+  const show = (next?: string, keepOpen = false) => {
+    cancelOpen();
+    clearTimeout(closing.current);
+    latched.current = keepOpen;
+    setId(next);
+  };
+  useLayoutEffect(() => {
+    if (id && (editing || !positions.has(id))) {
+      held.current.clear();
+      over.current = undefined;
+      show();
+    }
+    if (opening.current && (editing || !positions.has(opening.current.id)))
+      cancelOpen();
+  }, [id, positions, editing]);
+  useLayoutEffect(
+    () => () => {
+      cancelOpen();
+      clearTimeout(closing.current);
+    },
+    [],
+  );
+
+  const closeLater = (noteId: string) => {
+    if (
+      noteId !== id ||
+      over.current === id ||
+      latched.current ||
+      held.current.size
+    )
+      return;
+    clearTimeout(closing.current);
+    closing.current = setTimeout(
+      () => setId((current) => (current === noteId ? undefined : current)),
+      300,
+    );
+  };
+  return {
+    id: id && !editing && positions.has(id) ? id : undefined,
+    enter(noteId: string) {
+      if (editing) return;
+      over.current = noteId;
+      cancelOpen();
+      if (noteId === id) clearTimeout(closing.current);
+      else if (!latched.current && !held.current.size) {
+        opening.current = {
+          id: noteId,
+          timer: setTimeout(() => show(noteId), 100),
+        };
+      }
+    },
+    leave(noteId: string) {
+      if (over.current === noteId) over.current = undefined;
+      if (opening.current?.id === noteId) cancelOpen();
+      closeLater(noteId);
+    },
+    toggle(noteId: string) {
+      if (editing || held.current.size) return;
+      if (noteId === id && latched.current) show();
+      else show(noteId, true);
+    },
+    dismiss() {
+      if (!held.current.size) show();
+    },
+    reset() {
+      held.current.clear();
+      over.current = undefined;
+      show();
+    },
+    interact(kind: CardInteraction, active: boolean, inside?: boolean) {
+      if (!id) return;
+      if (active) {
+        held.current.add(kind);
+        cancelOpen();
+        clearTimeout(closing.current);
+      } else {
+        held.current.delete(kind);
+        if (inside !== undefined) over.current = inside ? id : undefined;
+        closeLater(id);
+      }
+    },
+  };
+}
+
 // Floating cards preview notes on highlights and edit them in place.
 export function AnnotationHoverCard({
   target,
@@ -743,8 +962,7 @@ export function AnnotationHoverCard({
   /** Removes the annotation a card's menu deletes. */
   onDelete?: (annotation: Annotation) => void;
   /**
-   * Show cards without hovering: pinned to the original PDF page, and beside
-   * a paragraph in reflowed, translated and EPUB text.
+   * Show bubbles at noted text, with the existing cards for noted figures.
    */
   alwaysShow?: boolean;
   opacity?: number;
@@ -812,8 +1030,8 @@ export function AnnotationHoverCard({
       window.removeEventListener("resize", interrupt);
     };
   }, []);
-  // Pinned cards are page content and scroll with it; scrolling only mounts
-  // and unmounts cards as their annotations come near the view.
+  // Bubbles and pinned cards scroll with the page. Only refresh on scroll
+  // when the set near the view changes, unless the reader repainted anchors.
   const [, setFrame] = useState(0);
   const shownIds = useRef("");
   const latest = useRef({ annotations, editing: editor?.annotationId });
@@ -821,19 +1039,26 @@ export function AnnotationHoverCard({
   useEffect(() => {
     if (!alwaysShow) return;
     let frame = 0;
-    const schedule = (refresh: () => void) => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(refresh);
-    };
-    const rerender = () => schedule(() => setFrame((n) => n + 1));
-    const scrolled = () =>
-      schedule(() => {
+    let repainted = false;
+    const schedule = (repaint: boolean) => {
+      repainted ||= repaint;
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (repainted) {
+          repainted = false;
+          setFrame((n) => n + 1);
+          return;
+        }
         const { annotations, editing } = latest.current;
         const ids = alwaysShown(annotations, editing)
           .map(({ annotation }) => annotation.id)
           .join(" ");
         if (ids !== shownIds.current) setFrame((n) => n + 1);
       });
+    };
+    const rerender = () => schedule(true);
+    const scrolled = () => schedule(false);
     const unsubscribe = subscribeNoteAnchors(rerender);
     window.addEventListener("scroll", scrolled, {
       capture: true,
@@ -873,6 +1098,9 @@ export function AnnotationHoverCard({
   const always = alwaysShow
     ? alwaysShown(annotations, editor?.annotationId)
     : [];
+  const bubbleCardId = useId();
+  const positions = bubblePositions(always);
+  const bubble = useBubblePreview(positions, !!editor);
   shownIds.current = always.map(({ annotation }) => annotation.id).join(" ");
   const covered = new Set(always.map(({ annotation }) => annotation.id));
   const noted = (card: ReaderAnnotationTarget | null) =>
@@ -885,7 +1113,7 @@ export function AnnotationHoverCard({
   const chosen = clicked && activeAnnotation(annotations, clicked.ids);
   const clickedNotes = noted(chosen ? { ...clicked, ids: [chosen.id] } : null);
   // A clicked card replaces hover cards until it closes.
-  const notes = clickedNotes.length ? [] : noted(shown);
+  const notes = clickedNotes.length || bubble.id ? [] : noted(shown);
 
   // Page offsets are stored in card units so they keep their place on the
   // page across zoom levels. Reflowed text stores the card's place in the
@@ -936,6 +1164,7 @@ export function AnnotationHoverCard({
     onCard?.(annotation.id, card);
   };
   const edit = (annotation: Annotation, card: DOMRect) => {
+    bubble.reset();
     close();
     setDismissed(opened);
     // Editing opens above the annotation's first line, like its hover card;
@@ -1008,37 +1237,113 @@ export function AnnotationHoverCard({
   return (
     <>
       {always.map(
-        ({ annotation, scale, element, start, topRight, pane, container }) => {
-          const { at, box, text } = stored(annotation);
+        ({
+          annotation,
+          scale,
+          element,
+          start,
+          topRight,
+          pane,
+          container,
+          textMarker,
+        }) => {
+          const { id } = annotation;
+          const position = positions.get(id);
+          const expanded = bubble.id === id;
+          const button = expanded
+            ? Array.from(
+                container.querySelectorAll<HTMLElement>(BUBBLE_SELECTOR),
+              ).find((el) => el.dataset.annotationBubble === id)
+            : null;
+          const showCard = !textMarker || expanded;
+          const { at, box, text } = showCard ? stored(annotation) : {};
           const placed = topRight && pane && text && inParagraph(pane, text);
+          const above = button ?? topRight;
           return (
-            <NoteCard
-              key={annotation.id}
-              notes={[annotation]}
-              place={
-                placed
-                  ? placed
-                  : topRight
-                    ? { topRight }
-                    : at
+            <Fragment key={id}>
+              {position &&
+                createPortal(
+                  <AnnotationBubble
+                    marker={textMarker?.element}
+                    style={
+                      {
+                        ...position,
+                        "--annotation-color": annotation.color,
+                      } as CSSProperties
+                    }
+                    data-annotation-bubble={id}
+                    aria-expanded={expanded}
+                    aria-controls={expanded ? bubbleCardId : undefined}
+                    onPointerEnter={(event) => {
+                      if (event.pointerType !== "touch" && !event.buttons)
+                        bubble.enter(id);
+                    }}
+                    onPointerLeave={() => bubble.leave(id)}
+                    onClick={() => bubble.toggle(id)}
+                    onKeyDown={(event) => {
+                      if (expanded && event.key === "Escape") {
+                        event.stopPropagation();
+                        bubble.dismiss();
+                      }
+                    }}
+                  />,
+                  container,
+                )}
+              {showCard && (
+                <NoteCard
+                  id={expanded ? bubbleCardId : undefined}
+                  notes={[annotation]}
+                  place={
+                    placed ||
+                    (at && !topRight
                       ? { element, ...at }
-                      : { above: start ?? element }
-              }
-              scale={scale}
-              size={box}
-              container={container}
-              opacity={opacity}
-              dismissible={false}
-              onEdit={edit}
-              onDelete={onDelete}
-              onMoved={(rect, size, dragged) =>
-                moved(annotation, rect, size, dragged)
-              }
-            />
+                      : above
+                        ? { topRight: above }
+                        : { above: start ?? element })
+                  }
+                  scale={scale}
+                  size={box}
+                  container={container}
+                  opacity={opacity}
+                  dismissible={expanded}
+                  keepOpenWithin={expanded ? BUBBLE_SELECTOR : undefined}
+                  onEdit={edit}
+                  onDelete={
+                    onDelete &&
+                    ((note) => {
+                      if (expanded) bubble.reset();
+                      onDelete(note);
+                    })
+                  }
+                  onMoved={(rect, size, dragged) =>
+                    moved(annotation, rect, size, dragged)
+                  }
+                  onDismiss={expanded ? bubble.dismiss : undefined}
+                  onPointerEnter={expanded ? () => bubble.enter(id) : undefined}
+                  onPointerLeave={expanded ? () => bubble.leave(id) : undefined}
+                  onInteractionChange={
+                    expanded
+                      ? (kind, active, hit) => {
+                          bubble.interact(
+                            kind,
+                            active,
+                            hit === undefined
+                              ? undefined
+                              : !!hit &&
+                                  (button?.contains(hit) === true ||
+                                    hit.closest("[data-annotation-preview]")
+                                      ?.id === bubbleCardId),
+                          );
+                        }
+                      : undefined
+                  }
+                />
+              )}
+            </Fragment>
           );
         },
       )}
-      {clicked && clickedNotes.length > 0 && (
+      {clicked && clickedNotes.length > 0 && !bubble.id && (
         <NoteCard
           key={`opened:${openedKey}`}
           notes={clickedNotes}

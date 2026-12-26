@@ -75,6 +75,14 @@ export class PDFAnnotationLayer {
         this.cardLayer.style.minWidth = width;
       return {
         rect,
+        textMarker: this.figures.has(id)
+          ? undefined
+          : {
+              point: { x: rect.left, y: rect.top + 5 },
+              element: end.page.querySelector<HTMLElement>(
+                `:scope > .neoread-note-marker[data-annotation-id="${CSS.escape(id)}"]`,
+              ),
+            },
         scale: factor > 0 ? factor / (96 / 72) : 1,
         element: end.anchor,
         start: end.start,

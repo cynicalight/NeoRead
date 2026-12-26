@@ -1002,11 +1002,12 @@ export class EPUBReaderAdapter implements ReaderAdapter {
   };
   /** Handles a reader click; whether it reached the block overlay. */
   private blockClick(event: MouseEvent) {
-    // Annotation cards sit in the reader's scroll pane and handle their own
-    // input, links included.
+    // Annotation bubbles and cards in the scroll pane handle their own input.
     if (
       event.target instanceof Element &&
-      event.target.closest("[data-annotation-preview]")
+      event.target.closest(
+        "[data-annotation-bubble], [data-annotation-preview]",
+      )
     )
       return false;
     const link =
@@ -1226,13 +1227,14 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       return;
     }
     const view = this.container.getBoundingClientRect();
-    const markers = this.noted.flatMap(({ range, color }) => {
+    const markers = this.noted.flatMap(({ id, range, color }) => {
       const rect = Array.from(range.getClientRects?.() ?? [])
         .filter((r) => r.width > 0 && r.height > 0)
         .at(-1);
       if (!rect) return [];
       const marker = document.createElement("span");
       marker.className = "neoread-note-marker";
+      marker.dataset.annotationId = id;
       marker.style.setProperty("--annotation-color", color);
       marker.style.left = `${rect.right - view.left + this.container.scrollLeft}px`;
       marker.style.top = `${rect.top - view.top + this.container.scrollTop}px`;
