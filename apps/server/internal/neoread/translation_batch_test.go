@@ -133,7 +133,7 @@ func TestTranslationRunsThreeBatchesAndSavesBeforeProviderCompletes(t *testing.T
 	m.Blocks[2].ID = "p1-b3"
 	m.Blocks[3].ID = "p1-b4"
 	for i := range m.Blocks {
-		m.Blocks[i].Text = strings.Repeat(fmt.Sprintf("段%d", i), 5001)
+		m.Blocks[i].Text = strings.Repeat(fmt.Sprintf("段%d", i), 5001) + "。"
 	}
 	started := make(chan string, 4)
 	released := make(chan struct{})
