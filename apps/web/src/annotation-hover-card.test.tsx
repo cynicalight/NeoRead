@@ -1074,6 +1074,79 @@ it("packs coincident bubbles and drops stale timers while moving between them", 
   expect(cards()[0].textContent).toContain("具体批注内容");
 });
 
+it("keeps a fixed note mounted while another bubble previews and closes", async () => {
+  const layer = pinAt("a", 1);
+  pinAt("b", 1, { layer });
+  await render(null, annotations, null, { alwaysShow: true });
+  await hoverBubble();
+  await act(async () => bubbleFor().click());
+  const fixed = cards()[0];
+  await pointer(bubbleFor(), "pointerout");
+  await hoverBubble("b");
+  expect(cards()).toHaveLength(2);
+  const preview = document.getElementById(
+    bubbleFor("b").getAttribute("aria-controls")!,
+  )!;
+  expect(preview.textContent).toContain("第二条批注");
+  expect(fixed.id).toBe(bubbleFor().getAttribute("aria-controls"));
+  expect(preview.id).not.toBe(fixed.id);
+  await pointer(bubbleFor("b"), "pointerout");
+  await pointer(preview, "pointerover");
+  await advance(400);
+  expect(cards()).toHaveLength(2);
+  await pointer(preview, "pointerout");
+  await advance(300);
+  expect(cards()).toHaveLength(1);
+  expect(cards()[0]).toBe(fixed);
+  await hoverBubble("b");
+  await press(bubbleFor("b"));
+  await pointer(bubbleFor("b"), "pointerout");
+  await advance(400);
+  expect(cards()).toHaveLength(2);
+  await press(bubbleFor("a"));
+  expect(cards()).toHaveLength(1);
+  expect(cards()[0].textContent).toContain("第二条批注");
+  await press(document.body);
+  expect(cards()).toHaveLength(0);
+});
+
+it.each(["drag", "resize"])(
+  "keeps A pinned after a %s on preview B",
+  async (gesture) => {
+    const layer = pinAt("a", 1);
+    pinAt("b", 1, { layer });
+    await render(null, annotations, null, { alwaysShow: true });
+    await press(bubbleFor("a"));
+    const fixed = cards()[0];
+    await hoverBubble("b");
+    const preview = document.getElementById(
+      bubbleFor("b").getAttribute("aria-controls")!,
+    )!;
+    await pointer(bubbleFor("b"), "pointerout");
+    await pointer(preview, "pointerover");
+    const handle =
+      gesture === "resize"
+        ? preview.querySelector('[data-resize="se"]')!
+        : preview;
+    preview.setPointerCapture = () => {};
+    await pointer(handle, "pointerdown");
+    await pointer(handle, "mousedown");
+    await act(async () =>
+      window.dispatchEvent(
+        new MouseEvent("pointermove", { clientX: 40, clientY: 20 }),
+      ),
+    );
+    await pointer(preview, "pointerout");
+    await advance(400);
+    expect(cards()).toHaveLength(2);
+    await act(async () => window.dispatchEvent(new MouseEvent("pointerup")));
+    await advance(300);
+    expect(move).toHaveBeenCalledWith("b", expect.anything());
+    expect(cards()).toHaveLength(1);
+    expect(cards()[0]).toBe(fixed);
+  },
+);
+
 it("opens on activation without hover and dismisses on Escape or an outside press", async () => {
   pinAt("a", 1);
   await render(null, annotations, null, { alwaysShow: true });

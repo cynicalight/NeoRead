@@ -11,6 +11,7 @@ import { defaultTheme } from "@neoread/core";
 import { api } from "@neoread/api";
 import { EPUBReaderAdapter } from "./epub-web";
 import { resolveEPUBLocation } from "./epub-web-location";
+import { subscribeNoteAnchors } from "./note-anchors";
 
 vi.mock("@neoread/api", () => ({
   api: { epubChapters: vi.fn(), epubChapter: vi.fn(), search: vi.fn() },
@@ -668,6 +669,52 @@ it.each(["font", "width"])(
     expect(host.scrollTop).toBe(905);
   },
 );
+
+it("notifies note anchor subscribers after rebuilding EPUB markers on resize", async () => {
+  let resize: ResizeObserverCallback | undefined;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        resize = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  await open();
+  await reader.highlight([
+    {
+      id: "mark",
+      kind: "highlight",
+      color: "#e6b94c",
+      note: "A note",
+      quote: "Same words",
+      location: {
+        type: "epub",
+        href: "a.xhtml",
+        blockId: "a",
+        start: 12,
+        end: 22,
+      },
+    } as Annotation,
+  ]);
+  const selector = '.neoread-note-marker[data-annotation-id="mark"]';
+  const original = host.querySelector(selector);
+  expect(original).not.toBeNull();
+  const onChange = vi.fn(() => host.querySelector(selector));
+  const unsubscribe = subscribeNoteAnchors(onChange);
+  try {
+    await reader.setTheme({ ...defaultTheme, fontSize: 1.4 });
+    resize!([], {} as ResizeObserver);
+    const replacement = host.querySelector(selector);
+    expect(replacement).not.toBeNull();
+    expect(replacement).not.toBe(original);
+    expect(onChange).toHaveReturnedWith(replacement);
+  } finally {
+    unsubscribe();
+  }
+});
 
 it("defers reading reports until a width resize settles", async () => {
   let resize: ResizeObserverCallback | undefined;

@@ -43,6 +43,7 @@ import {
 } from "./epub-web-location";
 import { EPUBBlockOverlay, epubBlockRect } from "./epub-block-focus";
 import { epubOrderKey } from "./card-blocks";
+import { noteAnchorsChanged } from "./note-anchors";
 import "./epub-web.css";
 import { t } from "../i18n";
 
@@ -1223,6 +1224,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       if (layer.parentElement) {
         layer.replaceChildren();
         layer.remove();
+        noteAnchorsChanged();
       }
       return;
     }
@@ -1241,14 +1243,19 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       return [marker];
     });
     if (!markers.length) {
-      layer.replaceChildren();
-      layer.remove();
+      if (layer.parentElement) {
+        layer.replaceChildren();
+        layer.remove();
+        noteAnchorsChanged();
+      }
       return;
     }
     layer.className = "epub-web-note-layer";
     layer.setAttribute("aria-hidden", "true");
     layer.replaceChildren(...markers);
     if (layer.parentElement !== this.container) this.container.append(layer);
+    // Bubbles use the new marker element as well as its updated geometry.
+    noteAnchorsChanged();
   }
   async focusEPUBLocations(locations: EPUBLocation[]) {
     // Every pointer, wheel and key input clears focus; most have none to clear.
