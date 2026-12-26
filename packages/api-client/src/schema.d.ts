@@ -924,6 +924,262 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/documents/{id}/reading-links": {
+        parameters: {
+            query: {
+                lang: "zh" | "en";
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query: {
+                    lang: "zh" | "en";
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Cached links or null if not generated for this map */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReadingLink"][] | null;
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query: {
+                    lang: "zh" | "en";
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Connect map points using verified excerpt indexes */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReadingLink"][];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/documents/{id}/reading-map": {
+        parameters: {
+            query: {
+                lang: "zh" | "en";
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query: {
+                    lang: "zh" | "en";
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Cached branches or an empty array if the paper or insights changed */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReadingBranch"][];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query: {
+                    lang: "zh" | "en";
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Group saved insights by argument, reusing an unchanged map */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReadingBranch"][];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/documents/{id}/reading-levels": {
+        parameters: {
+            query: {
+                lang: "zh" | "en";
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query: {
+                    lang: "zh" | "en";
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Cached levels for unchanged paragraphs */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReadingLevel"][];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query: {
+                    lang: "zh" | "en";
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ReadingLevelParagraph"][];
+                };
+            };
+            responses: {
+                /** @description Generate and save levels for one batch of verified PDF paragraphs */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReadingLevel"][];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/documents/{id}/overview": {
         parameters: {
             query?: never;
@@ -7851,6 +8107,43 @@ export interface components {
             kind: "file" | "link";
             size: number;
         };
+        EvidenceAnchor: {
+            blockId: string;
+            /** @description Zero-based index into the saved paragraph evidence */
+            index: number;
+        };
+        ReadingLink: {
+            from: components["schemas"]["EvidenceAnchor"];
+            to: components["schemas"]["EvidenceAnchor"];
+            /** @enum {string} */
+            kind: "support" | "limit" | "contrast" | "extend";
+            reason: string;
+        };
+        ReadingBranch: {
+            title: string;
+            points: {
+                title: string;
+                summary: string;
+                /** @description Original paragraph block IDs in reading order */
+                sources: string[];
+            }[];
+        };
+        ReadingLevelParagraph: {
+            blockId: string;
+            sentences: string[];
+        };
+        ReadingLevel: {
+            blockId: string;
+            source: string;
+            evidence: string[];
+            /** @description Zero-based source sentence indexes in evidence order. Absent on older saved results. */
+            evidenceIndexes?: number[];
+            /** @enum {string} */
+            role: "background" | "question" | "method" | "result" | "limitation" | "other";
+            topic: string;
+            takeaway: string;
+            reason: string;
+        };
         OverviewContent: {
             summary: string;
             findings: {
@@ -7976,6 +8269,18 @@ export interface components {
                 points: number[];
                 /** @description Stroke width in points. */
                 width: number;
+            };
+            level?: {
+                /** @enum {unknown} */
+                detail: "brief" | "key" | "point" | "topic";
+                /** @enum {unknown} */
+                side: "source" | "target";
+                ranges: {
+                    blockId: string;
+                    start: number;
+                    end: number;
+                    text: string;
+                }[];
             };
             sourceAnchors?: {
                 blockId: string;
@@ -8565,6 +8870,16 @@ export interface components {
             translationPrompt?: string;
             /** @description Translation effort by provider and model ID. Defaults to medium. */
             translationEfforts?: {
+                [key: string]: {
+                    [key: string]: components["schemas"]["ReasoningEffort"];
+                };
+            };
+            /** @description Paper insights model by provider. Empty follows the chat model and effort. */
+            readingLevelModels?: {
+                [key: string]: string;
+            };
+            /** @description Reasoning effort by provider and explicitly selected paper insights model. */
+            readingLevelEfforts?: {
                 [key: string]: {
                     [key: string]: components["schemas"]["ReasoningEffort"];
                 };

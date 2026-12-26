@@ -28,22 +28,28 @@ import { ProviderIcon } from "./ProviderIdentity";
 import { t } from "./i18n";
 
 const AUTO = "__auto__";
-const tasks = (): [ModelTask, string][] => [
+type SettingTask = ModelTask | "readingLevels";
+const tasks = (): [SettingTask, string][] => [
   ["chat", t("问答")],
   ["translation", t("翻译")],
+  ["readingLevels", t("分层提炼")],
 ];
 // Only the API agent sends images to a separately chosen model.
-const apiTasks = (): [ModelTask, string][] => [
+const apiTasks = (): [SettingTask, string][] => [
   ...tasks(),
   ["vision", t("图片")],
 ];
 const fields = {
   chat: { models: "models", efforts: "efforts" },
   translation: { models: "translationModels", efforts: "translationEfforts" },
+  readingLevels: {
+    models: "readingLevelModels",
+    efforts: "readingLevelEfforts",
+  },
   vision: { models: "visionModels", efforts: "visionEfforts" },
 } as const;
 
-export function taskChoice(config: AIConfig, task: ModelTask) {
+export function taskChoice(config: AIConfig, task: SettingTask) {
   const provider = config.primary;
   const model = config[fields[task].models]?.[provider] ?? "";
   const effort = config[fields[task].efforts]?.[provider]?.[model] ?? "medium";
@@ -135,7 +141,7 @@ export function TaskModels({
       setAIModelSaving(false);
     }
   };
-  const chooseModel = (task: ModelTask, value: string) =>
+  const chooseModel = (task: SettingTask, value: string) =>
     save((latest) => {
       const key = fields[task].models;
       return {
@@ -144,7 +150,7 @@ export function TaskModels({
       };
     });
   const chooseEffort = (
-    task: ModelTask,
+    task: SettingTask,
     model: string,
     value: ReasoningEffort,
   ) =>
@@ -173,9 +179,16 @@ export function TaskModels({
     <div className="flex flex-col gap-2">
       {(provider === "api" ? apiTasks() : tasks()).map(([task, label]) => {
         const { model, effort } = taskChoice(config, task);
-        const usable = usableModels(provider, models, task);
-        const recommended = selectedAgentModel(usable, "", task);
-        const current = model ? selectedAgentModel(models, model, task) : null;
+        const insights = task === "readingLevels";
+        const follow = insights && !model;
+        const capability = insights ? "chat" : task;
+        const usable = usableModels(provider, models, capability);
+        const recommended = insights
+          ? undefined
+          : selectedAgentModel(usable, "", capability);
+        const current = model
+          ? selectedAgentModel(models, model, capability)
+          : null;
         // API choices list only models that passed this task's check.
         const unavailable =
           provider === "api" &&
@@ -186,13 +199,14 @@ export function TaskModels({
           !loading &&
           !error &&
           usable.length === 0;
-        const defaultLabel =
-          recommended?.name ??
-          (!empty
-            ? t("默认模型")
-            : provider === "api" && untested
-              ? t("等待检测")
-              : t("无可用模型"));
+        const defaultLabel = insights
+          ? t("跟随问答")
+          : (recommended?.name ??
+            (!empty
+              ? t("默认模型")
+              : provider === "api" && untested
+                ? t("等待检测")
+                : t("无可用模型")));
         const effortInfo = (
           current ??
           recommended ??
@@ -253,7 +267,7 @@ export function TaskModels({
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent align="start" alignItemWithTrigger={false}>
-                  {!recommended && !empty && (
+                  {(insights || (!recommended && !empty)) && (
                     <SelectItem value={AUTO} label={defaultLabel}>
                       {defaultLabel}
                     </SelectItem>
@@ -282,7 +296,11 @@ export function TaskModels({
               <Select
                 value={effort}
                 disabled={
-                  disabled || saving || fixedEffort || (empty && !current)
+                  disabled ||
+                  saving ||
+                  follow ||
+                  fixedEffort ||
+                  (empty && !current)
                 }
                 onValueChange={(value) =>
                   value && void chooseEffort(task, model, value)
@@ -293,7 +311,11 @@ export function TaskModels({
                   aria-label={t("{{label}}思考强度", { label })}
                 >
                   <SelectValue>
-                    {fixedEffort ? t("固定／自动") : effortLabel(effort)}
+                    {follow
+                      ? t("跟随问答")
+                      : fixedEffort
+                        ? t("固定／自动")
+                        : effortLabel(effort)}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent>

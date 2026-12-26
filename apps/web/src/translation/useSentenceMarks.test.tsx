@@ -859,6 +859,16 @@ it.each(["epub", "pdf", "reflow"])(
         )?.[1],
       );
     };
+    if (format === "reflow") {
+      expect(await draw(t, "levels")).toEqual(["译句"]);
+      const row = host.querySelector("[data-translation-block]")!;
+      row.setAttribute("data-preview", "true");
+      await vi.advanceTimersByTimeAsync(40);
+      expect(
+        [...registry.keys()].some((key) => key.endsWith("highlight-5b9fe8")),
+      ).toBe(false);
+      row.removeAttribute("data-preview");
+    }
     expect(await draw(t, "translation")).toEqual(["译句"]);
     expect(await draw(t)).toEqual(["译句", "Original sentence."]);
     const selector =

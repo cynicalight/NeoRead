@@ -10,7 +10,7 @@ import {
 } from "../readers/selection-context";
 import { texText } from "../chat/tex-text";
 import { clipRange, textOffset } from "./dom-ranges";
-import { compact, needsSpace, sentenceNodes } from "./reflow";
+import { compact, needsSpace, sentenceNodes, sentenceText } from "./reflow";
 import { restoredSelection, restoredSpan } from "./reflow-alignment";
 
 /**
@@ -32,11 +32,21 @@ export function reflowSourceSelection(
     const block = blocks.find((b) => b.id === node.dataset.reflowSource);
     if (!block) continue;
     const row = translations?.get(block.id);
-    if (row?.group) {
+    const excerpts = node.hasAttribute("data-excerpts");
+    if (row?.group || excerpts) {
       for (const sentence of sentenceNodes(node)) {
         if (!range.intersectsNode(sentence)) continue;
-        const parts =
-          row.sentences[Number(sentence.dataset.sourceSentence)]?.parts;
+        // An excerpt is one physical slice, even when translation joins
+        // several blocks. Align rendered formulas against the raw quote.
+        const parts = excerpts
+          ? [
+              {
+                blockId: block.id,
+                text: sentenceText(sentence).trimEnd(),
+                start: Number(sentence.dataset.sourceStart),
+              },
+            ]
+          : row?.sentences[Number(sentence.dataset.sourceSentence)]?.parts;
         if (!parts) continue;
         const clipped = clipRange(sentence, range);
         const start = compact(
@@ -62,8 +72,16 @@ export function reflowSourceSelection(
           if (first === undefined || last === undefined) return;
           const a = part.start + first,
             b = part.start + last + 1;
-          const text = member.text.trim();
-          const prev = anchors.at(-1);
+          const text = excerpts ? member.text : member.text.trim();
+          if (
+            excerpts &&
+            (!Number.isInteger(part.start) ||
+              part.start < 0 ||
+              !text.startsWith(part.text, part.start))
+          )
+            return;
+          // Never include the omitted text between separate excerpts.
+          const prev = excerpts ? undefined : anchors.at(-1);
           if (prev?.blockId === member.id && prev.start !== undefined) {
             prev.end = b;
             prev.source = text.slice(prev.start, b);

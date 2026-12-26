@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { api, type ReadingLevel } from "@neoread/api";
 import { copyText } from "../chat/clipboard";
 import { blockActionsHold } from "../BlockActions";
 import { useReaderStore } from "../store";
@@ -30,17 +31,14 @@ const fixture = vi.hoisted(() => ({
   setReadingMode: undefined as ((mode: ReadingMode) => void) | undefined,
   ready: undefined as ReaderAdapter | undefined,
   translations: [] as TranslationBlock[],
-  push: undefined as
-    | ((
-        event:
-          | { event: "snapshot"; data: TranslationBlock[] }
-          | { event: "translation"; data: TranslationBlock },
-      ) => void)
-    | undefined,
+  push: undefined as Parameters<typeof api.translationStream>[2] | undefined,
   signal: undefined as AbortSignal | undefined,
 }));
 vi.mock("@neoread/api", () => ({
   api: {
+    readingLevels: vi.fn(async () => []),
+    readingMap: vi.fn(async () => []),
+    readingLinks: vi.fn(async () => null),
     assistance: vi.fn(async () => undefined),
     translationStream: vi.fn(
       async (
@@ -73,6 +71,12 @@ vi.mock("../chat/MessageMarkdown", () => ({
     citationBlockId?: string;
   }) => {
     const navigate = useContext(ReadingLinkNavigation);
+    if (content === "Models use $x$ in tests.")
+      return (
+        <p>
+          Models use <span data-tex="x">x</span> in tests.
+        </p>
+      );
     return (
       <p>
         {content === "如图三" ? (
@@ -135,6 +139,8 @@ vi.mock("../ReaderView", () => ({
     return <div>PDF 原文</div>;
   },
 }));
+import { levelAnnotationRanges } from "./level-annotations";
+import { pdfSourceMarkRanges } from "./pdf-source-marks";
 import { PDFReadingView } from "./PDFReadingView";
 import { EPUBBlockOverlay } from "../readers/epub-block-focus";
 let root: Root, host: HTMLDivElement;
@@ -187,6 +193,7 @@ function ControlledPDFReadingView({
     () => ({
       ...props.theme,
       textReflow:
+        readingMode === "levels" ||
         readingMode === "reflow" ||
         (readingMode === "source" && props.theme.sourceReflow === true),
     }),
@@ -363,6 +370,20 @@ it("uses repaired text for search and focuses the matching block", async () => {
   await act(async () => fixture.ready!.focusLocation!(results[0].location));
   expect(adapter.focusBlock).toHaveBeenCalledWith("p1-b1", "parallel");
   expect(adapter.flashReference).not.toHaveBeenCalled();
+});
+
+it("ignores PDF jumps beyond the last page before publishing progress", async () => {
+  adapter.getPageCount = () => 1;
+  try {
+    events.location.mockClear();
+    vi.mocked(adapter.goTo).mockClear();
+    await act(async () => fixture.ready!.next());
+    await act(async () => fixture.ready!.goTo({ type: "pdf", page: 192 }));
+    expect(events.location).not.toHaveBeenCalled();
+    expect(adapter.goTo).not.toHaveBeenCalled();
+  } finally {
+    delete adapter.getPageCount;
+  }
 });
 
 it("retains PDF.js search on pages without parsed blocks", async () => {
@@ -2812,7 +2833,10 @@ it("lets an explicit jump supersede the queued source viewport restore", async (
     expect(adapter.goTo).toHaveBeenCalledExactlyOnceWith(target);
     expect(adapter.discardSourceZoom).toHaveBeenCalledOnce();
     expect(adapter.restoreSourceZoom).not.toHaveBeenCalled();
-    expect(events.location).toHaveBeenLastCalledWith(target, expect.any(Number));
+    expect(events.location).toHaveBeenLastCalledWith(
+      target,
+      expect.any(Number),
+    );
   } finally {
     vi.useRealTimers();
   }
@@ -2890,4 +2914,1368 @@ it("keeps only the original and reflow for a first-language document", async () 
   ).toEqual(["原文", "重排"]);
   expect(host.textContent).not.toContain("翻译");
   expect(host.textContent).not.toContain("对照");
+});
+
+const levelExample: ReadingLevel = {
+  blockId: "p1-b1",
+  source: "First sentence. Second sentence.",
+  role: "result",
+  topic: "核心发现",
+  takeaway: "这是要点。",
+  reason: "这是依据。",
+  evidence: ["Second sentence."],
+};
+async function renderFoldablePaper(
+  searchResults: SearchResult[] = [],
+  mode: ReadingMode = "levels",
+  extra = 0,
+  annotations: ComponentProps<typeof PDFReadingView>["annotations"] = [],
+  source = levelExample.source,
+  supplements: PDFBlock[] = [],
+) {
+  const bounds = { x: 0.1, y: 0.25, width: 0.7, height: 0.2 };
+  await act(async () =>
+    root.render(
+      <ControlledPDFReadingView
+        guideHost={host}
+        document={{ id: "doc", type: "pdf", library: "papers" } as Document}
+        theme={defaultTheme}
+        annotations={annotations}
+        blocks={[
+          {
+            id: "p1-b1",
+            page: 1,
+            label: "text",
+            text: source,
+            bounds,
+          },
+          {
+            id: "p1-b2",
+            page: 1,
+            label: "text",
+            text: "A second paragraph. Some other text.",
+            bounds: { ...bounds, y: 0.65 },
+          },
+          ...Array.from({ length: extra }, (_, i) => ({
+            id: "p1-b" + (i + 3),
+            page: 1,
+            label: "text" as const,
+            text: "More evidence " + (i + 3) + ".",
+            bounds,
+          })),
+          ...supplements,
+        ]}
+        searchResults={searchResults}
+        events={events}
+        onReady={(a) => {
+          fixture.ready = a;
+        }}
+      />,
+    ),
+  );
+  await act(async () => fixture.setReadingMode!(mode));
+}
+it("keeps a single paragraph open in a folded paper, and uses original evidence and translations", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce([levelExample]);
+  await renderFoldablePaper();
+  const row = () =>
+    host.querySelector<HTMLElement>('[data-reflow-block="p1-b1"]')!;
+  expect(row().textContent).toContain(levelExample.takeaway);
+  const topic = host.querySelector<HTMLButtonElement>(
+    ".paper-topics button[data-role]",
+  )!;
+  expect(topic.textContent).toContain(levelExample.topic);
+  await act(async () => topic.click());
+  await click("简述");
+  expect(row().textContent).not.toContain("First sentence.");
+  expect(row().textContent).not.toContain("Second sentence.");
+  expect(row().textContent).toContain("第二句。");
+  await click("关键句");
+  expect(row().textContent).toContain(levelExample.reason);
+  await click("要点");
+  expect(row().textContent).toContain(levelExample.takeaway);
+  expect(row().textContent).not.toContain(levelExample.reason);
+  await click("主题");
+  expect(row().textContent).toContain(levelExample.topic);
+  await click("看原句");
+  expect(row().textContent).toContain("Second sentence.");
+  await act(async () =>
+    row().querySelector<HTMLElement>(".level-takeaway")!.click(),
+  );
+  expect(row().querySelector("[data-reflow-source]")).toBeNull();
+  expect(row().textContent).toContain("第一句。");
+  expect(row().textContent).not.toContain("Second sentence.");
+  expect(host.querySelectorAll(".level-paragraph[data-open]")).toHaveLength(1);
+  await click("收起此段");
+  expect(row().textContent).toContain(levelExample.topic);
+  await click("全文");
+  expect(row().textContent).toContain("第一句。");
+  await click("切换到原文");
+  expect(row().textContent).toContain("First sentence.");
+  expect(row().textContent).not.toContain("第一句。");
+  await click("关键句");
+  expect(row().textContent).not.toContain(levelExample.takeaway);
+  await click("切换到译文");
+  expect(row().textContent).toContain(levelExample.takeaway);
+  expect(api.readingLevels).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(api.readingLevels).mock.calls[0]).toHaveLength(3);
+  expect(api.translate).not.toHaveBeenCalled();
+});
+it("explains all six paragraph colors from the sidebar in full and brief reading", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce([levelExample]);
+  await renderFoldablePaper();
+  for (const mode of ["全文", "简述"]) {
+    await click(mode);
+    expect(host.querySelector(".reading-levels .level-legend")).toBeNull();
+    await click("颜色说明");
+    expect(
+      Array.from(
+        document.querySelectorAll(".topic-legend [data-role]"),
+        (el) => el.textContent,
+      ),
+    ).toEqual(["背景", "研究问题", "方法", "结果", "局限", "其他"]);
+    await click("颜色说明");
+  }
+  expect(
+    host.querySelector(".paper-topics [data-role]")?.getAttribute("title"),
+  ).toContain("结果");
+});
+
+it("highlights only the selected topic and its paragraph, renewing the cue on repeated clicks", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce([
+    levelExample,
+    {
+      ...levelExample,
+      blockId: "p1-b2",
+      source: "A second paragraph. Some other text.",
+      role: "method",
+      topic: "实验分析",
+    },
+  ]);
+  await renderFoldablePaper();
+  await click("全文");
+  const topics = host.querySelectorAll<HTMLButtonElement>(
+    ".paper-topics button[data-role]",
+  );
+  const destination = () => host.querySelectorAll("[data-topic-destination]");
+  vi.useFakeTimers();
+  try {
+    await act(async () => topics[0].click());
+    expect(topics[0].getAttribute("aria-current")).toBe("location");
+    expect(destination()[0]?.getAttribute("data-reflow-block")).toBe("p1-b1");
+    await act(async () => topics[1].click());
+    expect(topics[0].hasAttribute("aria-current")).toBe(false);
+    expect(topics[1].getAttribute("aria-current")).toBe("location");
+    expect(destination()).toHaveLength(1);
+    expect(destination()[0].getAttribute("data-reflow-block")).toBe("p1-b2");
+    expect(destination()[0].getAttribute("data-role")).toBe("method");
+    await act(async () => vi.advanceTimersByTimeAsync(1600));
+    await act(async () => topics[1].click());
+    await act(async () => vi.advanceTimersByTimeAsync(1600));
+    expect(destination()).toHaveLength(1);
+    await act(async () => vi.advanceTimersByTimeAsync(1600));
+    expect(destination()).toHaveLength(0);
+    expect(topics[1].hasAttribute("aria-current")).toBe(false);
+    expect(
+      host.querySelector(".level-paper")?.getAttribute("data-detail"),
+    ).toBe("full");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps the footnote group accessible when its first note is a search hit", async () => {
+  const notes = ["First note", "Other note"].map((text, i) => ({
+    id: "note-" + i,
+    page: 1,
+    label: "footnote",
+    text,
+    bounds: { x: 0.1, y: 0.8 + i * 0.05, width: 0.7, height: 0.04 },
+  }));
+  const render = (hits: SearchResult[] = []) =>
+    renderFoldablePaper(hits, "levels", 0, [], levelExample.source, notes);
+  await render();
+  await click("要点");
+  await render(await fixture.ready!.search("First note"));
+  expect(host.textContent).toContain("First note");
+  await click("脚注");
+  expect(host.textContent).toContain("Other note");
+  await click("脚注");
+  expect(host.textContent).toContain("First note");
+  expect(host.textContent).not.toContain("Other note");
+});
+
+it("ignores stale AI rows and keeps search matches visible without generation", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce([
+    { ...levelExample, source: "Changed source." },
+  ]);
+  await renderFoldablePaper();
+  await click("要点");
+  expect(host.textContent).not.toContain(levelExample.takeaway);
+  const matches = await fixture.ready!.search("First");
+  await renderFoldablePaper(matches);
+  expect(
+    host.querySelector('[data-reflow-block="p1-b1"] [data-reflow-source]')
+      ?.textContent,
+  ).toContain("First sentence.");
+  const other = host.querySelector('[data-reflow-block="p1-b2"]')!;
+  expect(other.textContent).toContain("暂无对应译文，查看原文");
+  expect(other.textContent).not.toContain("A second paragraph.");
+  await click("暂无对应译文，查看原文");
+  expect(other.textContent).toContain("A second paragraph.");
+  await click("收起原文");
+  expect(other.textContent).not.toContain("A second paragraph.");
+  expect(api.readingLevels).toHaveBeenCalledTimes(1);
+});
+it("only sends missing paragraphs on explicit generation", async () => {
+  vi.mocked(api.readingLevels)
+    .mockResolvedValueOnce([levelExample])
+    .mockResolvedValueOnce([
+      {
+        ...levelExample,
+        blockId: "p1-b2",
+        source: "A second paragraph. Some other text.",
+        takeaway: "新要点。",
+        evidence: ["Some other text."],
+      },
+    ]);
+  await renderFoldablePaper();
+  await click("要点");
+  await click("AI 提炼");
+  expect(api.readingLevels).toHaveBeenCalledTimes(1);
+  const start = Array.from(document.querySelectorAll("button")).find(
+    (b) => b.textContent === "继续提炼",
+  );
+  expect(start).toBeTruthy();
+  await act(async () => start!.click());
+  expect(api.readingLevels).toHaveBeenLastCalledWith(
+    "doc",
+    "zh",
+    expect.any(AbortSignal),
+    [
+      {
+        blockId: "p1-b2",
+        sentences: ["A second paragraph. ", "Some other text."],
+      },
+    ],
+  );
+  expect(host.textContent).toContain("新要点。");
+  await click("关键句");
+  expect(api.readingLevels).toHaveBeenCalledTimes(2);
+});
+it("keeps generation progress when reading in full and can stop without losing earlier results", async () => {
+  vi.mocked(api.readingLevels)
+    .mockResolvedValueOnce([levelExample])
+    .mockImplementationOnce(
+      (_doc, _lang, signal) =>
+        new Promise((_, reject) => {
+          signal!.addEventListener("abort", () => reject(new Error("stopped")));
+        }),
+    );
+  const action = (label: string) =>
+    Array.from(document.querySelectorAll("button")).find(
+      (b) => b.textContent === label,
+    )!;
+  await renderFoldablePaper();
+  await click("要点");
+  await click("AI 提炼");
+  await act(async () => action("继续提炼").click());
+  await click("全文");
+  expect(host.textContent).toContain("1/2");
+  expect(host.querySelector(".level-paragraph")).toBeNull();
+  await click("AI 提炼");
+  await act(async () => action("停止提炼").click());
+  expect(vi.mocked(api.readingLevels).mock.calls[1][2]?.aborted).toBe(true);
+  await click("要点");
+  expect(host.textContent).toContain(levelExample.takeaway);
+  expect(api.readingLevels).toHaveBeenCalledTimes(2);
+});
+
+it("keeps translation previews in the shared reflow and full-text rows", async () => {
+  await renderFoldablePaper([], "reflow");
+  const saved = fixture.translations[0];
+  await act(async () =>
+    fixture.push!({
+      event: "preview",
+      data: {
+        ...saved,
+        sequence: 1,
+        sentences: [{ source: "First sentence.", target: "临时译文" }],
+      },
+    }),
+  );
+  const preview = () => host.querySelector("[data-preview]")?.textContent;
+  expect(preview()).toBe("临时译文");
+  await click("分层阅读");
+  await click("全文");
+  expect(preview()).toBe("临时译文");
+  await act(async () => fixture.push!({ event: "translation", data: saved }));
+  expect(preview()).toBeUndefined();
+  expect(host.textContent).toContain("第一句。");
+});
+
+it("opens levels from the guide without changing the bilingual reflow toolbar", async () => {
+  await renderFoldablePaper([], "reflow");
+  const row = () => host.querySelector('[data-reflow-block="p1-b1"]')!;
+  expect(host.querySelector(".reading-levels")).toBeNull();
+  expect(row().textContent).toContain("First sentence.");
+  expect(row().textContent).toContain("第一句。");
+  expect(api.readingLevels).not.toHaveBeenCalled();
+  const count = fixture.mounts;
+  expect(host.querySelectorAll('[role="tab"]')).toHaveLength(4);
+  await click("分层阅读");
+  expect(host.querySelector(".level-paper")).not.toBeNull();
+  expect(row().textContent).not.toContain("First sentence.");
+  await click("重排");
+  expect(host.querySelector(".level-paper")).toBeNull();
+  expect(row().textContent).toContain("First sentence.");
+  expect(row().textContent).toContain("第一句。");
+  expect(fixture.mounts).toBe(count);
+});
+
+it("keeps folded marks on their own text and returns to the annotated layer from PDF", async () => {
+  vi.mocked(api.readingLevels)
+    .mockResolvedValueOnce([levelExample])
+    .mockResolvedValueOnce([levelExample]);
+  await renderFoldablePaper();
+  await click("要点");
+  const node = host.querySelector(".level-takeaway")!;
+  const text = document
+    .createTreeWalker(node, NodeFilter.SHOW_TEXT)
+    .nextNode()!;
+  const range = document.createRange();
+  range.setStart(text, 2);
+  range.setEnd(text, 4);
+  Object.assign(range, {
+    getBoundingClientRect: () => new DOMRect(20, 50, 80, 20),
+  });
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  events.selection.mockClear();
+  await act(async () =>
+    node.dispatchEvent(new MouseEvent("pointerup", { bubbles: true })),
+  );
+  const selection = events.selection.mock.lastCall?.[0];
+  expect(selection?.text).toBe("要点");
+  expect(selection.location).toMatchObject({
+    type: "pdf",
+    page: 1,
+    level: {
+      detail: "point",
+      side: "target",
+      ranges: [{ blockId: "p1-b1", start: 2, end: 4 }],
+    },
+  });
+  expect(selection.location.translation).toBeUndefined();
+  expect(selection.location.sourceAnchors).toBeUndefined();
+  await act(async () => fixture.setReadingMode!("source"));
+  await act(async () => fixture.ready!.jumpToAnnotation!(selection.location));
+  expect(host.querySelector(".level-paper")?.getAttribute("data-detail")).toBe(
+    "point",
+  );
+  expect(host.querySelector(".level-takeaway")?.textContent).toBe(
+    levelExample.takeaway,
+  );
+});
+
+it("keeps physical paragraphs separate in levels when translations join them", async () => {
+  const owner = fixture.translations[0];
+  const group = { generation: "joined", members: ["p1-b1", "p1-b2"] };
+  owner.group = group;
+  owner.sentences.push({
+    source: "A second paragraph. Some other text.",
+    target: "第二段。",
+  });
+  fixture.translations.push({
+    ...owner,
+    blockId: "p1-b2",
+    sentences: [],
+  });
+  await renderFoldablePaper();
+  await click("切换到原文");
+  await click("全文");
+  const rows = host.querySelectorAll("[data-reflow-source]");
+  expect(Array.from(rows, (r) => r.textContent?.trim())).toEqual([
+    levelExample.source,
+    "A second paragraph. Some other text.",
+  ]);
+  const selection = await selectPaper(rows[0], rows[1]);
+  expect(selection.location).toMatchObject({
+    sourceAnchors: [{ blockId: "p1-b1" }, { blockId: "p1-b2" }],
+  });
+});
+
+it("navigates an unparsed page only when the comparison PDF is visible", async () => {
+  await renderFoldablePaper();
+  const target = { type: "pdf" as const, page: 2 };
+  vi.mocked(adapter.goTo).mockClear();
+  await act(async () => fixture.ready!.goTo(target));
+  expect(adapter.goTo).not.toHaveBeenCalled();
+  await click("对照原文");
+  await act(async () => fixture.ready!.goTo(target));
+  expect(adapter.goTo).toHaveBeenCalledWith(target);
+  expect(events.location).toHaveBeenCalledWith(target, expect.any(Number));
+});
+
+it("shows the original PDF beside the active layer and follows the paragraph without remounting", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce([levelExample]);
+  await renderFoldablePaper();
+  await click("要点");
+  const mounts = fixture.mounts;
+  await click("对照原文");
+  expect(
+    host.querySelector(".translation-panes")?.getAttribute("data-mode"),
+  ).toBe("parallel");
+  expect(host.querySelector(".translation-source")?.hasAttribute("inert")).toBe(
+    false,
+  );
+  const row = host.querySelector<HTMLElement>('[data-reflow-block="p1-b1"]')!;
+  const isNear = vi.fn(() => false);
+  adapter.isNear = isNear;
+  try {
+    await act(async () =>
+      row.dispatchEvent(new MouseEvent("pointerover", { bubbles: true })),
+    );
+    expect(adapter.hoverBlock).toHaveBeenCalledWith("p1-b1");
+    expect(isNear).toHaveBeenCalledWith(
+      { type: "pdf", page: 1, x: expect.closeTo(0.45), y: 0.35 },
+      "point",
+    );
+    expect(adapter.followBlock).toHaveBeenCalledWith({
+      blockId: "p1-b1",
+      fraction: 0.5,
+    });
+  } finally {
+    delete adapter.isNear;
+  }
+  await click("关闭原文对照");
+  expect(
+    host.querySelector(".translation-panes")?.getAttribute("data-mode"),
+  ).toBe("translation");
+  expect(host.querySelector(".level-paper")?.getAttribute("data-detail")).toBe(
+    "point",
+  );
+  expect(fixture.mounts).toBe(mounts);
+});
+
+const allInsights = [
+  levelExample,
+  {
+    ...levelExample,
+    blockId: "p1-b2",
+    source: "A second paragraph. Some other text.",
+    topic: "另一项发现",
+    evidence: ["Some other text."],
+  },
+];
+const mapExample = [
+  {
+    title: "跨段比较",
+    points: [
+      {
+        title: "共同观察",
+        summary: "两个实验都观察到加速。",
+        sources: ["p1-b1", "p1-b2"],
+      },
+    ],
+  },
+];
+
+it("opens the map directly from the paper guide and keeps it in sync with the article", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce(allInsights);
+  await renderFoldablePaper([], "source");
+  const original = fixture.ready;
+  const active = () =>
+    host
+      .querySelector(".paper-guide-action[aria-pressed=true]")
+      ?.getAttribute("aria-label");
+  expect(active()).toBeUndefined();
+  expect(api.readingLevels).not.toHaveBeenCalled();
+  await click("思维导图");
+  expect(active()).toBe("思维导图");
+  expect(host.querySelector(".paper-map")).not.toBeNull();
+  await click("分层阅读");
+  expect(active()).toBe("分层阅读");
+  expect(host.querySelector(".paper-map")).toBeNull();
+  expect(
+    host.querySelector(".reading-levels [aria-label=思维导图]"),
+  ).toBeNull();
+  await click("要点");
+  await click("思维导图");
+  await click("返回正文");
+  expect(host.querySelector(".level-paper")?.getAttribute("data-detail")).toBe(
+    "point",
+  );
+  expect(active()).toBe("分层阅读");
+  await click("思维导图");
+  await click("原文");
+  expect(active()).toBeUndefined();
+  expect(host.querySelector(".paper-map")).toBeNull();
+  expect(fixture.ready).toBe(original);
+  expect(api.readingLevels).toHaveBeenCalledTimes(1);
+  expect(api.translate).not.toHaveBeenCalled();
+});
+
+it("keeps the map open next to the same PDF while inspecting source blocks", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce(allInsights);
+  vi.mocked(api.readingMap).mockResolvedValueOnce(mapExample);
+  await renderFoldablePaper();
+  const mounts = fixture.mounts;
+  await click("思维导图");
+  const map = host.querySelector(".paper-map")!;
+  expect(map.parentElement).toBe(
+    host.querySelector(".translation-document")!.parentElement,
+  );
+  expect(map.querySelector(".level-compare")).toBeTruthy();
+  await click("对照原文");
+  expect(
+    host.querySelector(".translation-panes")?.getAttribute("data-mode"),
+  ).toBe("parallel");
+  for (const mode of ["结构导图", "智能导图"]) {
+    await click(mode);
+    const leaf = host.querySelectorAll<HTMLButtonElement>(".map-leaf")[1];
+    await act(async () => leaf.focus());
+    expect(adapter.hoverBlock).toHaveBeenLastCalledWith("p1-b2");
+    await act(async () => leaf.click());
+    expect(host.querySelector(".paper-map")).toBeTruthy();
+  }
+  const canvas = host.querySelector(".map-canvas");
+  await click("关闭原文对照");
+  expect(host.querySelector(".map-canvas")).toBe(canvas);
+  expect(fixture.mounts).toBe(mounts);
+});
+
+it("keeps the structure usable while waiting for all paper insights", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce([levelExample]);
+  await renderFoldablePaper();
+  await click("思维导图");
+  await click("智能导图");
+  expect(host.querySelector(".map-prompt")?.textContent).toContain(
+    "完成 AI 提炼",
+  );
+  expect(api.readingMap).not.toHaveBeenCalled();
+  await click("结构导图");
+  expect(host.querySelectorAll(".map-leaf")).toHaveLength(2);
+});
+
+it("generates only on request and navigates through the original block anchors", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce(allInsights);
+  vi.mocked(api.readingMap)
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce(mapExample);
+  await renderFoldablePaper();
+  await click("思维导图");
+  await click("放大");
+  const scale = host.querySelector(".map-zoom")?.textContent;
+  await click("智能导图");
+  expect(api.readingMap).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(api.readingMap).mock.calls[0][3]).toBe(false);
+  await click("生成智能导图");
+  expect(vi.mocked(api.readingMap).mock.calls[1][3]).toBe(true);
+  expect(host.querySelector(".map-claim")?.textContent).toContain("观察到加速");
+  await click("结构导图");
+  expect(host.querySelector(".map-zoom")?.textContent).toBe(scale);
+  await click("智能导图");
+  const leaves = host.querySelectorAll<HTMLButtonElement>(".map-leaf");
+  expect(leaves).toHaveLength(2);
+  await act(async () => leaves[1].click());
+  expect(
+    host
+      .querySelector("[data-map-destination]")
+      ?.getAttribute("data-reflow-block"),
+  ).toBe("p1-b2");
+  expect(host.querySelector(".level-paper")?.getAttribute("data-detail")).toBe(
+    "key",
+  );
+  expect(api.readingMap).toHaveBeenCalledTimes(2);
+});
+
+const linkedBranches = [
+  {
+    title: "实验",
+    points: [
+      { title: "设置", summary: "实验条件", sources: ["p1-b1"] },
+      { title: "结论", summary: "实验结论", sources: ["p1-b2"] },
+    ],
+  },
+];
+const linkedPair = {
+  from: { blockId: "p1-b1", index: 0 },
+  to: { blockId: "p1-b2", index: 0 },
+  kind: "limit" as const,
+  reason: "实验条件限制结论的适用范围。",
+};
+it("opens a link on demand, swaps its focus and reveals the exact source excerpt", async () => {
+  fixture.translations.push({
+    blockId: "p1-b2",
+    sourceHash: "hash2",
+    status: "complete",
+    sentences: [
+      { source: "A second paragraph.", target: "第二段。" },
+      { source: "Some other text.", target: "其他内容。" },
+    ],
+  });
+  vi.mocked(api.readingLevels).mockResolvedValueOnce(allInsights);
+  vi.mocked(api.readingMap).mockResolvedValueOnce(linkedBranches);
+  vi.mocked(api.readingLinks)
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce([linkedPair]);
+  await renderFoldablePaper();
+  await act(async () =>
+    fixture.push!({ event: "snapshot", data: [...fixture.translations] }),
+  );
+  await click("思维导图");
+  expect(api.readingLinks).not.toHaveBeenCalled();
+  await click("证据链");
+  expect(api.readingLinks).toHaveBeenCalledTimes(1);
+  expect(api.readingLinks).toHaveBeenCalledWith(
+    "doc",
+    "zh",
+    expect.any(AbortSignal),
+    false,
+  );
+  await click("生成证据链");
+  expect(api.readingLinks).toHaveBeenLastCalledWith(
+    "doc",
+    "zh",
+    expect.any(AbortSignal),
+    true,
+  );
+  expect(host.querySelector(".chain-reason")?.textContent).toContain(
+    linkedPair.reason,
+  );
+  const quotes = () =>
+    Array.from(
+      host.querySelectorAll(".chain-quotes blockquote"),
+      (el) => el.textContent,
+    );
+  expect(quotes()).toEqual(["Second sentence.", "Some other text."]);
+  await click("查看译文");
+  expect(quotes()).toEqual(["第二句。", "其他内容。"]);
+  await click("查看原句");
+  expect(host.querySelector(".chain-peer")?.getAttribute("aria-label")).toBe(
+    "设置 限制 结论",
+  );
+  await click("以另一端为中心");
+  expect(host.querySelector(".chain-focus")?.textContent).toContain("实验结论");
+  expect(host.querySelector(".chain-peer")?.getAttribute("aria-label")).toBe(
+    "设置 限制 结论",
+  );
+  expect(quotes()).toEqual(["Second sentence.", "Some other text."]);
+  await act(async () =>
+    host
+      .querySelectorAll<HTMLButtonElement>(".chain-citation button")[1]
+      .click(),
+  );
+  expect(
+    host
+      .querySelector("[data-map-destination]")
+      ?.getAttribute("data-reflow-block"),
+  ).toBe("p1-b2");
+  expect(host.querySelector("[data-link-quote]")?.textContent?.trim()).toBe(
+    "Some other text.",
+  );
+  expect(api.readingLinks).toHaveBeenCalledTimes(2);
+});
+
+it("rejects stale link anchors and aborts generation when leaving the chain", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce(allInsights);
+  vi.mocked(api.readingMap).mockResolvedValueOnce(linkedBranches);
+  vi.mocked(api.readingLinks)
+    .mockResolvedValueOnce([
+      { ...linkedPair, to: { blockId: "p1-b2", index: 55 } },
+    ])
+    .mockResolvedValueOnce(null)
+    .mockImplementationOnce(() => new Promise(() => {}));
+  await renderFoldablePaper();
+  await click("思维导图");
+  await click("证据链");
+  expect(host.querySelector(".map-prompt")?.textContent).toContain("已变更");
+  expect(host.querySelector(".chain-peer")).toBeNull();
+  await click("结构导图");
+  await click("证据链");
+  await click("生成证据链");
+  await click("智能导图");
+  expect(vi.mocked(api.readingLinks).mock.calls[2][2].aborted).toBe(true);
+  expect(host.querySelector(".map-claim")?.textContent).toContain("实验条件");
+});
+
+it("moves through all cached links and returns to the selected map point", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce([
+    ...allInsights,
+    {
+      ...levelExample,
+      blockId: "p1-b3",
+      source: "More evidence 3.",
+      evidence: ["More evidence 3."],
+    },
+  ]);
+  vi.mocked(api.readingMap).mockResolvedValueOnce([
+    ...linkedBranches,
+    {
+      title: "补充实验",
+      points: [{ title: "消融", summary: "消融结果", sources: ["p1-b3"] }],
+    },
+  ]);
+  vi.mocked(api.readingLinks).mockResolvedValueOnce([
+    linkedPair,
+    {
+      ...linkedPair,
+      from: { blockId: "p1-b3", index: 0 },
+      kind: "support",
+      reason: "复现结果",
+    },
+  ]);
+  await renderFoldablePaper([], "levels", 1);
+  await click("思维导图");
+  await click("证据链");
+  expect(host.querySelectorAll(".chain-peer")).toHaveLength(2);
+  await click("对照原文");
+  expect(adapter.hoverBlock).toHaveBeenCalledWith("p1-b2");
+  await click("下一条关联");
+  expect(host.querySelector(".chain-reason")?.textContent).toContain(
+    "复现结果",
+  );
+  await click("以另一端为中心");
+  expect(adapter.hoverBlock).toHaveBeenCalledWith("p1-b3");
+  await click("在智能导图中查看");
+  expect(host.querySelector(".map-link-preview")?.textContent).toContain(
+    "复现结果",
+  );
+  expect(host.querySelectorAll(".map-node[data-linked]")).toHaveLength(2);
+  await click("关闭关联");
+  expect(host.querySelector(".map-claim")?.textContent).toContain("消融结果");
+  expect(api.readingLinks).toHaveBeenCalledTimes(1);
+});
+
+it("connects visible claims and preserves the selected link and expanded tree on a round trip", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce(allInsights);
+  vi.mocked(api.readingMap).mockResolvedValueOnce(linkedBranches);
+  vi.mocked(api.readingLinks).mockResolvedValueOnce([linkedPair]);
+  await renderFoldablePaper();
+  await click("思维导图");
+  await click("智能导图");
+  expect(host.querySelectorAll(".map-link-count")).toHaveLength(2);
+  expect(host.querySelector(".map-arc")?.getAttribute("data-kind")).toBe(
+    "limit",
+  );
+  expect(host.querySelectorAll(".map-leaf")).toHaveLength(1);
+  await click("结论 · 1 条关联");
+  expect(host.querySelector(".map-link-preview")?.textContent).toContain(
+    linkedPair.reason,
+  );
+  await click("关联依据");
+  expect(host.querySelector(".chain-focus")?.textContent).toContain("实验结论");
+  await click("智能导图");
+  expect(host.querySelector(".map-link-preview")?.textContent).toContain(
+    linkedPair.reason,
+  );
+  await click("关闭关联");
+  expect(host.querySelectorAll(".map-leaf")).toHaveLength(1);
+  expect(api.readingLinks).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(api.readingLinks).mock.calls[0][3]).toBe(false);
+});
+
+it("exposes only cited paragraphs in Topics and Points and opens their exact map pair", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce([
+    ...allInsights,
+    {
+      ...levelExample,
+      blockId: "p1-b3",
+      source: "More evidence 3.",
+      evidence: ["More evidence 3."],
+    },
+  ]);
+  vi.mocked(api.readingMap).mockResolvedValueOnce([
+    {
+      title: "实验",
+      points: [
+        { ...linkedBranches[0].points[0], sources: ["p1-b1", "p1-b3"] },
+        linkedBranches[0].points[1],
+      ],
+    },
+  ]);
+  vi.mocked(api.readingLinks).mockResolvedValueOnce([linkedPair]);
+  await renderFoldablePaper([], "levels", 1);
+  await click("要点");
+  expect(host.querySelectorAll(".level-links")).toHaveLength(2);
+  expect(
+    host.querySelector('[data-reflow-block="p1-b3"] .level-links'),
+  ).toBeNull();
+  await click("1 条关联");
+  const popup = () => document.querySelector(".level-link-list")!;
+  expect(popup().textContent).toContain(linkedPair.reason);
+  await act(async () =>
+    popup().querySelector<HTMLButtonElement>("[data-kind] button")!.click(),
+  );
+  expect(
+    host
+      .querySelector("[data-map-destination]")
+      ?.getAttribute("data-reflow-block"),
+  ).toBe("p1-b2");
+  expect(host.querySelector(".level-paper")?.getAttribute("data-detail")).toBe(
+    "point",
+  );
+  await click("主题");
+  await click("1 条关联");
+  await act(async () =>
+    popup()
+      .querySelector<HTMLButtonElement>('[aria-label="在智能导图中查看"]')!
+      .click(),
+  );
+  expect(host.querySelector(".map-link-preview")?.textContent).toContain(
+    linkedPair.reason,
+  );
+  expect(api.readingLinks).toHaveBeenCalledTimes(1);
+});
+
+it("remembers the selected argument independently of the current reading location", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce(allInsights);
+  vi.mocked(api.readingMap).mockResolvedValueOnce([
+    {
+      title: "实验",
+      points: [
+        { title: "一", summary: "对照实验", sources: ["p1-b1"] },
+        { title: "二", summary: "验证实验", sources: ["p1-b2"] },
+      ],
+    },
+  ]);
+  await renderFoldablePaper();
+  await click("思维导图");
+  await click("智能导图");
+  await act(async () =>
+    host
+      .querySelectorAll<HTMLButtonElement>(".map-section[data-claim]")[1]
+      .click(),
+  );
+  expect(host.querySelector(".map-claim")?.textContent).toBe("验证实验");
+  await click("结构导图");
+  await click("智能导图");
+  expect(host.querySelector(".map-claim")?.textContent).toBe("验证实验");
+  await click("定位阅读位置");
+  expect(host.querySelector(".map-claim")?.textContent).toBe("对照实验");
+});
+
+it("shares the saved map between Topics and Points without rewriting the paragraph", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce(allInsights);
+  vi.mocked(api.readingMap).mockResolvedValueOnce(mapExample);
+  await renderFoldablePaper();
+  expect(host.querySelector(".level-index")).toBeNull();
+  await click("主题");
+  await click("跨段归纳");
+  expect(document.querySelector(".level-arguments")?.textContent).toContain(
+    "共同观察",
+  );
+  await click("跨段归纳");
+  await click("要点");
+  expect(host.querySelector(".level-takeaway")?.textContent).toBe(
+    levelExample.takeaway,
+  );
+  await click("跨段归纳");
+  const point = document.querySelector<HTMLButtonElement>(
+    ".level-arguments button",
+  )!;
+  expect(point.textContent).toContain("观察到加速");
+  await act(async () => point.click());
+  expect(
+    host.querySelector("[data-selected].map-section")?.textContent,
+  ).toContain("共同观察");
+  expect(api.readingMap).toHaveBeenCalledTimes(1);
+});
+
+it("aborts an unfinished map and allows a retry after a failed generation", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce(allInsights);
+  vi.mocked(api.readingMap)
+    .mockResolvedValueOnce([])
+    .mockRejectedValueOnce(new Error("导图失败"))
+    .mockImplementationOnce(() => new Promise(() => {}));
+  await renderFoldablePaper();
+  await click("思维导图");
+  await click("智能导图");
+  await click("生成智能导图");
+  expect(host.querySelector(".map-prompt [role=alert]")?.textContent).toBe(
+    "导图失败",
+  );
+  await click("生成智能导图");
+  await click("停止生成");
+  expect(vi.mocked(api.readingMap).mock.calls[2][2].aborted).toBe(true);
+});
+
+it("typesets inline math in topic buttons and leaves prices alone", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce([
+    { ...levelExample, topic: "秩 $r$ 和 $W_q$ 的成本从 $10 到 $20" },
+  ]);
+  await renderFoldablePaper();
+  await click("思维导图");
+  await act(async () => vi.dynamicImportSettled());
+  const node = host.querySelector(".map-leaf")!;
+  expect(
+    Array.from(node.querySelectorAll("[data-tex]"), (el) =>
+      el.getAttribute("data-tex"),
+    ),
+  ).toEqual(["r", "W_q"]);
+  expect(node.textContent).toContain("从 $10 到 $20");
+});
+
+it("pages a long branch, opens the exact paragraph and restores its group", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce([levelExample]);
+  await renderFoldablePaper([], "levels", 9);
+  await click("思维导图");
+  const leaves = () => host.querySelectorAll<HTMLButtonElement>(".map-leaf");
+  expect(leaves().length).toBe(6);
+  await click("下一组");
+  expect(leaves().length).toBe(5);
+  expect(host.querySelector(".map-pager")?.textContent).toBe("2 / 2");
+  await act(async () => leaves()[4].click());
+  expect(
+    host
+      .querySelector("[data-map-destination]")
+      ?.getAttribute("data-reflow-block"),
+  ).toBe("p1-b11");
+  await click("思维导图");
+  expect(host.querySelector(".map-pager")?.textContent).toBe("2 / 2");
+  await click("上一组");
+  await click("定位阅读位置");
+  expect(host.querySelector(".map-pager")?.textContent).toBe("2 / 2");
+  expect(api.readingLevels).toHaveBeenCalledTimes(1);
+});
+
+it("reopens a topic at Key, preserving the map and the original PDF adapter", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce([levelExample]);
+  await renderFoldablePaper();
+  const original = fixture.ready;
+  await click("主题");
+  await click("思维导图");
+  const section = () => host.querySelector<HTMLButtonElement>(".map-section")!;
+  const leaf = () => host.querySelector<HTMLButtonElement>(".map-leaf");
+  expect(leaf()?.textContent).toContain(levelExample.topic);
+  expect(leaf()?.getAttribute("aria-current")).toBe("location");
+  expect(host.querySelector(".paper-map .level-ai")?.textContent).toContain(
+    "AI 1/2",
+  );
+  await click("AI 提炼");
+  expect(document.body.textContent).toContain("继续提炼");
+  expect(api.readingLevels).toHaveBeenCalledTimes(1);
+  await click("AI 提炼");
+  await click("放大");
+  const scale = host.querySelector(".map-zoom")?.textContent;
+  const viewport = host.querySelector<HTMLElement>(".map-viewport")!;
+  await act(async () => section().click());
+  expect(leaf()).toBeNull();
+  viewport.scrollTop = 82;
+  await click("返回正文");
+  expect(host.querySelector(".level-paper")?.getAttribute("data-detail")).toBe(
+    "topic",
+  );
+  await click("思维导图");
+  expect(section().getAttribute("aria-expanded")).toBe("false");
+  expect(host.querySelector(".map-zoom")?.textContent).toBe(scale);
+  expect(host.querySelector(".map-viewport")?.scrollTop).toBe(82);
+  await act(async () => section().click());
+  await act(async () => leaf()!.click());
+  expect(host.querySelector(".paper-map")).toBeNull();
+  expect(host.querySelector(".level-paper")?.getAttribute("data-detail")).toBe(
+    "key",
+  );
+  expect(host.textContent).toContain(levelExample.reason);
+  expect(events.location).toHaveBeenCalledWith(
+    expect.objectContaining({ reflowBlockId: "p1-b1" }),
+    expect.any(Number),
+  );
+  expect(fixture.ready).toBe(original);
+  expect(
+    host
+      .querySelector("[data-map-destination]")
+      ?.getAttribute("data-reflow-block"),
+  ).toBe("p1-b1");
+  await click("思维导图");
+  await act(async () => {
+    host
+      .querySelector(".map-viewport")!
+      .dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+  });
+  expect(host.querySelector(".paper-map")).toBeNull();
+  expect(api.readingLevels).toHaveBeenCalledTimes(1);
+});
+
+async function selectPaper(first: Element, last = first) {
+  const range = document.createRange();
+  range.setStart(first, 0);
+  range.setEnd(last, last.childNodes.length);
+  Object.assign(range, {
+    getBoundingClientRect: () => new DOMRect(10, 10, 100, 20),
+  });
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  await act(async () =>
+    last.dispatchEvent(new MouseEvent("pointerup", { bubbles: true })),
+  );
+  return fixture.ready!.getSelection()!;
+}
+
+it.each(["看原句", "暂无对应译文，查看原文"])(
+  "restores nonadjacent source marks from %s in the excerpt and original",
+  async (action) => {
+    const source = "First sentence. Omitted sentence. Second sentence.";
+    const evidence = ["First sentence.", "Second sentence."];
+    fixture.translations[0].sentences = [{ source, target: "合并译文。" }];
+    vi.mocked(api.readingLevels).mockResolvedValueOnce([
+      { ...levelExample, source, evidence },
+    ]);
+    await renderFoldablePaper([], "levels", 0, [], source);
+    await click(action === "看原句" ? "要点" : "简述");
+    await click(action);
+    const excerpt = host.querySelector(
+      '[data-reflow-block="p1-b1"] [data-reflow-source]',
+    );
+    expect(excerpt).toBeTruthy();
+    const selection = await selectPaper(excerpt!);
+    expect(selection.location).toMatchObject({
+      sourceAnchors: evidence.map((source) => ({ blockId: "p1-b1", source })),
+    });
+    const ranges = () =>
+      pdfSourceMarkRanges(
+        host,
+        { kind: "highlight", location: selection.location } as Parameters<
+          typeof pdfSourceMarkRanges
+        >[1],
+        [{ id: "p1-b1", page: 1, text: source } as PDFBlock],
+        adapter,
+      ).map((r) => r.toString().trim());
+    expect(ranges()).toEqual(evidence);
+    await click("切换到原文");
+    await click("全文");
+    expect(ranges()).toEqual(evidence);
+  },
+);
+
+it.each([
+  ["Models win. Models win.", "Models win.", "Models"],
+  [
+    "First sentence. Models use $x$ in tests.",
+    "Models use $x$ in tests.",
+    "Models",
+  ],
+  [
+    "First sentence. Models use $x$ in tests.",
+    "Models use $x$ in tests.",
+    "tests",
+  ],
+])(
+  "anchors the selected evidence in %s at %s (%s)",
+  async (source, quote, word) => {
+    const row = {
+      ...levelExample,
+      source,
+      evidence: [quote],
+      evidenceIndexes: [1],
+    };
+    vi.mocked(api.readingLevels).mockResolvedValueOnce([row]);
+    await renderFoldablePaper([], "levels", 0, [], source);
+    await click("要点");
+    await click("看原句");
+    const sentence = host.querySelector(
+      ".level-quotes [data-source-sentence]",
+    )!;
+    const walker = document.createTreeWalker(sentence, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    while (node && !node.textContent?.includes(word)) node = walker.nextNode();
+    const offset = node!.textContent!.indexOf(word);
+    const range = document.createRange();
+    range.setStart(node!, offset);
+    range.setEnd(node!, offset + word.length);
+    Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
+    window.getSelection()!.addRange(range);
+    await act(async () =>
+      sentence.dispatchEvent(new MouseEvent("pointerup", { bubbles: true })),
+    );
+    const { location } = fixture.ready!.getSelection()!;
+    expect(location).toMatchObject({
+      sourceAnchors: [
+        { text: source, start: source.lastIndexOf(word), source: word },
+      ],
+    });
+    const painted = pdfSourceMarkRanges(
+      host,
+      { kind: "highlight", location } as Parameters<
+        typeof pdfSourceMarkRanges
+      >[1],
+      [{ id: "p1-b1", page: 1, text: source } as PDFBlock],
+      adapter,
+    );
+    expect(painted.map((r) => r.toString())).toEqual([word]);
+  },
+);
+
+it("keeps a repeated word in the original evidence sentence when switching to full text", async () => {
+  const source = "Models need data. Models improve models.";
+  const evidence = ["Models improve models."];
+  fixture.translations[0].sentences = [{ source, target: "合并译文。" }];
+  vi.mocked(api.readingLevels).mockResolvedValueOnce([
+    { ...levelExample, source, evidence },
+  ]);
+  await renderFoldablePaper([], "levels", 0, [], source);
+  await click("要点");
+  await click("看原句");
+  const sentence = host.querySelector(".level-quotes [data-source-sentence]")!;
+  const range = document.createRange();
+  range.setStart(sentence.firstChild!, 0);
+  range.setEnd(sentence.firstChild!, 6);
+  Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
+  window.getSelection()!.addRange(range);
+  await act(async () =>
+    sentence.dispatchEvent(new MouseEvent("pointerup", { bubbles: true })),
+  );
+  const { location } = fixture.ready!.getSelection()!;
+  const ranges = () =>
+    pdfSourceMarkRanges(
+      host,
+      { kind: "highlight", location } as Parameters<
+        typeof pdfSourceMarkRanges
+      >[1],
+      [{ id: "p1-b1", page: 1, text: source } as PDFBlock],
+      adapter,
+    );
+  expect(ranges()[0].toString()).toBe("Models");
+  await click("切换到原文");
+  await click("全文");
+  const prefix = document.createRange();
+  prefix.selectNodeContents(host.querySelector("[data-reflow-source]")!);
+  prefix.setEnd(ranges()[0].startContainer, ranges()[0].startOffset);
+  expect(prefix.toString()).toBe("Models need data. ");
+});
+
+it("keeps mixed folded and expanded selection text in reading order", async () => {
+  await renderFoldablePaper();
+  await click("切换到原文");
+  await click("要点");
+  await click("展开此段");
+  const first = host.querySelector("[data-reflow-source]")!;
+  const last = host.querySelector("[data-level-excerpt]")!;
+  const selection = await selectPaper(first, last);
+  expect(selection.text).toBe(
+    [first, last].map((node) => node.textContent!.trim()).join("\n\n"),
+  );
+  expect(selection.parts).toHaveLength(2);
+});
+
+async function renderBilingualPaper() {
+  await renderFoldablePaper();
+  await act(async () =>
+    fixture.push!({
+      event: "translation",
+      data: {
+        blockId: "p1-b2",
+        sourceHash: "hash2",
+        status: "complete",
+        sentences: [
+          {
+            source: "A second paragraph. Some other text.",
+            target: "第三句。",
+          },
+        ],
+      },
+    }),
+  );
+}
+
+it.each(["source", "translation"])(
+  "restores all paragraphs of a %s mark over hits on the other side",
+  async (side) => {
+    await renderBilingualPaper();
+    await click("全文");
+    const source = side === "source";
+    if (source) await click("切换到原文");
+    const selector = source
+      ? "[data-reflow-source]"
+      : "[data-translation-block]";
+    const rows = host.querySelectorAll(selector);
+    const { location } = await selectPaper(rows[0], rows[1]);
+    const hits = await fixture.ready!.search(source ? "第三句" : "Some other");
+    await renderFoldablePaper(hits);
+    expect(host.querySelectorAll(selector)).toHaveLength(1);
+    await act(async () => fixture.ready!.jumpToAnnotation!(location));
+    expect(host.querySelectorAll(selector)).toHaveLength(2);
+    await act(async () => fixture.ready!.focusLocation!(hits[0].location));
+    expect(host.querySelectorAll(selector)).toHaveLength(1);
+  },
+);
+
+it("restores every folded annotation range over search hits until search resumes", async () => {
+  await renderBilingualPaper();
+  await click("切换到原文");
+  await click("要点");
+  const rows = host.querySelectorAll("[data-level-excerpt]");
+  const { location } = await selectPaper(rows[0], rows[1]);
+  const hits = await fixture.ready!.search("句");
+  await renderFoldablePaper(hits);
+  await act(async () => fixture.ready!.focusLocation!(hits[0].location));
+  expect(host.querySelectorAll("[data-level-excerpt]")).toHaveLength(0);
+
+  await act(async () => fixture.ready!.jumpToAnnotation!(location));
+  const marks = levelAnnotationRanges(host, [
+    { kind: "highlight", location } as Parameters<
+      typeof levelAnnotationRanges
+    >[1][number],
+  ]);
+  expect(marks.map(({ range }) => range.toString())).toEqual(
+    Array.from(rows, (node) => node.textContent),
+  );
+  // Expanding the first paragraph moves the nearby second hit down.
+  useReaderStore.getState().setTheme({ reducedMotion: true });
+  const pane = host.querySelector<HTMLElement>(".translation-document")!;
+  const second = host.querySelector<HTMLElement>(
+    '[data-reflow-block="p1-b2"]',
+  )!;
+  pane.scrollTop = 0;
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 600, 600);
+  second.getBoundingClientRect = () => {
+    const top = host.querySelector("[data-level-excerpt]") ? 300 : 400;
+    return new DOMRect(0, top - pane.scrollTop, 600, 40);
+  };
+  const nearby = hits.find((hit) => hit.blockId === "p1-b2")!.location;
+  expect(fixture.ready!.isNear?.(nearby)).toBe(true);
+  await act(async () => fixture.ready!.focusLocation!(nearby));
+  expect(pane.scrollTop).toBe(120);
+  expect(
+    host.querySelector('[data-reflow-block="p1-b1"]')?.textContent,
+  ).toContain("第一句。");
+  await act(async () => fixture.ready!.jumpToAnnotation!(location));
+  await renderFoldablePaper(await fixture.ready!.search("第三句"));
+  expect(host.querySelectorAll("[data-level-excerpt]")).toHaveLength(1);
+  expect(
+    host.querySelector('[data-reflow-block="p1-b2"]')?.textContent,
+  ).toContain("第三句。");
+});
+
+it("closes the map before measuring a repeated search hit", async () => {
+  await renderFoldablePaper();
+  const hits = await fixture.ready!.search("First");
+  await renderFoldablePaper(hits);
+  const focus = () => fixture.ready!.focusLocation!(hits[0].location);
+  await act(focus);
+  await click("思维导图");
+  expect(host.querySelector(".paper-map")).not.toBeNull();
+  const row = host.querySelector<HTMLElement>('[data-reflow-block="p1-b1"]')!;
+  const measuredUnderMap: boolean[] = [];
+  row.getBoundingClientRect = () => {
+    measuredUnderMap.push(!!host.querySelector(".paper-map"));
+    return new DOMRect(0, 300, 600, 40);
+  };
+  await act(focus);
+  expect(measuredUnderMap).toContain(false);
+  expect(measuredUnderMap).not.toContain(true);
+});
+
+it("follows either bilingual search hit and allows manual language changes", async () => {
+  fixture.translations[0].sentences[0].target = "First 译文";
+  await renderFoldablePaper();
+  const hits = await fixture.ready!.search("First");
+  expect(hits.map((hit) => hit.side)).toEqual(["source", "translation"]);
+  await renderFoldablePaper(hits);
+  const row = () =>
+    host.querySelector('[data-reflow-block="p1-b1"]')!.textContent;
+  expect(row()).toContain("First 译文");
+  useReaderStore.getState().setTheme({ reducedMotion: true });
+  const pane = host.querySelector<HTMLElement>(".translation-document")!;
+  const first = host.querySelector<HTMLElement>('[data-reflow-block="p1-b1"]')!;
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 600, 600);
+  first.getBoundingClientRect = () =>
+    new DOMRect(
+      0,
+      300 - pane.scrollTop,
+      600,
+      row()?.includes("译文") ? 40 : 160,
+    );
+  await act(async () => fixture.ready!.focusLocation!(hits[0].location));
+  expect(row()).toContain("First sentence.");
+  expect(pane.scrollTop).toBe(80);
+  await act(async () => fixture.ready!.focusLocation!(hits[1].location));
+  expect(row()).toContain("First 译文");
+  expect(pane.scrollTop).toBe(20);
+  await click("切换到原文");
+  expect(row()).toContain("First sentence.");
+  await click("切换到译文");
+  expect(row()).toContain("First 译文");
+});
+
+function observePaperRows() {
+  let notify: IntersectionObserverCallback;
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private callback: IntersectionObserverCallback) {}
+      observe(row: Element) {
+        if (row.hasAttribute("data-level-row")) notify = this.callback;
+      }
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  return async (isIntersecting: boolean) => {
+    const entries = Array.from(
+      host.querySelectorAll("[data-level-row]"),
+      (target) =>
+        ({
+          target,
+          isIntersecting,
+          boundingClientRect: target.getBoundingClientRect(),
+        }) as IntersectionObserverEntry,
+    );
+    await act(async () => notify(entries, {} as IntersectionObserver));
+  };
+}
+
+it("keeps selected rows mounted outside the viewport until selection clears", async () => {
+  const visible = observePaperRows();
+  await renderFoldablePaper();
+  await visible(true);
+  await click("切换到原文");
+  await click("要点");
+  const rows = host.querySelectorAll("[data-level-excerpt]");
+  const range = document.createRange();
+  range.setStart(rows[0], 0);
+  range.setEnd(rows[1], rows[1].childNodes.length);
+  window.getSelection()!.addRange(range);
+  const text = range.toString();
+  await visible(false);
+  expect(range.toString()).toBe(text);
+  await act(async () => {
+    window.getSelection()!.removeAllRanges();
+    document.dispatchEvent(new Event("selectionchange"));
+  });
+  expect(host.querySelectorAll("[data-level-excerpt]")).toHaveLength(0);
+});
+
+it("retains every paragraph referenced by a folded mark outside the viewport", async () => {
+  const visible = observePaperRows();
+  await renderFoldablePaper([], "levels", 0, [
+    {
+      id: "folded",
+      kind: "highlight",
+      location: {
+        type: "pdf",
+        page: 1,
+        level: {
+          detail: "point",
+          side: "source",
+          ranges: ["p1-b1", "p1-b2"].map((blockId) => ({
+            blockId,
+            start: 0,
+            end: 1,
+            text: "A",
+          })),
+        },
+      },
+    } as NonNullable<
+      ComponentProps<typeof PDFReadingView>["annotations"]
+    >[number],
+  ]);
+  await visible(true);
+  await click("切换到原文");
+  await click("要点");
+  await visible(false);
+  expect(host.querySelectorAll("[data-level-excerpt]")).toHaveLength(2);
 });

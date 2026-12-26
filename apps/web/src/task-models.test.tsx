@@ -94,6 +94,19 @@ it("saves the translation model without touching chat", async () => {
   expect(config.translationModels).toEqual({ claude: "fable" });
   expect(config.models).toEqual({ claude: "opus" });
 });
+it("lets paper insights follow chat or use an independent model and effort", async () => {
+  await act(async () => root.render(<TaskModels disabled={false} />));
+  expect(trigger("分层提炼模型").textContent).toContain("跟随问答");
+  expect(trigger("分层提炼思考强度").disabled).toBe(true);
+  await choose("分层提炼模型", "Fable");
+  await choose("分层提炼思考强度", "Low");
+  expect(config.readingLevelModels).toEqual({ claude: "fable" });
+  expect(config.readingLevelEfforts).toEqual({ claude: { fable: "low" } });
+  await choose("分层提炼模型", "跟随问答");
+  expect(config.readingLevelModels).toEqual({ claude: "" });
+  expect(config.models).toEqual({ claude: "opus" });
+  expect(config.translationModels).toBeUndefined();
+});
 it("saves the translation effort without touching chat", async () => {
   config.translationModels = { claude: "fable" };
   useReaderStore.setState({ aiConfig: config });
@@ -183,7 +196,7 @@ it("disables effort for fixed models and keeps tunable models selectable", async
   expect(trigger("问答思考强度").textContent).toContain("固定／自动");
   expect(trigger("翻译思考强度").disabled).toBe(false);
 });
-it.each(["问答", "翻译"])(
+it.each(["问答", "翻译", "分层提炼"])(
   "replaces a removed Kimi choice for %s using the catalog ID",
   async (label) => {
     config = {
@@ -191,6 +204,7 @@ it.each(["问答", "翻译"])(
       primary: "kimi",
       models: { kimi: "retired" },
       translationModels: { kimi: "retired" },
+      readingLevelModels: { kimi: "retired" },
     };
     useReaderStore.setState({ aiConfig: config });
     vi.mocked(api.agentModels).mockResolvedValue([
@@ -221,7 +235,15 @@ it.each(["问答", "翻译"])(
     expect(config.translationModels?.kimi).toBe(
       label === "翻译" ? "new-ID" : "retired",
     );
+    expect(config.readingLevelModels?.kimi).toBe(
+      label === "分层提炼" ? "new-ID" : "retired",
+    );
     expect(trigger(label + "思考强度").disabled).toBe(true);
+    if (label === "分层提炼") {
+      await choose("分层提炼模型", "跟随问答");
+      expect(config.readingLevelModels?.kimi).toBe("");
+      expect(trigger("分层提炼思考强度").textContent).toContain("跟随问答");
+    }
   },
 );
 

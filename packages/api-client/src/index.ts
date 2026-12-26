@@ -35,6 +35,11 @@ import { consumeCiteEvents, type CiteEvent } from "./cite-events";
 export type { CiteEvent } from "./cite-events";
 import createClient from "openapi-fetch";
 import type { components, paths } from "./schema";
+export type ReadingLevel = components["schemas"]["ReadingLevel"];
+export type ReadingBranch = components["schemas"]["ReadingBranch"];
+export type ReadingLink = components["schemas"]["ReadingLink"];
+export type ReadingLevelParagraph =
+  components["schemas"]["ReadingLevelParagraph"];
 import type {
   ChatRun,
   ChatRunInstruction,
@@ -688,6 +693,38 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ action }),
     }),
+  readingLevels: (
+    id: string,
+    lang: "zh" | "en",
+    signal: AbortSignal,
+    batch?: ReadingLevelParagraph[],
+  ) =>
+    request<ReadingLevel[]>(
+      `/api/documents/${encodeURIComponent(id)}/reading-levels?lang=${lang}`,
+      batch
+        ? { method: "POST", signal, body: JSON.stringify(batch) }
+        : { signal },
+    ),
+  readingMap: (
+    id: string,
+    lang: "zh" | "en",
+    signal: AbortSignal,
+    generate = false,
+  ) =>
+    request<ReadingBranch[]>(
+      `/api/documents/${encodeURIComponent(id)}/reading-map?lang=${lang}`,
+      { method: generate ? "POST" : "GET", signal },
+    ),
+  readingLinks: (
+    id: string,
+    lang: "zh" | "en",
+    signal: AbortSignal,
+    generate = false,
+  ) =>
+    request<ReadingLink[] | null>(
+      `/api/documents/${encodeURIComponent(id)}/reading-links?lang=${lang}`,
+      { method: generate ? "POST" : "GET", signal },
+    ),
   overviewJobs: () => request<OverviewJob[]>("/api/overviews"),
   documentOverview: (id: string) =>
     request<DocumentOverview>(

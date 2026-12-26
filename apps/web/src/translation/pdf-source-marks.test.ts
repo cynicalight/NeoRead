@@ -184,6 +184,80 @@ it("uses saved offsets while the paragraph renders the same text", () => {
   );
 });
 
+it("keeps a repeated word on the same sentence across reflow spacing and the PDF text layer", () => {
+  const text = "Alpha beta.  Alpha gamma.";
+  const location = mark({
+    type: "pdf",
+    page: 1,
+    sourceAnchors: [{ ...anchor, text, start: 13, end: 18 }],
+  });
+  const source = [{ ...blocks[0], text }];
+  const sentenceRanges = vi.fn(() => []);
+  const engine = { sentenceRanges } as unknown as ReaderAdapter;
+  pdfSourceMarkRanges(host, location, source, engine);
+  expect(sentenceRanges).toHaveBeenCalledWith([
+    expect.objectContaining({ sourceOffset: "Alphabeta.".length }),
+  ]);
+  reflow();
+  const [range] = pdfSourceMarkRanges(host, location, source, engine);
+  expect(range.startContainer.parentElement?.dataset.sourceSentence).toBe("1");
+});
+
+it("keeps the second occurrence in excerpts and PDF when spacing changes around a soft hyphen", () => {
+  const first = "Alpha be\u00adta.";
+  const text = first + "  Alpha gamma.";
+  const start = text.lastIndexOf("Alpha");
+  const source = [{ ...blocks[0], text: first + " Alpha gamma." }];
+  const saved = mark({
+    type: "pdf",
+    page: 1,
+    sourceAnchors: [{ ...anchor, text, start, end: start + 5 }],
+  });
+  const sentenceRanges = vi.fn(() => []);
+  const engine = { sentenceRanges } as unknown as ReaderAdapter;
+  pdfSourceMarkRanges(host, saved, source, engine);
+  expect(sentenceRanges).toHaveBeenCalledWith([
+    expect.objectContaining({ sourceOffset: "Alphabeta.".length }),
+  ]);
+  reflow();
+  host.querySelector('[data-source-sentence="0"]')!.textContent = first + " ";
+  const [range] = pdfSourceMarkRanges(host, saved, source, engine);
+  expect(range.startContainer.parentElement?.dataset.sourceSentence).toBe("1");
+  host.innerHTML =
+    '<div data-reflow-source="b" data-excerpts>' +
+    '<div data-source-sentence="1" data-source-start="13">Alpha gamma. </div></div>';
+  expect(texts(pdfSourceMarkRanges(host, saved, source, engine))).toEqual([
+    "Alpha",
+  ]);
+});
+
+it("clips a cross-sentence mark to each visible excerpt, excluding spacer text", () => {
+  host.innerHTML =
+    '<div data-reflow-source="b" data-excerpts>' +
+    '<div data-source-sentence="0" data-source-start="0">Alpha <b>beta.</b> </div>' +
+    '<div data-source-sentence="1" data-source-start="12">Alpha gamma. </div></div>';
+  const text = blocks[0].text;
+  const ranges = (start: number, end: number) =>
+    texts(
+      pdfSourceMarkRanges(
+        host,
+        mark({
+          type: "pdf",
+          page: 1,
+          sourceAnchors: [
+            { ...anchor, text, start, end, source: text.slice(start, end) },
+          ],
+        }),
+        blocks,
+        {} as ReaderAdapter,
+      ),
+    );
+  expect(ranges(6, 17)).toEqual(["beta.", "Alpha"]);
+  host.querySelector('[data-source-sentence="0"]')!.remove();
+  expect(ranges(6, 17)).toEqual(["Alpha"]);
+  expect(ranges(0, 5)).toEqual([]);
+});
+
 it("finds the quote instead when the rendered paragraph has changed", () => {
   reflow();
   const ranges = pdfSourceMarkRanges(

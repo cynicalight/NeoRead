@@ -7,10 +7,15 @@ import type {
 } from "@neoread/core";
 import { overlap } from "../readers/pdf-reading";
 import { textRange } from "./annotations";
-import { compact, hasReflowSource, reflowSourceElement } from "./reflow";
-import { reflowMarkRanges, reflowQuoteRanges } from "./reflow-marks";
-import { sentenceNodes, sentenceText } from "./reflow";
+import {
+  compact,
+  hasReflowSource,
+  reflowSourceElement,
+  sentenceNodes,
+  sentenceText,
+} from "./reflow";
 import { spanRanges } from "./reflow-alignment";
+import { reflowMarkRanges, reflowQuoteRanges } from "./reflow-marks";
 
 /**
  * Ranges of a saved PDF source mark in the source text shown now. A mark made
@@ -58,6 +63,7 @@ export function pdfSourceMarkRanges(
     return [
       {
         blockId: block.id,
+        block,
         sources: [anchor.source],
         anchor,
         sourceOffset: prefix?.replace(/\u00ad/g, "").length,
@@ -118,7 +124,7 @@ export function pdfSourceMarkRanges(
   );
   // A reflow mark shown in the PDF view is found in the text layer.
   if (!reflowed.length) return engine.sentenceRanges?.(passages) ?? [];
-  return reflowed.flatMap(({ blockId, anchor, reflowOffset }) => {
+  return reflowed.flatMap(({ blockId, block, anchor, reflowOffset }) => {
     const row = owner(blockId);
     if (row) {
       const root = reflowSourceElement(host, row.blockId);
@@ -148,6 +154,23 @@ export function pdfSourceMarkRanges(
       );
     }
     const node = reflowSourceElement(host, blockId);
+    if (node?.hasAttribute("data-excerpts") && reflowOffset !== undefined) {
+      // Intersect each visible sentence in the same space-free coordinates.
+      const length = compact(anchor.source).length;
+      return sentenceNodes(node).flatMap((part) => {
+        const offset = Number(part.dataset.sourceStart);
+        const text = sentenceText(part).trimEnd();
+        if (
+          !Number.isFinite(offset) ||
+          !text ||
+          !block.text.startsWith(text, offset)
+        )
+          return [];
+        const start =
+          reflowOffset - compact(block.text.slice(0, offset)).length;
+        return spanRanges([part], [compact(text)], start, start + length);
+      });
+    }
     // Saved offsets hold only while the paragraph still renders the same text.
     const exact =
       node &&
@@ -156,6 +179,8 @@ export function pdfSourceMarkRanges(
       anchor.end !== undefined
         ? textRange(node, anchor.start, anchor.end)
         : undefined;
-    return exact ? [exact] : reflowQuoteRanges(host, blockId, anchor.source);
+    return exact
+      ? [exact]
+      : reflowQuoteRanges(host, blockId, anchor.source, reflowOffset);
   });
 }
