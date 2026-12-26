@@ -1,0 +1,4 @@
+onnx==1.24.0
+numpy==2.5.5
+ml-dtypes==0.7.0
+protobuf==7.37.1

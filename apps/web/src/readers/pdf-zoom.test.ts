@@ -132,6 +132,23 @@ afterEach(async () => {
   document.body.replaceChildren();
   vi.unstubAllGlobals();
 });
+it("captures the visible PDF page when the last navigation page has scrolled away", () => {
+  state.pageNode = document.createElement("div");
+  state.pageNode.getBoundingClientRect = () => new DOMRect(0, -1250, 800, 1000);
+  host.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600);
+  const visible = document.createElement("div");
+  visible.className = "page";
+  visible.dataset.pageNumber = "2";
+  visible.getBoundingClientRect = () => new DOMRect(0, -230, 800, 1000);
+  host.append(visible);
+  const original = document.elementFromPoint;
+  document.elementFromPoint = () => visible;
+  try {
+    expect(adapter.getLocation()).toEqual({ type: "pdf", page: 2, x: 0, y: 0.23 });
+  } finally {
+    document.elementFromPoint = original;
+  }
+});
 it("finds text on a scanned page and returns the paragraph bounds instead of a nonexistent native text range", async () => {
   const bounds = { x: 0.4, y: 0.5, width: 0.3, height: 0.1 };
   const block = {

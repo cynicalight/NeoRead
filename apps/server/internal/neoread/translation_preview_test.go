@@ -105,9 +105,11 @@ func testResponsesPreview(t *testing.T, configure func(*Server, *httptest.Server
 		}
 	}
 	close(terminal)
-	check(scan, 0, "complete")
-	check(scan, 1, "complete")
-	if err := <-done; err != nil || progress.Load() != 2 {
+	var committed []TranslationBlock
+	if err := json.Unmarshal([]byte(nextReparseStreamData(t, scan)), &committed); err != nil || len(committed) != 2 || committed[0].Status != "complete" || committed[1].Status != "complete" {
+		t.Fatal("missing atomic window", err, committed)
+	}
+	if err := <-done; err != nil || progress.Load() != 1 {
 		t.Fatal(err, progress.Load())
 	}
 	for _, row := range translationRetryItems(t, s, m) {
@@ -215,7 +217,7 @@ func TestTranslationPreviewRollbackAndRetry(t *testing.T) {
 					read("重试成功")
 					return GenerateResult{Text: fresh, FinishReason: "stop"}, nil
 				}
-				invalid := strings.ReplaceAll(line, m.Blocks[0].Text, "unrelated") + strings.ReplaceAll(line, "译文。", "") + translationLine(m.Blocks[1])
+				invalid := "{broken json\n" + strings.ReplaceAll(line, "译文。", "") + translationLine(m.Blocks[1])
 				if err := emit(ProviderEvent{Text: invalid + line[:12], awaitCompletion: true}); err != nil {
 					t.Fatal(err)
 				}

@@ -35,6 +35,7 @@ import { createPortal } from "react-dom";
 import {
   Languages,
   ArrowLeft,
+  ArrowRight,
   BookOpen,
   FolderOpen,
   PanelLeft,
@@ -130,7 +131,10 @@ import {
 } from "./readers/figure-notes";
 import { readingContext } from "./chat/reading-context";
 import { referenceLabel } from "./references";
-import { ReferenceNavigation } from "./reference-navigation";
+import {
+  ReferenceNavigation,
+  watchReferenceScroll,
+} from "./reference-navigation";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { shownSelectionTools } from "./selection-tools";
 import { AnnotationToolbar, annotationLabels } from "./AnnotationToolbar";
@@ -278,7 +282,8 @@ export function Workspace({
     () => (adapter ? new ReferenceNavigation(adapter) : undefined),
     [adapter],
   );
-  const [returnLocation, setReturnLocation] = useState<DocumentLocation>();
+  const [referenceVisit, setReferenceVisit] = useState(0);
+  const showReferenceButtons = () => setReferenceVisit((visit) => visit + 1);
   const [linkPreview, setLinkPreview] = useState<LinkPreview | null>(null);
   const navigationRef = useRef(referenceNavigation);
   navigationRef.current = referenceNavigation;
@@ -291,17 +296,17 @@ export function Workspace({
         if (!(await adapter.focusReference?.(location, text)))
           await adapter.goTo(location);
       });
-      setReturnLocation(referenceNavigation.origin);
+      showReferenceButtons();
     } finally {
       setReferenceBusy(false);
     }
   };
-  const returnFromReference = async () => {
-    if (!referenceNavigation) return;
+  const moveReference = async (direction: "back" | "forward") => {
+    if (!referenceNavigation || referenceNavigation.busy) return;
     setReferenceBusy(true);
     try {
-      await referenceNavigation.back();
-      setReturnLocation(referenceNavigation.origin);
+      await referenceNavigation.move(direction);
+      showReferenceButtons();
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -342,7 +347,10 @@ export function Workspace({
   useEffect(() => loadNavigation(doc.id), [doc.id]);
   // A bookmark turned into an outline entry is listed in the outline only.
   const listedAnnotations = useMemo(
-    () => annotations.filter((a) => !isOutlineBookmark(a, navigation.state)),
+    () =>
+      annotations.filter(
+        (a) => a.kind !== "ink" && !isOutlineBookmark(a, navigation.state),
+      ),
     [annotations, navigation.state],
   );
   const notedFigures = useMemo(
@@ -465,6 +473,12 @@ export function Workspace({
     null,
   );
   const readingPane = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!referenceVisit || !readingPane.current) return;
+    return watchReferenceScroll(readingPane.current, () =>
+      setReferenceVisit(0),
+    );
+  }, [referenceVisit, referenceNavigation]);
   const [sessionCatalog, setSessionCatalog] = useState<{
     documentId: string;
     items: DocumentChatSession[];
@@ -670,10 +684,13 @@ export function Workspace({
   const bindings = useBindings();
   useShortcut(
     "returnLocation",
-    () => {
-      if (returnLocation && !referenceBusy) void returnFromReference();
-    },
-    active && !!returnLocation,
+    () => void moveReference("back"),
+    active && !!referenceNavigation?.canBack,
+  );
+  useShortcut(
+    "forwardLocation",
+    () => void moveReference("forward"),
+    active && !!referenceNavigation?.canForward,
   );
   useShortcut(
     "search",
@@ -780,7 +797,6 @@ export function Workspace({
     // The outline, tabs and panels follow the reader; keep their re-render
     // interruptible so it never delays the reader's own paint.
     startTransition(() => setLocation(next));
-    if (navigationRef.current?.settle()) setReturnLocation(undefined);
     if (next.type === "pdf") setPageInput(String(next.page));
     if (next.type === "pdf") pdfProgress.current = savePDFProgress(next);
     scheduleProgress(
@@ -793,7 +809,7 @@ export function Workspace({
     );
   };
   const annotate = async (
-    kind: Annotation["kind"],
+    kind: Exclude<Annotation["kind"], "ink">,
     noteText = "",
     color = markColor,
     // A selection an annotation tool marks as soon as it is made; the reader
@@ -917,7 +933,53 @@ export function Workspace({
       });
     }
   };
-  useAnnotationUndo(
+  const annotationToolbarShown = theme.annotationToolbarShown !== false;
+  const chosenTool = useAnnotationTool((s) => s.tool);
+  const canDraw =
+    !!adapter?.setInkTool && !reflow && readingMode !== "translation";
+  const annotationTool =
+    annotationToolbarShown && (chosenTool !== "ink" || canDraw)
+      ? chosenTool
+      : "select";
+  const [inkWidth, setInkWidth] = useState(2);
+  useEffect(() => {
+    if (
+      !active ||
+      !annotationsLoaded ||
+      annotationTool !== "ink" ||
+      !adapter?.setInkTool
+    )
+      return;
+    adapter.clearSelection();
+    adapter.setInkTool({
+      color: markColor,
+      width: inkWidth,
+      save: async (location) => {
+        try {
+          const saved = await api.annotate(doc.id, {
+            kind: "ink",
+            location,
+            color: markColor,
+            quote: "",
+            note: "",
+          });
+          setAnnotations((items) => applySavedAnnotation(items, saved));
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : String(error));
+        }
+      },
+    });
+    return () => adapter.setInkTool?.();
+  }, [
+    active,
+    adapter,
+    annotationsLoaded,
+    annotationTool,
+    doc.id,
+    inkWidth,
+    markColor,
+  ]);
+  const undoAnnotation = useAnnotationUndo(
     doc.id,
     (items) => {
       setAnnotations(items);
@@ -926,6 +988,7 @@ export function Workspace({
       setSelection(null);
     },
     () => !active || !annotationsLoaded || annotationSaving.current || noteOpen,
+    annotationTool === "ink",
   );
 
   const [hoveredAnnotation, setHoveredAnnotation] =
@@ -943,9 +1006,6 @@ export function Workspace({
     selectionClipboard.annotation(annotation);
   };
   // Hiding the tool bar leaves the annotation tools; selecting is all there is.
-  const annotationToolbarShown = theme.annotationToolbarShown !== false;
-  const chosenTool = useAnnotationTool((s) => s.tool);
-  const annotationTool = annotationToolbarShown ? chosenTool : "select";
   const setAnnotationTool = useAnnotationTool((s) => s.setTool);
   useEffect(() => {
     if (!annotationToolbarShown) setAnnotationTool("select");
@@ -964,7 +1024,7 @@ export function Workspace({
   }, [active]);
   /** Annotates a selection with the current tool instead of offering tools. */
   const applyTool = (value: ReaderSelection) => {
-    if (annotationTool === "select") return;
+    if (annotationTool === "select" || annotationTool === "ink") return;
     setHoveredAnnotation(null);
     setTranslationSelection(null);
     setAnnotationTarget(null);
@@ -1013,6 +1073,7 @@ export function Workspace({
     if (
       next &&
       annotationTool !== "select" &&
+      annotationTool !== "ink" &&
       selectionInput.current?.pointer
     ) {
       if (repeatedSelection(next, selectionInput.current.gesture)) return;
@@ -1804,7 +1865,7 @@ export function Workspace({
   const overviewLabel = t("文档概要");
   const actions = (
     <div className="toolbar-actions">
-      {returnLocation && (
+      {referenceVisit > 0 && referenceNavigation?.canBack && (
         <Button
           variant="outline"
           size="sm"
@@ -1812,10 +1873,24 @@ export function Workspace({
           title={t("上一处（{{shortcut}}）", {
             shortcut: label(bindings.returnLocation),
           })}
-          onClick={() => void returnFromReference()}
+          onClick={() => void moveReference("back")}
         >
           <ArrowLeft className="size-3" />
           {t("上一处")}
+        </Button>
+      )}
+      {referenceVisit > 0 && referenceNavigation?.canForward && (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={referenceBusy}
+          title={t("下一处（{{shortcut}}）", {
+            shortcut: label(bindings.forwardLocation),
+          })}
+          onClick={() => void moveReference("forward")}
+        >
+          {t("下一处")}
+          <ArrowRight className="size-3" />
         </Button>
       )}
       <div ref={setReadingToolbar} data-tour="reading-modes" />
@@ -2407,8 +2482,10 @@ export function Workspace({
                       ),
                     linkPreview: setLinkPreview,
                     internalLink: (origin) => {
-                      navigationRef.current?.remember(origin);
-                      setReturnLocation(navigationRef.current?.origin);
+                      if (!navigationRef.current || navigationRef.current.busy)
+                        return;
+                      navigationRef.current.remember(origin);
+                      showReferenceButtons();
                     },
                     blockAction,
                     epubBlockAction,
@@ -2423,8 +2500,18 @@ export function Workspace({
                   theme.annotationToolbarPosition,
                 )}
                 tool={annotationTool}
+                canDraw={canDraw}
+                width={inkWidth}
+                onWidth={setInkWidth}
+                onUndo={undoAnnotation}
                 color={markColor}
-                onTool={setAnnotationTool}
+                onTool={(tool) => {
+                  if (tool === "ink") {
+                    setSelection(null);
+                    setAnnotationTarget(null);
+                  }
+                  setAnnotationTool(tool);
+                }}
                 onColor={chooseColor}
               />
             )}

@@ -71,6 +71,12 @@ vi.mock("../chat/MessageMarkdown", () => ({
     citationBlockId?: string;
   }) => {
     const navigate = useContext(ReadingLinkNavigation);
+    if (content === "Models use $x$ in tests.")
+      return (
+        <p>
+          Models use <span data-tex="x">x</span> in tests.
+        </p>
+      );
     return (
       <p>
         {content === "如图三" ? (
@@ -239,6 +245,116 @@ async function renderView(
   if (requestedMode)
     await act(async () => fixture.setReadingMode!(requestedMode));
 }
+
+it("leaves interactive middle clicks alone and stops scrolling on a mode change", async () => {
+  await click("对照");
+  const pane = host.querySelector<HTMLElement>(".translation-document")!;
+  Object.defineProperty(pane, "scrollHeight", { value: 1000 });
+  const middle = (target: Element) => {
+    const event = new MouseEvent("mousedown", {
+      button: 1,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      target.dispatchEvent(event);
+    });
+    return event.defaultPrevented;
+  };
+  for (const tag of ["button", "a", "input", "textarea", "select"]) {
+    const control = document.createElement(tag);
+    pane.append(control);
+    expect(middle(control)).toBe(false);
+    expect(host.querySelector(".pdf-scroll-origin")).toBeNull();
+    control.remove();
+  }
+  expect(middle(pane)).toBe(true);
+  expect(host.querySelector(".pdf-scroll-origin")).toBeTruthy();
+  expect(middle(pane)).toBe(true);
+  expect(host.querySelector(".pdf-scroll-origin")).toBeNull();
+  expect(middle(pane)).toBe(true);
+  await act(async () => fixture.setReadingMode!("source"));
+  expect(host.querySelector(".pdf-scroll-origin")).toBeNull();
+});
+
+it("scrolls only overflowing axes, accelerates and pauses near the middle click", async () => {
+  await click("对照");
+  const pane = host.querySelector<HTMLElement>(".translation-document")!;
+  Object.defineProperty(pane, "scrollHeight", { value: 1000 });
+  const scroll = vi.fn<(options: ScrollToOptions) => void>();
+  Object.defineProperty(pane, "scrollBy", { value: scroll });
+  const request = vi.fn<(callback: FrameRequestCallback) => number>(() => 42);
+  const cancel = vi.fn();
+  vi.stubGlobal("requestAnimationFrame", request);
+  vi.stubGlobal("cancelAnimationFrame", cancel);
+  const move = (clientX: number, clientY: number) =>
+    window.dispatchEvent(new MouseEvent("mousemove", { clientX, clientY }));
+  let time = performance.now() - 100;
+  const tick = () => request.mock.calls.at(-1)![0]((time += 20));
+  const middle = { button: 1, bubbles: true, cancelable: true };
+  act(() => {
+    pane.dispatchEvent(new MouseEvent("mousedown", middle));
+    pane.dispatchEvent(new MouseEvent("mouseup", middle));
+  });
+  expect(pane.dispatchEvent(new MouseEvent("auxclick", middle))).toBe(false);
+  request.mockClear();
+  move(100, 0);
+  expect(request).not.toHaveBeenCalled();
+  move(0, 40);
+  tick();
+  expect(scroll).not.toHaveBeenCalled();
+  tick();
+  const near = scroll.mock.lastCall![0].top!;
+  expect(near).toBeGreaterThan(0);
+  move(0, 140);
+  tick();
+  expect(scroll.mock.lastCall![0].top).toBeGreaterThan(near);
+  move(0, -60);
+  tick();
+  expect(scroll.mock.lastCall![0].top).toBeLessThan(0);
+  move(1, 1);
+  expect(cancel).toHaveBeenCalledWith(42);
+  Object.defineProperty(pane, "scrollWidth", { value: 1000 });
+  time = performance.now();
+  for (const x of [90, -90]) {
+    move(x, 0);
+    tick();
+    expect(scroll.mock.lastCall![0].left! * x).toBeGreaterThan(0);
+  }
+});
+
+it.each(["mousedown", "Escape", "wheel", "blur"])(
+  "stops middle scrolling on %s until the next middle click",
+  async (action) => {
+    await click("对照");
+    const pane = host.querySelector<HTMLElement>(".translation-document")!;
+    Object.defineProperty(pane, "scrollHeight", { value: 1000 });
+    const request = vi.fn(() => 42);
+    const cancel = vi.fn();
+    vi.stubGlobal("requestAnimationFrame", request);
+    vi.stubGlobal("cancelAnimationFrame", cancel);
+    const move = new MouseEvent("mousemove", { clientY: 80 });
+    act(() => {
+      pane.dispatchEvent(
+        new MouseEvent("mousedown", { button: 1, bubbles: true }),
+      );
+      window.dispatchEvent(move);
+    });
+    expect(host.querySelector(".pdf-scroll-origin")).toBeTruthy();
+    act(() => {
+      window.dispatchEvent(
+        action === "Escape"
+          ? new KeyboardEvent("keydown", { key: action })
+          : new MouseEvent(action),
+      );
+    });
+    expect(cancel).toHaveBeenCalledWith(42);
+    expect(host.querySelector(".pdf-scroll-origin")).toBeNull();
+    request.mockClear();
+    window.dispatchEvent(move);
+    expect(request).not.toHaveBeenCalled();
+  },
+);
 
 it("uses repaired text for search and focuses the matching block", async () => {
   const results = await fixture.ready!.search("第二句");
@@ -1781,6 +1897,98 @@ it("restores the saved reflow paragraph after that paragraph arrives", async () 
   }
 });
 
+it("follows the visible sentence on the continuation page when scrolling a joined translation", async () => {
+  const later = {
+    id: "p2-b1",
+    page: 2,
+    label: "text",
+    text: "Second sentence.",
+    bounds: { x: 0.1, y: 0.2, width: 0.3, height: 0.3 },
+  };
+  const group = { generation: "joined", members: ["p1-b1", later.id] };
+  const owner = fixture.translations[0];
+  await renderView(defaultTheme, [later]);
+  await click("对照");
+  await act(async () =>
+    fixture.push!({
+      event: "snapshot",
+      data: [
+        {
+          ...owner,
+          group,
+          sentences: owner.sentences.map((s, i) => ({
+            ...s,
+            parts: [
+              {
+                blockId: group.members[i],
+                page: i + 1,
+                sourceHash: "hash",
+                text: s.source,
+                start: 0,
+                end: s.source.length,
+              },
+            ],
+          })),
+        },
+        {
+          blockId: later.id,
+          sourceHash: "hash",
+          status: "complete",
+          group,
+          sentences: [],
+        },
+      ],
+    }),
+  );
+  const pane = host.querySelector<HTMLElement>(".translation-document")!;
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 600, 600);
+  pane.querySelector<HTMLElement>(
+    '[data-translation-block="p1-b1"]',
+  )!.getBoundingClientRect = () => new DOMRect(0, 0, 600, 400);
+  pane.querySelectorAll<HTMLElement>("[data-sentence]").forEach((node, i) => {
+    node.getBoundingClientRect = () => new DOMRect(0, i * 200, 600, 200);
+  });
+  events.location.mockClear();
+  await act(async () => {
+    pane.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 100 }));
+    pane.dispatchEvent(new Event("scroll", { bubbles: true }));
+    await new Promise(requestAnimationFrame);
+  });
+  expect(adapter.followBlock).toHaveBeenLastCalledWith({
+    blockId: later.id,
+    fraction: 0.5,
+  });
+  expect(events.location).toHaveBeenCalledWith(
+    expect.objectContaining({
+      page: 2,
+      reflowPosition: { page: 2, blockId: later.id },
+    }),
+    expect.any(Number),
+  );
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 600, 760);
+  const last = pane.querySelector<HTMLElement>('[data-sentence="1"]')!;
+  last.getBoundingClientRect = () => new DOMRect(0, 200, 600, 165);
+  await act(async () => {
+    pane.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 80 }));
+    pane.dispatchEvent(new Event("scroll", { bubbles: true }));
+    await new Promise(requestAnimationFrame);
+  });
+  expect(adapter.followBlock).toHaveBeenLastCalledWith({
+    blockId: later.id,
+    fraction: 1,
+  });
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 600, 600);
+  const source = host.querySelector<HTMLElement>(".translation-source")!;
+  pane.scrollTop = 400;
+  await act(async () => {
+    source.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    source.dispatchEvent(new Event("scroll"));
+    fixture.events!.readingAnchor?.({ blockId: later.id, fraction: 0 });
+    source.dispatchEvent(new Event("scrollend"));
+  });
+  // Align the second sentence's top with the viewport center.
+  await vi.waitFor(() => expect(pane.scrollTop).toBeCloseTo(300));
+});
 it("saves the visible reflow paragraph when the reader scrolls", async () => {
   await renderReflowView(defaultTheme);
   const pane = host.querySelector<HTMLElement>(".translation-document")!;
@@ -2351,6 +2559,7 @@ it.each([
   ["number", "2"],
   ["header_image", "2"],
   ["footer_image", "2"],
+  ["aside_text", "Downloaded on Friday"],
   ["text", "2"],
   ["text", ""],
   ["text", " \t\n "],
@@ -3069,6 +3278,45 @@ it("keeps folded marks on their own text and returns to the annotated layer from
   );
 });
 
+it("keeps physical paragraphs separate in levels when translations join them", async () => {
+  const owner = fixture.translations[0];
+  const group = { generation: "joined", members: ["p1-b1", "p1-b2"] };
+  owner.group = group;
+  owner.sentences.push({
+    source: "A second paragraph. Some other text.",
+    target: "第二段。",
+  });
+  fixture.translations.push({
+    ...owner,
+    blockId: "p1-b2",
+    sentences: [],
+  });
+  await renderFoldablePaper();
+  await click("切换到原文");
+  await click("全文");
+  const rows = host.querySelectorAll("[data-reflow-source]");
+  expect(Array.from(rows, (r) => r.textContent?.trim())).toEqual([
+    levelExample.source,
+    "A second paragraph. Some other text.",
+  ]);
+  const selection = await selectPaper(rows[0], rows[1]);
+  expect(selection.location).toMatchObject({
+    sourceAnchors: [{ blockId: "p1-b1" }, { blockId: "p1-b2" }],
+  });
+});
+
+it("navigates an unparsed page only when the comparison PDF is visible", async () => {
+  await renderFoldablePaper();
+  const target = { type: "pdf" as const, page: 2 };
+  vi.mocked(adapter.goTo).mockClear();
+  await act(async () => fixture.ready!.goTo(target));
+  expect(adapter.goTo).not.toHaveBeenCalled();
+  await click("对照原文");
+  await act(async () => fixture.ready!.goTo(target));
+  expect(adapter.goTo).toHaveBeenCalledWith(target);
+  expect(events.location).toHaveBeenCalledWith(target, expect.any(Number));
+});
+
 it("shows the original PDF beside the active layer and follows the paragraph without remounting", async () => {
   vi.mocked(api.readingLevels).mockResolvedValueOnce([levelExample]);
   await renderFoldablePaper();
@@ -3700,6 +3948,64 @@ it.each(["看原句", "暂无对应译文，查看原文"])(
     await click("切换到原文");
     await click("全文");
     expect(ranges()).toEqual(evidence);
+  },
+);
+
+it.each([
+  ["Models win. Models win.", "Models win.", "Models"],
+  [
+    "First sentence. Models use $x$ in tests.",
+    "Models use $x$ in tests.",
+    "Models",
+  ],
+  [
+    "First sentence. Models use $x$ in tests.",
+    "Models use $x$ in tests.",
+    "tests",
+  ],
+])(
+  "anchors the selected evidence in %s at %s (%s)",
+  async (source, quote, word) => {
+    const row = {
+      ...levelExample,
+      source,
+      evidence: [quote],
+      evidenceIndexes: [1],
+    };
+    vi.mocked(api.readingLevels).mockResolvedValueOnce([row]);
+    await renderFoldablePaper([], "levels", 0, [], source);
+    await click("要点");
+    await click("看原句");
+    const sentence = host.querySelector(
+      ".level-quotes [data-source-sentence]",
+    )!;
+    const walker = document.createTreeWalker(sentence, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    while (node && !node.textContent?.includes(word)) node = walker.nextNode();
+    const offset = node!.textContent!.indexOf(word);
+    const range = document.createRange();
+    range.setStart(node!, offset);
+    range.setEnd(node!, offset + word.length);
+    Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
+    window.getSelection()!.addRange(range);
+    await act(async () =>
+      sentence.dispatchEvent(new MouseEvent("pointerup", { bubbles: true })),
+    );
+    const { location } = fixture.ready!.getSelection()!;
+    expect(location).toMatchObject({
+      sourceAnchors: [
+        { text: source, start: source.lastIndexOf(word), source: word },
+      ],
+    });
+    const painted = pdfSourceMarkRanges(
+      host,
+      { kind: "highlight", location } as Parameters<
+        typeof pdfSourceMarkRanges
+      >[1],
+      [{ id: "p1-b1", page: 1, text: source } as PDFBlock],
+      adapter,
+    );
+    expect(painted.map((r) => r.toString())).toEqual([word]);
   },
 );
 

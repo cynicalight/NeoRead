@@ -349,6 +349,12 @@ func (s *Server) Handler() http.Handler {
 		if !decode(w, r, &v) {
 			return
 		}
+		if value, exists := v["translationFailureDetails"]; exists {
+			if _, ok := value.(bool); !ok {
+				fail(w, 400, "保存翻译失败详情必须为布尔值")
+				return
+			}
+		}
 		if value, exists := v["autoGenerateOverview"]; exists {
 			if _, ok := value.(bool); !ok {
 				fail(w, 400, "自动概要设置必须为布尔值")
@@ -386,6 +392,13 @@ func (s *Server) Handler() http.Handler {
 			n, ok := value.(float64)
 			if !ok || n < minFormulaConcurrency || n > maxFormulaConcurrency || n != float64(int(n)) {
 				fail(w, 400, "公式与表格转换并发数须为 1—5 的整数")
+				return
+			}
+		}
+		if value, exists := v["documentTranslationConcurrency"]; exists {
+			n, ok := value.(float64)
+			if !ok || n < 1 || n > maxDocumentConcurrency || n != float64(int(n)) {
+				fail(w, 400, "同时翻译篇数须为 1—5 的整数")
 				return
 			}
 		}
@@ -1006,7 +1019,7 @@ func (s *Server) saveAnnotation(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &a) {
 		return
 	}
-	if !validLocation(a.Location, d.Type) || (a.Kind != "highlight" && a.Kind != "underline" && a.Kind != "note" && a.Kind != "question" && a.Kind != "bookmark") {
+	if !validLocation(a.Location, d.Type) || !validAnnotationKind(a, d.Type) {
 		fail(w, 400, "批注类型或位置无效")
 		return
 	}

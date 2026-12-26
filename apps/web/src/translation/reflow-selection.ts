@@ -1,12 +1,17 @@
-import type { PDFBlock, PDFLocation, ReaderSelection } from "@neoread/core";
+import type {
+  PDFBlock,
+  PDFLocation,
+  ReaderSelection,
+  TranslationBlock,
+} from "@neoread/core";
 import {
   selectionContext,
   selectsTranslationPreview,
 } from "../readers/selection-context";
 import { texText } from "../chat/tex-text";
 import { clipRange, textOffset } from "./dom-ranges";
-import { needsSpace, sentenceNodes } from "./reflow";
-import { restoredSelection } from "./reflow-alignment";
+import { compact, needsSpace, sentenceNodes, sentenceText } from "./reflow";
+import { restoredSelection, restoredSpan } from "./reflow-alignment";
 
 /**
  * A selection of reflowed PDF source text. Each touched paragraph becomes a
@@ -16,6 +21,7 @@ export function reflowSourceSelection(
   host: HTMLElement,
   range: Range,
   blocks: PDFBlock[],
+  translations?: ReadonlyMap<string, TranslationBlock>,
 ): ReaderSelection | undefined {
   if (selectsTranslationPreview(range)) return;
   const anchors: NonNullable<PDFLocation["sourceAnchors"]> = [];
@@ -25,41 +31,93 @@ export function reflowSourceSelection(
     if (!range.intersectsNode(node)) continue;
     const block = blocks.find((b) => b.id === node.dataset.reflowSource);
     if (!block) continue;
-    // An evidence list can skip sentences within the same paragraph. Each
-    // excerpt must still be a contiguous quote in the original PDF.
-    const parts = node.hasAttribute("data-excerpts")
-      ? sentenceNodes(node)
-      : [node];
-    for (const part of parts) {
-      if (!range.intersectsNode(part)) continue;
-      const source = selectedSource(part, range).trim();
-      if (!source) continue;
-      const clipped = clipRange(part, range);
-      // Evidence may omit earlier sentences. Use paragraph coordinates only
-      // when the visible selection still matches the extracted source there.
-      const selected = clipped.toString();
-      const at =
-        part.dataset.sourceStart !== undefined
-          ? Number(part.dataset.sourceStart) +
-            textOffset(part, clipped) +
-            selected.indexOf(source)
-          : -1;
-      const original = at >= 0 && block.text.startsWith(source, at);
-      const start = original ? at : textOffset(node, clipped);
+    const row = translations?.get(block.id);
+    const excerpts = node.hasAttribute("data-excerpts");
+    if (row?.group || excerpts) {
+      for (const sentence of sentenceNodes(node)) {
+        if (!range.intersectsNode(sentence)) continue;
+        // An excerpt is one physical slice, even when translation joins
+        // several blocks. Align rendered formulas against the raw quote.
+        const parts = excerpts
+          ? [
+              {
+                blockId: block.id,
+                text: sentenceText(sentence).trimEnd(),
+                start: Number(sentence.dataset.sourceStart),
+              },
+            ]
+          : row?.sentences[Number(sentence.dataset.sourceSentence)]?.parts;
+        if (!parts) continue;
+        const clipped = clipRange(sentence, range);
+        const start = compact(
+          sentence.textContent.slice(0, textOffset(sentence, clipped)),
+        ).length;
+        const span = sentence.dataset.anchor
+          ? restoredSpan(sentence, range)
+          : { start, end: start + compact(clipped.toString()).length };
+        if (!span || span.end <= span.start) continue;
+        let offset = 0;
+        for (const part of parts) {
+          const from = offset;
+          offset += compact(part.text).length;
+          if (offset <= span.start || from >= span.end) continue;
+          const member = blocks.find((b) => b.id === part.blockId);
+          if (!member) return;
+          const positions = Array.from(
+            part.text.matchAll(/\S/g),
+            (m) => m.index,
+          );
+          const first = positions[Math.max(0, span.start - from)],
+            last = positions[Math.min(offset, span.end) - from - 1];
+          if (first === undefined || last === undefined) return;
+          const a = part.start + first,
+            b = part.start + last + 1;
+          const text = excerpts ? member.text : member.text.trim();
+          if (
+            excerpts &&
+            (!Number.isInteger(part.start) ||
+              part.start < 0 ||
+              !text.startsWith(part.text, part.start))
+          )
+            return;
+          // Never include the omitted text between separate excerpts.
+          const prev = excerpts ? undefined : anchors.at(-1);
+          if (prev?.blockId === member.id && prev.start !== undefined) {
+            prev.end = b;
+            prev.source = text.slice(prev.start, b);
+          } else
+            anchors.push({
+              blockId: member.id,
+              page: member.page,
+              bounds: member.bounds,
+              start: a,
+              end: b,
+              text,
+              source: text.slice(a, b),
+            });
+        }
+      }
+      continue;
+    }
+    const source = selectedSource(node, range).trim();
+    if (source) {
+      const clipped = clipRange(node, range);
+      const start = textOffset(node, clipped);
       anchors.push({
         blockId: block.id,
         source,
         page: block.page,
         bounds: block.bounds,
         start,
-        end: start + (original ? source.length : selected.length),
-        text: original ? block.text : (node.textContent ?? ""),
+        end: start + clipped.toString().length,
+        text: node.textContent ?? "",
       });
     }
   }
   // Read text keeps restored formulas as TeX; anchors keep extracted text.
   const text = texText(range).trim();
-  if (!anchors.length || !text) return;
+  const first = anchors[0];
+  if (!first || !text) return;
   const rect = range.getBoundingClientRect();
   return {
     context: selectionContext(range, host),
@@ -71,7 +129,7 @@ export function reflowSourceSelection(
     },
     location: {
       type: "pdf",
-      page: anchors[0].page,
+      page: first.page,
       quote: anchors.map((a) => a.source).join(" "),
       sourceAnchors: anchors,
     },

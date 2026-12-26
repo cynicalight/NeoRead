@@ -60,7 +60,8 @@ export function reflowSourceParts(
   translation?: TranslationBlock,
 ): ReflowPart[] {
   const sentences =
-    translation?.status === "complete" && translation.sentences.length
+    (translation?.status === "complete" || translation?.group) &&
+    translation.sentences.length
       ? translation.sentences
       : undefined;
   if (!sentences)

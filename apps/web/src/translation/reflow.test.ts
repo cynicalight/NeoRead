@@ -14,6 +14,57 @@ const translated = (
   sentences,
 });
 
+it("anchors a repeated right-hand phrase only to its physical page", () => {
+  const host = document.createElement("div");
+  host.innerHTML =
+    '<div data-reflow-source="a"><span data-source-sentence="0">Same Same.</span></div>';
+  const blocks = [
+    { id: "a", text: "Same", page: 1 },
+    { id: "b", text: "Same.", page: 2 },
+  ] as PDFBlock[];
+  const row: TranslationBlock = {
+    blockId: "a",
+    sourceHash: "h",
+    status: "complete",
+    group: { generation: "g", members: ["a", "b"] },
+    sentences: [
+      {
+        source: "Same Same.",
+        target: "相同。",
+        parts: blocks.map((b) => ({
+          blockId: b.id,
+          sourceHash: "h",
+          page: b.page,
+          text: b.text,
+          start: 0,
+          end: b.text.length,
+        })),
+      },
+    ],
+  };
+  const range = document.createRange();
+  const node = host.querySelector("span")!.firstChild!;
+  range.setStart(node, 5);
+  range.setEnd(node, 9);
+  Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
+  const rows = new Map([["a", row]]);
+  expect(
+    reflowSourceSelection(host, range, blocks, rows)?.location,
+  ).toMatchObject({
+    page: 2,
+    sourceAnchors: [{ blockId: "b", start: 0, end: 4, source: "Same" }],
+  });
+  range.setStart(node, 1);
+  expect(
+    reflowSourceSelection(host, range, blocks, rows)?.location,
+  ).toMatchObject({
+    page: 1,
+    sourceAnchors: [
+      { blockId: "a", start: 1, end: 4, source: "ame" },
+      { blockId: "b", start: 0, end: 4, source: "Same" },
+    ],
+  });
+});
 it("splits untranslated text without changing it", () => {
   const text = "First sentence. Second one? Third.";
   const parts = reflowSourceParts(text);

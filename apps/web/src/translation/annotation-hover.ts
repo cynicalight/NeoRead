@@ -32,7 +32,7 @@ export function annotationsInRects(
   );
   const pages = new Map<number, DOMRect | undefined>();
   return annotations.filter((annotation) => {
-    if (annotation.kind === "bookmark") return false;
+    if (annotation.kind === "bookmark" || annotation.kind === "ink") return false;
     if (ids.has(annotation.id)) return true;
     const location = annotation.location;
     if (location.type !== "pdf" || location.translation) return false;
@@ -130,7 +130,7 @@ export function annotationsAtPoint(
     );
   }
   const found = annotations.filter(
-    (a) => a.kind !== "bookmark" && hits.has(a.id),
+    (a) => a.kind !== "bookmark" && a.kind !== "ink" && hits.has(a.id),
   );
   return { annotations: found, rects: found.flatMap((a) => hits.get(a.id)!) };
 }

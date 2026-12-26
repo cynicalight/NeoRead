@@ -7,9 +7,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"neoread.local/server/internal/diagnostics"
 )
 
 func TestReadingLevelsModelChoice(t *testing.T) {
@@ -104,6 +107,11 @@ func configureReadingProvider(t *testing.T, s *Server, url string) {
 
 func TestReadingLevelsProviderRoundTrip(t *testing.T) {
 	s, _, _ := translationFixture(t)
+	logs, err := diagnostics.New(filepath.Join(s.Store.Root, "logs"), "session", "test-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetDiagnostics(logs)
 	var calls atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := calls.Add(1)
@@ -116,20 +124,35 @@ func TestReadingLevelsProviderRoundTrip(t *testing.T) {
 	defer provider.Close()
 	configureReadingProvider(t, s, provider.URL)
 	path := "/api/documents/doc/reading-levels?lang=zh"
+	var rid string
 	generate := func() int {
 		res := request(t, s, "POST", path, strings.NewReader(`[{"blockId":"p1-b1","sentences":["First sentence. ","Second sentence."]}]`))
-		t.Log(res.Body.String())
+		rid = res.Header().Get("X-NeoRead-Request-ID")
 		return res.Code
 	}
 	if generate() != 502 || strings.TrimSpace(request(t, s, "GET", path, nil).Body.String()) != "[]" {
 		t.Fatal("published unverified result")
 	}
+	rejected := exportedDiagnosticEvents(t, logs, s.Store.Root)["reading_levels.rejected"]
+	if len(rejected) != 1 || rejected[0]["level"] != "error" || rejected[0]["requestId"] != rid || rejected[0]["reasonCode"] != "invalid_evidence" {
+		t.Error("expected a correlated protocol error", rejected)
+	}
 	if generate() != 200 {
 		t.Fatal("generation failed")
 	}
 	var levels []readingLevel
-	if json.Unmarshal(request(t, s, "GET", path, nil).Body.Bytes(), &levels) != nil || len(levels) != 1 || levels[0].Evidence[0] != "Second sentence." || calls.Load() != 2 {
+	if json.Unmarshal(request(t, s, "GET", path, nil).Body.Bytes(), &levels) != nil || len(levels) != 1 || levels[0].Evidence[0] != "Second sentence." || !slices.Equal(levels[0].EvidenceIndexes, []int{1}) || calls.Load() != 2 {
 		t.Fatal(levels, calls.Load())
+	}
+	if _, err := s.Store.DB.Exec("CREATE TRIGGER reject_level BEFORE INSERT ON reading_levels BEGIN SELECT RAISE(ABORT, 'private failure'); END"); err != nil {
+		t.Fatal(err)
+	}
+	if generate() != 500 {
+		t.Fatal("expected a failed save")
+	}
+	saved := exportedDiagnosticEvents(t, logs, s.Store.Root)["reading_levels.save"]
+	if len(saved) != 2 || saved[0]["level"] != "info" || saved[1]["level"] != "error" || saved[1]["requestId"] != rid || saved[1]["errorCode"] != "save" || saved[1]["reasonCode"] != "write_failed" || strings.Contains(jsonText(saved), "private failure") {
+		t.Error("expected a committed save followed by a correlated write failure", saved)
 	}
 }
 

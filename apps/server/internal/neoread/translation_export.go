@@ -51,7 +51,7 @@ func translationExportMarkdown(title string, source translationInput, items []Tr
 	for _, item := range items {
 		translations[item.BlockID] = item
 		// A converted table counts on its own, whatever its caption's status.
-		if item.Status == "complete" && (item.FormulaMarkdown != "" || len(item.Sentences) > 0) || item.Table != nil && item.Table.Markdown != "" {
+		if item.Group != nil || item.Status == "complete" && (item.FormulaMarkdown != "" || len(item.Sentences) > 0) || item.Table != nil && item.Table.Markdown != "" {
 			complete++
 		}
 	}
@@ -90,7 +90,10 @@ func translationExportMarkdown(title string, source translationInput, items []Tr
 		}
 		text := b.Text
 		if requested {
-			if t.Status != "complete" || len(t.Sentences) == 0 {
+			if t.Group != nil && t.Group.Members[0] != b.ID {
+				return
+			}
+			if (t.Status != "complete" && t.Group == nil) || len(t.Sentences) == 0 {
 				status := "此段尚未翻译"
 				if isFormula(b) {
 					status = "此公式尚未完成转换"
@@ -106,6 +109,11 @@ func translationExportMarkdown(title string, source translationInput, items []Tr
 			}
 			// Preserve sentence boundaries, especially Markdown lists and tables.
 			notes = marks.block(b.ID, t, parts, b.Label != "algorithm")
+			for i, sentence := range t.Sentences {
+				if sentence.ParagraphStart && i < len(parts) {
+					parts[i] = "\n" + parts[i]
+				}
+			}
 			text = strings.Join(parts, "\n")
 		} else if b.Image != "" {
 			return

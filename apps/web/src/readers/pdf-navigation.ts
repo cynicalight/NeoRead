@@ -524,23 +524,32 @@ export class PDFReadingNavigation {
       )
         continue;
       const translation = translations.find(
-        (t) => t.blockId === block.id && t.status === "complete",
+        (t) =>
+          t.status === "complete" &&
+          t.sentences.length &&
+          (t.blockId === block.id || t.group?.members.includes(block.id)),
       );
       if (!translation) continue;
+      const local = translation.sentences.map(
+        (s) =>
+          s.parts?.find((p) => p.blockId === block.id)?.text ??
+          (translation.group ? "" : sentenceAnchor(s)),
+      );
       const node = this.pageNode(block.page);
       let prefix = "",
         reliable = !!node;
       const indexes: number[] = [];
-      for (const [i, sentence] of translation.sentences.entries()) {
+      for (const [i, text] of local.entries()) {
+        if (!text) continue;
         const boxes = node
           ? this.domSentenceBoxes(
               node,
               block,
-              [sentenceAnchor(sentence)],
+              [text],
               prefix.replace(/[\s\u00ad]/g, "").length,
             )
           : [];
-        prefix += sentenceAnchor(sentence);
+        prefix += text;
         if (!boxes.length) {
           reliable = false;
           break;
@@ -561,26 +570,31 @@ export class PDFReadingNavigation {
       }
       if (reliable) {
         if (indexes.length)
-          result.push({ blockId: block.id, sentenceIndexes: indexes });
+          result.push({
+            blockId: translation.blockId,
+            sentenceIndexes: indexes,
+          });
       } else {
         const normalize = (text: string) =>
           text.toLowerCase().replace(/[\s\u00ad]/g, "");
         const needle = normalize(location.quote ?? "");
-        const joined = translation.sentences
-          .map((s) => normalize(sentenceAnchor(s)))
-          .join("");
+        const joined = local.map(normalize).join("");
         const start = needle ? joined.indexOf(needle) : -1;
         // Missing geometry must not associate the entire paragraph or a repeated phrase.
         if (start < 0 || joined.indexOf(needle, start + 1) >= 0) continue;
         let offset = 0;
-        const matches = translation.sentences.flatMap((sentence, i) => {
-          const end = offset + normalize(sentenceAnchor(sentence)).length;
+        const matches = local.flatMap((text, i) => {
+          if (!text) return [];
+          const end = offset + normalize(text).length;
           const overlaps = offset < start + needle.length && end > start;
           offset = end;
           return overlaps ? [i] : [];
         });
         if (matches.length)
-          result.push({ blockId: block.id, sentenceIndexes: matches });
+          result.push({
+            blockId: translation.blockId,
+            sentenceIndexes: matches,
+          });
       }
     }
     return result;

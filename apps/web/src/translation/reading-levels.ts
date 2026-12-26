@@ -268,10 +268,10 @@ export function localExtract(sentences: string[]) {
     })
     .sort((a, b) => b.score - a.score);
   const best = scores[0].i;
-  const evidence = scores
+  const evidenceIndexes = scores
     .slice(0, Math.min(3, Math.max(2, Math.ceil(sentences.length / 2))))
     .sort((a, b) => a.i - b.i)
-    .map(({ i }) => sentences[i].trim());
+    .map(({ i }) => i);
   const rank = ([key, word]: [string, string]) =>
     weight(key) +
     2 * Number(/^[A-Z]{2,}/.test(word)) +
@@ -284,7 +284,8 @@ export function localExtract(sentences: string[]) {
   const takeaway = sentences[best].trim();
   const role = paragraphRole(takeaway);
   return {
-    evidence,
+    evidenceIndexes,
+    evidence: evidenceIndexes.map((i) => sentences[i].trim()),
     takeaway,
     topic:
       namedTopic(sentences[0]) || namedTopic(takeaway) || topic || takeaway,

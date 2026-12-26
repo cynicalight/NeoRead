@@ -161,7 +161,7 @@ export function showsOriginal(block: DisplayBlock) {
 }
 
 // Extracted PDF text carries inline math as Markdown; other text stays plain.
-const markdownSource = /\$|\\\(|\\\[/;
+export const markdownSource = /\$|\\\(|\\\[/;
 // One shown sentence: Markdown when it carries math, else text with links.
 export function sourceText(
   text: string,
@@ -218,6 +218,9 @@ export function ReflowSource({
             key={i}
             className="reflow-sentence"
             data-source-sentence={i}
+            data-paragraph-start={
+              translation?.sentences[i]?.paragraphStart || undefined
+            }
             data-anchor={display ? part : undefined}
           >
             {sourceText(display ?? part, block.id, onCitation)}
@@ -426,6 +429,7 @@ function TranslationContent({
                 key={i}
                 className="translation-sentence"
                 data-sentence={preview ? undefined : i}
+                data-paragraph-start={sentence.paragraphStart || undefined}
                 data-linked={(!preview && linked.includes(i)) || undefined}
               >
                 <MessageMarkdown
