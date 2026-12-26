@@ -67,6 +67,30 @@ beforeEach(() => {
   }));
 });
 
+it("opens report-local evidence alongside session resources without linking unknown sources", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const source = { ...passage, id: "S1", blockId: "corpus:original-8" };
+  try {
+    vi.mocked(api.resolveLibraryPassage).mockResolvedValue(location);
+    await act(async () => root.render(
+      <LibraryResourceScope resources={[source, annotation]}>
+        <MessageMarkdown content="原文 [S1]、批注 [R2]、未知 [S999]" literalHtml />
+      </LibraryResourceScope>,
+    ));
+    const buttons = host.querySelectorAll<HTMLButtonElement>("button.chat-source-jump");
+    expect(buttons).toHaveLength(2);
+    await act(async () => buttons[0]!.click());
+    expect(api.resolveLibraryPassage).toHaveBeenCalledWith(source);
+    expect(openLinkTarget).toHaveBeenCalledWith(expect.objectContaining({ id: source.documentId, location }));
+    await act(async () => buttons[1]!.click());
+    expect(openLinkTarget).toHaveBeenLastCalledWith(expect.objectContaining({ annotation: annotation.annotationId }));
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
 it("opens a verified passage from either the Work card or the model reply", async () => {
   const host = document.createElement("div");
   document.body.append(host);

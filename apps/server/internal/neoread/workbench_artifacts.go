@@ -453,6 +453,36 @@ func (r *workbenchArtifactRefs) selected() []LibraryResource {
 	return refs
 }
 
+func (report *workbenchReportDraft) collectResources(chat *chatInput, message Message) error {
+	report.Resources = completedWorkbenchArtifactRefs(chat, message, report.Content)
+	if chat.Agent == nil {
+		return nil
+	}
+	// A report can cite passages omitted from the accompanying answer. Keep
+	// these IDs local to the report, not in the session's R-number registry.
+	return chat.Agent.visitCitations(report.Content, func(source string, ev documentEvidence) {
+		var loc struct {
+			Type string `json:"type"`
+			Page int    `json:"page"`
+			Href string `json:"href"`
+		}
+		if json.Unmarshal(ev.Location, &loc) != nil {
+			return
+		}
+		var ref LibraryResource
+		if image := ev.PageImage; image != nil {
+			ref = libraryPassageResource(chat.DocumentID, chat.Title, "pdf", corpusResourcePrefix+"page:"+image.Revision, "", image.Page, image.Hash)
+		} else {
+			ref = libraryPassageResource(chat.DocumentID, chat.Title, loc.Type, corpusResourcePrefix+ev.BlockID, loc.Href, loc.Page, libraryContentHash(ev.Text))
+			if loc.Type == "epub" {
+				ref.Label = loc.Href
+			}
+		}
+		ref.ID = source
+		report.Resources = append(report.Resources, ref)
+	})
+}
+
 func completedWorkbenchArtifactRefs(chat *chatInput, message Message, content string) []LibraryResource {
 	refs := newWorkbenchArtifactRefs(content)
 	add := func(tools []ToolActivity) {

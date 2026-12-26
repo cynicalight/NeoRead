@@ -722,7 +722,9 @@ func (chat *chatInput) prepareAnswer(ctx context.Context, message *Message) erro
 		return err
 	}
 	if report, publish := latestWorkbenchReportDraft(chat.artifactDrafts); report != nil && chat.AutomationID == "" {
-		report.Resources = completedWorkbenchArtifactRefs(chat, *message, report.Content)
+		if err := report.collectResources(chat, *message); err != nil {
+			return err
+		}
 		report.Published = publish
 		message.WorkbenchReportDraft = report
 	}

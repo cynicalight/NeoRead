@@ -84,7 +84,7 @@ func TestUnifiedChatFocusChangesAndSharedArtifacts(t *testing.T) {
 			if !strings.Contains(last, "COBALT-19") {
 				t.Error("lost the initial focus")
 			}
-			writeToolReply(w, "present_artifact", `{"title":"First report","markdown":"# First report","publish":true}`)
+			writeToolReply(w, "present_artifact", `{"title":"First report","markdown":"# First report\n\nSee [S1], [S1] and unknown [S999].","publish":true}`)
 		case 3:
 			writeAPIReply(w, "first-turn-proof")
 		case 4:
@@ -159,6 +159,18 @@ func TestUnifiedChatFocusChangesAndSharedArtifacts(t *testing.T) {
 	if len(outputs) != 1 || outputs[0].MessageID != messages[1].ID {
 		t.Fatal("report not published with the focused answer", outputs)
 	}
+	draft := messages[1].WorkbenchReportDraft
+	detail := decodeBody[workbenchArtifactDetail](t, workspaceRequest(t, s, "GET", workbenchArtifactTestPath+"/"+outputs[0].ID, "", 200))
+	if len(draft.Resources) != 1 || !slices.Equal(detail.Resources, draft.Resources) || strings.Contains(string(messages[1].References), "S1") {
+		t.Fatalf("report evidence missing, duplicated or mixed with answer: %+v, %+v", draft.Resources, detail.Resources)
+	}
+	source := detail.Resources[0]
+	if source.ID != "S1" || source.DocumentID != "doc" || source.Href != "a.xhtml" {
+		t.Fatalf("report changed focus: %+v", source)
+	}
+	workspaceRequest(t, s, "POST", "/api/documents/doc/library-passage", jsonText(map[string]any{
+		"blockId": source.BlockID, "href": source.Href, "contentHash": source.ContentHash,
+	}), 200)
 	saved := decodeBody[ChatSession](t, workspaceRequest(t, s, "GET", path, "", 200))
 	if len(saved.RelatedDocumentIDs) != 2 || !slices.Contains(saved.RelatedDocumentIDs, other.ID) || !slices.Contains(saved.RelatedDocumentIDs, "doc") {
 		t.Fatal("missing cross-document association", saved)
