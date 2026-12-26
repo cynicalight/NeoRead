@@ -774,7 +774,7 @@ export function PDFReadingView({
             Math.max(1, ...state.current.blocks.map((b) => b.page))),
       );
     }
-    if (!reflow) {
+    if (!reflow || (comparing && !block)) {
       explicitFocus.current.moving = true;
       try {
         await (jump && engine?.jumpToAnnotation

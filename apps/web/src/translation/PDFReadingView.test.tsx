@@ -3045,6 +3045,18 @@ it("keeps folded marks on their own text and returns to the annotated layer from
   );
 });
 
+it("navigates an unparsed page only when the comparison PDF is visible", async () => {
+  await renderFoldablePaper();
+  const target = { type: "pdf" as const, page: 2 };
+  vi.mocked(adapter.goTo).mockClear();
+  await act(async () => fixture.ready!.goTo(target));
+  expect(adapter.goTo).not.toHaveBeenCalled();
+  await click("对照原文");
+  await act(async () => fixture.ready!.goTo(target));
+  expect(adapter.goTo).toHaveBeenCalledWith(target);
+  expect(events.location).toHaveBeenCalledWith(target, expect.any(Number));
+});
+
 it("shows the original PDF beside the active layer and follows the paragraph without remounting", async () => {
   vi.mocked(api.readingLevels).mockResolvedValueOnce([levelExample]);
   await renderFoldablePaper();
