@@ -3254,6 +3254,80 @@ it("keeps folded marks on their own text and returns to the annotated layer from
   );
 });
 
+function joinedPaper() {
+  const later: PDFBlock = {
+    id: "p2-b1",
+    page: 2,
+    label: "text",
+    text: "Continuation text.",
+    bounds: { x: 0.1, y: 0.2, width: 0.6, height: 0.2 },
+  };
+  const owner = fixture.translations[0];
+  owner.group = { generation: "joined", members: [owner.blockId, later.id] };
+  owner.sentences.push({
+    source: later.text,
+    target: "跨页译文。",
+    parts: [
+      {
+        blockId: later.id,
+        sourceHash: "hash2",
+        page: later.page,
+        start: 0,
+        end: later.text.length,
+        text: later.text,
+      },
+    ],
+  });
+  fixture.translations.push({
+    ...owner,
+    blockId: later.id,
+    sourceHash: "hash2",
+    sentences: [],
+  });
+  return (hits: SearchResult[] = []) =>
+    renderFoldablePaper(hits, "levels", [], levelExample.source, [later]);
+}
+
+it("scrolls to the joined translation mark while comparing its physical page", async () => {
+  const render = joinedPaper();
+  await render();
+  await click("全文");
+  await click("对照原文");
+  const sentence = host.querySelector<HTMLElement>(
+    '[data-translation-block="p1-b1"] [data-sentence="2"]',
+  )!;
+  const { location } = await selectPaper(sentence);
+  expect(location).toMatchObject({
+    page: 2,
+    translation: { blockId: "p1-b1", sentenceIndexes: [2] },
+  });
+  await click("要点");
+  await click("切换到原文");
+  const pane = host.querySelector<HTMLElement>(".translation-document")!;
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 600, 600);
+  const rect = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      return this.dataset.sentence === "2"
+        ? new DOMRect(0, 900 - pane.scrollTop, 600, 20)
+        : new DOMRect();
+    });
+  try {
+    await act(async () => fixture.ready!.jumpToAnnotation!(location));
+    expect(pane.scrollTop).toBe(600);
+  } finally {
+    rect.mockRestore();
+  }
+  expect(fixture.ready!.getLocation()).toMatchObject({
+    page: 2,
+    reflowBlockId: "p2-b1",
+  });
+  expect(adapter.hoverBlock).toHaveBeenLastCalledWith("p2-b1");
+  expect(
+    host.querySelector('[data-reflow-block="p1-b1"][data-compared]'),
+  ).not.toBeNull();
+});
+
 it("keeps physical paragraphs separate in levels when translations join them", async () => {
   const owner = fixture.translations[0];
   const group = { generation: "joined", members: ["p1-b1", "p1-b2"] };

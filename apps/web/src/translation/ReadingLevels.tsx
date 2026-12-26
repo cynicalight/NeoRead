@@ -296,6 +296,7 @@ export function PaperLevelsView({
             p &&
             near &&
             !near.has(id) &&
+            !rowJump &&
             !hit &&
             !marked &&
             !levelMarks.has(id) &&

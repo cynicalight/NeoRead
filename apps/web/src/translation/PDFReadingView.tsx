@@ -35,6 +35,7 @@ import type {
   SearchResult,
   TOCItem,
   TranslationBlock,
+  TranslationLocation,
 } from "@neoread/core";
 import { defaultTheme, isPDFPageDecoration } from "@neoread/core";
 import { api } from "@neoread/api";
@@ -543,10 +544,15 @@ export function PDFReadingView({
       toast.error((e as Error).message);
     }
   };
-  const targetNode = (id: string) =>
-    Array.from(
+  const targetNode = (id: string, translation?: TranslationLocation) => {
+    // A translated sentence stays in the first row even when its source is
+    // on a later page. Keep the physical anchor for progress and PDF comparison.
+    const rowId =
+      layered && translation ? translation.blockId : (owners.get(id) ?? id);
+    return Array.from(
       pane.current?.querySelectorAll<HTMLElement>(blockSelector) ?? [],
-    ).find((n) => nodeBlockId(n) === (owners.get(id) ?? id));
+    ).find((n) => nodeBlockId(n) === rowId);
+  };
   const joinedPosition = (node: HTMLElement, anchor: PDFReadingAnchor) => {
     const row = byId.get(nodeBlockId(node)!);
     if (layered || !row?.group) return;
@@ -584,16 +590,17 @@ export function PDFReadingView({
   // block, scrolling the original only when that paragraph is out of view.
   const linkedRow = useRef<HTMLElement | undefined>(undefined);
   const compareBlock = useCallback(
-    (id: string) => {
+    (id: string, row?: HTMLElement) => {
       if (!comparing || !engine) return;
       const block = blocks.find((b) => b.id === id);
       if (!block) return;
       if (
-        linkedRow.current?.dataset.reflowBlock !== id ||
+        linkedRow.current?.dataset.reflowBlock !==
+          (row?.dataset.reflowBlock ?? id) ||
         !linkedRow.current?.isConnected
       ) {
         linkedRow.current?.removeAttribute("data-compared");
-        linkedRow.current = targetNode(id);
+        linkedRow.current = row ?? targetNode(id);
         linkedRow.current?.setAttribute("data-compared", "");
       }
       engine.hoverBlock?.(id);
@@ -637,13 +644,14 @@ export function PDFReadingView({
   ]);
   const followTranslation = (
     anchor: PDFReadingAnchor,
-    sentenceIndex?: number,
+    translation?: TranslationLocation,
     options: { smooth?: boolean; center?: boolean } = {},
   ) => {
-    const node = targetNode(anchor.blockId),
+    const sentenceIndex = translation?.sentenceIndexes[0];
+    const node = targetNode(anchor.blockId, translation),
       host = pane.current;
     if (!node || !host) return;
-    compareBlock(anchor.blockId);
+    compareBlock(anchor.blockId, node);
     control.current.following("translation");
     const position =
       sentenceIndex === undefined ? joinedPosition(node, anchor) : undefined;
@@ -696,7 +704,11 @@ export function PDFReadingView({
       }
     });
   };
-  const focusBlock = (block: PDFBlock, origin: "source" | "translation") => {
+  const focusBlock = (
+    block: PDFBlock,
+    origin: "source" | "translation",
+    translation?: TranslationLocation,
+  ) => {
     settled.cancel();
     input(origin);
     const motion = explicitFocus.current;
@@ -714,7 +726,7 @@ export function PDFReadingView({
         : undefined;
     const translated =
       mode !== "source" || reflow
-        ? followTranslation(anchor, undefined, { smooth: true, center: true })
+        ? followTranslation(anchor, translation, { smooth: true, center: true })
         : undefined;
     const completed = Promise.all([source, translated])
       .catch((e) => toast.error(e.message))
@@ -817,19 +829,25 @@ export function PDFReadingView({
         blockIds.add(range.blockId);
       for (const anchor of location.sourceAnchors ?? [])
         blockIds.add(anchor.blockId);
+      if (location.translation) blockIds.add(location.translation.blockId);
       for (const range of location.translation?.ranges ?? [])
         blockIds.add(range.blockId);
-      setLevelJump({
-        detail: location.level?.detail ?? "full",
-        side:
-          location.level?.side ?? (location.translation ? "target" : "source"),
-        blockIds,
-      });
+      const reveal = () =>
+        setLevelJump({
+          detail: location.level?.detail ?? "full",
+          side:
+            location.level?.side ??
+            (location.translation ? "target" : "source"),
+          blockIds,
+        });
       if (!layered) {
+        reveal();
         recordReading({ blockId: block.id, fraction: 0.5 });
         changeMode("levels");
         return;
       }
+      // Render the marked side before measuring the destination sentence.
+      flushSync(reveal);
     }
     if (block) {
       const anchor = {
@@ -846,7 +864,7 @@ export function PDFReadingView({
               ),
       };
       recordReading(anchor);
-      followTranslation(anchor, location.translation?.sentenceIndexes[0]);
+      followTranslation(anchor, location.translation);
       publishReading(anchor);
     } else {
       reading.current = undefined;
@@ -876,7 +894,7 @@ export function PDFReadingView({
     if (operation === explicitFocus.current.operation)
       followTranslation(
         reading.current ?? { blockId: block.id, fraction: 0 },
-        location.translation?.sentenceIndexes[0],
+        location.translation,
       );
   };
   // Distant paragraphs are measured from estimated heights (content-visibility)
@@ -917,6 +935,11 @@ export function PDFReadingView({
           state.current.mode === "translation" || state.current.reflow
             ? "translation"
             : "source",
+          layered &&
+            location.type === "pdf" &&
+            location.translation?.blockId !== block.id
+            ? location.translation
+            : undefined,
         )
       : go(location);
     const operation = explicitFocus.current.operation;
@@ -1132,9 +1155,12 @@ export function PDFReadingView({
           return (location: DocumentLocation) => {
             const block = locationBlock(location),
               host = pane.current;
-            const node = block && actions.current.targetNode(block.id);
-            if (!block || !host || !node || location.type !== "pdf")
-              return false;
+            if (!block || !host || location.type !== "pdf") return false;
+            const node = actions.current.targetNode(
+              block.id,
+              location.translation,
+            );
+            if (!node) return false;
             const rect = node.getBoundingClientRect(),
               view = host.getBoundingClientRect();
             const fraction = Math.max(
