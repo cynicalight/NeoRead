@@ -249,12 +249,7 @@ func TestDraftSkillRequestValidation(t *testing.T) {
 	stamp := now()
 	if _, err := s.Store.DB.Exec(`INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,deleted_at)
 		VALUES('doc','epub','Document','',0,?,?,''),
-		      ('other','epub','Other','',0,?,?,''),
-		      ('deleted','epub','Deleted','',0,?,?,?)`, stamp, stamp, stamp, stamp, stamp, stamp, stamp); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Store.DB.Exec(`INSERT INTO chat_sessions(id,document_id,title,provider,created_at,updated_at)
-		VALUES('foreign','other','Other','api',?,?)`, stamp, stamp); err != nil {
+		      ('deleted','epub','Deleted','',0,?,?,?)`, stamp, stamp, stamp, stamp, stamp); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
@@ -273,7 +268,6 @@ func TestDraftSkillRequestValidation(t *testing.T) {
 		{"missing document", `{"documentId":"unknown","request":"draft"}`, 404},
 		{"deleted document", `{"documentId":"deleted","request":"draft"}`, 404},
 		{"missing session", `{"documentId":"doc","sessionId":"unknown","request":"draft"}`, 404},
-		{"foreign session", `{"documentId":"doc","sessionId":"foreign","request":"draft"}`, 404},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if out := request(t, s, "POST", "/api/skills/draft", strings.NewReader(tc.body)); out.Code != tc.status {
@@ -289,6 +283,10 @@ func TestDraftSkillUsesCurrentAgentAndBoundedSession(t *testing.T) {
 	s, _ := originalDocumentFixture(t)
 	defaultID, err := s.ensureChatSession("doc", "api")
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Store.DB.Exec(`INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at)
+		VALUES('other','epub','Other','',0,?,?)`, now(), now()); err != nil {
 		t.Fatal(err)
 	}
 	selected := createSessionTest(t, s)
@@ -347,7 +345,7 @@ func TestDraftSkillUsesCurrentAgentAndBoundedSession(t *testing.T) {
 	}))
 	defer api.Close()
 	configureDocumentAPI(t, s, api.URL)
-	for _, selection := range []struct{ doc, sid string }{{"doc", selected.ID}, {"", selected.ID}, {"doc", ""}, {"", ""}} {
+	for _, selection := range []struct{ doc, sid string }{{"doc", selected.ID}, {"other", selected.ID}, {"", selected.ID}, {"doc", ""}, {"", ""}} {
 		out := request(t, s, "POST", "/api/skills/draft", strings.NewReader(jsonText(map[string]string{
 			"documentId": selection.doc, "sessionId": selection.sid, "request": " 提炼成技能 ",
 		})))

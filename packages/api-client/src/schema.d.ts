@@ -8289,7 +8289,7 @@ export interface components {
             source: "agents" | "claude" | "codex";
         };
         DraftSkillRequest: {
-            /** @description Empty string for no document focus. A nonempty ID must identify an available document associated with the selected session; it does not filter turns within that session. */
+            /** @description Empty string for no document focus. A nonempty ID must identify an available document. An explicit session is selected independently of the current document and includes turns from all documents. */
             documentId: string;
             /** @description Use recent conversation across all documents and unfocused turns in this session. Without a session ID, an empty documentId drafts from the request alone; otherwise use the document's first associated session or unassigned legacy messages. */
             sessionId?: string;

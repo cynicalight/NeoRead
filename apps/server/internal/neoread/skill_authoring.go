@@ -235,7 +235,7 @@ func (s *Server) draftSkill(w http.ResponseWriter, r *http.Request) {
 	var err error
 	if in.SessionID != "" {
 		sessionID = in.SessionID
-		_, err = s.Store.chatSession(in.DocumentID, sessionID)
+		_, err = s.Store.chatSession("", sessionID)
 	} else if in.DocumentID != "" {
 		err = s.Store.DB.QueryRowContext(ctx, `SELECT s.id FROM chat_sessions s
 			JOIN chat_session_documents sd ON sd.session_id=s.id WHERE sd.document_id=?
