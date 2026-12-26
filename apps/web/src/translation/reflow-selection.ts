@@ -10,7 +10,7 @@ import {
 } from "../readers/selection-context";
 import { texText } from "../chat/tex-text";
 import { clipRange, textOffset } from "./dom-ranges";
-import { compact, needsSpace, sentenceNodes } from "./reflow";
+import { compact, needsSpace, sentenceNodes, sentenceText } from "./reflow";
 import { restoredSelection, restoredSpan } from "./reflow-alignment";
 
 /**
@@ -32,11 +32,21 @@ export function reflowSourceSelection(
     const block = blocks.find((b) => b.id === node.dataset.reflowSource);
     if (!block) continue;
     const row = translations?.get(block.id);
-    if (row?.group) {
+    const excerpts = node.hasAttribute("data-excerpts");
+    if (row?.group || excerpts) {
       for (const sentence of sentenceNodes(node)) {
         if (!range.intersectsNode(sentence)) continue;
-        const parts =
-          row.sentences[Number(sentence.dataset.sourceSentence)]?.parts;
+        // An excerpt is one physical slice, even when translation joins
+        // several blocks. Align rendered formulas against the raw quote.
+        const parts = excerpts
+          ? [
+              {
+                blockId: block.id,
+                text: sentenceText(sentence).trimEnd(),
+                start: Number(sentence.dataset.sourceStart),
+              },
+            ]
+          : row?.sentences[Number(sentence.dataset.sourceSentence)]?.parts;
         if (!parts) continue;
         const clipped = clipRange(sentence, range);
         const start = compact(
@@ -62,8 +72,16 @@ export function reflowSourceSelection(
           if (first === undefined || last === undefined) return;
           const a = part.start + first,
             b = part.start + last + 1;
-          const text = member.text.trim();
-          const prev = anchors.at(-1);
+          const text = excerpts ? member.text : member.text.trim();
+          if (
+            excerpts &&
+            (!Number.isInteger(part.start) ||
+              part.start < 0 ||
+              !text.startsWith(part.text, part.start))
+          )
+            return;
+          // Never include the omitted text between separate excerpts.
+          const prev = excerpts ? undefined : anchors.at(-1);
           if (prev?.blockId === member.id && prev.start !== undefined) {
             prev.end = b;
             prev.source = text.slice(prev.start, b);
@@ -81,35 +99,18 @@ export function reflowSourceSelection(
       }
       continue;
     }
-    // An evidence list can skip sentences within the same paragraph. Each
-    // excerpt must still be a contiguous quote in the original PDF.
-    const parts = node.hasAttribute("data-excerpts")
-      ? sentenceNodes(node)
-      : [node];
-    for (const part of parts) {
-      if (!range.intersectsNode(part)) continue;
-      const source = selectedSource(part, range).trim();
-      if (!source) continue;
-      const clipped = clipRange(part, range);
-      // Evidence may omit earlier sentences. Use paragraph coordinates only
-      // when the visible selection still matches the extracted source there.
-      const selected = clipped.toString();
-      const at =
-        part.dataset.sourceStart !== undefined
-          ? Number(part.dataset.sourceStart) +
-            textOffset(part, clipped) +
-            selected.indexOf(source)
-          : -1;
-      const original = at >= 0 && block.text.startsWith(source, at);
-      const start = original ? at : textOffset(node, clipped);
+    const source = selectedSource(node, range).trim();
+    if (source) {
+      const clipped = clipRange(node, range);
+      const start = textOffset(node, clipped);
       anchors.push({
         blockId: block.id,
         source,
         page: block.page,
         bounds: block.bounds,
         start,
-        end: start + (original ? source.length : selected.length),
-        text: original ? block.text : (node.textContent ?? ""),
+        end: start + clipped.toString().length,
+        text: node.textContent ?? "",
       });
     }
   }

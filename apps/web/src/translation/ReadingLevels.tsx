@@ -37,7 +37,7 @@ import {
   ToggleGroup,
   ToggleGroupItem,
 } from "@neoread/ui/components/toggle-group";
-import { sourceText } from "./TranslationText";
+import { markdownSource, sourceText } from "./TranslationText";
 
 import { currentLanguage, t } from "../i18n";
 import {
@@ -722,7 +722,7 @@ function FoldedParagraph({
   const stateKey = detail + String(!!translation) + String(missing);
   const [openedAt, setOpenedAt] = useState(stateKey);
   if (openedAt !== stateKey && view !== "closed") setView("closed");
-  const { evidence, topic, takeaway, role } = useMemo(
+  const { evidence, evidenceIndexes, topic, takeaway, role } = useMemo(
     () => ai ?? localExtract(paragraph.sentences),
     [ai, paragraph],
   );
@@ -787,7 +787,12 @@ function FoldedParagraph({
     >
       {evidence.map((q, i) => {
         const { sentences } = paragraph;
-        const index = sentences.findIndex((s) => s.trim() === q.trim());
+        const saved = evidenceIndexes?.[i];
+        // A cached result may predate sentence indexes or use an older split.
+        const index =
+          saved !== undefined && sentences[saved]?.trim() === q
+            ? saved
+            : sentences.findIndex((s) => s.trim() === q.trim());
         const start =
           index < 0
             ? sentences.join("").indexOf(q)
@@ -797,6 +802,7 @@ function FoldedParagraph({
           <div
             key={i}
             data-source-sentence={index}
+            data-anchor={markdownSource.test(q) ? q : undefined}
             data-source-start={start >= 0 ? start : undefined}
           >
             {render(q)}{" "}

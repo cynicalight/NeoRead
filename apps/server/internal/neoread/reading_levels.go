@@ -23,9 +23,10 @@ type levelText struct {
 }
 
 type readingLevel struct {
-	BlockID  string   `json:"blockId"`
-	Source   string   `json:"source,omitempty"`
-	Evidence []string `json:"evidence"`
+	BlockID         string   `json:"blockId"`
+	Source          string   `json:"source,omitempty"`
+	Evidence        []string `json:"evidence"`
+	EvidenceIndexes []int    `json:"evidenceIndexes,omitempty"`
 	levelText
 }
 
@@ -168,6 +169,7 @@ func parseReadingLevels(raw string, batch []levelParagraph) ([]readingLevel, err
 				return nil, bad
 			}
 			level.Evidence = append(level.Evidence, strings.TrimSpace(sentences[n-1]))
+			level.EvidenceIndexes = append(level.EvidenceIndexes, n-1)
 			last = n
 		}
 		levels = append(levels, level)

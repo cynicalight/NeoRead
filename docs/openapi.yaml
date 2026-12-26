@@ -8841,6 +8841,14 @@
                       "minItems": 1,
                       "maxItems": 3,
                     },
+                  "evidenceIndexes":
+                    {
+                      "description": "Zero-based source sentence indexes in evidence order. Absent on older saved results.",
+                      "type": "array",
+                      "items": { "type": "integer", "minimum": 0, "maximum": 255 },
+                      "minItems": 1,
+                      "maxItems": 3,
+                    },
                   "role":
                     {
                       "type": "string",

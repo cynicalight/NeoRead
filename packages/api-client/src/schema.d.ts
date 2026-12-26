@@ -7947,6 +7947,8 @@ export interface components {
             blockId: string;
             source: string;
             evidence: string[];
+            /** @description Zero-based source sentence indexes in evidence order. Absent on older saved results. */
+            evidenceIndexes?: number[];
             /** @enum {string} */
             role: "background" | "question" | "method" | "result" | "limitation" | "other";
             topic: string;

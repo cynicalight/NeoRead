@@ -69,6 +69,12 @@ vi.mock("../chat/MessageMarkdown", () => ({
     citationBlockId?: string;
   }) => {
     const navigate = useContext(ReadingLinkNavigation);
+    if (content === "Models use $x$ in tests.")
+      return (
+        <p>
+          Models use <span data-tex="x">x</span> in tests.
+        </p>
+      );
     return (
       <p>
         {content === "如图三" ? (
@@ -3362,6 +3368,64 @@ it.each(["看原句", "暂无对应译文，查看原文"])(
     await click("切换到原文");
     await click("全文");
     expect(ranges()).toEqual(evidence);
+  },
+);
+
+it.each([
+  ["Models win. Models win.", "Models win.", "Models"],
+  [
+    "First sentence. Models use $x$ in tests.",
+    "Models use $x$ in tests.",
+    "Models",
+  ],
+  [
+    "First sentence. Models use $x$ in tests.",
+    "Models use $x$ in tests.",
+    "tests",
+  ],
+])(
+  "anchors the selected evidence in %s at %s (%s)",
+  async (source, quote, word) => {
+    const row = {
+      ...levelExample,
+      source,
+      evidence: [quote],
+      evidenceIndexes: [1],
+    };
+    vi.mocked(api.readingLevels).mockResolvedValueOnce([row]);
+    await renderFoldablePaper([], "levels", [], source);
+    await click("要点");
+    await click("看原句");
+    const sentence = host.querySelector(
+      ".level-quotes [data-source-sentence]",
+    )!;
+    const walker = document.createTreeWalker(sentence, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    while (node && !node.textContent?.includes(word)) node = walker.nextNode();
+    const offset = node!.textContent!.indexOf(word);
+    const range = document.createRange();
+    range.setStart(node!, offset);
+    range.setEnd(node!, offset + word.length);
+    Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
+    window.getSelection()!.addRange(range);
+    await act(async () =>
+      sentence.dispatchEvent(new MouseEvent("pointerup", { bubbles: true })),
+    );
+    const { location } = fixture.ready!.getSelection()!;
+    expect(location).toMatchObject({
+      sourceAnchors: [
+        { text: source, start: source.lastIndexOf(word), source: word },
+      ],
+    });
+    const painted = pdfSourceMarkRanges(
+      host,
+      { kind: "highlight", location } as Parameters<
+        typeof pdfSourceMarkRanges
+      >[1],
+      [{ id: "p1-b1", page: 1, text: source } as PDFBlock],
+      adapter,
+    );
+    expect(painted.map((r) => r.toString())).toEqual([word]);
   },
 );
 

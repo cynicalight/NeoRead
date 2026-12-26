@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -112,7 +113,7 @@ func TestReadingLevelsProviderRoundTrip(t *testing.T) {
 		t.Fatal("generation failed")
 	}
 	var levels []readingLevel
-	if json.Unmarshal(request(t, s, "GET", path, nil).Body.Bytes(), &levels) != nil || len(levels) != 1 || levels[0].Evidence[0] != "Second sentence." || calls.Load() != 2 {
+	if json.Unmarshal(request(t, s, "GET", path, nil).Body.Bytes(), &levels) != nil || len(levels) != 1 || levels[0].Evidence[0] != "Second sentence." || !slices.Equal(levels[0].EvidenceIndexes, []int{1}) || calls.Load() != 2 {
 		t.Fatal(levels, calls.Load())
 	}
 	if _, err := s.Store.DB.Exec("CREATE TRIGGER reject_level BEFORE INSERT ON reading_levels BEGIN SELECT RAISE(ABORT, 'private failure'); END"); err != nil {
