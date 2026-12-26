@@ -2146,7 +2146,10 @@ export interface paths {
         /** @description Undo the latest annotation mutation from this window and document. Restores merged/deleted marks and original IDs atomically; rejects changes superseded by another client. History is in-memory, bounded to the latest 100 operations and 16 MiB across the server. */
         post: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Restrict undo to the latest added PDF stroke. */
+                    kind?: "ink";
+                };
                 header: {
                     "X-NeoRead-Undo-Session": string;
                 };
@@ -2252,7 +2255,7 @@ export interface paths {
                         id?: string;
                         documentId?: string;
                         /** @enum {unknown} */
-                        kind: "highlight" | "underline" | "note" | "bookmark";
+                        kind: "highlight" | "underline" | "ink" | "note" | "bookmark";
                         location: components["schemas"]["DocumentLocation"];
                         quote: string;
                         note: string;
@@ -4409,13 +4412,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Authenticated translation subscription. Sends a snapshot on connection, then flushes each persisted translation block immediately. Reconnect obtains a new snapshot. Does not start or cancel generation. */
+        /** @description Authenticated translation subscription. Sends a snapshot on connection, then persisted translation updates. With preview=1 a PDF batch committed together arrives as one `window` event. Without preview=1 each block arrives as a `translation` event. Reconnect obtains a new snapshot. Does not start or cancel generation. */
         get: {
             parameters: {
                 query?: {
                     /** @description EPUB chapter hrefs. When provided, only these chapters are parsed and their translations subscribed to. */
                     href?: string[];
-                    /** @description Opt into transient preview events (blockId, sourceHash, sentences; empty sentences withdraw). Both preview and translation carry a per-connection sequence. A saved translation replaces its preview unless conversionOnly is true. Discard previews on disconnect; active ones replay separately after the snapshot. */
+                    /** @description Opt into transient preview events (blockId, sourceHash, sentences; empty sentences withdraw). Both preview and translation carry a per-connection sequence. A saved translation replaces its preview unless conversionOnly is true. Apply all rows of a window atomically and clear their previews together. Discard previews on disconnect; active ones replay separately after the snapshot. */
                     preview?: 1;
                 };
                 header?: never;
@@ -4426,7 +4429,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description SSE: snapshot with TranslationBlock[], translation with TranslationBlock. Comment heartbeats; error closes subscription. */
+                /** @description SSE: snapshot with TranslationBlock[], translation with TranslationBlock, window with TranslationBlock[] for preview=1. Comment heartbeats; error closes subscription. */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -8070,6 +8073,12 @@ export interface components {
         DocumentLocation: {
             /** @constant */
             type: "pdf";
+            ink?: {
+                /** @description Alternating x,y fractions of the displayed PDF page. */
+                points: number[];
+                /** @description Stroke width in points. */
+                width: number;
+            };
             level?: {
                 /** @enum {unknown} */
                 detail: "brief" | "key" | "point" | "topic";
@@ -8153,7 +8162,7 @@ export interface components {
             id: string;
             documentId: string;
             /** @enum {unknown} */
-            kind: "highlight" | "underline" | "note" | "question" | "bookmark";
+            kind: "highlight" | "underline" | "ink" | "note" | "question" | "bookmark";
             location: components["schemas"]["DocumentLocation"];
             quote: string;
             note: string;
@@ -8700,6 +8709,15 @@ export interface components {
             };
         };
         TranslationSentence: {
+            paragraphStart?: boolean;
+            parts?: {
+                blockId: string;
+                sourceHash: string;
+                page: number;
+                text: string;
+                start: number;
+                end: number;
+            }[];
             /** @description The model's sentence; it may repair PDF extraction errors. */
             source: string;
             target: string;
@@ -8707,6 +8725,10 @@ export interface components {
             anchor?: string;
         };
         TranslationBlock: {
+            group?: {
+                generation: string;
+                members: string[];
+            };
             blockId: string;
             sourceHash: string;
             /**

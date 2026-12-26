@@ -26,7 +26,7 @@ import type {
 import { levelAnnotationRanges } from "./level-annotations";
 import { translatedAnnotationRanges } from "./annotations";
 import { pairedMarks } from "./paired-marks";
-import { sourcePassage, translatedSentenceRanges } from "./sentence-links";
+import { sentencePassages, translatedSentenceRanges } from "./sentence-links";
 import { blockRange } from "../readers/epub-web-location";
 import { epubSentenceSlice } from "./epub-links";
 import { searchRanges } from "./search-ranges";
@@ -140,7 +140,7 @@ export function useSentenceMarks(
             : undefined;
           cache.set(key, range ? [range] : []);
         } else {
-          cache.set(key, engine.sentenceRanges?.([sourcePassage(t, i)]) ?? []);
+          cache.set(key, engine.sentenceRanges?.(sentencePassages(t, i)) ?? []);
         }
       }
       return cache.get(key)!;
@@ -224,6 +224,7 @@ export function useSentenceMarks(
           annotation,
           blocks,
           engine,
+          mode === "levels" ? undefined : translations,
         ))
           marks.push({ annotation, range });
       const originals = marks.length;
@@ -512,7 +513,11 @@ export function useSentenceMarks(
               y <= b.bounds.y + b.bounds.height,
         );
         t = translations.find(
-          (t) => t.blockId === block?.id && t.status === "complete",
+          (t) =>
+            t.status === "complete" &&
+            t.sentences.length &&
+            (t.blockId === block?.id ||
+              (!!block && t.group?.members.includes(block.id))),
         );
         if (!t && block?.text && !block.image) {
           t = {

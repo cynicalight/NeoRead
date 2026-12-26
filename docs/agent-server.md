@@ -53,6 +53,50 @@ Go 保留 SQLite 会话、运行记录、检查点、权限和凭据的最终决
 
 `pnpm -s agent:run` 在仓库根构建并运行独立 Go 宿主和打包的 Pi Server，不启动桌面版或 Web，也不连接已运行的桌面书库。每次新建临时 SQLite，退出即回收。要留下本次结果，在运行前指定 `--library-out ./新的目录`，目录必须尚不存在；保存的原件和对话请自行妥善保管。显式选择的工作区不会被删除。
 
+### 在终端里对话
+
+在终端省略 `--prompt` 即可持续交互。指定支持工具调用的模型，例如：
+
+```sh
+pnpm -s agent:run --api-url http://127.0.0.1:8080/v1 --model ID --api-tools
+```
+
+出现 `You>` 后再输入问题。回车发送，方向键可编辑或回看历史。回答流式显示，完成后显示本轮 Token 用量和缓存命中率，再等待下一句。空行不提交，输入 `/exit`、`/quit` 或在空行按 Ctrl+D 退出。中途出错不会自动重试；收到下一问前不会继续调用模型。
+
+### 作为子进程运行
+
+父进程可启动 `pnpm -s agent:run --api-url http://127.0.0.1:8080/v1 --model ID --api-tools --mode rpc`，保持 stdin 打开，持续读取 stdout，无需模拟终端。
+
+这是 NeoRead 自己的 JSONL 协议，借鉴 OMP 的命令和事件模式，不是完整的 OMP 或 JSON-RPC 2.0 实现。UTF-8 每行一个对象，输入每行最多 128 KiB（含换行），问题最多 16000 字节。启动成功先发送 `{"type":"ready","protocolVersion":1,"sessionId":"…","model":"…"}`。启动失败会输出 `event: error` 并非零退出。请同时监听退出状态。
+
+```jsonl
+{"id":"p1","type":"prompt","message":"阅读工作区的 notes.txt"}
+{"id":"s1","type":"get_state"}
+{"id":"p2","type":"follow_up","message":"根据刚才的回答，总结一个要点"}
+```
+
+- `response` 的 `id` 对应命令，`success` 仅表示命令是否受理；立即开始的提问从 `data.runId` 取得运行编号。`event` 的 `id` 对应提问，`data` 是已有的 JSONL 事件（如 `started`、`delta`、`tool`、`approval`）。`data.turnCount` 为 0 表示轮数未定。
+- 每个已受理提问以同一 `id` 的 `prompt_result` 结束。`status: completed` 的 `data` 含已保存的 `text`、`tokens`、`cacheHitRate` 等 `done` 字段。其他状态为 `error`、`aborted`、`skipped`。父进程可据此动态决定下一条 `prompt`。请使用不同的字符串 ID（最长 128 字节）。
+- `get_state` 返回会话、当前 `runId`、`isStreaming`、轮次和排队数。忙时 `prompt` 被拒绝，`follow_up` 可排队（最多 16 条）。前一轮中断或失败时跳过排队问题。
+- `{"id":"s2","type":"steer","runId":"…","message":"只看第二节"}` 补充当前指令；`{"id":"s3","type":"abort","runId":"…"}` 停止当前回答，不退出进程。操作必须匹配当前运行编号。
+- `approval` 请求用 `{"id":"a1","type":"approval_response","runId":"…","approvalId":"…","decision":"deny"}` 回应。`approvalId` 取自事件的 `data.id`，决定取值见下文，以 `approval_end` 为准。只收到工具摘要，无法确认风险时应拒绝。不能同时设置 `--approval-answer`、`--ask-continue` 或 `--prompt`。
+- `shutdown` 或 stdin EOF 不再接收命令，拒绝待审批操作，完成已受理任务后退出。父进程应继续读取输出直到退出。管道使用 `--api-key-stdin` 或 `--search-key-stdin` 时，必须在等待 `ready` 前先逐行写入对应密钥（模型在前），不要放进命令对象。
+
+### 预先指定问题
+
+指定 `--prompt` 可按原方式运行一次并输出 JSONL。重复 `--prompt` 可在同一会话里依次提问。上一轮回答成功保存后才发送下一问。每个问题最多 16000 字节；开始前会检查所有问题。
+
+```sh
+pnpm -s agent:run --api-url http://127.0.0.1:8080/v1 --model ID --api-tools --permission read-only --web-search=false \
+  --prompt '记住三个颜色：红、绿、蓝。只回复收到。' \
+  --prompt '第二个颜色是什么？' \
+  --prompt '把三个颜色倒过来写。'
+```
+
+每轮各有一对 `started` / `done`，`turn` 从 1 开始，`turnCount` 是问题总数。各轮共用 `sessionId`，各有独立的 `runId`。`done.tokens` 汇总本轮的模型调用（包括工具续轮），`cacheHitRate` 为 `cachedInputTokens / inputTokens`（0～1）。未完整报告缓存读取量或输入为零时返回 `null`，与明确未命中的 `0` 区分。整段对话的命中率应将各轮缓存读取量相加后除以总输入量，不要平均百分比。
+
+`--seed` 和 `--document` 只导入一次，资料范围、工作区和权限在整段对话中保持不变。`--attach`、`--skill`、`--steer` 只在第一轮提交。`--approval-answer` 按整段对话内的审批顺序消耗，换轮不重置。
+
 自配 API 的无密钥本地服务示例：
 
 ```sh
@@ -66,8 +110,8 @@ pnpm -s agent:run --provider api --api-url http://127.0.0.1:8080/v1 --protocol o
 - 默认 `--approval default` 按权限决定；`--approval each` 逐次询问，不扩大可用工具范围。交互时在终端输入 `y` 允许一次、`n` 或回车拒绝、`c` 取消整轮；提示中提供 `s` 时可在当前会话记住同一文件和参数的操作。命令中只有 `python -I 文件名.py` 或 `python3 -I 文件名.py` 形式的工作区根目录小脚本可记住原命令与脚本内容，文件替换或内容修改后重新询问。未连接交互终端时默认拒绝待审批的调用。
 - 仅在受控测试中使用 `--approval-answer deny --approval-answer approve` 等参数，按**出现审批请求的顺序**逐项消耗，不是按工具名绑定。可选 `approve`、`deny`、`cancel`、`session`（只用于允许记住的请求），答案耗尽后一律拒绝。它不会替你同意中断续跑；请勿为不可信模型预先批准。
 - `--library` 默认 papers，也可指定 books 或 papers,books。
-- 按 Ctrl+C 取消。仅提交一个问题，不盲重发；工具续轮仍可能产生费用，失败或取消不会撤销已发生的外部操作。
-- stdout 为 JSONL：`started` 含权限、审批策略、工作区和扩展开关；`approval` 给出工具名、原因、截止时间和是否可记住，`approval_end` 按相同 ID 给出实际决定。交互提示写入 stderr，审批参数和脚本原文不写入审批事件的 JSONL。工具事件按 ID 更新，`running` 不是重复执行。最终 `done` 含已保存正文、用量（未知为 null）、耗时、书库文档与工作台产出，失败输出 `error` 并非零退出。使用 `pnpm -s` 防止包管理器提示混入输出。不要将 stdout 当成可公开的诊断日志。
+- 按 Ctrl+C 取消。预设问题中任一轮失败或取消后停止后续提问；工具续轮仍可能产生费用，失败或取消不会撤销已发生的外部操作。
+- stdout 为 JSONL：`started` 含权限、审批策略、工作区和扩展开关；`approval` 给出工具名、原因、截止时间和是否可记住，`approval_end` 按相同 ID 给出实际决定。交互提示写入 stderr，审批参数和脚本原文不写入审批事件的 JSONL。工具事件按 ID 更新，`running` 不是重复执行。每轮 `done` 含已保存正文、用量（未知为 null）、耗时、书库文档与工作台产出，失败输出 `error` 并非零退出。使用 `pnpm -s` 防止包管理器提示混入输出。不要将 stdout 当成可公开的诊断日志。
 
 ### 与工作台对照
 
@@ -80,7 +124,7 @@ pnpm -s agent:run --provider api --api-url http://127.0.0.1:8080/v1 --protocol o
 | 书库       | `--seed 文件` 经正常导入建立本次书库；`--document 文件` 同时将本轮资料限制到这些文档，不再给模型导入工具。多库路径加 `papers:` 或 `books:` 前缀。工作台仍按书库控制论文在线导入；本地文件导入工具限默认或完全访问模式。                                                           |
 | 上下文     | `--attach 文件` 最多四项，图片、UTF-8 文本或文字版 PDF（PDF.js 提取），不作为书库文档导入。`--skill 名称` 从工作区内的 `.agents/skills/名称/SKILL.md` 等受支持来源选择。上述文件均相对于 `--workspace`，不能借此跨目录读取。                                                      |
 | 工具与产出 | 与工作台共用 Pi 工具，按权限提供 `read`、`edit`、`write` 和命令执行等能力，不读取真实用户主目录的配置。报告、文件、分类和删除计划由工作台生成；计划仅输出供审阅，不自动应用。保留产出请显式选择新书库。                                                                     |
-| 会话       | 每次命令仅一个新问题；可重复 `--steer '补充指令'` 在运行开始后追加，`--ask-continue` 仅在仍有可恢复检查点时由本人确认继续，可能计费。Ctrl+C 取消。无跨进程续聊或自动重发，不接管现有会话。                                                                                        |
+| 会话       | 终端逐轮提问或通过 `--mode rpc` 驱动；`--steer` 在首轮运行中追加，`--ask-continue` 仅在仍有可恢复检查点时由本人确认继续，可能计费。Ctrl+C 取消。无跨进程续聊或自动重发，不接管现有会话。                                                                                        |
 | 运行时     | 默认按系统代理解析，不读取桌面端手动配置。`NEOREAD_CLI_PROXY=env` 使用无凭据的 HTTP(S) 代理环境，`direct` 不传代理；`NEOREAD_NODE` 可指定可信 Node 绝对路径。需要本机文档处理器时先 `pnpm build:processor`。                                                                      |
 
 示例（输入密钥时不要录屏或开启命令回显）。模型和搜索各有一把密钥时，交互终端分别提示；专用管道按模型、搜索顺序各一行，输入结束后关闭。

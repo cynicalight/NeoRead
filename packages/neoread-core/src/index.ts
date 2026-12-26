@@ -21,6 +21,8 @@ export type SentenceLink = {
   }[];
 };
 export type PDFLocation = {
+  /** One stroke in displayed page fractions (alternating x,y), width in pt. */
+  ink?: { points: number[]; width: number };
   /** An excerpt or generated summary has no verbatim range in the PDF. */
   level?: {
     detail: "brief" | "key" | "point" | "topic";
@@ -348,7 +350,7 @@ export interface TOCItem {
 export interface Annotation {
   id: string;
   documentId: string;
-  kind: "highlight" | "underline" | "note" | "question" | "bookmark";
+  kind: "highlight" | "underline" | "note" | "question" | "bookmark" | "ink";
   location: DocumentLocation;
   quote: string;
   /** The note text, or the question for a question. */
@@ -413,8 +415,9 @@ export interface ReaderSelection {
   text: string;
   location: DocumentLocation;
 }
-/** Annotation tool modes: anything but "select" annotates text as it is selected. */
-export type AnnotationTool = "select" | "highlight" | "underline" | "note";
+/** Ink draws on PDF pages. The other marking tools act on text selections. */
+export type AnnotationTool =
+  "select" | "highlight" | "underline" | "note" | "ink";
 export type AnnotationToolbarPosition = "top" | "bottom" | "left" | "right";
 export interface ReaderAnnotationTarget {
   ids: string[];
@@ -455,8 +458,12 @@ export interface ReaderTheme {
   autoTranslateMaxPages?: number;
   /** Concurrent formula and table image conversions, 1–5. */
   formulaConcurrency?: number;
-  /** Concurrent text translation batches, 1–5. */
+  /** Concurrent documents in the translation queue, 1–5. */
+  documentTranslationConcurrency?: number;
+  /** Concurrent text translation batches per document, 1–5. */
   textTranslationConcurrency?: number;
+  /** Opt in to local capture of source text and model replies on failed translation attempts. */
+  translationFailureDetails?: boolean;
   /** How figures and embedded images are displayed when a PDF uses dark mode. */
   pdfDarkImageMode?: "preserve" | "invert" | "adaptive";
   /** Contrast used for PDF text and paper while the dark reading appearance is active. */
@@ -469,6 +476,7 @@ export interface ReaderTheme {
   systemDarkContrast?: "high" | "soft";
   /** Custom #rrggbb accents, keyed by the resolved appearance. */
   brandColors?: Partial<Record<"light" | "sepia" | "dark" | "black", string>>;
+  hoverColors?: ReaderTheme["brandColors"];
   mode: "light" | "sepia" | "dark";
   fontSize: number;
   /** "sans-serif", "serif" or an installed font family name. */
@@ -724,6 +732,11 @@ export interface ReaderAdapter {
   getSelection(): ReaderSelection | null;
   clearSelection(): void;
   highlight(annotations: Annotation[]): Promise<void>;
+  setInkTool?(tool?: {
+    color: string;
+    width: number;
+    save: (location: PDFLocation) => Promise<void>;
+  }): void;
   setTheme(theme: ReaderTheme): Promise<void>;
   /** Layout choices that must apply before the first page is shown. */
   preferTheme?(theme: ReaderTheme): void;
@@ -1008,6 +1021,16 @@ export interface EPUBReadingBlock {
   location: EPUBLocation;
 }
 export interface TranslationSentence {
+  paragraphStart?: boolean;
+  /** Ordered slices of the extracted PDF text. Offsets are UTF-16, end exclusive. */
+  parts?: {
+    blockId: string;
+    sourceHash: string;
+    page: number;
+    text: string;
+    start: number;
+    end: number;
+  }[];
   /** The model's sentence; it may repair PDF extraction errors. */
   source: string;
   target: string;
@@ -1019,6 +1042,7 @@ export function sentenceAnchor(sentence: TranslationSentence): string {
   return sentence.anchor || sentence.source;
 }
 export interface TranslationBlock {
+  group?: { generation: string; members: string[] };
   blockId: string;
   sourceHash: string;
   /** idle: a book paragraph nobody has requested yet. */

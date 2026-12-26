@@ -50,6 +50,33 @@ export function useTranslations(
             if (!connected || controller.signal.aborted) return;
             retryDelay = 500;
             setError("");
+            if (event.event === "window") {
+              const rows = new Map(event.data.map((row) => [row.blockId, row]));
+              setView((current) => {
+                const next = new Map(current.previews);
+                const missing = new Set(rows.keys());
+                const translations = current.translations.map((old) => {
+                  const row = rows.get(old.blockId);
+                  if (!row) return old;
+                  missing.delete(old.blockId);
+                  if (old.sourceHash !== row.sourceHash) return old;
+                  next.delete(old.blockId);
+                  return row;
+                });
+                if (
+                  current.translations.some(
+                    (old) =>
+                      rows.has(old.blockId) &&
+                      rows.get(old.blockId)?.sourceHash !== old.sourceHash,
+                  )
+                )
+                  return current;
+                for (const row of rows.values())
+                  if (missing.has(row.blockId)) translations.push(row);
+                return { ...current, translations, previews: next };
+              });
+              return;
+            }
             if (event.event === "snapshot") {
               latest.clear();
               setView({

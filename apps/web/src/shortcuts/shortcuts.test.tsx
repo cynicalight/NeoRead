@@ -423,6 +423,23 @@ it("matches the return shortcut by the physical left bracket key", () => {
     false,
   );
   expect(label(defaults().returnLocation, true)).toBe("Cmd + [");
+  for (const mac of [true, false]) {
+    const next = new KeyboardEvent("keydown", {
+      code: "BracketRight",
+      key: "]",
+      metaKey: mac,
+      ctrlKey: !mac,
+    });
+    expect(matches(next, "forwardLocation", defaults(), mac)).toBe(true);
+    expect(matches(next, "forwardLocation", defaults(), !mac)).toBe(false);
+    expect(matches(next, "returnLocation", defaults(), mac)).toBe(false);
+  }
+  const legacy = normalizeBindings({
+    returnLocation: { key: "]", shift: false },
+  });
+  expect(
+    bindingError("forwardLocation", legacy.forwardLocation, legacy),
+  ).toBeNull();
   expect(
     normalizeBindings({ returnLocation: { key: "]", shift: false } })
       .returnLocation.key,

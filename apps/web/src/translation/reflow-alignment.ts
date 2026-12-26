@@ -153,16 +153,23 @@ function restoredRanges(sentence: HTMLElement, s: number, e: number) {
  * characters, and any touched formula whole.
  */
 export function restoredSelection(sentence: HTMLElement, range: Range) {
+  const span = restoredSpan(sentence, range);
+  return span
+    ? compactSlice(sentence.dataset.anchor ?? "", span.start, span.end)
+    : "";
+}
+
+export function restoredSpan(sentence: HTMLElement, range: Range) {
   const touched = sentenceUnits(sentence).filter((u) =>
     u.formula
       ? range.intersectsNode(u.formula)
       : range.comparePoint(u.node, u.offset) === 0 &&
         range.comparePoint(u.node, u.offset + u.length) === 0,
   );
-  if (!touched.length) return "";
+  if (!touched.length) return;
   const s = Math.min(...touched.map((u) => u.from)),
     e = Math.max(...touched.map((u) => Math.max(u.to, u.from)));
-  return compactSlice(sentence.dataset.anchor ?? "", s, e);
+  return { start: s, end: e };
 }
 
 /** Ranges of the span [start, end) of text without spaces across sentences. */

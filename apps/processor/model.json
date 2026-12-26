@@ -1,9 +1,12 @@
 {
-  "name": "PP-DocLayoutV3-FP16",
-  "repository": "bu44er/PP-DocLayoutV3-FP16-ONNX",
-  "revision": "58dfa00ba1135e027817cbd5802f1f0df62aa5c0",
-  "file": "PP-DocLayoutV3-fp16.onnx",
-  "sha256": "8bb693ed3b5dcc1cf926b15d89dfe6abf62bc11cdd0afd33c8ffe039db6f8209",
-  "bytes": 67372587,
-  "output": "det"
+  "name": "PP-DocLayoutV4-FP16",
+  "revision": "beb3488e0d7f3a3610d5dc9c2277de8fbdf40d1c",
+  "sha256": "df292be489eda3786e415a846ea3455a149d555c599499a7e796190b53e6b649",
+  "bytes": 69157641,
+  "source": {
+    "repository": "PaddlePaddle/PP-DocLayoutV4_onnx",
+    "file": "inference.onnx",
+    "sha256": "47e158c877ba082674a00463e01a52aa84917f3ba5a2c77731688c85eb4b6e75",
+    "bytes": 136832715
+  }
 }

@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,11 +8,22 @@ import { model } from "./model";
 import { prepareModel } from "./prepare-model";
 
 const contents = "verified model";
+const upstream = "upstream model";
 const specification = {
   ...model,
   bytes: Buffer.byteLength(contents),
   sha256: createHash("sha256").update(contents).digest("hex"),
+  source: {
+    ...model.source,
+    bytes: Buffer.byteLength(upstream),
+    sha256: createHash("sha256").update(upstream).digest("hex"),
+  },
 };
+const convert = vi.fn((input: string, output: string) => {
+  expect(readFileSync(input, "utf8")).toBe(upstream);
+  writeFileSync(output, contents);
+});
+const options = { expected: specification, convert };
 const filename = `${specification.name}-${specification.revision}.onnx`;
 const roots: string[] = [];
 async function temporary() {
@@ -21,23 +33,51 @@ async function temporary() {
 }
 afterEach(async () => {
   vi.unstubAllGlobals();
+  convert.mockClear();
   await Promise.all(
     roots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
   );
 });
 
-it("downloads the pinned revision and publishes only a verified model", async () => {
+it("converts the verified upstream revision and publishes only the converted model", async () => {
   const root = await temporary();
-  const fetch = vi.fn(async () => new Response(contents));
+  const fetch = vi.fn(async () => new Response(upstream));
   vi.stubGlobal("fetch", fetch);
-  const path = await prepareModel(root, undefined, specification);
+  const path = await prepareModel(root, options);
   expect(path).toBe(join(root, filename));
   expect(await readFile(path, "utf8")).toBe(contents);
   expect(await readdir(root)).toEqual([filename]);
   expect(fetch).toHaveBeenCalledWith(
-    `https://huggingface.co/${model.repository}/resolve/${model.revision}/${model.file}`,
+    `https://huggingface.co/${model.source.repository}/resolve/${model.revision}/${model.source.file}`,
     expect.objectContaining({ signal: expect.any(AbortSignal) }),
   );
+});
+
+it("rejects a converted file whose hash differs from the pinned result", async () => {
+  const root = await temporary();
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(upstream)));
+  await expect(
+    prepareModel(root, {
+      ...options,
+      convert: (_input, output) => writeFileSync(output, upstream),
+    }),
+  ).rejects.toThrow("版面模型校验失败");
+  expect(await readdir(root)).toEqual([]);
+});
+
+it("removes staging files when the converter fails after writing output", async () => {
+  const root = await temporary();
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(upstream)));
+  await expect(
+    prepareModel(root, {
+      ...options,
+      convert: (_input, output) => {
+        writeFileSync(output, contents);
+        throw new Error("conversion failed");
+      },
+    }),
+  ).rejects.toThrow("conversion failed");
+  expect(await readdir(root)).toEqual([]);
 });
 
 it("reuses a verified build cache without network access", async () => {
@@ -46,10 +86,9 @@ it("reuses a verified build cache without network access", async () => {
   await writeFile(path, contents);
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
-  await expect(prepareModel(root, undefined, specification)).resolves.toBe(
-    path,
-  );
+  await expect(prepareModel(root, options)).resolves.toBe(path);
   expect(fetch).not.toHaveBeenCalled();
+  expect(convert).not.toHaveBeenCalled();
 });
 
 it("preserves a corrupt cache and requires it to be repaired explicitly", async () => {
@@ -58,9 +97,7 @@ it("preserves a corrupt cache and requires it to be repaired explicitly", async 
   await writeFile(path, "corrupt");
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
-  await expect(prepareModel(root, undefined, specification)).rejects.toThrow(
-    "版面模型校验失败",
-  );
+  await expect(prepareModel(root, options)).rejects.toThrow("版面模型校验失败");
   expect(fetch).not.toHaveBeenCalled();
   expect(await readFile(path, "utf8")).toBe("corrupt");
 });
@@ -71,11 +108,12 @@ it("accepts an offline build source only after checking its integrity", async ()
   await writeFile(source, contents);
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
-  const path = await prepareModel(root, source, specification);
+  const path = await prepareModel(root, { ...options, source });
   expect(await readFile(path, "utf8")).toBe(contents);
   expect(await readFile(source, "utf8")).toBe(contents);
   expect(await readdir(root)).toEqual([filename]);
   expect(fetch).not.toHaveBeenCalled();
+  expect(convert).not.toHaveBeenCalled();
 });
 
 it("does not download when an offline source is invalid", async () => {
@@ -84,7 +122,7 @@ it("does not download when an offline source is invalid", async () => {
   await writeFile(source, "corrupt");
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
-  await expect(prepareModel(root, source, specification)).rejects.toThrow(
+  await expect(prepareModel(root, { ...options, source })).rejects.toThrow(
     "版面模型校验失败",
   );
   expect(fetch).not.toHaveBeenCalled();
@@ -93,7 +131,7 @@ it("does not download when an offline source is invalid", async () => {
 
 it.each([
   ["truncated", "short", "版面模型校验失败"],
-  ["oversized", contents + "extra", "模型文件过大"],
+  ["oversized", upstream + "extra", "模型文件过大"],
   ["wrong hash", "untrusted data", "版面模型校验失败"],
 ])(
   "rejects a %s download and removes partial files",
@@ -103,9 +141,8 @@ it.each([
       "fetch",
       vi.fn(async () => new Response(data)),
     );
-    await expect(prepareModel(root, undefined, specification)).rejects.toThrow(
-      error,
-    );
+    await expect(prepareModel(root, options)).rejects.toThrow(error);
+    expect(convert).not.toHaveBeenCalled();
     expect(await readdir(root)).toEqual([]);
   },
 );
@@ -128,7 +165,7 @@ it("cleans up after a stream fails partway through the download", async () => {
         ),
     ),
   );
-  await expect(prepareModel(root, undefined, specification)).rejects.toThrow(
+  await expect(prepareModel(root, options)).rejects.toThrow(
     "connection closed",
   );
   expect(await readdir(root)).toEqual([]);
@@ -140,7 +177,7 @@ it("fails the build on a download HTTP error", async () => {
     "fetch",
     vi.fn(async () => new Response(null, { status: 503 })),
   );
-  await expect(prepareModel(root, undefined, specification)).rejects.toThrow(
+  await expect(prepareModel(root, options)).rejects.toThrow(
     "HTTP 503",
   );
   expect(await readdir(root)).toEqual([]);
