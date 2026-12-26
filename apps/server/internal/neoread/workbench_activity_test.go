@@ -3,11 +3,11 @@ package neoread
 import "testing"
 
 func TestWorkbenchActivityLifecycle(t *testing.T) {
-	s := testServer(t)
+	s, _ := prepareConversationFixture(t)
 	t.Setenv("NEOREAD_DOCUMENTS_DIRECTORY", t.TempDir())
 	first := createWorkspaceSessionTest(t, s, workspaceGlobalChatsPath, "")
 	workspace := registerWorkspaceTest(t, s, t.TempDir())
-	second := createWorkspaceSessionTest(t, s, workspaceGlobalChatsPath, workspace.ID)
+	second := createWorkspaceSessionTest(t, s, workspaceDocChatsPath, workspace.ID)
 	const path = "/api/workbench/activity"
 	list := func() []workbenchActivity {
 		t.Helper()

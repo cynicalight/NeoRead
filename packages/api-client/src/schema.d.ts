@@ -1890,7 +1890,10 @@ export interface paths {
         /** Permanently delete a document and its library-owned data after stopping background tasks */
         delete: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Also erase turns focused on this document. Sessions, unfocused turns and turns focused on other documents are retained. */
+                    clearChat?: boolean;
+                };
                 header?: never;
                 path: {
                     id: string;
@@ -2531,6 +2534,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Read document history (legacy document API, not a session transcript) */
         get: {
             parameters: {
                 query?: never;
@@ -2730,6 +2734,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /**
+         * Legacy direct document SSE; new clients start a managed turn under /api/chat-sessions/{session}/chat
+         * @deprecated
+         */
         post: {
             parameters: {
                 query?: never;
@@ -4983,6 +4991,8 @@ export interface paths {
         delete: {
             parameters: {
                 query: {
+                    /** @description Also erase turns focused on the purged documents. Sessions, unfocused turns and turns focused on other documents are retained. */
+                    clearChat?: boolean;
                     library: "books" | "papers";
                 };
                 header?: never;
@@ -5627,7 +5637,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List sessions and latest run; atomically migrate old chat to a default session */
+        /**
+         * Compatibility route for sessions associated with this document; use GET /api/chat-sessions?documentId={id}
+         * @deprecated
+         */
         get: {
             parameters: {
                 query?: never;
@@ -5660,7 +5673,10 @@ export interface paths {
             };
         };
         put?: never;
-        /** Create an independent document chat */
+        /**
+         * Compatibility route for creating a session associated with the path document
+         * @deprecated
+         */
         post: {
             parameters: {
                 query?: never;
@@ -5716,7 +5732,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Delete an idle session with its transcript, runs and provider conversations */
+        /**
+         * Compatibility route for deleting an associated session, including its entire history
+         * @deprecated
+         */
         delete: {
             parameters: {
                 query?: never;
@@ -5767,7 +5786,10 @@ export interface paths {
         };
         options?: never;
         head?: never;
-        /** Rename a session or change its backend or mode while idle */
+        /**
+         * Compatibility route for updating a session associated with the path document
+         * @deprecated
+         */
         patch: {
             parameters: {
                 query?: never;
@@ -5813,7 +5835,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read one session transcript */
+        /**
+         * Compatibility route for reading a session associated with the path document
+         * @deprecated
+         * @description After verifying the association, returns the full transcript including turns with other or no focus.
+         */
         get: {
             parameters: {
                 query?: never;
@@ -5863,7 +5889,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Start a server-owned run; one active run per session, at most four globally */
+        /**
+         * Compatibility route for starting a turn focused on the path document in an associated session
+         * @deprecated
+         */
         post: {
             parameters: {
                 query?: never;
@@ -5944,7 +5973,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Continue this run from its persisted Pi checkpoint without repeating the user message */
+        /**
+         * Compatibility route for continuing a document run from its persisted Pi checkpoint
+         * @deprecated
+         */
         post: {
             parameters: {
                 query?: never;
@@ -5991,7 +6023,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Resolve a paragraph actually read by this run and attempt against the current document revision */
+        /**
+         * Resolve a paragraph actually read by this run and attempt against the current document revision
+         * @description Document-scoped evidence lookup remains current. Use the run's documentId, not the session origin or current reader tab.
+         */
         get: {
             parameters: {
                 query?: never;
@@ -6053,7 +6088,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Resolve one pending tool request in this run */
+        /**
+         * Compatibility route for resolving a pending tool request in a document run
+         * @deprecated
+         */
         post: {
             parameters: {
                 query?: never;
@@ -6092,7 +6130,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Replay and subscribe to a run; disconnecting never cancels it */
+        /**
+         * Compatibility route for replaying and subscribing to a document run
+         * @deprecated
+         */
         get: {
             parameters: {
                 query?: {
@@ -6146,7 +6187,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Cancel this run and wait for it to settle */
+        /**
+         * Compatibility route for cancelling a document run
+         * @deprecated
+         */
         post: {
             parameters: {
                 query?: never;
@@ -6906,7 +6950,7 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Permanently delete all document-free sessions in a workspace, including sessions without a directory for the default workspace
+         * Permanently delete all sessions in a workspace, including sessions without a directory for the default workspace
          * @description Transcripts, runs and provider conversations are removed. Usage records, automation history and published outputs stay.
          */
         delete: {
@@ -6972,10 +7016,18 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List document-free sessions and their latest runs */
+        /**
+         * List all sessions and their latest runs
+         * @description Reader, workspace and other clients share the same session IDs. Filters intersect and do not change a session's history, focus or tool permissions.
+         */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Limit to sessions associated with this document. */
+                    documentId?: string;
+                    /** @description Limit to this registered workspace. */
+                    workspaceId?: string;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -7003,7 +7055,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** Create a document-free session */
+        /** Create a session with an optional initial document association */
         post: {
             parameters: {
                 query?: never;
@@ -7026,7 +7078,7 @@ export interface paths {
                         "application/json": components["schemas"]["DocumentChatSession"];
                     };
                 };
-                /** @description Explicit workspace is not registered */
+                /** @description Document or explicit workspace is missing */
                 404: {
                     headers: {
                         [name: string]: unknown;
@@ -7070,10 +7122,42 @@ export interface paths {
             };
             cookie?: never;
         };
-        get?: never;
+        /** Read a session and its latest run by session ID */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    session: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DocumentChatSession"];
+                    };
+                };
+                /** @description Session not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                default: components["responses"]["WorkbenchError"];
+            };
+        };
         put?: never;
         post?: never;
-        /** Permanently delete an idle document-free session with its transcript, runs and provider conversations */
+        /** Permanently delete an idle session with its entire transcript, runs and provider conversations */
         delete: {
             parameters: {
                 query?: never;
@@ -7127,7 +7211,7 @@ export interface paths {
         };
         options?: never;
         head?: never;
-        /** Rename or organize a document-free session, or change its backend, workspace or permission while idle */
+        /** Rename or organize a session, or change its backend, workspace or permission while idle */
         patch: {
             parameters: {
                 query?: never;
@@ -7175,7 +7259,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Fork a workbench session at its latest completed answer
+         * Fork a session at its latest completed answer
          * @description Create an independent session in the same workspace with a copy of the completed history. Running turns, checkpoints, automation bindings and published outputs are not copied.
          */
         post: {
@@ -7198,7 +7282,7 @@ export interface paths {
                         "application/json": components["schemas"]["DocumentChatSession"];
                     };
                 };
-                /** @description Workbench session is missing */
+                /** @description Session is missing */
                 404: {
                     headers: {
                         [name: string]: unknown;
@@ -7236,7 +7320,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read a document-free session transcript */
+        /**
+         * Read the entire session transcript across all turn focuses
+         * @description Use each message's documentId for reader actions and document exports, not the session's origin or the currently open document.
+         */
         get: {
             parameters: {
                 query?: never;
@@ -7342,7 +7429,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Start a document-free run; one active run per session, at most four globally */
+        /**
+         * Start a turn with optional document focus; one active run per session, at most four globally
+         * @description Focus prioritizes a document, not a restriction to it. A focused question requires the document's usable index and reading tools. Only libraries and documentIds constrain library searches. Context, references, reading location and figure IDs belong to this turn's focus. Without a focus omit reader fields and send empty context. Multipart input uses the same JSON fields.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -7360,14 +7450,14 @@ export interface paths {
                         provider: "codex" | "claude" | "kimi" | "api";
                         approvalPolicy?: components["schemas"]["ChatApprovalPolicy"];
                         prompt: string;
-                        /**
-                         * @description Document-free runs require empty reader context.
-                         * @constant
-                         */
-                        context: "";
-                        references?: unknown[];
+                        /** @description This turn's preferred document. Empty or omitted means no focus; never inherited from the session or previous question. */
+                        focusedDocumentId?: string;
+                        context: string;
+                        /** @description Position at send time, not original-text evidence. */
+                        readingLocation?: components["schemas"]["DocumentLocation"];
+                        references?: components["schemas"]["ChatReference"][];
                         attachments?: string[];
-                        /** @description Stable client-generated user message ID. Reuse only to regenerate the same unanswered last question with unchanged prompt, skill and library scope. */
+                        /** @description Stable client-generated user message ID. Reuse only to regenerate the same unanswered last question with unchanged prompt, focus, reader snapshot, attachments, skill, search permission and library scope. */
                         userMessageId?: string;
                         /** @description Name from GET /api/skills, without the leading slash. Applies to this question only. */
                         skill?: string;
@@ -7399,6 +7489,56 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat-sessions/{session}/runs/{run}/read-sources/{attempt}/{source}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Resolve a verified passage using the run's original document focus and attempt */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    session: string;
+                    run: string;
+                    attempt: string;
+                    source: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Verified original text and native reading position */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatReference"];
+                    };
+                };
+                /** @description Unknown, superseded or stale source */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -7452,7 +7592,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Replay and subscribe to a document-free run; disconnecting never cancels it */
+        /** Replay and subscribe to a run; disconnecting never cancels it */
         get: {
             parameters: {
                 query?: {
@@ -7505,7 +7645,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Cancel a document-free run and wait for it to settle */
+        /** Cancel a run and wait for it to settle */
         post: {
             parameters: {
                 query?: never;
@@ -7555,7 +7695,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Continue a document-free run from its persisted Pi checkpoint without repeating the user message */
+        /** Continue a run with the original focus from its persisted Pi checkpoint without repeating the user message */
         post: {
             parameters: {
                 query?: never;
@@ -7603,7 +7743,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Queue text for the existing interactive Workbench run */
+        /** Queue text for the existing interactive run */
         post: {
             parameters: {
                 query?: never;
@@ -7635,7 +7775,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Queue text for the existing interactive reader run */
+        /**
+         * Compatibility route for steering a document run
+         * @deprecated
+         */
         post: {
             parameters: {
                 query?: never;
@@ -7669,9 +7812,9 @@ export interface components {
             /** @description PNG, JPEG, GIF, WebP or UTF-8 text (including extracted PDF text), 16 MiB each, 32 MiB total. Attachment text plus quotes must fit 256000 bytes. */
             files: string[];
         };
-        /** @description Libraries selected for a document-free question, persisted in canonical order. */
+        /** @description Strict library scope of this question, independent of focus, persisted in canonical order. */
         ChatLibraries: ("books" | "papers")[];
-        /** @description Documents selected for a document-free question, persisted in canonical order. */
+        /** @description Strict document scope of this question, independent of focus, persisted in canonical order. */
         ChatDocumentIds: string[];
         /** @description Canonical, user-reviewable library changes from one completed Workbench turn. Folder deletion and paper trash are each separate from all other actions. */
         WorkbenchFolderPlan: {
@@ -7814,6 +7957,8 @@ export interface components {
             title?: string;
             /** @enum {unknown} */
             provider: "api" | "codex" | "claude" | "kimi";
+            /** @description Optional initial association for filtering, not a focus for future turns. */
+            documentId?: string;
             /** @description Create the session in this registered workspace. If omitted, use the default workspace when available. */
             workspaceId?: string;
         };
@@ -8144,8 +8289,9 @@ export interface components {
             source: "agents" | "claude" | "codex";
         };
         DraftSkillRequest: {
+            /** @description Empty string for no document focus. A nonempty ID must identify an available document associated with the selected session; it does not filter turns within that session. */
             documentId: string;
-            /** @description A chat session of the given document. If omitted, uses its default session, or unassigned legacy messages if there is no default session. */
+            /** @description Use recent conversation across all documents and unfocused turns in this session. Without a session ID, an empty documentId drafts from the request alone; otherwise use the document's first associated session or unassigned legacy messages. */
             sessionId?: string;
             /** @description Instructions for the skill, 1 to 4096 UTF-8 bytes after trimming. */
             request: string;
@@ -8159,6 +8305,20 @@ export interface components {
         SaveSkillRequest: components["schemas"]["SkillDraft"] & {
             /** @description True only after the user confirms replacing the existing file. */
             overwrite: boolean;
+        };
+        ChatReference: {
+            text: string;
+            /** @enum {unknown} */
+            kind?: "selection" | "section";
+            location: components["schemas"]["DocumentLocation"];
+            annotationId?: string;
+            sourceId?: string;
+            blockId?: string;
+            pageImage?: components["schemas"]["PageImageEvidence"];
+            corpusRevision?: string;
+            contentHash?: string;
+            /** @enum {string} */
+            precision?: "page" | "block" | "paragraph";
         };
         Message: {
             usage?: components["schemas"]["TokenCounts"];
@@ -8178,6 +8338,7 @@ export interface components {
             /** @description Applied instructions inherited by this forked user message. Does not identify a runnable attempt. */
             appliedInstructions?: components["schemas"]["ChatRunInstruction"][];
             id: string;
+            /** @description This turn's focused document, or an empty string for no focus. */
             documentId: string;
             /** @enum {unknown} */
             role: "user" | "assistant";
@@ -8196,20 +8357,8 @@ export interface components {
                 label: string;
                 caption?: string;
             }[];
-            references?: {
-                text: string;
-                /** @enum {unknown} */
-                kind?: "selection" | "section";
-                location: components["schemas"]["DocumentLocation"];
-                sourceId?: string;
-                blockId?: string;
-                pageImage?: components["schemas"]["PageImageEvidence"];
-                corpusRevision?: string;
-                contentHash?: string;
-                /** @enum {string} */
-                precision?: "page" | "block" | "paragraph";
-            }[];
-            /** @description Stable side chat session identity; omitted only by legacy clients. */
+            references?: components["schemas"]["ChatReference"][];
+            /** @description Stable session identity shared by all clients; omitted only for legacy messages. */
             sessionId?: string;
             /** @description Search permission saved with the question. An omitted value means false, including on regeneration. */
             webSearch?: boolean;
@@ -8828,6 +8977,7 @@ export interface components {
             };
             id: string;
             sessionId: string;
+            /** @description Original question's focused document, or an empty string for no focus. */
             documentId: string;
             userMessageId: string;
             approvalPolicy?: components["schemas"]["ChatApprovalPolicy"];
@@ -8847,39 +8997,25 @@ export interface components {
             isDefault: boolean;
         };
         /**
-         * @description New manual Work sessions use default (approval for sensitive operations, not a sandbox). Full access skips per-operation confirmation. read-only and workspace-write preserve restricted sessions. Chat mode does not enable workspace tools.
+         * @description New manual sessions use default (approval for sensitive operations, not a sandbox). Full access skips per-operation confirmation. read-only and workspace-write preserve restricted sessions.
          * @enum {unknown}
          */
         WorkPermission: "default" | "full-access" | "read-only" | "workspace-write";
-        UpdateDocumentChatSession: {
-            title?: string;
-            /** @enum {unknown} */
-            provider?: "api" | "codex" | "claude" | "kimi";
-            /** @enum {unknown} */
-            mode?: "chat" | "work";
-            workPermission?: components["schemas"]["WorkPermission"];
-            /** @description Independently trust project extensions and MCP in this full-access Work session only. Enabling requires explicit directory confirmation. */
-            workExtensions?: boolean;
-            /** @description Canonical workspace directory explicitly confirmed by the user when granting full-access or enabling workExtensions. */
-            trustedDirectory?: string;
-            /** @description Select a registered workspace. Work without a workspace ID or directory initializes or reuses the default. */
-            workspaceId?: string;
-            /** @description An existing absolute directory selected by a native picker. Registers and selects it in Work mode. */
-            workDirectory?: string;
-        };
+        UpdateDocumentChatSession: components["schemas"]["UpdateGlobalChatSession"];
         DocumentChatSession: {
-            /** @description Document-free sessions only; false when omitted. */
+            /** @description False when omitted. */
             pinned?: boolean;
-            /** @description Document-free sessions only; false when omitted. */
+            /** @description False when omitted. */
             archived?: boolean;
             /** @description This conversation contains automation runs, even after deletion of its task. */
             automation?: boolean;
             id: string;
+            /** @description Historical origin, possibly empty. Never use as a session identity or turn focus. */
             documentId: string;
+            /** @description Associations for document filters, not a restriction on library access. */
+            relatedDocumentIds?: string[];
             title: string;
             provider: string;
-            /** @enum {unknown} */
-            mode: "chat" | "work";
             workDirectory?: string;
             workPermission: components["schemas"]["WorkPermission"];
             /** @description Project extensions and MCP trusted for this workspace. False when omitted, after changing directory, leaving full access or forking. */

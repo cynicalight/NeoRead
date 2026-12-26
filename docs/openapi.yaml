@@ -2017,6 +2017,12 @@
               "parameters":
                 [
                   {
+                    "in": "query",
+                    "name": "clearChat",
+                    "schema": { "type": "boolean", "default": false },
+                    "description": "Also erase turns focused on this document. Sessions, unfocused turns and turns focused on other documents are retained."
+                  },
+                  {
                     "in": "path",
                     "name": "id",
                     "required": true,
@@ -2695,6 +2701,7 @@
         {
           "get":
             {
+              "summary": "Read document history (legacy document API, not a session transcript)",
               "responses":
                 {
                   "200":
@@ -2845,6 +2852,8 @@
         {
           "post":
             {
+              "deprecated": true,
+              "summary": "Legacy direct document SSE; new clients start a managed turn under /api/chat-sessions/{session}/chat",
               "responses":
                 {
                   "200":
@@ -5326,6 +5335,12 @@
                 [
                   {
                     "in": "query",
+                    "name": "clearChat",
+                    "schema": { "type": "boolean", "default": false },
+                    "description": "Also erase turns focused on the purged documents. Sessions, unfocused turns and turns focused on other documents are retained."
+                  },
+                  {
+                    "in": "query",
                     "name": "library",
                     "required": true,
                     "schema": { "enum": ["books", "papers"] },
@@ -6005,7 +6020,8 @@
         {
           "get":
             {
-              "summary": "List sessions and latest run; atomically migrate old chat to a default session",
+              "deprecated": true,
+              "summary": "Compatibility route for sessions associated with this document; use GET /api/chat-sessions?documentId={id}",
               "parameters":
                 [
                   {
@@ -6051,7 +6067,8 @@
             },
           "post":
             {
-              "summary": "Create an independent document chat",
+              "deprecated": true,
+              "summary": "Compatibility route for creating a session associated with the path document",
               "parameters":
                 [
                   {
@@ -6122,7 +6139,8 @@
         {
           "patch":
             {
-              "summary": "Rename a session or change its backend or mode while idle",
+              "deprecated": true,
+              "summary": "Compatibility route for updating a session associated with the path document",
               "parameters":
                 [
                   {
@@ -6182,7 +6200,8 @@
             },
           "delete":
             {
-              "summary": "Delete an idle session with its transcript, runs and provider conversations",
+              "deprecated": true,
+              "summary": "Compatibility route for deleting an associated session, including its entire history",
               "parameters":
                 [
                   {
@@ -6237,7 +6256,9 @@
         {
           "get":
             {
-              "summary": "Read one session transcript",
+              "deprecated": true,
+              "summary": "Compatibility route for reading a session associated with the path document",
+              "description": "After verifying the association, returns the full transcript including turns with other or no focus.",
               "parameters":
                 [
                   {
@@ -6432,12 +6453,14 @@
                         },
                     },
                 },
-              "summary": "Start a server-owned run; one active run per session, at most four globally",
+              "deprecated": true,
+              "summary": "Compatibility route for starting a turn focused on the path document in an associated session",
             },
         },
       "/api/documents/{id}/chat-sessions/{session}/runs/{run}/continue": {
         "post": {
-          "summary": "Continue this run from its persisted Pi checkpoint without repeating the user message",
+          "deprecated": true,
+          "summary": "Compatibility route for continuing a document run from its persisted Pi checkpoint",
           "parameters": [
             {
               "in": "path",
@@ -6491,6 +6514,7 @@
       "/api/documents/{id}/chat-sessions/{session}/runs/{run}/read-sources/{attempt}/{source}": {
         "get": {
           "summary": "Resolve a paragraph actually read by this run and attempt against the current document revision",
+          "description": "Document-scoped evidence lookup remains current. Use the run's documentId, not the session origin or current reader tab.",
           "parameters": [
             { "in": "path", "name": "id", "required": true, "schema": { "type": "string" } },
             { "in": "path", "name": "session", "required": true, "schema": { "type": "string" } },
@@ -6524,7 +6548,8 @@
       },
       "/api/documents/{id}/chat-sessions/{session}/runs/{run}/approvals/{approval}": {
         "post": {
-          "summary": "Resolve one pending tool request in this run",
+          "deprecated": true,
+          "summary": "Compatibility route for resolving a pending tool request in a document run",
           "parameters": [
             {
               "name": "id",
@@ -6571,7 +6596,8 @@
         {
           "get":
             {
-              "summary": "Replay and subscribe to a run; disconnecting never cancels it",
+              "deprecated": true,
+              "summary": "Compatibility route for replaying and subscribing to a document run",
               "parameters":
                 [
             {"in":"query","name":"items","schema":{"type":"integer","enum":[1]}},
@@ -6625,7 +6651,8 @@
         {
           "post":
             {
-              "summary": "Cancel this run and wait for it to settle",
+              "deprecated": true,
+              "summary": "Compatibility route for cancelling a document run",
               "parameters":
                 [
                   {
@@ -7273,7 +7300,7 @@
           }
         ],
         "delete": {
-          "summary": "Permanently delete all document-free sessions in a workspace, including sessions without a directory for the default workspace",
+          "summary": "Permanently delete all sessions in a workspace, including sessions without a directory for the default workspace",
           "description": "Transcripts, runs and provider conversations are removed. Usage records, automation history and published outputs stay.",
           "responses": {
             "200": {
@@ -7330,7 +7357,12 @@
       },
       "/api/chat-sessions": {
         "get": {
-          "summary": "List document-free sessions and their latest runs",
+          "summary": "List all sessions and their latest runs",
+          "description": "Reader, workspace and other clients share the same session IDs. Filters intersect and do not change a session's history, focus or tool permissions.",
+          "parameters": [
+            { "in": "query", "name": "documentId", "description": "Limit to sessions associated with this document.", "schema": { "type": "string" } },
+            { "in": "query", "name": "workspaceId", "description": "Limit to this registered workspace.", "schema": { "type": "string" } }
+          ],
           "responses": {
             "200": {
               "description": "Success",
@@ -7358,7 +7390,7 @@
           }
         },
         "post": {
-          "summary": "Create a document-free session",
+          "summary": "Create a session with an optional initial document association",
           "requestBody": {
             "required": true,
             "content": {
@@ -7381,7 +7413,7 @@
               }
             },
             "404": {
-              "description": "Explicit workspace is not registered",
+              "description": "Document or explicit workspace is missing",
               "content": {
                 "application/json": {
                   "schema": {
@@ -7424,8 +7456,19 @@
             }
           }
         ],
+        "get": {
+          "summary": "Read a session and its latest run by session ID",
+          "responses": {
+            "200": {
+              "description": "Success",
+              "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DocumentChatSession" } } }
+            },
+            "404": { "description": "Session not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+            "default": { "$ref": "#/components/responses/WorkbenchError" }
+          }
+        },
         "patch": {
-          "summary": "Rename or organize a document-free session, or change its backend, workspace or permission while idle",
+          "summary": "Rename or organize a session, or change its backend, workspace or permission while idle",
           "requestBody": {
             "required": true,
             "content": {
@@ -7460,7 +7503,7 @@
           }
         },
         "delete": {
-          "summary": "Permanently delete an idle document-free session with its transcript, runs and provider conversations",
+          "summary": "Permanently delete an idle session with its entire transcript, runs and provider conversations",
           "responses": {
             "200": {
               "description": "Deleted",
@@ -7515,7 +7558,7 @@
       },
       "/api/chat-sessions/{session}/fork": {
         "post": {
-          "summary": "Fork a workbench session at its latest completed answer",
+          "summary": "Fork a session at its latest completed answer",
           "description": "Create an independent session in the same workspace with a copy of the completed history. Running turns, checkpoints, automation bindings and published outputs are not copied.",
           "parameters": [
             {
@@ -7539,7 +7582,7 @@
               }
             },
             "404": {
-              "description": "Workbench session is missing"
+              "description": "Session is missing"
             },
             "409": {
               "description": "Session has no completed answer"
@@ -7559,7 +7602,8 @@
       },
       "/api/chat-sessions/{session}/messages": {
         "get": {
-          "summary": "Read a document-free session transcript",
+          "summary": "Read the entire session transcript across all turn focuses",
+          "description": "Use each message's documentId for reader actions and document exports, not the session's origin or the currently open document.",
           "parameters": [
             {
               "in": "path",
@@ -7654,7 +7698,8 @@
       },
       "/api/chat-sessions/{session}/chat": {
         "post": {
-          "summary": "Start a document-free run; one active run per session, at most four globally",
+          "summary": "Start a turn with optional document focus; one active run per session, at most four globally",
+          "description": "Focus prioritizes a document, not a restriction to it. A focused question requires the document's usable index and reading tools. Only libraries and documentIds constrain library searches. Context, references, reading location and figure IDs belong to this turn's focus. Without a focus omit reader fields and send empty context. Multipart input uses the same JSON fields.",
           "parameters": [
             {
               "in": "path",
@@ -7691,22 +7736,15 @@
                     "prompt": {
                       "type": "string"
                     },
-                    "context": {
-                      "const": "",
-                      "description": "Document-free runs require empty reader context."
-                    },
-                    "references": {
-                      "type": "array",
-                      "maxItems": 0
-                    },
-                    "attachments": {
-                      "type": "array", "maxItems": 4,
-                      "items": { "type": "string", "pattern": "^local-[0-9a-f]{64}$" }
-                    },
+                    "focusedDocumentId": { "type": "string", "description": "This turn's preferred document. Empty or omitted means no focus; never inherited from the session or previous question." },
+                    "context": { "type": "string" },
+                    "readingLocation": { "$ref": "#/components/schemas/DocumentLocation", "description": "Position at send time, not original-text evidence." },
+                    "references": { "type": "array", "items": { "$ref": "#/components/schemas/ChatReference" } },
+                    "attachments": { "type": "array", "maxItems": 4, "items": { "type": "string", "pattern": "^(p[1-9][0-9]*-b[1-9][0-9]*|e-[0-9a-f]{32}|local-[0-9a-f]{64})$" } },
                     "userMessageId": {
                       "type": "string",
                       "pattern": "^[a-f0-9]{32}$",
-                      "description": "Stable client-generated user message ID. Reuse only to regenerate the same unanswered last question with unchanged prompt, skill and library scope."
+                      "description": "Stable client-generated user message ID. Reuse only to regenerate the same unanswered last question with unchanged prompt, focus, reader snapshot, attachments, skill, search permission and library scope."
                     },
                     "skill": {
                       "type": "string",
@@ -7751,6 +7789,27 @@
           }
         }
       },
+      "/api/chat-sessions/{session}/runs/{run}/read-sources/{attempt}/{source}": {
+        "get": {
+          "summary": "Resolve a verified passage using the run's original document focus and attempt",
+          "parameters": [
+            { "in": "path", "name": "session", "required": true, "schema": { "type": "string" } },
+            { "in": "path", "name": "run", "required": true, "schema": { "type": "string" } },
+            { "in": "path", "name": "attempt", "required": true, "schema": { "type": "string" } },
+            { "in": "path", "name": "source", "required": true, "schema": { "type": "string" } }
+          ],
+          "responses": {
+            "200": {
+              "description": "Verified original text and native reading position",
+              "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ChatReference" } } }
+            },
+            "default": {
+              "description": "Unknown, superseded or stale source",
+              "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+            }
+          }
+        }
+      },
       "/api/chat-sessions/{session}/runs/{run}/approvals/{approval}": {
         "post": {
           "summary": "Resolve one pending tool request in this run",
@@ -7790,7 +7849,7 @@
       },
       "/api/chat-sessions/{session}/runs/{run}/events": {
         "get": {
-          "summary": "Replay and subscribe to a document-free run; disconnecting never cancels it",
+          "summary": "Replay and subscribe to a run; disconnecting never cancels it",
           "parameters": [
             {"in":"query","name":"items","schema":{"type":"integer","enum":[1]}},
             {"in":"query","name":"after","schema":{"type":"integer","minimum":0}},
@@ -7837,7 +7896,7 @@
       },
       "/api/chat-sessions/{session}/runs/{run}/cancel": {
         "post": {
-          "summary": "Cancel a document-free run and wait for it to settle",
+          "summary": "Cancel a run and wait for it to settle",
           "parameters": [
             {
               "in": "path",
@@ -7890,7 +7949,7 @@
       },
       "/api/chat-sessions/{session}/runs/{run}/continue": {
         "post": {
-          "summary": "Continue a document-free run from its persisted Pi checkpoint without repeating the user message",
+          "summary": "Continue a run with the original focus from its persisted Pi checkpoint without repeating the user message",
           "parameters": [
             {
               "in": "path",
@@ -7935,7 +7994,7 @@
       },
       "/api/chat-sessions/{session}/runs/{run}/steer": {
         "post": {
-          "summary": "Queue text for the existing interactive Workbench run",
+          "summary": "Queue text for the existing interactive run",
           "parameters": [
             {
               "in": "path",
@@ -7969,7 +8028,8 @@
       },
       "/api/documents/{id}/chat-sessions/{session}/runs/{run}/steer": {
         "post": {
-          "summary": "Queue text for the existing interactive reader run",
+          "deprecated": true,
+          "summary": "Compatibility route for steering a document run",
           "parameters": [
             {
               "in": "path",
@@ -8107,7 +8167,7 @@
                 "papers"
               ]
             },
-            "description": "Libraries selected for a document-free question, persisted in canonical order."
+            "description": "Strict library scope of this question, independent of focus, persisted in canonical order."
           },
           "ChatDocumentIds": {
             "type": "array",
@@ -8116,7 +8176,7 @@
               "type": "string",
               "minLength": 1
             },
-            "description": "Documents selected for a document-free question, persisted in canonical order."
+            "description": "Strict document scope of this question, independent of focus, persisted in canonical order."
           },
           "WorkbenchFolderPlan": {
             "type": "object",
@@ -8617,6 +8677,7 @@
                   "kimi"
                 ]
               },
+              "documentId": { "type": "string", "description": "Optional initial association for filtering, not a focus for future turns." },
               "workspaceId": {
                 "type": "string",
                 "description": "Create the session in this registered workspace. If omitted, use the default workspace when available."
@@ -9503,10 +9564,13 @@
           "DraftSkillRequest": {
             "type": "object",
             "properties": {
-              "documentId": { "type": "string" },
+              "documentId": {
+                "type": "string",
+                "description": "Empty string for no document focus. A nonempty ID must identify an available document associated with the selected session; it does not filter turns within that session."
+              },
               "sessionId": {
                 "type": "string",
-                "description": "A chat session of the given document. If omitted, uses its default session, or unassigned legacy messages if there is no default session."
+                "description": "Use recent conversation across all documents and unfocused turns in this session. Without a session ID, an empty documentId drafts from the request alone; otherwise use the document's first associated session or unassigned legacy messages."
               },
               "request": {
                 "type": "string",
@@ -9541,6 +9605,22 @@
                 "required": ["overwrite"]
               }
             ]
+          },
+          "ChatReference": {
+            "type": "object",
+            "required": ["text", "location"],
+            "properties": {
+              "text": { "type": "string" },
+              "kind": { "enum": ["selection", "section"] },
+              "location": { "$ref": "#/components/schemas/DocumentLocation" },
+              "annotationId": { "type": "string" },
+              "sourceId": { "type": "string" },
+              "blockId": { "type": "string" },
+              "pageImage": { "$ref": "#/components/schemas/PageImageEvidence" },
+              "corpusRevision": { "type": "string" },
+              "contentHash": { "type": "string" },
+              "precision": { "type": "string", "enum": ["page", "block", "paragraph"] }
+            }
           },
           "Message":
             {
@@ -9593,7 +9673,7 @@
                     "items": { "$ref": "#/components/schemas/ChatRunInstruction" }
                   },
                   "id": { "type": "string" },
-                  "documentId": { "type": "string" },
+                  "documentId": { "type": "string", "description": "This turn's focused document, or an empty string for no focus." },
                   "role": { "enum": ["user", "assistant"] },
                   "content": { "type": "string" },
                   "skill":
@@ -9629,41 +9709,11 @@
                           "required": ["id", "page", "label"],
                         },
                     },
-                  "references":
-                    {
-                      "type": "array",
-                      "items":
-                        {
-                          "type": "object",
-                          "properties":
-                            {
-                              "text": { "type": "string" },
-                              "kind": { "enum": ["selection", "section"] },
-                              "location":
-                                {
-                                  "$ref": "#/components/schemas/DocumentLocation",
-                                },
-                              "sourceId": { "type": "string" },
-                              "blockId": { "type": "string" },
-                              "pageImage":
-                                {
-                                  "$ref": "#/components/schemas/PageImageEvidence",
-                                },
-                              "corpusRevision": { "type": "string" },
-                              "contentHash": { "type": "string" },
-                              "precision":
-                                {
-                                  "type": "string",
-                                  "enum": ["page", "block", "paragraph"],
-                                },
-                            },
-                          "required": ["text", "location"],
-                        },
-                    },
+                  "references": { "type": "array", "items": { "$ref": "#/components/schemas/ChatReference" } },
                   "sessionId":
                     {
                       "type": "string",
-                      "description": "Stable side chat session identity; omitted only by legacy clients.",
+                      "description": "Stable session identity shared by all clients; omitted only for legacy messages.",
                     },
                   "webSearch":
                     {
@@ -11087,7 +11137,7 @@
                   },
                   "id": { "type": "string" },
                   "sessionId": { "type": "string" },
-                  "documentId": { "type": "string" },
+                  "documentId": { "type": "string", "description": "Original question's focused document, or an empty string for no focus." },
                   "userMessageId": { "type": "string" },
                   "approvalPolicy": { "$ref": "#/components/schemas/ChatApprovalPolicy" },
                   "provider": { "type": "string" },
@@ -11122,35 +11172,9 @@
             },
           "WorkPermission": {
             "enum": ["default", "full-access", "read-only", "workspace-write"],
-            "description": "New manual Work sessions use default (approval for sensitive operations, not a sandbox). Full access skips per-operation confirmation. read-only and workspace-write preserve restricted sessions. Chat mode does not enable workspace tools."
+            "description": "New manual sessions use default (approval for sensitive operations, not a sandbox). Full access skips per-operation confirmation. read-only and workspace-write preserve restricted sessions."
           },
-          "UpdateDocumentChatSession":
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "properties":
-                {
-                  "title": { "type": "string", "maxLength": 80 },
-                  "provider": { "enum": ["api", "codex", "claude", "kimi"] },
-                  "mode": { "enum": ["chat", "work"] },
-                  "workPermission": { "$ref": "#/components/schemas/WorkPermission" },
-                  "workExtensions": { "type": "boolean", "description": "Independently trust project extensions and MCP in this full-access Work session only. Enabling requires explicit directory confirmation." },
-                  "trustedDirectory": {
-                    "type": "string",
-                    "description": "Canonical workspace directory explicitly confirmed by the user when granting full-access or enabling workExtensions."
-                  },
-                  "workspaceId":
-                    {
-                      "type": "string",
-                      "description": "Select a registered workspace. Work without a workspace ID or directory initializes or reuses the default.",
-                    },
-                  "workDirectory":
-                    {
-                      "type": "string",
-                      "description": "An existing absolute directory selected by a native picker. Registers and selects it in Work mode.",
-                    },
-                },
-            },
+          "UpdateDocumentChatSession": { "$ref": "#/components/schemas/UpdateGlobalChatSession" },
           "DocumentChatSession":
             {
               "type": "object",
@@ -11160,7 +11184,6 @@
                   "documentId",
                   "title",
                   "provider",
-                  "mode",
                   "createdAt",
                   "updatedAt",
                   "workPermission",
@@ -11169,21 +11192,21 @@
                 {
                   "pinned": {
                     "type": "boolean",
-                    "description": "Document-free sessions only; false when omitted."
+                    "description": "False when omitted."
                   },
                   "archived": {
                     "type": "boolean",
-                    "description": "Document-free sessions only; false when omitted."
+                    "description": "False when omitted."
                   },
                   "automation": {
                     "type": "boolean",
                     "description": "This conversation contains automation runs, even after deletion of its task."
                   },
                   "id": { "type": "string" },
-                  "documentId": { "type": "string" },
+                  "documentId": { "type": "string", "description": "Historical origin, possibly empty. Never use as a session identity or turn focus." },
+                  "relatedDocumentIds": { "type": "array", "items": { "type": "string" }, "description": "Associations for document filters, not a restriction on library access." },
                   "title": { "type": "string" },
                   "provider": { "type": "string" },
-                  "mode": { "enum": ["chat", "work"] },
                   "workDirectory": { "type": "string" },
                   "workPermission": { "$ref": "#/components/schemas/WorkPermission" },
                   "workExtensions": { "type": "boolean", "description": "Project extensions and MCP trusted for this workspace. False when omitted, after changing directory, leaving full access or forking." },

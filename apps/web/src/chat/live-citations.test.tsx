@@ -104,7 +104,6 @@ function deferred<T>() {
 
 async function start() {
   session = new ChatSession(
-    "doc",
     {
       messages: async () => history,
       stream: async (_id, input, _signal, onEvent) => {
@@ -153,6 +152,7 @@ async function start() {
     ),
   );
   void chat.send({
+    focusedDocumentId: "doc",
     provider: "codex",
     prompt: "question",
     context: "",

@@ -52,7 +52,7 @@ const message = (
 });
 
 it("offers to save only answers to quoted questions, and marks saved ones", async () => {
-  session = new ChatSession("doc", {
+  session = new ChatSession({
     messages: async () => [
       message("q1", "user", "What does it mean?", {
         references: [

@@ -85,8 +85,8 @@ it.skipIf(!readyFile)(
       terminal = 0,
       chunks = 0,
       emitted = "";
-    const session = new ChatSession(document.id, {
-      messages: api.messages,
+    const session = new ChatSession({
+      messages: (signal) => api.messages(document.id, signal),
       stream: (id, input, signal, emit) =>
         chat(
           id,
@@ -107,6 +107,8 @@ it.skipIf(!readyFile)(
             if (event.event === "done") terminal = performance.now() - started;
             emit(event);
           },
+          input.readingLocation,
+          input.userMessageId,
         ),
     });
     await session.load();
@@ -114,6 +116,7 @@ it.skipIf(!readyFile)(
       .getSnapshot()
       .messages.filter((message) => message.role === "assistant").length;
     await session.send({
+      focusedDocumentId: document.id,
       provider,
       prompt:
         "Use only this original task. Write a short Markdown explanation of HTTP streaming in Chinese, including a heading, a numbered list, a TypeScript code fence and the formula $E=mc^2$. Do not use tools or read files. About 180 words.",
@@ -142,8 +145,8 @@ it.skipIf(!readyFile)(
     session.dispose();
     let cancelAt = 0,
       cancelChunks = 0;
-    const cancelled = new ChatSession(document.id, {
-      messages: api.messages,
+    const cancelled = new ChatSession({
+      messages: (signal) => api.messages(document.id, signal),
       stream: (id, input, signal, emit) =>
         chat(
           id,
@@ -163,10 +166,13 @@ it.skipIf(!readyFile)(
               cancelled.cancel();
             }
           },
+          input.readingLocation,
+          input.userMessageId,
         ),
     });
     await cancelled.load();
     await cancelled.send({
+      focusedDocumentId: document.id,
       provider,
       prompt:
         "Write a detailed 2000-word explanation of streaming HTTP. Do not use tools or read files.",
@@ -208,8 +214,8 @@ it.skipIf(!readyFile || !process.env.NEOREAD_INTEGRATION_IMAGE)(
       first = 0,
       done = 0;
     const start = performance.now();
-    const session = new ChatSession(id, {
-      messages: api.messages,
+    const session = new ChatSession({
+      messages: (signal) => api.messages(id, signal),
       stream: (doc, input, signal, emit) =>
         chat(
           doc,
@@ -230,11 +236,14 @@ it.skipIf(!readyFile || !process.env.NEOREAD_INTEGRATION_IMAGE)(
             if (event.event === "done") done = performance.now() - start;
             emit(event);
           },
+          input.readingLocation,
+          input.userMessageId,
         ),
     });
     await session.load();
     const before = session.getSnapshot().messages.length;
     await session.send({
+      focusedDocumentId: id,
       provider,
       prompt:
         "Describe the colors and left/right layout of this synthetic image in about 80 words. Do not use tools or read files.",

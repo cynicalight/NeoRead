@@ -52,18 +52,19 @@ func (s *Store) forkChatSession(ctx context.Context, sourceID string) (ChatSessi
 	var v ChatSession
 	// Default and scoped modes can carry over. Full access, project extensions
 	// and remembered approvals belong to the original conversation only.
-	err = tx.QueryRowContext(ctx, `SELECT c.title,c.provider,COALESCE(w.directory,''),CASE WHEN p.permission IN (?,?) THEN p.permission ELSE ? END
-		FROM chat_sessions c LEFT JOIN chat_workspaces w ON w.session_id=c.id
-		LEFT JOIN chat_work_permissions p ON p.session_id=c.id
-		WHERE c.id=? AND c.document_id IS NULL`, workDefault, workWorkspaceWrite, workReadOnly, sourceID).
-		Scan(&v.Title, &v.Provider, &v.WorkDirectory, &v.WorkPermission)
+	err = tx.QueryRowContext(ctx, `SELECT COALESCE(c.document_id,''),c.title,c.provider,COALESCE(w.directory,''),`+
+		chatSessionPermission+chatSessionTables+` WHERE c.id=?`, sourceID).
+		Scan(&v.DocumentID, &v.Title, &v.Provider, &v.WorkDirectory, &v.WorkPermission)
 	if err != nil {
 		return ChatSession{}, err
+	}
+	if v.WorkPermission == workFullAccess {
+		v.WorkPermission = workReadOnly
 	}
 
 	// Only saved assistant messages mark completed turns. A newer live run or
 	// an unanswered user message does not move the fork boundary.
-	const transcript = `document_id IS NULL AND json_extract(body,'$.sessionId')=?1`
+	const transcript = `json_extract(body,'$.sessionId')=?1`
 	var lastAnswer int64
 	err = tx.QueryRowContext(ctx, `SELECT rowid FROM messages WHERE `+transcript+`
 		AND json_extract(body,'$.role')='assistant' ORDER BY rowid DESC LIMIT 1`, sourceID).Scan(&lastAnswer)
@@ -81,7 +82,7 @@ func (s *Store) forkChatSession(ctx context.Context, sourceID string) (ChatSessi
 	v.CreatedAt = now()
 	v.UpdatedAt = v.CreatedAt
 	if _, err = tx.ExecContext(ctx, `INSERT INTO chat_sessions(id,document_id,title,provider,created_at,updated_at)
-		VALUES(?,NULL,?,?,?,?)`, v.ID, v.Title, v.Provider, v.CreatedAt, v.UpdatedAt); err != nil {
+		VALUES(?,NULLIF(?,''),?,?,?,?)`, v.ID, v.DocumentID, v.Title, v.Provider, v.CreatedAt, v.UpdatedAt); err != nil {
 		return ChatSession{}, err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO chat_work_permissions(session_id,permission) VALUES(?,?)`, v.ID, v.WorkPermission); err != nil {
@@ -104,7 +105,7 @@ func (s *Store) forkChatSession(ctx context.Context, sourceID string) (ChatSessi
 			FROM chat_runs WHERE session_id=?1 GROUP BY user_id
 		)
 		INSERT INTO messages(id,document_id,body,created_at)
-		SELECT ids.new_id,NULL,
+		SELECT ids.new_id,m.document_id,
 			json_patch(json_remove(m.body,'$.artifactOrigin','$.chatRun','$.workbenchReportDraft.published','$.workbenchFolderPlan'),
 				json_object('id',ids.new_id,'sessionId',?3,'appliedInstructions',json(NULLIF(
 					CASE WHEN json_extract(m.body,'$.role')='user' THEN (
@@ -116,8 +117,18 @@ func (s *Store) forkChatSession(ctx context.Context, sourceID string) (ChatSessi
 					) END,'[]')))), m.created_at
 		FROM ids JOIN messages AS m ON m.rowid=ids.source_row
 		LEFT JOIN latest_runs AS latest ON latest.user_id=m.id
-		LEFT JOIN chat_runs AS r ON r.rowid=latest.run_row AND json_extract(r.body,'$.documentId')=''
+		LEFT JOIN chat_runs AS r ON r.rowid=latest.run_row AND COALESCE(json_extract(r.body,'$.documentId'),'')=COALESCE(m.document_id,'')
 		ORDER BY ids.source_row`, sourceID, lastAnswer, v.ID, instructionApplied); err != nil {
+		return ChatSession{}, err
+	}
+	// Message triggers link the copied prefix, excluding later questions.
+	// A purged document may have been reimported under the same content hash:
+	// its historical scope snapshot must not resurrect the old association.
+	if _, err = tx.ExecContext(ctx, `DELETE FROM chat_session_documents WHERE session_id=?
+		AND document_id NOT IN (SELECT document_id FROM chat_session_documents WHERE session_id=?)`, v.ID, sourceID); err != nil {
+		return ChatSession{}, err
+	}
+	if err = v.scan(tx.QueryRowContext(ctx, chatSessionSelect+" WHERE c.id=?", v.ID)); err != nil {
 		return ChatSession{}, err
 	}
 	if err = tx.Commit(); err != nil {

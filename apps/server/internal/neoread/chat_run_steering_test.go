@@ -67,8 +67,8 @@ func TestSteerRestoresCompletedDraftAcrossHistoryAndEventReplay(t *testing.T) {
 }
 
 func TestWorkbenchSteerKeepsOneQuestionAndSavesRunDetails(t *testing.T) {
-	s := testServer(t)
-	session := createWorkspaceSessionTest(t, s, workspaceGlobalChatsPath, "")
+	s, _ := prepareConversationFixture(t)
+	session := createSessionTest(t, s)
 	other := createWorkspaceSessionTest(t, s, workspaceGlobalChatsPath, "")
 	question := Message{ID: id(), SessionID: session.ID, Role: "user", Content: "原问题", CreatedAt: now()}
 	if err := s.Store.saveMessage(question); err != nil {
@@ -98,6 +98,11 @@ func TestWorkbenchSteerKeepsOneQuestionAndSavesRunDetails(t *testing.T) {
 		t.Fatal("running worker did not bind")
 	}
 	workspaceRequest(t, s, "POST", workspaceGlobalChatsPath+"/"+other.ID+"/runs/"+run.record.ID+"/steer", jsonText(first), 409)
+	// The session is related to doc, but this run has no focus.
+	workspaceRequest(t, s, "POST", workspaceDocChatsPath+"/"+session.ID+"/runs/"+run.record.ID+"/steer", jsonText(first), 409)
+	if len(queue) != 0 {
+		t.Fatal("document route steered a run from another focus")
+	}
 	var createdAt string
 	for range 2 {
 		result := decodeBody[chatRunInstruction](t, workspaceRequest(t, s, "POST", path+"/steer", jsonText(first), 202))

@@ -8,20 +8,37 @@ import (
 	"slices"
 )
 
+func (s *Server) validateTurnScope(focus string, libraries, documentIDs []string) (Document, int, error) {
+	if err := s.validateWorkbenchScope(libraries, documentIDs); err != nil {
+		return Document{}, 400, err
+	}
+	if focus == "" {
+		return Document{}, 0, nil
+	}
+	d, err := s.Store.Document(focus)
+	if err != nil || d.DeletedAt != "" {
+		return Document{}, 404, errors.New("文档不存在")
+	}
+	if !librarySelectionIncludes(libraries, d.Library) || len(documentIDs) != 0 && !slices.Contains(documentIDs, focus) {
+		return Document{}, 400, errors.New("当前文档不在本轮资料范围内，请调整范围或移除当前文档")
+	}
+	return d, 0, nil
+}
+
 func (s *Server) validateWorkbenchScope(libraries, documentIDs []string) error {
 	if libraries != nil && (len(libraries) == 0 || len(libraries) > 2) || documentIDs != nil && (len(documentIDs) == 0 || len(documentIDs) > 32) {
-		return errors.New("工作台资料范围无效")
+		return errors.New("本轮资料范围无效")
 	}
 	slices.Sort(libraries)
 	for i, library := range libraries {
 		if !validLibrary(library) || i > 0 && libraries[i-1] == library {
-			return errors.New("工作台书库范围无效")
+			return errors.New("本轮书库范围无效")
 		}
 	}
 	slices.Sort(documentIDs)
 	for i, key := range documentIDs {
 		if key == "" || len(key) > 128 || i > 0 && documentIDs[i-1] == key {
-			return errors.New("工作台文档范围无效")
+			return errors.New("本轮文档范围无效")
 		}
 		doc, err := s.Store.Document(key)
 		if err != nil || doc.DeletedAt != "" || len(libraries) > 0 && !slices.Contains(libraries, doc.Library) {
@@ -50,7 +67,7 @@ func chatRunParent(ctx context.Context) context.Context {
 func (s *Server) chatAdmission(w http.ResponseWriter, r *http.Request, provider string, search *bool, images [][]byte) (AIConfig, bool, bool) {
 	config := s.chatConfig(r.Context())
 	config.Primary = provider
-	webSearch, err := s.validateChatAdmission(r.Context(), config, search, images, r.PathValue("id") == "")
+	webSearch, err := s.validateChatAdmission(r.Context(), config, search, images, false)
 	if err != nil {
 		fail(w, 400, err.Error())
 		return config, false, false

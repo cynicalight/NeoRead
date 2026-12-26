@@ -12,6 +12,7 @@ import { api } from "@neoread/api";
 import type {
   AgentModel,
   AIConfig,
+  LibraryMode,
   Document,
   WorkbenchAutomationInput,
   WorkbenchAutomationRule,
@@ -24,7 +25,8 @@ import {
   ToggleGroupItem,
 } from "@neoread/ui/components/toggle-group";
 import { providerLabel } from "../ProviderIdentity";
-import { WorkbenchScopePicker } from "./WorkbenchComposer";
+import { LibraryIcon, libraryModes } from "../LibraryModeSwitcher";
+import { pickedStyle } from "../picked";
 import { DeliveryError } from "./WorkbenchArtifacts";
 import { WorkbenchSelect } from "./WorkbenchSelect";
 import {
@@ -34,6 +36,46 @@ import {
   type AutomationWorkspace,
 } from "./workbench-automation-config";
 import { t } from "../i18n";
+
+function WorkbenchScopePicker({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: LibraryMode[];
+  onChange: (value: LibraryMode[]) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <ToggleGroup
+      multiple
+      variant="outline"
+      size="sm"
+      value={value}
+      onValueChange={(next) => {
+        const libraries = next.filter(
+          (library): library is LibraryMode =>
+            library === "books" || library === "papers",
+        );
+        if (libraries.length) onChange(libraries);
+      }}
+      aria-label={t("资料库范围")}
+    >
+      {(["books", "papers"] as const).map((library) => (
+        <ToggleGroupItem
+          key={library}
+          value={library}
+          disabled={disabled}
+          className={`${pickedStyle} rounded-full`}
+          aria-label={libraryModes[library].label}
+        >
+          <LibraryIcon library={library} />
+          {libraryModes[library].short}
+        </ToggleGroupItem>
+      ))}
+    </ToggleGroup>
+  );
+}
 
 const ruleKindOptions = () =>
   (["once", "daily", "weekly", "monthly", "paper-import"] as const).map(

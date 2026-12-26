@@ -25,6 +25,44 @@ func agentAPIOptions(t *testing.T, url string) AgentOptions {
 	}
 	return AgentOptions{Provider: "api", Model: "test", Prompts: []string{"read the test"}, Workspace: directory, Permission: "read-only", Approval: "default", Library: "papers", APIURL: url, APITools: true}
 }
+
+func TestAgentCLIFocusBoundaries(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("model contacted without valid focus, scope and index")
+		w.WriteHeader(400)
+	}))
+	defer server.Close()
+	t.Setenv("NEOREAD_CORPUS_PROCESSOR", "")
+	t.Setenv("NEOREAD_PROCESSOR", "")
+	base := agentAPIOptions(t, server.URL)
+	base.Permission = workDefault
+	base.Library = "books"
+	const pdf, book = "reading-notes.pdf", "the-art-of-reading.epub"
+	agentSample(t, base.Workspace, pdf)
+	agentSample(t, base.Workspace, book)
+	for _, tc := range []struct {
+		focus, href string
+		page        int
+		documents   []string
+		want        string
+	}{
+		{"../outside.pdf", "", 0, nil, "工作区内"},
+		{"papers:" + pdf, "", 0, nil, "书库范围"},
+		{book, "", 0, []string{pdf}, "--document"},
+		{book, "EPUB/missing.xhtml", 0, nil, "--href"},
+		{pdf, "", 8, nil, "--page"},
+		{pdf, "", 2, nil, "全文检索"},
+	} {
+		o := base
+		o.FocusDocument, o.Href, o.Page, o.Documents = tc.focus, tc.href, tc.page, tc.documents
+		var out bytes.Buffer
+		err := RunAgent(t.Context(), o, "", &out, nil)
+		if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(out.String(), `"event":"done"`) {
+			t.Fatalf("focus %q: expected %q, got %v, %s", tc.focus, tc.want, err, out.String())
+		}
+	}
+}
+
 func TestAgentCLIAPI(t *testing.T) {
 	piTestRuntime(t)
 	for _, protocol := range []string{"openai", "responses", "anthropic", "gemini"} {

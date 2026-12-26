@@ -2,6 +2,21 @@ import { createContext, useContext, useMemo } from "react";
 import type { Link, PhrasingContent, Root, Text } from "mdast";
 import { SKIP, visit } from "unist-util-visit";
 import { t } from "../i18n";
+import type { ToolActivity } from "@neoread/core";
+
+export const LibraryResourceSession = createContext<string | undefined>(undefined);
+
+/**
+ * Library resource IDs are unique within a session and Pi keeps earlier tool
+ * results in context, so an answer may cite resources from earlier turns.
+ */
+export function withEarlierResources(
+  earlier: ToolActivity[],
+  tools?: ToolActivity[],
+) {
+  const own = tools?.filter((tool) => tool.resources?.length) ?? [];
+  return own.length ? [...earlier, ...own] : earlier;
+}
 
 // Navigation keys are saved citation keys (server-issued S labels, or the raw
 // blockId of a search_document passage cited directly), or, before an answer

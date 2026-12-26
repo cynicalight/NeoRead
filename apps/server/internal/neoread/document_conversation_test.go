@@ -101,6 +101,78 @@ func TestPiConversationPersistsAndRestarts(t *testing.T) {
 	}
 }
 
+func TestSessionReplayChangesFocusWithoutReusingEvidence(t *testing.T) {
+	s, a := prepareConversationFixture(t)
+	folderPlanDocument(t, s, "previous-doc", "Previous", "papers", "[]", "")
+	session := createWorkspaceSessionTest(t, s, workspaceGlobalChatsPath, "")
+	other := createSessionTest(t, s)
+	a.sessionID, a.provider = session.ID, "api"
+	// Identical passage IDs, revision and hash must not make the previous
+	// document's read ledger usable as proof that this one has been read.
+	ev := a.passageEvidence(0)
+	previousAnswer := id()
+	for _, m := range []Message{
+		{SessionID: session.ID, DocumentID: "previous-doc", Role: "user", Content: "first question", Context: "old excerpt", ReadingLocation: json.RawMessage(`{"type":"pdf","page":7}`)},
+		{SessionID: session.ID, DocumentID: "previous-doc", ID: previousAnswer, Role: "assistant", Content: "first answer [S1]", References: json.RawMessage(jsonText([]documentEvidence{ev}))},
+		{SessionID: other.ID, DocumentID: "doc", Role: "user", Content: "foreign question"},
+		{SessionID: session.ID, Role: "user", Content: "unfocused question"},
+		{SessionID: session.ID, Role: "assistant", Content: "unfocused answer"},
+		{SessionID: session.ID, DocumentID: "doc", Role: "user", Content: "new question", Context: "new excerpt"},
+	} {
+		if err := s.Store.saveMessage(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	history, err := s.Store.chatHistory("doc", session.ID)
+	if err != nil || len(history) != 5 || history[1].ID != previousAnswer || history[2].DocumentID != "" || history[4].DocumentID != "doc" {
+		t.Fatalf("lost focus transitions or included a different session: %v %v", history, err)
+	}
+	chat := &chatInput{SessionID: session.ID, History: history}
+	if prompt := chat.legacyPrompt(); !strings.Contains(prompt, "previous-doc") || !strings.Contains(prompt, "old excerpt") || !strings.Contains(prompt, "unfocused answer") {
+		t.Fatal("unfocused turn lost the labelled history", prompt)
+	}
+	state := documentConversation{
+		ID: id(), ConnectionKey: "old-binding", LastMessageID: previousAnswer, Revision: a.corpus.Revision,
+		ReadBlocks: []string{ev.BlockID}, SearchedBlocks: []string{ev.BlockID}, PiEntries: json.RawMessage(`[{"private":"old tools"}]`),
+	}
+	if err := saveConversation(t.Context(), s.Store.DB, "previous-doc", session.ID, "api", state); err != nil {
+		t.Fatal(err)
+	}
+	chat.Agent, chat.DocumentID = a, "doc"
+	missed, err := a.beginConversation(t.Context(), AIInput{Chat: chat}, "old-binding")
+	if err != nil || len(missed) != 5 || !strings.Contains(jsonText(missed), "previous-doc") || !strings.Contains(jsonText(missed), "new excerpt") {
+		t.Fatal("switch did not rebuild the visible conversation", missed, err)
+	}
+	if len(a.conversation.PiEntries) != 0 || len(a.Evidence) != 0 || len(a.Searched) != 0 {
+		t.Fatal("foreign provider entries or reads reached the current focus")
+	}
+	if refs, err := a.references("[S1] [" + ev.BlockID + "]"); err != nil || string(refs) != "[]" {
+		t.Fatalf("previous focus became evidence for a different document: %s %v", refs, err)
+	}
+	for _, scope := range []*chatInput{{DocumentIDs: []string{"doc"}}, {Libraries: []string{"books"}}} {
+		scope.SessionID, scope.History = session.ID, history
+		for _, prompt := range []string{scope.legacyPrompt(), jsonText(conversationHistory(scope.replayHistory(history), nil))} {
+			if strings.Contains(prompt, "old excerpt") || strings.Contains(prompt, "first answer") || strings.Contains(prompt, ev.Hash) ||
+				!strings.Contains(prompt, "new excerpt") || !strings.Contains(prompt, "unfocused answer") {
+				t.Fatal("strict history scope failed", prompt)
+			}
+		}
+	}
+	if history[0].Context != "old excerpt" || len(history[1].References) == 0 {
+		t.Fatal("filtered the persisted transcript instead of the model input")
+	}
+	if _, err := s.Store.DB.Exec("DELETE FROM documents WHERE id='previous-doc'"); err != nil {
+		t.Fatal(err)
+	}
+	chat.History, err = s.Store.chatHistory("", session.ID)
+	if err != nil || len(chat.History) != 5 || chat.History[0].Context != "old excerpt" {
+		t.Fatal("purge lost the visible history", err)
+	}
+	if prompt := chat.legacyPrompt(); strings.Contains(prompt, "old excerpt") || strings.Contains(prompt, ev.Hash) || !strings.Contains(prompt, "new excerpt") {
+		t.Fatal("purged sources reached a later model turn", prompt)
+	}
+}
+
 func TestConversationCompactionKeepsProtocolGroups(t *testing.T) {
 	call := completionToolCall{ID: "call", Type: "function"}
 	call.Function.Name = "read_passage"

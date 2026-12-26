@@ -58,7 +58,7 @@ func TestWorkbenchSessionSidebarMetadata(t *testing.T) {
 	send("PATCH", path, `{"archived":false,"workPermission":"full-access"}`, 409)
 	send("PATCH", path, `{"pinned":false,"workspaceId":"missing"}`, 409)
 	list := decodeBody[[]ChatSession](t, send("GET", global, "", 200))
-	if len(list) != 1 || !list[0].Pinned || !list[0].Archived || list[0].UpdatedAt != session.UpdatedAt ||
+	if len(list) == 0 || list[0].ID != session.ID || !list[0].Pinned || !list[0].Archived || list[0].UpdatedAt != session.UpdatedAt ||
 		list[0].LatestRun == nil || list[0].LatestRun.ID != run.ID || list[0].LatestRun.Status != "running" {
 		t.Fatalf("unexpected listed session: %+v", list)
 	}
@@ -84,24 +84,20 @@ func TestWorkbenchSessionSidebarMetadata(t *testing.T) {
 		t.Fatalf("archiving changed the transcript: %+v", got)
 	}
 
-	send("PATCH", docPath, `{"pinned":true,"archived":true}`, 400)
-	send("PATCH", global+"/"+doc.ID, `{"pinned":true}`, 404)
+	send("PATCH", docPath, `{"archived":true}`, 200)
+	send("PATCH", global+"/"+doc.ID, `{"pinned":true}`, 200)
 	send("PATCH", document+"/"+session.ID, `{"title":"文档会话"}`, 404)
 	send("PATCH", docPath, `{"title":"文档会话"}`, 200)
-	renamed := false
-	for _, listed := range decodeBody[[]map[string]any](t, send("GET", document, "", 200)) {
-		if _, ok := listed["pinned"]; ok {
-			t.Fatalf("document session exposes sidebar flags: %+v", listed)
+	for _, collection := range []string{document, global} {
+		found := false
+		for _, listed := range decodeBody[[]ChatSession](t, send("GET", collection, "", 200)) {
+			if listed.ID == doc.ID {
+				found = listed.Title == "文档会话" && listed.Archived && listed.Pinned
+			}
 		}
-		if _, ok := listed["archived"]; ok {
-			t.Fatalf("document session exposes sidebar flags: %+v", listed)
+		if !found {
+			t.Fatal("reader session rename and sidebar metadata not visible at", collection)
 		}
-		if listed["id"] == doc.ID {
-			renamed = listed["title"] == "文档会话"
-		}
-	}
-	if !renamed {
-		t.Fatal("document rename did not persist")
 	}
 	delete(s.chatRuns, session.ID)
 	send("PATCH", path, `{"title":"重命名","pinned":true}`, 200)
@@ -147,8 +143,8 @@ func TestWorkbenchChatSessionsShareManagedRuntime(t *testing.T) {
 		}
 		switch calls.Add(1) {
 		case 1:
-			if !strings.Contains(string(raw), `"library_status"`) || strings.Contains(string(raw), `"read_passage"`) {
-				t.Error("workbench must offer library tools without current-document tools")
+			if !strings.Contains(string(raw), `"library_status"`) || !strings.Contains(string(raw), `"read_passage"`) {
+				t.Error("workbench must offer library tools and explicitly targeted document tools")
 			}
 			writeToolReply(w, "library_status", `{}`)
 		case 2:

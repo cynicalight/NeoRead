@@ -56,6 +56,55 @@ func TestChatHistorySourcesRemainCompleteBeyondOldBudget(t *testing.T) {
 	}
 }
 
+func TestNarrowedReplayExcludesBroaderLibraryResults(t *testing.T) {
+	history := []Message{
+		{Role: "user", Content: "draft scope", Libraries: []string{"papers"}},
+		{Role: "assistant", Content: "sensitive finding", Tools: []ToolActivity{{Tool: "library_search"}}, WorkbenchReportDraft: &workbenchReportDraft{Title: "old", Content: "sensitive draft"}},
+		{Role: "user", Content: "another scope", DocumentIDs: []string{"b"}},
+		{Role: "assistant", Content: "sensitive summary without tool records"},
+		{Role: "user", Content: "edit scope", DocumentIDs: []string{"a"}},
+		{Role: "assistant", Content: "allowed finding", WorkbenchReportDraft: &workbenchReportDraft{Title: "new", Content: "allowed draft"}},
+	}
+	chat := &chatInput{SessionID: "session", DocumentIDs: []string{"a"}, History: history}
+	for _, prompt := range []string{chat.legacyPrompt(), jsonText(conversationHistory(chat.replayHistory(history), nil))} {
+		if strings.Contains(prompt, "sensitive") || !strings.Contains(prompt, "allowed draft") || !strings.Contains(prompt, "draft scope") {
+			t.Fatal("report replay ignored the current document scope", prompt)
+		}
+	}
+	chat.DocumentIDs = []string{"a", "b"}
+	if prompt := chat.legacyPrompt(); !strings.Contains(prompt, "sensitive summary without tool records") || strings.Contains(prompt, "sensitive finding") {
+		t.Fatal("widening the selection lost permitted answers or exposed unrestricted results", prompt)
+	}
+}
+
+func TestLegacyChatDoesNotReplayAnotherSessionsFocus(t *testing.T) {
+	piTestRuntime(t)
+	s, _ := prepareConversationFixture(t)
+	session := createWorkspaceSessionTest(t, s, workspaceGlobalChatsPath, "")
+	for _, message := range []Message{
+		{DocumentID: "doc", Role: "user", Content: "legacy question"},
+		{SessionID: session.ID, DocumentID: "doc", Role: "user", Content: "managed question"},
+	} {
+		if err := s.Store.saveMessage(message); err != nil {
+			t.Fatal(err)
+		}
+	}
+	upstream, calls := fakeAPI(t, func(int, apiCall) string { return "answer" })
+	config := AIConfig{Primary: "api", API: APIConnection{URL: upstream.URL + "/v1", Key: "sk-test"}, Models: map[string]string{"api": "plain"}}
+	passDocumentModel(&config, "plain", false)
+	if err := s.writeAIConfig(config); err != nil {
+		t.Fatal(err)
+	}
+	out := request(t, s, "POST", "/api/documents/doc/chat", strings.NewReader(`{"provider":"api","prompt":"continue","context":""}`))
+	if !strings.Contains(out.Body.String(), "event: done") {
+		t.Fatal(out.Body.String())
+	}
+	prompt := jsonText(calls()[0].Messages)
+	if !strings.Contains(prompt, "legacy question") || strings.Contains(prompt, "managed question") {
+		t.Fatal("legacy chat did not isolate its own history", prompt)
+	}
+}
+
 func TestChatAddsDocumentSummaryWithoutImplicitExcerpt(t *testing.T) {
 	piTestRuntime(t)
 	s, _ := prepareConversationFixture(t)

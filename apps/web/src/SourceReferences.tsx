@@ -27,6 +27,7 @@ export function LiveSourceReferences({
   sessionId,
   sources,
   adapter,
+  external,
   onNavigate,
   children,
 }: {
@@ -34,6 +35,7 @@ export function LiveSourceReferences({
   sessionId?: string;
   sources?: LiveReadSources;
   adapter?: ReaderAdapter;
+  external?: boolean;
   onNavigate: (location: DocumentLocation, text: string) => Promise<void>;
   children: ReactNode;
 }) {
@@ -81,12 +83,12 @@ export function LiveSourceReferences({
             );
             if (!live()) return;
             const { adapter, onNavigate } = latest.current;
-            if (!adapter) throw new Error(t("阅读器尚未就绪，暂时无法跳转。"));
+            if (!adapter && !external) throw new Error(t("阅读器尚未就绪，暂时无法跳转。"));
             if (!reference.location)
               throw new Error(t("该来源缺少原文位置，无法跳转。"));
             await onNavigate(reference.location, reference.text);
             if (live())
-              adapter.flashReference?.(reference.location, reference.text);
+              adapter?.flashReference?.(reference.location, reference.text);
           } catch (e) {
             if (live()) setError((e as Error).message);
           } finally {
@@ -95,7 +97,7 @@ export function LiveSourceReferences({
         })();
       },
     };
-  }, [documentId, sessionId, runId, attemptId, keys]);
+  }, [documentId, sessionId, runId, attemptId, keys, external]);
   return (
     <ChatCitationNavigation.Provider value={value}>
       {children}
@@ -112,12 +114,14 @@ export function SourceReferences({
   message,
   toc,
   adapter,
+  external,
   onNavigate,
   children,
 }: {
   message: Message;
   toc: TOCItem[];
   adapter?: ReaderAdapter;
+  external?: boolean;
   onNavigate: (location: DocumentLocation, text: string) => Promise<void>;
   children?: ReactNode;
 }) {
@@ -136,7 +140,7 @@ export function SourceReferences({
   const cards = referenceCards(message, toc);
   if (!cards.length) return children ?? null;
   const choose = async (card: ReferenceCard) => {
-    if (!adapter || pending) return;
+    if ((!adapter && !external) || pending) return;
     const serial = ++request.current;
     setPending(card.id);
     setError("");
@@ -153,8 +157,11 @@ export function SourceReferences({
       if (!target) {
         // Search the original excerpt, not a model-generated paraphrase.
         const text = card.text.replace(/\s+/g, " ").trim();
-        let matches = await adapter.search(text.slice(0, 80));
-        if (!matches.length) matches = await adapter.search(text.slice(0, 40));
+        const search = (query: string) => adapter
+          ? adapter.search(query)
+          : api.search(message.documentId, query);
+        let matches = await search(text.slice(0, 80));
+        if (!matches.length) matches = await search(text.slice(0, 40));
         if (serial !== request.current) return;
         if (!matches.length)
           throw new Error(t("未找到对应原文，可在书内搜索中查找。"));
@@ -173,7 +180,7 @@ export function SourceReferences({
       }
       await onNavigate(target, card.text);
       if (serial === request.current) {
-        adapter.flashReference?.(target, card.text);
+        adapter?.flashReference?.(target, card.text);
         setCandidates(undefined);
       }
     } catch (e) {
@@ -215,7 +222,7 @@ export function SourceReferences({
                 <Button
                   variant="ghost"
                   className="reference-card"
-                  disabled={!adapter || !!pending}
+                  disabled={(!adapter && !external) || !!pending}
                   onClick={() => void choose(card)}
                 >
                   <span className="reference-card-heading">

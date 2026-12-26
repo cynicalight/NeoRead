@@ -1,5 +1,7 @@
-import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useImperativeHandle, useRef, useState, type RefObject } from "react";
 import { ChevronRight, X } from "lucide-react";
+import type { Document } from "@neoread/core";
+import { matchingDocuments } from "./chat-draft";
 import { api, type SkillDraft, type SkillSummary } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
 import { Popover } from "@neoread/ui/components/popover";
@@ -26,35 +28,51 @@ const createSkillRequest = /^\/create-skill\s([\s\S]*)$/i;
 type CommandOption =
   | { kind: "command"; command: ReturnType<typeof commands>[number] }
   | { kind: "skill"; skill: SkillSummary }
-  | { kind: "prompt"; prompt: CustomPrompt };
+  | { kind: "prompt"; prompt: CustomPrompt }
+  | { kind: "document"; document: Document };
+
+type Mention = { start: number; end: number };
 
 export function ChatCommandInput({
   inputRef,
+  documents,
+  mentionRef,
   documentId,
   sessionId,
   value,
-  work = false,
   onChange,
   skill,
   onSkillChange,
   onNew,
   onExit,
   onSend,
+  placeholder,
+  suggestion,
+  label,
+  onFocusChange,
+  onChooseSkill,
 }: {
   inputRef: RefObject<HTMLTextAreaElement | null>;
+  documents: Document[];
+  mentionRef?: RefObject<(() => void) | null>;
   documentId: string;
   sessionId?: string;
   value: string;
-  work?: boolean;
   onChange: (value: string) => void;
   skill?: string;
   onSkillChange: (name: string | undefined) => void;
   onNew: () => void;
   onExit: () => void;
   onSend: () => void;
+  placeholder?: string;
+  suggestion?: string;
+  label?: string;
+  onFocusChange?: (focused: boolean) => void;
+  onChooseSkill?: (name: string) => void;
 }) {
+  const compositionEndedAt = useRef(-Infinity);
   const listId = useId();
-  const [mode, setMode] = useState<"commands" | "prompts" | null>(null);
+  const [mode, setMode] = useState<"commands" | "prompts" | Mention | null>(null);
   const [active, setActive] = useState(0);
   const [skills, setSkills] = useState<SkillSummary[]>([]);
   const [skillDraft, setSkillDraft] = useState<SkillDraft>();
@@ -66,6 +84,24 @@ export function ChatCommandInput({
     mode === "commands" &&
     (slashQuery.test(value) || createRequest !== undefined);
   const promptMode = mode === "prompts" && value.startsWith(promptPrefix);
+  const mention = mode && typeof mode === "object" && value[mode.start] === "@" ? mode : null;
+  const replaceText = (start: number, end: number, text: string) => {
+    const input = inputRef.current;
+    const next = value.slice(0, start) + text + value.slice(end);
+    onChange(next);
+    input?.focus();
+    requestAnimationFrame(() => {
+      if (input?.value === next) input.setSelectionRange(start + text.length, start + text.length);
+    });
+  };
+  useImperativeHandle(mentionRef, () => () => {
+    const input = inputRef.current;
+    if (!input) return;
+    const start = input.selectionStart;
+    replaceText(start, input.selectionEnd, "@");
+    setMode({ start, end: start + 1 });
+    setActive(0);
+  });
   useEffect(() => () => draftRequest.current?.abort(), []);
 
   useEffect(() => {
@@ -88,7 +124,10 @@ export function ChatCommandInput({
         : value.slice(1).toLowerCase()
       : "";
   const options: CommandOption[] = [];
-  if (promptMode) {
+  if (mention) {
+    for (const document of matchingDocuments(documents, value.slice(mention.start + 1, mention.end)))
+      options.push({ kind: "document", document });
+  } else if (promptMode) {
     for (const prompt of prompts) {
       if (prompt.description.toLowerCase().includes(query))
         options.push({ kind: "prompt", prompt });
@@ -105,7 +144,7 @@ export function ChatCommandInput({
       }
     }
   }
-  const open = promptMode || options.length > 0;
+  const open = !!mention || promptMode || options.length > 0;
   const selected = Math.min(active, options.length - 1);
   const optionId = (index: number) => `${listId}-${index}`;
   const close = () => setMode(null);
@@ -151,6 +190,14 @@ export function ChatCommandInput({
       return;
     }
     close();
+    if (option.kind === "document") {
+      if (!mention) return;
+      const doc = option.document;
+      const duplicate = documents.some((other) => !other.deletedAt && other.id !== doc.id && other.title === doc.title);
+      const suffix = duplicate ? `（${doc.id.slice(0, 8)}）` : "";
+      replaceText(mention.start, mention.end, `@《${doc.title}》${suffix} `);
+      return;
+    }
     if (option.kind === "prompt") {
       onChange(option.prompt.prompt);
       return;
@@ -162,6 +209,10 @@ export function ChatCommandInput({
     if (option.kind === "command" && option.command.name === "import") {
       onChange("/import ");
       inputRef.current?.focus();
+      return;
+    }
+    if (option.kind === "skill" && onChooseSkill) {
+      onChooseSkill(option.skill.name);
       return;
     }
     onChange("");
@@ -197,25 +248,31 @@ export function ChatCommandInput({
       )}
       <div
         role={mode ? "combobox" : undefined}
-        aria-label={mode ? t("命令选择") : undefined}
+        aria-label={mention ? t("提及文档") : mode ? t("命令选择") : undefined}
         aria-expanded={mode ? open : undefined}
         aria-controls={open ? listId : undefined}
       >
         <Textarea
           ref={inputRef}
-          aria-label={work ? t("向 Work Agent 发送任务") : t("向 AI 提问")}
-          placeholder={
-            work
-              ? t("描述要在工作区完成的任务…")
-              : t("问一个问题，或引用选中的文字…")
-          }
+          aria-label={label ?? t("向 AI 提问")}
+          placeholder={suggestion ?? placeholder ?? t("问一个问题，或引用选中的文字…")}
+          data-suggesting={suggestion && !skill ? true : undefined}
+          rows={2}
           aria-autocomplete={mode ? "list" : undefined}
           aria-haspopup={open ? "listbox" : undefined}
           aria-controls={open ? listId : undefined}
           aria-activedescendant={selected >= 0 ? optionId(selected) : undefined}
           value={value}
           aria-busy={drafting || undefined}
-          onBlur={close}
+          onFocus={() => onFocusChange?.(true)}
+          onBlur={() => {
+            close();
+            onFocusChange?.(false);
+          }}
+          onClick={() => { if (mention) close(); }}
+          onCompositionEnd={(event) => {
+            compositionEndedAt.current = event.timeStamp;
+          }}
           onChange={(event) => {
             const next = event.currentTarget.value;
             onChange(next);
@@ -226,6 +283,14 @@ export function ChatCommandInput({
               !next.includes("\n")
             )
               return;
+            const end = event.currentTarget.selectionStart;
+            const start = next.lastIndexOf("@", end - 1);
+            const newMention = value[start] !== "@" || value[start + 1] === "《";
+            if (start >= 0 && start < end && !/[\n《》]/.test(next.slice(start + 1, end)) &&
+                (mention?.start === start || (newMention && !/[A-Za-z0-9._+-]/.test(next[start - 1] ?? "")))) {
+              setMode({ start, end });
+              return;
+            }
             const isCommand =
               slashQuery.test(next) || createSkillRequest.test(next);
             setMode(isCommand ? "commands" : null);
@@ -239,11 +304,20 @@ export function ChatCommandInput({
               if (mode && key === "Escape") event.stopPropagation();
               return;
             }
+            if (event.defaultPrevented) return;
             const enter = key === "Enter" && !shiftKey && !altKey;
+            if (enter && event.timeStamp - compositionEndedAt.current < 16) return;
+            if (suggestion && !value && key === "Tab" && !shiftKey && !altKey &&
+                !event.ctrlKey && !event.metaKey) {
+              event.preventDefault();
+              onChange(suggestion);
+              return;
+            }
             if (drafting && enter) {
               event.preventDefault();
               return;
             }
+            if (mention && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(key)) close();
             if (key === "Escape" && mode) {
               event.preventDefault();
               event.stopPropagation();
@@ -282,7 +356,7 @@ export function ChatCommandInput({
         anchor={inputRef}
         side="top"
         align="start"
-        aria-label={promptMode ? t("常用提示词") : t("聊天命令")}
+        aria-label={mention ? t("提及文档") : promptMode ? t("常用提示词") : t("聊天命令")}
         onMouseDown={(event) => event.preventDefault()}
       >
         {options.map((option, index) => {
@@ -291,7 +365,9 @@ export function ChatCommandInput({
               ? option.command
               : option.kind === "skill"
                 ? option.skill
-                : option.prompt;
+                : option.kind === "document"
+                  ? { id: option.document.id, description: option.document.title }
+                  : option.prompt;
           const name = "name" in item ? item.name : undefined;
           return (
             <div
@@ -323,6 +399,9 @@ export function ChatCommandInput({
               >
                 {item.description}
               </span>
+              {option.kind === "document" && (
+                <span className="max-w-1/3 truncate text-muted-foreground">{option.document.author}</span>
+              )}
               {option.kind === "command" &&
                 option.command.name === "prompt" && (
                   <ChevronRight
@@ -333,16 +412,18 @@ export function ChatCommandInput({
             </div>
           );
         })}
-        {!options.length && promptMode && (
+        {!options.length && (mention || promptMode) && (
           <div
             role="option"
+            aria-selected={false}
             aria-disabled="true"
             className="px-2 py-1 text-xs text-muted-foreground"
           >
-            {loading
-              ? t("正在读取…")
-              : error ||
-                (query ? t("没有匹配的提示词") : t("还没有常用提示词"))}
+            {mention
+              ? t("没有匹配的文档")
+              : loading
+                ? t("正在读取…")
+                : error || (query ? t("没有匹配的提示词") : t("还没有常用提示词"))}
           </div>
         )}
       </PopoverListbox>

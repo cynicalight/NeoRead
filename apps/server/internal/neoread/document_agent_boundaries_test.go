@@ -260,7 +260,7 @@ func TestPiUnreadSourceKeepsAnswerAndAcceptedContinuation(t *testing.T) {
 		t.Fatalf("references=%s", messages[1].References)
 	}
 	var raw string
-	if err := s.Store.DB.QueryRow("SELECT body FROM document_conversations WHERE document_id=? AND provider=?", "doc", conversationProvider(session.ID, "api")).Scan(&raw); err != nil {
+	if err := s.Store.DB.QueryRow("SELECT body FROM chat_session_conversations WHERE session_id=? AND provider='api'", session.ID).Scan(&raw); err != nil {
 		t.Fatal(err)
 	}
 	var state documentConversation

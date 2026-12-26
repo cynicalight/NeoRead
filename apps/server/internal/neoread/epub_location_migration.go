@@ -12,7 +12,7 @@ import (
 
 // migrateEPUBPositionJSON walks structured location containers only. Text fields,
 // including message contents and quoted JSON, are never interpreted as records.
-func migrateEPUBPositionJSON(raw json.RawMessage, blocks epubTranslationDocument, sources ...map[string]string) (json.RawMessage, int, int) {
+func migrateEPUBPositionJSON(raw json.RawMessage, documentID string, blocks epubTranslationDocument, sources ...map[string]string) (json.RawMessage, int, int) {
 	var value any
 	if json.Unmarshal(raw, &value) != nil {
 		return raw, 0, 0
@@ -27,6 +27,11 @@ func migrateEPUBPositionJSON(raw json.RawMessage, blocks epubTranslationDocument
 				v[i] = visit(item)
 			}
 		case map[string]any:
+			// A session can span books. A nested reference with its own source
+			// must never be resolved against the current turn's chapter blocks.
+			if owner, _ := v["documentId"].(string); owner != "" && owner != documentID {
+				return v
+			}
 			if v["type"] == "epub" && v["locator"] != nil {
 				// A failed location is terminal; retain it without retrying resolution.
 				if v["unresolved"] == true {
@@ -176,7 +181,7 @@ func (s *Store) migrateEPUBDocumentLocations(id string) (failure error) {
 	defer tx.Rollback()
 	converted, unresolved := 0, 0
 	for _, r := range records {
-		output, n, failed := migrateEPUBPositionJSON(json.RawMessage(r.body), blocks, chapterSources)
+		output, n, failed := migrateEPUBPositionJSON(json.RawMessage(r.body), id, blocks, chapterSources)
 
 		if r.source.table == "annotations" {
 			var a Annotation

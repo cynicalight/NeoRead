@@ -1,7 +1,5 @@
 import {
   randomUUID,
-  api,
-  chat,
   RequestError,
   type ChatApproval,
   type ChatApprovalDecision,
@@ -18,13 +16,14 @@ import type {
   SourceReference,
   WorkTimelinePart,
 } from "@neoread/core";
-import { refreshAIConfig } from "../store";
 import {
   InstructionJournal,
   type InstructionPositions,
 } from "./instruction-positions";
 import { t } from "../i18n";
 export type ChatInput = {
+  /** Per-turn reading context, independent of the strict library filters. */
+  focusedDocumentId?: string;
   webSearch?: boolean;
   approvalPolicy?: ChatRun["approvalPolicy"];
   skill?: string;
@@ -43,12 +42,13 @@ export type ChatInput = {
 function savedQuestionInput(question: Message, provider: string): ChatInput {
   return {
     userMessageId: question.id,
+    focusedDocumentId: question.documentId || undefined,
     provider,
     prompt: question.content,
-    context: question.context ?? "",
-    references: question.references ?? [],
+    context: question.documentId ? question.context ?? "" : "",
+    references: question.documentId ? question.references ?? [] : [],
     attachments: question.attachments ?? [],
-    readingLocation: question.readingLocation,
+    readingLocation: question.documentId ? question.readingLocation : undefined,
     // Go omits false in history; omitting it on a request would opt into defaults.
     webSearch: question.webSearch ?? false,
     approvalPolicy: question.chatRun?.approvalPolicy,
@@ -189,7 +189,7 @@ export type ChatSnapshot = {
   loadError?: string;
 };
 export interface ChatTransport {
-  messages: typeof api.messages;
+  messages: (signal: AbortSignal) => Promise<Message[]>;
   latestRun?: (signal?: AbortSignal) => Promise<ChatRun | undefined>;
   continueRun?: (
     run: ChatRun,
@@ -203,7 +203,7 @@ export interface ChatTransport {
     emit: (event: ChatStreamEvent) => void,
   ) => Promise<void>;
   replay?: ChatTransport["resume"];
-  cancel?: () => Promise<unknown>;
+  cancel?: (input: ChatInput, run?: ChatRun) => Promise<unknown>;
   resolveApproval?: (
     run: ChatRun,
     id: string,
@@ -216,40 +216,15 @@ export interface ChatTransport {
     signal: AbortSignal,
   ) => Promise<ChatRunInstruction>;
   stream: (
-    id: string,
+    focusedDocumentId: string,
     input: ChatInput,
     signal: AbortSignal,
     emit: (event: ChatStreamEvent) => void,
     accepted: (run: ChatRun) => void,
   ) => Promise<void>;
 }
-const transport: ChatTransport = {
-  messages: api.messages,
-  stream: async (id, input, signal, emit) => {
-    try {
-      await chat(
-        id,
-        input.provider,
-        input.prompt,
-        input.context,
-        signal,
-        () => {},
-        input.references,
-        input.attachments.map((image) => image.id),
-        undefined,
-        emit,
-        input.readingLocation,
-        input.userMessageId,
-        input.webSearch,
-        input.skill,
-      );
-    } finally {
-      // The server records failed primary attempts even when a fallback succeeds.
-      if (!signal.aborted) void refreshAIConfig().catch(() => {});
-    }
-  },
-};
-/** A per-document store keeps delta renders inside AssistantPanel, outside Workspace. */
+
+/** A conversation outlives its viewers. Only the individual turn owns a focus. */
 export class ChatSession {
   private state: ChatSnapshot = {
     messages: [],
@@ -261,16 +236,25 @@ export class ChatSession {
   private active?: PendingAnswer;
   private cancellation?: { pending: PendingAnswer; done: Promise<void> };
   private query?: AbortController;
+  private loading?: Promise<void>;
+  private clearedDuringRead?: Set<string>;
+  private sendingInstruction?: { pending: PendingAnswer; text: string; done: Promise<void> };
   private listeners = new Set<() => void>();
   private serial = 0;
   private regeneration?: number;
   private alive = true;
   private frame = 0;
   constructor(
-    readonly documentId: string,
-    private io = transport,
+    private readonly transport?: ChatTransport,
     readonly sessionId?: string,
   ) {}
+  private get io() {
+    if (!this.transport) throw new Error(t("对话还没加载好，请重试。"));
+    return this.transport;
+  }
+  get idle() {
+    return !this.listeners.size && !this.state.busy && !this.loading;
+  }
   getSnapshot = () => this.state;
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -302,24 +286,62 @@ export class ChatSession {
     return AbortSignal.any([this.query.signal, AbortSignal.timeout(15_000)]);
   }
   async load() {
-    if (this.state.busy) return;
+    if (!this.transport || !this.alive || this.state.busy) return;
+    return (this.loading ??= this.loadHistory().finally(() => {
+      this.loading = undefined;
+    }));
+  }
+  clearDocumentTurns(ids: ReadonlySet<string>) {
+    // A history request already in flight can still return pre-deletion rows.
+    if (this.loading || this.state.busy) {
+      this.clearedDuringRead ??= new Set();
+      for (const id of ids) this.clearedDuringRead.add(id);
+    }
+    const { messages, archived } = this.state;
+    const removed = (answer: PendingAnswer) => ids.has(answer.input.focusedDocumentId ?? "");
+    const clearActive = this.active && removed(this.active);
+    if (!clearActive && !messages.some((m) => ids.has(m.documentId)) && !archived.some(removed))
+      return;
+    if (clearActive && this.active) {
+      clearApprovals(this.active);
+      this.active.controller.abort();
+      this.active = undefined;
+      this.regeneration = undefined;
+      if (this.state.busy) this.serial++;
+    }
+    this.publish({
+      messages: messages.filter((message) => !ids.has(message.documentId)),
+      archived: archived.filter((answer) => !removed(answer)),
+      busy: !clearActive && this.state.busy,
+    });
+  }
+  private checkedHistory(messages: Message[]) {
+    if (this.sessionId && messages.some((m) => m.sessionId && m.sessionId !== this.sessionId))
+      throw new Error(t("回答状态已更新，请重新加载对话。"));
+    const cleared = this.clearedDuringRead;
+    this.clearedDuringRead = undefined;
+    return cleared ? messages.filter((m) => !cleared.has(m.documentId)) : messages;
+  }
+  private async loadHistory() {
     const serial = ++this.serial;
     const signal = this.querySignal();
     try {
       const [history, run] = await Promise.all([
-        this.io.messages(this.documentId, signal),
+        this.io.messages(signal),
         this.io.latestRun?.(signal),
       ]);
       if (this.alive && serial === this.serial) {
-        let messages = history;
+        let messages = this.checkedHistory(history);
         if (run) {
           const index = messages.findIndex(
             (message) =>
               message.role === "user" && message.id === run.userMessageId,
           );
           const question = messages[index];
-          if (question) {
-            const chatRun = mergeRun(run, question.chatRun ?? run);
+          if (question && this.matchesQuestion(run, question)) {
+            const chatRun = question.chatRun?.id === run.id
+              ? mergeRun(run, question.chatRun)
+              : run;
             if (chatRun !== question.chatRun) {
               messages = messages.slice();
               messages[index] = { ...question, chatRun };
@@ -330,6 +352,15 @@ export class ChatSession {
         const lastRun = last?.chatRun;
         const stopped = lastRun?.status === "cancelled";
         const messageKeys = { ...this.state.messageKeys };
+        // Another client may have added a turn since this viewer last mounted.
+        // Never attach its run to an earlier question's input, key or partial answer.
+        const previous = this.active;
+        if (
+          previous && last && previous.input.userMessageId !== last.id &&
+          previous.savedId !== last.id &&
+          (lastRun?.status === "running" ||
+            messages.some((m) => m.id === previous.input.userMessageId))
+        ) this.active = undefined;
         if (this.active && this.acceptsRun(lastRun, this.active)) {
           this.active.run = mergeRun(this.active.run, lastRun);
           if (stopped) stopPendingAnswer(this.active);
@@ -355,20 +386,18 @@ export class ChatSession {
         });
         void this.restoreInstructionPositions(messages, signal);
         if (
-          run &&
+          run && this.io.resume &&
+          last?.role === "user" && this.matchesQuestion(run, last) &&
+          this.active && this.acceptsRun(run, this.active) &&
           run.status !== "cancelled" &&
-          this.active?.phase !== "cancelled" &&
-          this.current(serial) &&
-          (run.status === "running" ||
-            (last?.role === "user" && run.userMessageId === last.id))
+          this.active.phase !== "cancelled" &&
+          this.current(serial)
         ) {
-          const question = messages.find((m) => m.id === run.userMessageId);
-          if (question)
-            void this.generate(
-              savedQuestionInput(question, run.provider),
-              this.active,
-              run,
-            );
+          void this.generate(
+            savedQuestionInput(last, run.provider),
+            this.active,
+            run,
+          );
         }
       }
     } catch (error) {
@@ -433,7 +462,13 @@ export class ChatSession {
     if (!this.alive || this.state.busy) return;
     if (!this.state.loaded) throw new Error(t("对话还没加载好，请重试。"));
     await this.generate({
-      ...structuredClone(input),
+      ...structuredClone(input.focusedDocumentId ? input : {
+        ...input,
+        context: "",
+        references: [],
+        readingLocation: undefined,
+        attachments: input.attachments.filter((item) => item.file || item.id.startsWith("local-")),
+      }),
       userMessageId: randomUUID().replaceAll("-", ""),
     });
   }
@@ -487,10 +522,27 @@ export class ChatSession {
     )
       throw new Error(t("当前回答无法接收补充指令。"));
     if (!text) throw new Error(t("请输入补充指令。"));
+    const request = this.sendingInstruction;
+    if (request?.pending === pending && request.text === text) return request.done;
+    const done = this.postInstruction(pending, run, text, this.io.steer);
+    const sending = { pending, text, done };
+    this.sendingInstruction = sending;
+    try {
+      await done;
+    } finally {
+      if (this.sendingInstruction === sending) this.sendingInstruction = undefined;
+    }
+  }
+  private async postInstruction(
+    pending: PendingAnswer,
+    run: ChatRun,
+    text: string,
+    steer: NonNullable<ChatTransport["steer"]>,
+  ) {
     const serial = this.serial;
     const id = randomUUID().replaceAll("-", "");
     try {
-      const instruction = await this.io.steer(
+      const instruction = await steer(
         run,
         { id, text },
         pending.controller.signal,
@@ -764,7 +816,7 @@ export class ChatSession {
         await this.io.resume(resumeRun, controller.signal, emit);
       else
         await this.io.stream(
-          this.documentId,
+          input.focusedDocumentId ?? "",
           input,
           controller.signal,
           emit,
@@ -852,7 +904,7 @@ export class ChatSession {
     if (this.io.cancel) {
       this.cancellation = {
         pending,
-        done: this.io.cancel().then(
+        done: this.io.cancel(pending.input, pending.run).then(
           () => {},
           (error: unknown) => {
             if (
@@ -926,8 +978,10 @@ export class ChatSession {
         stopPendingAnswer(pending);
         return;
       }
+      if (run?.status === "running" && (!this.acceptsRun(run, pending) || !this.io.resume))
+        throw new Error(t("回答状态已更新，请重新加载对话。"));
       this.regeneration = undefined;
-      if (run?.status === "running" && this.io.resume) {
+      if (run?.status === "running") {
         await this.generate(
           { ...pending.input, provider: run.provider },
           pending,
@@ -941,13 +995,20 @@ export class ChatSession {
       }
     }
   };
+  private matchesQuestion(run: ChatRun, question: Message) {
+    return (
+      run.userMessageId === question.id &&
+      run.documentId === question.documentId &&
+      (!this.sessionId || run.sessionId === this.sessionId)
+    );
+  }
   private acceptsRun(
     run: ChatRun | undefined,
     pending: PendingAnswer,
   ): run is ChatRun {
     return (
       !!run &&
-      run.documentId === this.documentId &&
+      run.documentId === (pending.input.focusedDocumentId ?? "") &&
       (!this.sessionId || run.sessionId === this.sessionId) &&
       run.userMessageId === pending.input.userMessageId
     );
@@ -1060,11 +1121,9 @@ export class ChatSession {
   }
   private async reconcile(serial: number, pending: PendingAnswer) {
     try {
-      let messages = await this.io.messages(
-        this.documentId,
-        this.querySignal(),
-      );
+      const history = await this.io.messages(this.querySignal());
       if (!this.current(serial) || this.active !== pending) return false;
+      let messages = this.checkedHistory(history);
       const userIndex = messages.findIndex(
         (message) =>
           message.id === pending.input.userMessageId && message.role === "user",
@@ -1078,17 +1137,14 @@ export class ChatSession {
         assistant = assistants[0];
       const sameUser =
         !!user &&
+        user.documentId === (pending.input.focusedDocumentId ?? "") &&
         user.content === pending.input.prompt &&
         user.skill === pending.input.skill;
       const associated =
         sameUser &&
         assistant !== undefined &&
         assistants.length === 1 &&
-        messages.every(
-          (message) =>
-            message.documentId === this.documentId &&
-            (!this.sessionId || message.sessionId === this.sessionId),
-        );
+        assistant.documentId === user.documentId;
       pending.regenerationBlocked =
         userIndex >= 0 &&
         !associated &&
@@ -1097,8 +1153,13 @@ export class ChatSession {
       if (sameUser) {
         messageKeys[user.id] = `${pending.key}-user`;
         const webSearch = user.webSearch ?? false;
-        if (pending.input.webSearch !== webSearch)
-          pending.input = { ...pending.input, webSearch };
+        // Once persisted, regenerate with the server's stable file IDs rather
+        // than retaining and re-uploading local file bodies in the controller.
+        const attachments = user.attachments && pending.input.attachments.some((item) => item.file)
+          ? user.attachments
+          : pending.input.attachments;
+        if (pending.input.webSearch !== webSearch || pending.input.attachments !== attachments)
+          pending.input = { ...pending.input, webSearch, attachments };
         if (
           this.acceptsRun(user.chatRun, pending) &&
           (!pending.run || pending.run.id === user.chatRun.id)

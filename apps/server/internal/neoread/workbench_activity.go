@@ -13,18 +13,18 @@ CREATE TABLE IF NOT EXISTS workbench_activity(
  run_id TEXT PRIMARY KEY REFERENCES chat_runs(id) ON DELETE CASCADE,
  question_id TEXT NOT NULL, started_at TEXT NOT NULL, completed INTEGER NOT NULL DEFAULT 0
 );
-CREATE TRIGGER IF NOT EXISTS workbench_activity_start AFTER INSERT ON chat_runs
-WHEN (SELECT document_id IS NULL FROM chat_sessions WHERE id=NEW.session_id)
- AND json_extract(NEW.body,'$.status')='running'
+DROP TRIGGER IF EXISTS workbench_activity_start;
+DROP TRIGGER IF EXISTS workbench_activity_change;
+CREATE TRIGGER IF NOT EXISTS session_activity_start AFTER INSERT ON chat_runs
+WHEN json_extract(NEW.body,'$.status')='running'
  AND json_extract(NEW.body,'$.userMessageId') IS NOT NULL
  AND json_extract(NEW.body,'$.startedAt') IS NOT NULL
 BEGIN
  INSERT INTO workbench_activity(run_id,question_id,started_at)
  VALUES(NEW.id,json_extract(NEW.body,'$.userMessageId'),json_extract(NEW.body,'$.startedAt'));
 END;
-CREATE TRIGGER IF NOT EXISTS workbench_activity_change AFTER UPDATE OF body ON chat_runs
-WHEN (SELECT document_id IS NULL FROM chat_sessions WHERE id=NEW.session_id)
- AND json_extract(OLD.body,'$.status')<>json_extract(NEW.body,'$.status')
+CREATE TRIGGER IF NOT EXISTS session_activity_change AFTER UPDATE OF body ON chat_runs
+WHEN json_extract(OLD.body,'$.status')<>json_extract(NEW.body,'$.status')
 BEGIN
  INSERT INTO workbench_activity(run_id,question_id,started_at)
  SELECT NEW.id,json_extract(NEW.body,'$.userMessageId'),COALESCE(json_extract(NEW.body,'$.startedAt'),'')
@@ -54,7 +54,7 @@ func (s *Server) listWorkbenchActivity(w http.ResponseWriter, r *http.Request) {
 		LEFT JOIN chat_workspaces w ON w.session_id=c.id
 		LEFT JOIN chat_workspace_registry g ON g.directory=w.directory
 		LEFT JOIN chat_workspace_names n ON n.workspace_id=g.id
-		WHERE c.document_id IS NULL AND COALESCE(b.archived,0)=0 ORDER BY a.rowid DESC`)
+		WHERE COALESCE(b.archived,0)=0 ORDER BY a.rowid DESC`)
 	if err != nil {
 		fail(w, 500, "无法读取工作台任务")
 		return

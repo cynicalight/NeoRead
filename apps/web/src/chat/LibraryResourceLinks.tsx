@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { use, useMemo, useState, type ReactNode } from "react";
 import { ArrowUpRight, ChevronDown } from "lucide-react";
 import { toast } from "sonner";
 import { api, RequestError } from "@neoread/api";
@@ -14,12 +14,12 @@ import {
   CollapsibleTrigger,
 } from "@neoread/ui/components/collapsible";
 import { openLinkTarget } from "../store";
-import { LibraryCitationNavigation } from "./citations";
+import { LibraryCitationNavigation, LibraryResourceSession } from "./citations";
 import { t } from "../i18n";
 
 let resourceNavigation = 0;
 
-async function navigateResource(resource: LibraryResourceRef) {
+async function navigateResource(resource: LibraryResourceRef, chatSessionId?: string) {
   const navigation = ++resourceNavigation;
   let location: DocumentLocation | undefined;
   let stale = false;
@@ -36,6 +36,7 @@ async function navigateResource(resource: LibraryResourceRef) {
     if (navigation !== resourceNavigation) return;
     const opened = await openLinkTarget({
       id: resource.documentId,
+      ...(chatSessionId && { chatSessionId }),
       annotation:
         resource.kind === "annotation" ? resource.annotationId : undefined,
       location,
@@ -49,18 +50,6 @@ async function navigateResource(resource: LibraryResourceRef) {
   }
 }
 
-/**
- * Library resource IDs are unique within a session and Pi keeps earlier tool
- * results in context, so an answer may cite resources from earlier turns.
- */
-export function withEarlierResources(
-  earlier: ToolActivity[],
-  tools?: ToolActivity[],
-) {
-  const own = tools?.filter((tool) => tool.resources?.length) ?? [];
-  return own.length ? [...earlier, ...own] : earlier;
-}
-
 export function LibraryResourceScope({
   tools,
   resources: verifiedResources,
@@ -70,6 +59,7 @@ export function LibraryResourceScope({
   resources?: LibraryResourceRef[];
   children: ReactNode;
 }) {
+  const sessionId = use(LibraryResourceSession);
   const value = useMemo(() => {
     const resources = new Map<string, LibraryResourceRef>();
     for (const tool of tools ?? []) {
@@ -89,10 +79,10 @@ export function LibraryResourceScope({
       ),
       navigate(id: string) {
         const resource = resources.get(id);
-        if (resource) void navigateResource(resource);
+        if (resource) void navigateResource(resource, sessionId);
       },
     };
-  }, [tools, verifiedResources]);
+  }, [tools, verifiedResources, sessionId]);
   return (
     <LibraryCitationNavigation.Provider value={value}>
       {children}
@@ -127,6 +117,7 @@ function LibraryResourceLink({
   resource: LibraryResourceRef;
   inDocumentGroup?: boolean;
 }) {
+  const sessionId = use(LibraryResourceSession);
   const title = resource.label
     ? `${resource.title} · ${resource.label}`
     : resource.title;
@@ -142,7 +133,7 @@ function LibraryResourceLink({
       type="button"
       variant="ghost"
       size="xs"
-      onClick={() => void navigateResource(resource)}
+      onClick={() => void navigateResource(resource, sessionId)}
       className="h-auto max-w-full justify-start gap-1.5 px-1.5 py-0.5 text-left font-normal"
       title={title}
     >

@@ -1,5 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { once } from "node:events";
@@ -22,6 +23,7 @@ const build = {
   ...(smoke && { GOPROXY: "off" }),
 };
 let proc;
+let corpusDir;
 try {
   if (smoke && args.length !== 2)
     throw Error("--smoke 使用固定参数，请单独运行 pnpm agent:run --smoke");
@@ -49,6 +51,27 @@ try {
     NEOREAD_AGENT_PDF: resolve("apps/processor/agent-pdf.mjs"),
     NEOREAD_PROCESSOR: resolve("apps/processor/dist/main.mjs"),
   };
+  // A turn without a focus can also open a PDF by ID, including a PDF
+  // imported by a tool during the turn.
+  if (args[0] === "run" && args[1] !== "--help") {
+    // The same PDF.js indexer as Desktop, without downloading the layout
+    // model or PDFium. Keep packages external and isolate concurrent runs.
+    const { build } = createRequire(
+      new URL("../apps/processor/package.json", import.meta.url),
+    )("esbuild");
+    corpusDir = mkdtempSync(
+      resolve("apps/processor/node_modules/.agent-corpus-"),
+    );
+    env.NEOREAD_CORPUS_PROCESSOR = join(corpusDir, "corpus.mjs");
+    await build({
+      entryPoints: ["apps/processor/src/corpus.ts"],
+      bundle: true,
+      platform: "node",
+      format: "esm",
+      packages: "external",
+      outfile: env.NEOREAD_CORPUS_PROCESSOR,
+    });
+  }
   process.on("SIGINT", () => {
     // Windows delivers console Ctrl+C to both processes. kill() there would
     // forcibly terminate the child before it can restore the console mode.
@@ -85,5 +108,6 @@ try {
   );
   process.exitCode = 1;
 } finally {
+  if (corpusDir) rmSync(corpusDir, { force: true, recursive: true });
   rmSync(home, { force: true, recursive: true });
 }

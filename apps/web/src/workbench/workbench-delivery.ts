@@ -5,6 +5,8 @@ import type { WorkbenchArtifact, WorkbenchAutomationRun } from "@neoread/core";
 
 export type WorkbenchThreadTarget = {
   sessionId: string;
+  artifactId?: string;
+  automationRun?: WorkbenchAutomationRun;
   messageId?: string;
   chatRunId?: string;
 };

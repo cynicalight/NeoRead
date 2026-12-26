@@ -15,7 +15,7 @@ import (
 )
 
 // Check continuity through the real Pi process, including an MCP connection,
-// then stop it via the same mode switch used by the desktop.
+// then stop it by revoking native workspace access.
 func TestWorkWorkerKeepsPiSessionUntilClosed(t *testing.T) {
 	piTestRuntime(t)
 	s, _ := prepareConversationFixture(t)
@@ -29,7 +29,7 @@ func TestWorkWorkerKeepsPiSessionUntilClosed(t *testing.T) {
 		}
 	}
 	project := registerWorkspaceTest(t, s, directory)
-	patch(map[string]any{"mode": "work", "workspaceId": project.ID, "workPermission": workFullAccess, "workExtensions": true, "trustedDirectory": project.Directory})
+	patch(map[string]any{"workspaceId": project.ID, "workPermission": workFullAccess, "workExtensions": true, "trustedDirectory": project.Directory})
 	extensions := filepath.Join(directory, ".pi", "extensions")
 	if err := os.MkdirAll(extensions, 0700); err != nil {
 		t.Fatal(err)
@@ -127,7 +127,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 	if w == nil {
 		t.Fatal("the Work worker did not stay after its runs")
 	}
-	patch(map[string]any{"mode": "chat"})
+	patch(map[string]any{"workPermission": workReadOnly})
 	select {
 	case <-w.done:
 	case <-time.After(10 * time.Second):
@@ -206,7 +206,7 @@ onRPC(createInterface({input:process.stdin}),f=>{
 			}
 			directory := t.TempDir()
 			project := registerWorkspaceTest(t, s, directory)
-			patch(map[string]any{"mode": "work", "workspaceId": project.ID, "workPermission": workFullAccess, "trustedDirectory": project.Directory})
+			patch(map[string]any{"workspaceId": project.ID, "workPermission": workFullAccess, "trustedDirectory": project.Directory})
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			_, err := s.runPiGeneration(ctx, piRequest{
@@ -225,7 +225,7 @@ onRPC(createInterface({input:process.stdin}),f=>{
 			}
 			switch change {
 			case "directory":
-				patch(map[string]any{"mode": "work", "workDirectory": t.TempDir()})
+				patch(map[string]any{"workDirectory": t.TempDir()})
 			case "permission":
 				patch(map[string]any{"workPermission": workReadOnly})
 			case "session deletion":

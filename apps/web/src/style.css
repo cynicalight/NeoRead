@@ -1931,23 +1931,8 @@ body[data-resizing] .library-sidebar {
   padding: 3px 0 0;
   gap: 0.375rem;
 }
-.compose-footer > [data-slot="button"] {
-  border-radius: 9999px;
-}
-.compose-footer > .compose-submit {
-  margin-left: auto;
-  flex-shrink: 0;
-}
-.work-compose-context {
-  min-width: 0;
-  max-width: min(48%, 11rem);
-  flex: 0 1 auto;
-}
-
-.work-quick-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+.compose-footer .workbench-compose-actions {
+  max-width: 100%;
 }
 
 .compose-footer .model-select-trigger {
