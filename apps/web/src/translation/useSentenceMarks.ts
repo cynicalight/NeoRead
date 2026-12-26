@@ -318,7 +318,8 @@ export function useSentenceMarks(
             });
           } else if (
             translation?.status === "complete" &&
-            translation.sentences.length
+            translation.sentences.length &&
+            !(mode === "levels" && translation.group)
           ) {
             translation.sentences.forEach((sentence, index) => {
               if (
@@ -334,8 +335,8 @@ export function useSentenceMarks(
                 );
             });
           } else {
-            // Untranslated reflowed text is visible itself; the PDF text layer
-            // is hidden.
+            // Levels render physical source paragraphs, whose sentence indexes
+            // can differ from those of the joined translation.
             ranges.push(
               ...searchRanges(
                 hasReflowSource(host, block.id)

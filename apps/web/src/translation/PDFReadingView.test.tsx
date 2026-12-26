@@ -3328,6 +3328,27 @@ it("scrolls to the joined translation mark while comparing its physical page", a
   ).not.toBeNull();
 });
 
+it("expands the physical source hit of a joined translation in levels", async () => {
+  const render = joinedPaper();
+  await render();
+  await click("要点");
+  await act(async () => fixture.setReadingMode!("reflow"));
+  const hits = await fixture.ready!.search("Continuation");
+  expect(hits.map((hit) => hit.blockId)).toEqual(["p1-b1"]);
+  await render(hits);
+  await act(async () => fixture.ready!.focusLocation!(hits[0].location));
+  expect(
+    host.querySelector("[data-search-hit]")?.getAttribute("data-reflow-block"),
+  ).toBe("p2-b1");
+  expect(
+    host.querySelector("[data-search-hit] [data-reflow-source]")?.textContent,
+  ).toContain("Continuation text.");
+  expect(fixture.ready!.getLocation()).toMatchObject({
+    page: 2,
+    reflowBlockId: "p2-b1",
+  });
+});
+
 it("keeps physical paragraphs separate in levels when translations join them", async () => {
   const owner = fixture.translations[0];
   const group = { generation: "joined", members: ["p1-b1", "p1-b2"] };

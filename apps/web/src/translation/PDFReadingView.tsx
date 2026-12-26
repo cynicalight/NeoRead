@@ -122,7 +122,7 @@ export function PDFReadingView({
   guideHost,
   autoCenterHost,
   pageNavigation,
-  searchResults = [],
+  searchResults: results = [],
   searchQuery = "",
   onReady,
   events,
@@ -151,6 +151,21 @@ export function PDFReadingView({
   const { swapped, sourceWidth } = readerLayout(theme.readerLayout);
   // The PDF engine stays mounted, hidden, for outline, search and navigation.
   const layered = readingMode === "levels" && doc.library === "papers";
+  // The ordinary reader joins source rows. Levels show each physical paragraph
+  // separately, even when a search was started in the ordinary reader.
+  const searchResults = useMemo(
+    () =>
+      layered
+        ? results.map((hit) =>
+            hit.side === "source" &&
+            hit.location.type === "pdf" &&
+            hit.location.reflowBlockId
+              ? { ...hit, blockId: hit.location.reflowBlockId }
+              : hit,
+          )
+        : results,
+    [layered, results],
+  );
   const [levelJump, setLevelJump] = useState<{
     detail: LevelMark["detail"] | "full";
     side: LevelMark["side"];
@@ -160,8 +175,8 @@ export function PDFReadingView({
     if (!layered) setLevelJump(undefined);
   }, [layered]);
   useEffect(() => {
-    if (searchResults.length) setLevelJump(undefined);
-  }, [searchResults]);
+    if (results.length) setLevelJump(undefined);
+  }, [results]);
   const [comparePDF, setComparePDF] = useState(false);
   const comparing = layered && comparePDF;
   const [compareZoom, setCompareZoom] = useState<ReaderTheme["zoom"]>("width");
