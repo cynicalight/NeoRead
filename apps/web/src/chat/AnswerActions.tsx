@@ -1,5 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, Copy, RotateCcw, StickyNote } from "lucide-react";
+import {
+  Check,
+  Copy,
+  CornerRightDown,
+  CornerRightUp,
+  RotateCcw,
+  Save,
+  StickyNote,
+} from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
 import type { TokenCounts } from "@neoread/core";
 import { locale, t } from "../i18n";
@@ -61,6 +69,7 @@ export function AnswerActions({
       : t("复制回答");
   const time = timestamp && !Number.isNaN(timestamp.getTime()) && (
     <time
+      className="whitespace-nowrap"
       dateTime={timestamp.toISOString()}
       title={timestamp.toLocaleString(locale())}
     >
@@ -132,9 +141,8 @@ export function AnswerActions({
         </span>
       )}
       {!userMessage && (time || usage) && (
-        <span className="min-w-0 truncate tabular-nums">
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2 leading-snug tabular-nums">
           {time}
-          {time && usage && " · "}
           {usage && <TurnUsage usage={usage} />}
         </span>
       )}
@@ -142,17 +150,59 @@ export function AnswerActions({
   );
 }
 
+// Use the same K/M suffixes in both languages. The tooltip keeps exact counts.
+const compactTokens = new Intl.NumberFormat("en-US", {
+  notation: "compact",
+  maximumSignificantDigits: 3,
+});
+
 function TurnUsage({ usage }: { usage: TokenCounts }) {
   const { inputTokens, outputTokens, totalTokens, cachedInputTokens } = usage;
+  const written = usage.cacheWriteInputTokens ?? 0;
+  // Stored input includes both cache reads and writes. A missing read count
+  // means the split is unknown, not that the entire input missed the cache.
+  const splitKnown =
+    cachedInputTokens != null &&
+    cachedInputTokens >= 0 &&
+    written >= 0 &&
+    cachedInputTokens + written <= inputTokens;
+  const cached = splitKnown ? cachedInputTokens + written : null;
+  const input = cached == null ? null : inputTokens - cached;
   const count = (value: number) => value.toLocaleString(locale());
   const detail = [
-    t("输入 {{value}}", { value: count(inputTokens) }),
+    input == null
+      ? t("总输入 {{value}}", { value: count(inputTokens) })
+      : t("非缓存输入 {{value}}", { value: count(input) }),
     t("输出 {{value}}", { value: count(outputTokens) }),
-    cachedInputTokens != null &&
-      cachedInputTokens <= inputTokens &&
-      t("缓存读取 {{value}}", { value: count(cachedInputTokens) }),
+    t("缓存读取 {{value}}", {
+      value: splitKnown ? count(cachedInputTokens) : t("未返回"),
+    }),
+    written > 0 &&
+      written <= inputTokens &&
+      t("缓存写入 {{value}}", { value: count(written) }),
+    `${count(totalTokens)} tokens`,
   ]
     .filter(Boolean)
     .join(" · ");
-  return <span title={detail}>{count(totalTokens)} tokens</span>;
+  return (
+    <span
+      role="img"
+      aria-label={detail}
+      title={detail}
+      className="inline-flex flex-wrap items-center gap-x-2 gap-y-1"
+    >
+      <span className="inline-flex items-center gap-1">
+        <CornerRightDown className="size-3" />
+        {input == null ? "—" : compactTokens.format(input)}
+      </span>
+      <span className="inline-flex items-center gap-1">
+        <CornerRightUp className="size-3" />
+        {compactTokens.format(outputTokens)}
+      </span>
+      <span className="inline-flex items-center gap-1">
+        <Save className="size-3" />
+        {cached == null ? "—" : compactTokens.format(cached)}
+      </span>
+    </span>
+  );
 }

@@ -1787,7 +1787,7 @@ body[data-resizing] .library-sidebar {
   --action-opacity: 0;
   pointer-events: none;
 }
-/* Keep opted-in turn totals readable while the buttons wait for hover. */
+/* Keep opted-in turn usage readable while the buttons wait for hover. */
 .chat-message-actions:not([data-usage]),
 .chat-message-actions[data-usage] > button {
   opacity: var(--action-opacity);

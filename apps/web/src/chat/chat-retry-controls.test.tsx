@@ -1124,7 +1124,7 @@ it("adds no empty answer row for a settled turn without output", async () => {
   ]);
 });
 
-it("toggles saved totals per answer without inventing missing usage", async () => {
+it("toggles saved input and output per answer without inventing missing usage", async () => {
   const previous = useReaderStore.getState().theme;
   const answer = (id: string, totalTokens?: number): Message => ({
     id,
@@ -1166,19 +1166,23 @@ it("toggles saved totals per answer without inventing missing usage", async () =
         />,
       ),
     );
-    expect(host.textContent).not.toContain("tokens");
+    expect(footer("one").querySelector('[role="img"]')).toBeNull();
     const setUsage = (showAgentTokenUsage: boolean) =>
       act(async () =>
         useReaderStore.getState().setTheme({ showAgentTokenUsage }),
       );
     await setUsage(true);
-    expect(footer("one").textContent).toContain(" · 123 tokens");
-    expect(footer("two").textContent).toContain(" · 456 tokens");
+    expect(
+      footer("one").querySelector('[role="img"]')?.getAttribute("aria-label"),
+    ).toContain("非缓存输入 108 · 输出 5 · 缓存读取 10");
+    expect(
+      footer("two").querySelector('[role="img"]')?.getAttribute("aria-label"),
+    ).toContain("非缓存输入 441 · 输出 5 · 缓存读取 10");
     expect(footer("old").textContent).toBe(
       footer("old").querySelector("time")!.textContent,
     );
     await setUsage(false);
-    expect(host.textContent).not.toContain("tokens");
+    expect(footer("two").querySelector('[role="img"]')).toBeNull();
     expect(footer("one").textContent).toBe(
       footer("one").querySelector("time")!.textContent,
     );
