@@ -298,6 +298,32 @@ it("highlights search words in untranslated reflowed source text", async () => {
   );
   expect(texts(search())).toEqual(["Original"]);
 });
+it("highlights a physical source row independently of joined sentence indexes", async () => {
+  const joined = {
+    ...t,
+    group: { generation: "joined", members: ["p1-b1", "p2-b1"] },
+    sentences: [{ source: "Other.", target: "其他。" }, ...t.sentences],
+  };
+  const result: SearchResult = {
+    id: "p1-b1:source:7",
+    blockId: "p1-b1",
+    side: "source",
+    excerpt: "Other. Original sentence.",
+    location: { type: "pdf", page: 1 },
+  };
+  await act(async () =>
+    root.render(
+      <App
+        reflow
+        mode="levels"
+        translations={[joined]}
+        searchQuery="Original"
+        searchResults={[result]}
+      />,
+    ),
+  );
+  expect(texts(search())).toEqual(["Original"]);
+});
 async function pointer(selector: string, type: string, x: number, buttons = 0) {
   await act(async () => {
     host.querySelector(selector)!.dispatchEvent(
