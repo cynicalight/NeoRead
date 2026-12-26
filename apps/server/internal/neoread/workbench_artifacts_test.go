@@ -276,6 +276,26 @@ func TestWorkbenchAgentReportRollsBackWithAnswer(t *testing.T) {
 	}
 }
 
+func TestWorkbenchReportOnlyInheritsVisibleCitations(t *testing.T) {
+	s, _ := originalDocumentFixture(t)
+	old := LibraryResource{ID: "S1", DocumentID: "doc", Kind: "passage"}
+	kept := LibraryResource{ID: "S2", DocumentID: "doc", Kind: "passage"}
+	removed := LibraryResource{ID: "S3", DocumentID: "doc", Kind: "passage"}
+	chat := &chatInput{server: s, History: []Message{
+		{Role: "assistant", WorkbenchReportDraft: &workbenchReportDraft{Content: "[S1]", Resources: []LibraryResource{old}}},
+		{Role: "user", Content: "update"},
+		{Role: "assistant", WorkbenchReportDraft: &workbenchReportDraft{Content: "[S2] [S3]", Resources: []LibraryResource{kept, removed}}},
+	}}
+	report := workbenchReportDraft{Content: "edited [S1] [S2] [S2]"}
+	if err := report.collectResources(chat, Message{}); err != nil || !slices.Equal(report.Resources, []LibraryResource{kept}) {
+		t.Fatal("inherited uncited or superseded evidence", report.Resources, err)
+	}
+	chat.DocumentIDs = []string{"other"}
+	if err := report.collectResources(chat, Message{}); err != nil || len(report.Resources) != 0 {
+		t.Fatal("inherited a draft hidden by the current scope", report.Resources, err)
+	}
+}
+
 func TestWorkbenchReportConfirmationFromFocusedTurn(t *testing.T) {
 	s, _ := originalDocumentFixture(t)
 	session := createWorkspaceSessionTest(t, s, workspaceDocChatsPath, "")

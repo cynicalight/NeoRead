@@ -72,7 +72,7 @@ func TestUnifiedChatFocusChangesAndSharedArtifacts(t *testing.T) {
 		if body.Messages[0].Role != "system" || !strings.Contains(system, chatInstructions) || strings.Count(all, chatInstructions) != 1 {
 			t.Errorf("turn %d: assistant rules missing or duplicated in the message history", call)
 		}
-		unfocused := call == 4 || call == 5
+		unfocused := call == 4 || call == 5 || call == 10 || call == 11
 		if strings.Contains(system, "本轮没有聚焦文档") != unfocused || strings.Contains(system, "本轮当前文档 ID：") == unfocused ||
 			strings.Contains(system, documentReadingRules) == unfocused || !strings.Contains(system, "present_artifact") {
 			t.Errorf("turn %d: focus displaced common tools or leaked reading instructions", call)
@@ -117,6 +117,13 @@ func TestUnifiedChatFocusChangesAndSharedArtifacts(t *testing.T) {
 				t.Errorf("out-of-scope read: %s", last)
 			}
 			writeAPIReply(w, "scope-respected")
+		case 10:
+			if !strings.Contains(all, "First report") {
+				t.Error("missing prior report when revising from the workbench")
+			}
+			writeToolReply(w, "present_artifact", `{"title":"Edited report","markdown":"Revised [S1] with [R1], not [S999]."}`)
+		case 11:
+			writeAPIReply(w, "Edited report ready")
 		default:
 			t.Error("extra model request")
 			w.WriteHeader(400)
@@ -181,6 +188,14 @@ func TestUnifiedChatFocusChangesAndSharedArtifacts(t *testing.T) {
 	ref := messages[3].Tools[0].Resources[0]
 	link := map[string]any{"blockId": ref.BlockID, "href": ref.Href, "contentHash": ref.ContentHash}
 	workspaceRequest(t, s, "POST", "/api/documents/doc/library-passage", jsonText(link), 200)
+	send("", nil, 202)
+	updated := decodeBody[[]Message](t, workspaceRequest(t, s, "GET", path+"/messages", "", 200))
+	revision := updated[len(updated)-1]
+	manual := decodeBody[workbenchArtifactDetail](t, workspaceRequest(t, s, "POST", workbenchArtifactTestPath,
+		jsonText(map[string]string{"sessionId": session.ID, "messageId": revision.ID}), 200))
+	if len(manual.Resources) != 2 || !slices.Contains(manual.Resources, source) || !slices.Contains(manual.Resources, ref) {
+		t.Fatalf("workbench revision lost the original report or library source: %+v", manual.Resources)
+	}
 	link["contentHash"] = strings.Repeat("0", 64)
 	workspaceRequest(t, s, "POST", "/api/documents/doc/library-passage", jsonText(link), 409)
 }

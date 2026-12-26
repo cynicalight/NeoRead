@@ -418,13 +418,9 @@ func documentActivityLabel(text string) string {
 	return documentExcerpt(strings.Join(strings.Fields(text), " "), 160)
 }
 
-func (a *documentAgent) visitCitations(text string, visit func(string, documentEvidence)) error {
+func (a *documentAgent) visitCitations(text string, sources []string, visit func(string, documentEvidence)) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	sources, err := documentCitationSources(text)
-	if err != nil {
-		return err
-	}
 	aliases := documentCitationAliases(text)
 	seen := map[string]bool{}
 	for _, source := range sources {
@@ -472,12 +468,15 @@ func (a *documentAgent) visitCitations(text string, visit func(string, documentE
 		}
 		visit(source, evidence)
 	}
-	return nil
 }
 
 func (a *documentAgent) references(text string) (json.RawMessage, error) {
+	sources, err := documentCitationSources(text)
+	if err != nil {
+		return nil, err
+	}
 	refs := []any{}
-	err := a.visitCitations(text, func(source string, evidence documentEvidence) {
+	a.visitCitations(text, sources, func(source string, evidence documentEvidence) {
 		ref := map[string]any{"text": evidence.Text, "location": evidence.Location, "kind": "section", "corpusRevision": evidence.Revision, "contentHash": evidence.Hash, "precision": evidence.Precision}
 		if documentSourceIDPattern.MatchString(source) {
 			ref["sourceId"] = source
@@ -490,9 +489,6 @@ func (a *documentAgent) references(text string) (json.RawMessage, error) {
 		}
 		refs = append(refs, ref)
 	})
-	if err != nil {
-		return nil, err
-	}
 	return json.Marshal(refs)
 }
 func (a *documentAgent) readingCoverage() any {

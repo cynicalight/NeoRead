@@ -363,7 +363,7 @@ func saveCompletedWorkbenchArtifacts(ctx context.Context, tx *sql.Tx, chat *chat
 		}
 	}
 	if origin.AutomationID != "" {
-		refs := completedWorkbenchArtifactRefs(chat, message, message.Content)
+		refs := completedWorkbenchArtifactRefs(chat.replayHistory(chat.History), message, message.Content)
 		a := storedWorkbenchArtifact{workbenchArtifactDetail: newWorkbenchReport(message, origin, "automation", workbenchReportTitle(message.Content), message.Content, refs)}
 		return insertWorkbenchArtifact(ctx, tx, &a, true)
 	}
@@ -454,13 +454,51 @@ func (r *workbenchArtifactRefs) selected() []LibraryResource {
 }
 
 func (report *workbenchReportDraft) collectResources(chat *chatInput, message Message) error {
-	report.Resources = completedWorkbenchArtifactRefs(chat, message, report.Content)
-	if chat.Agent == nil {
+	history := chat.replayHistory(chat.History)
+	report.Resources = completedWorkbenchArtifactRefs(history, message, report.Content)
+	latest := latestReportMessage(history)
+	if chat.Agent == nil && latest < 0 {
 		return nil
 	}
-	// A report can cite passages omitted from the accompanying answer. Keep
-	// these IDs local to the report, not in the session's R-number registry.
-	return chat.Agent.visitCitations(report.Content, func(source string, ev documentEvidence) {
+	sources, err := documentCitationSources(report.Content)
+	if err != nil || len(sources) == 0 {
+		return err
+	}
+	// Keep local IDs out of the session's R registry. A fresh read takes
+	// precedence over the same label in a previous document.
+	if chat.Agent != nil {
+		report.addDocumentSources(chat, sources)
+	}
+	if latest < 0 {
+		return nil
+	}
+	// Only the latest visible draft is supplied for revisions. Inherit only
+	// citations still present, never an older draft's unrelated S numbers.
+	missing := make(map[string]bool, len(sources))
+	for _, source := range sources {
+		missing[source] = true
+	}
+	for _, ref := range report.Resources {
+		delete(missing, ref.ID)
+	}
+	allowed := map[string]bool{}
+	for _, ref := range history[latest].WorkbenchReportDraft.Resources {
+		if !missing[ref.ID] {
+			continue
+		}
+		if _, checked := allowed[ref.DocumentID]; !checked {
+			doc, err := chat.server.Store.Document(ref.DocumentID)
+			allowed[ref.DocumentID] = err == nil && doc.DeletedAt == "" && chat.libraryDocumentInScope(doc)
+		}
+		if allowed[ref.DocumentID] {
+			report.Resources = append(report.Resources, ref)
+		}
+	}
+	return nil
+}
+
+func (report *workbenchReportDraft) addDocumentSources(chat *chatInput, sources []string) {
+	chat.Agent.visitCitations(report.Content, sources, func(source string, ev documentEvidence) {
 		var loc struct {
 			Type string `json:"type"`
 			Page int    `json:"page"`
@@ -483,7 +521,7 @@ func (report *workbenchReportDraft) collectResources(chat *chatInput, message Me
 	})
 }
 
-func completedWorkbenchArtifactRefs(chat *chatInput, message Message, content string) []LibraryResource {
+func completedWorkbenchArtifactRefs(history []Message, message Message, content string) []LibraryResource {
 	refs := newWorkbenchArtifactRefs(content)
 	add := func(tools []ToolActivity) {
 		for _, tool := range tools {
@@ -493,7 +531,6 @@ func completedWorkbenchArtifactRefs(chat *chatInput, message Message, content st
 		}
 	}
 	add(message.Tools)
-	history := chat.replayHistory(chat.History)
 	for i := len(history) - 1; refs.remaining > 0 && i >= 0; i-- {
 		if m := history[i]; m.Role == "assistant" {
 			add(m.Tools)
