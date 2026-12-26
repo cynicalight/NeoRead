@@ -119,7 +119,7 @@ func (s *Server) readingLevels(w http.ResponseWriter, r *http.Request) {
 	}
 	levels, err := parseReadingLevels(result.Text, batch)
 	if err != nil {
-		s.diagnosticEvent(slog.LevelWarn, "reading_levels.rejected", "requestId", requestID(ctx), "errorCode", "protocol", "reasonCode", "invalid_evidence")
+		s.diagnosticEvent(slog.LevelError, "reading_levels.rejected", "requestId", requestID(ctx), "errorCode", "protocol", "reasonCode", "invalid_evidence")
 		fail(w, 502, "模型返回的要点或原句编号无效，请重试")
 		return
 	}
@@ -202,26 +202,34 @@ func (s *Server) savedReadingLevels(ctx context.Context, id, lang string, source
 }
 
 func (s *Server) saveReadingLevels(ctx context.Context, id, lang string, levels []readingLevel) error {
+	failed := func(phase, reason string, err error) error {
+		s.diagnosticEvent(slog.LevelError, "reading_levels.save", "requestId", requestID(ctx), "phase", phase, "errorCode", "save", "reasonCode", reason)
+		return err
+	}
 	layout, err := s.readLayout(id)
 	if err != nil {
-		return errLevelSource
+		return failed("validate", "layout_unavailable", errLevelSource)
 	}
 	sources := levelSources(layout)
 	tx, err := s.Store.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return failed("begin", "begin_failed", err)
 	}
 	defer tx.Rollback()
 	for _, level := range levels {
 		if level.Source != sources[level.BlockID] {
-			return errLevelSource
+			return failed("validate", "source_changed", errLevelSource)
 		}
 		hash := sourceKey(level.Source)
 		level.Source = "" // The full source is already in the layout.
 		if _, err = tx.ExecContext(ctx, `INSERT INTO reading_levels(document_id,language,block_id,source_hash,body) VALUES(?,?,?,?,?)
   ON CONFLICT(document_id,language,block_id) DO UPDATE SET source_hash=excluded.source_hash,body=excluded.body`, id, lang, level.BlockID, hash, jsonText(level)); err != nil {
-			return err
+			return failed("write", "write_failed", err)
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return failed("commit", "commit_failed", err)
+	}
+	s.diagnosticEvent(slog.LevelInfo, "reading_levels.save", "requestId", requestID(ctx), "phase", "committed")
+	return nil
 }
