@@ -92,6 +92,7 @@ type Message struct {
 }
 type Store struct {
 	processingWriteMu sync.Mutex
+	corpusWake        chan struct{}
 	epubBlocksMu      sync.Mutex
 	epubBlocksCache   map[string]epubChapterBlocksCache
 	DB                *sql.DB
@@ -181,7 +182,7 @@ func OpenStore(root string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	store := &Store{DB: db, Root: root}
+	store := &Store{DB: db, Root: root, corpusWake: make(chan struct{}, 1)}
 	if err = store.migrateUnassignedChatHistory(); err != nil {
 		db.Close()
 		return nil, err

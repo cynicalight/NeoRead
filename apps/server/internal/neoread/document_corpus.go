@@ -2,6 +2,7 @@ package neoread
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -208,21 +209,43 @@ func (s *Server) documentCorpus(ctx context.Context, documentID string, preparin
 
 func (s *Store) queueDocumentCorpus(documentID string) error {
 	_, err := s.DB.Exec("INSERT INTO document_corpus_jobs(document_id,status) VALUES(?,'queued') ON CONFLICT(document_id) DO UPDATE SET status='queued'", documentID)
+	if err == nil {
+		s.wakeCorpusWorker()
+	}
 	return err
+}
+
+func (s *Store) wakeCorpusWorker() {
+	select {
+	case s.corpusWake <- struct{}{}:
+	default:
+	}
 }
 
 // Use the existing processing lifetime and document cancellation registry. Jobs
 // survive restart, but failed preparations are retried only on import, parsing
 // or a chat request, rather than spinning once a second.
 func (s *Server) corpusWorker(ctx context.Context) {
-	tick := time.NewTicker(time.Second)
-	defer tick.Stop()
-	for {
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	var wake <-chan struct{}
+	var delay time.Duration
+	for ; ctx.Err() == nil; timer.Reset(delay) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick.C:
+		case <-timer.C:
+		case <-wake:
+			// Coalesce the burst and let the import finish publishing cards
+			// before indexing starts competing for the SQLite connection.
+			wake = nil
+			delay = 200 * time.Millisecond
+			continue
 		}
+		// Only idle waits are interruptible by imports. A stream of new jobs
+		// must not bypass contention backoff or the yield between successes.
+		wake = nil
+		delay = time.Second
 		var documentID string
 		// Avoid extracting PDF text while its existing layout pass is queued or
 		// running. Paused/failed layout and manual books can index without it.
@@ -232,6 +255,9 @@ func (s *Server) corpusWorker(ctx context.Context) {
  (d.type='pdf' AND COALESCE(p.phase,'')='learning' AND p.status IN ('queued','running'))
  ORDER BY j.rowid LIMIT 1`).Scan(&documentID)
 		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				wake = s.Store.corpusWake
+			}
 			continue
 		}
 		work, finish, err := s.beginDocumentTask(ctx, documentID)
@@ -245,7 +271,9 @@ func (s *Server) corpusWorker(ctx context.Context) {
 			cancel()
 		}
 		if err == nil {
-			_, _ = s.Store.DB.Exec("DELETE FROM document_corpus_jobs WHERE document_id=? AND status='running'", documentID)
+			if _, err = s.Store.DB.Exec("DELETE FROM document_corpus_jobs WHERE document_id=? AND status='running'", documentID); err == nil {
+				delay = 40 * time.Millisecond
+			}
 		} else {
 			status := "failed"
 			if work.Err() != nil || errors.Is(err, errCorpusBusy) {

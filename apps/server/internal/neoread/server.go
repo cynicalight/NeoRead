@@ -760,6 +760,7 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 	}
 	success = true
 	s.sealOriginal(dest)
+	s.Store.wakeCorpusWorker()
 	if saved, e := s.Store.Document(d.ID); e == nil {
 		d = saved
 	}
