@@ -1214,3 +1214,42 @@ it("hides the annotation tool bar on request and selects text as usual", async (
     host.querySelector('[role="toolbar"][aria-label="选中文字操作"]'),
   ).not.toBeNull();
 });
+
+it("attaches an EPUB figure to the chat composer without sending immediately", async () => {
+  const epubDoc = {
+    ...paper({ id: "epub-figure-attach-doc" }),
+    type: "epub" as const,
+  };
+  await act(async () => render(0, defaultTheme, epubDoc));
+  await act(async () =>
+    panels.reader!.onReady(
+      {
+        getLocation: () => undefined,
+        clearSelection: () => {},
+      } as unknown as ReaderAdapter,
+      [],
+    ),
+  );
+  const figure = {
+    id: "ch1-img1",
+    chapterHref: "ch1.xhtml",
+    label: "image",
+    image: "images/diagram.png",
+    text: "System diagram",
+    location: { type: "epub", href: "ch1.xhtml", blockId: "ch1-img1" },
+  };
+  await act(async () => {
+    panels.reader!.events.epubBlockAction?.(figure as never, "attach");
+    await Promise.resolve();
+  });
+  await vi.waitFor(() =>
+    expect(host.querySelectorAll(".image-attachments img")).toHaveLength(1),
+  );
+  expect(api.startChatRun).not.toHaveBeenCalled();
+  // Repeating attach on the same figure deduplicates instead of adding a second chip.
+  await act(async () => {
+    panels.reader!.events.epubBlockAction?.(figure as never, "attach");
+    await Promise.resolve();
+  });
+  expect(host.querySelectorAll(".image-attachments img")).toHaveLength(1);
+});

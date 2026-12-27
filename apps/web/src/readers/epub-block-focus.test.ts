@@ -179,7 +179,7 @@ it("offers copy and ask-AI on paragraphs, and note and preview on images", () =>
   hover('[data-epub-block="p"]');
   expect(actions()).toEqual(["copy", "explain"]);
   hover('[data-epub-block="pic"]');
-  expect(actions()).toEqual(["note", "preview", "copy", "explain"]);
+  expect(actions()).toEqual(["note", "preview", "copy", "attach", "explain"]);
   const button = container.querySelector<HTMLElement>(
     '[data-block-action="preview"]',
   )!;

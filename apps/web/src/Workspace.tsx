@@ -1530,6 +1530,32 @@ export function Workspace({
     );
     if (existing) void removeAnnotation(existing.id);
   };
+  const attachFigure = (image: ImageAttachment) => {
+    setRight(true);
+    setRightTab("ai");
+    if (images.some((item) => item.id === image.id)) {
+      composeInput.current?.focus();
+      return;
+    }
+    if (images.length + files.length >= 4) {
+      toast.info(t("每次最多添加 4 个附件。"));
+      return;
+    }
+    setDrafts((previous) => {
+      const current = previous[composerKey] ?? initialDraft;
+      if (
+        current.images.some((item) => item.id === image.id) ||
+        current.images.length + (current.files?.length ?? 0) >= 4
+      ) {
+        return previous;
+      }
+      return {
+        ...previous,
+        [composerKey]: { ...current, images: [...current.images, image] },
+      };
+    });
+    requestAnimationFrame(() => composeInput.current?.focus());
+  };
   const blockAction = (
     block: PDFBlock,
     action: PDFBlockAction,
@@ -1578,31 +1604,23 @@ export function Workspace({
       setPreviewImage(image);
       return;
     }
+    if (action === "attach") {
+      attachFigure(image);
+      return;
+    }
+    if (action !== "explain") return;
     if (sending) {
       toast.info(t("请等待当前回答完成"));
       return;
     }
     setRight(true);
     setRightTab("ai");
-    if (action === "explain") {
-      void send(
-        t("解释一下这张图和里面的符号在文中的意思。"),
-        [],
-        false,
-        [image],
-      );
-      return;
-    }
-    if (images.some((item) => item.id === image.id)) {
-      composeInput.current?.focus();
-      return;
-    }
-    if (images.length + files.length >= 4) {
-      toast.info(t("每次最多添加 4 个附件。"));
-      return;
-    }
-    changeDraft({ images: [...images, image] });
-    requestAnimationFrame(() => composeInput.current?.focus());
+    void send(
+      t("解释一下这张图和里面的符号在文中的意思。"),
+      [],
+      false,
+      [image],
+    );
   };
   // EPUB paragraphs offer the PDF block actions; image blocks are served as
   // PNG under the same block image path. SVG images get that PNG from the
@@ -1661,6 +1679,10 @@ export function Workspace({
     };
     if (action === "preview") {
       setPreviewImage(image);
+      return;
+    }
+    if (action === "attach") {
+      attachFigure(image);
       return;
     }
     if (action !== "explain") return;

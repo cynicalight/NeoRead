@@ -53,6 +53,7 @@ it("shows and refreshes a paragraph's tools in the hover capsule", async () => {
     "批注此图",
     "放大查看原图",
     "复制图片",
+    "引用此图",
     "AI 解释此图",
   ]);
   await act(async () =>
