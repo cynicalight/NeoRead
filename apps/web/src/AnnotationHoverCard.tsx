@@ -772,7 +772,7 @@ type BubblePosition = { left: number; top: number };
 function bubblePositions(notes: ReturnType<typeof alwaysShown>) {
   const layers = new Map<
     HTMLElement,
-    { rect: DOMRect; positions: BubblePosition[] }
+    { rect: DOMRect; scale: number; positions: BubblePosition[] }
   >();
   const positions = new Map<string, BubblePosition>();
   for (const { annotation, container, textMarker } of notes) {
@@ -780,13 +780,20 @@ function bubblePositions(notes: ReturnType<typeof alwaysShown>) {
     if (!point) continue;
     let layer = layers.get(container);
     if (!layer) {
-      layer = { rect: container.getBoundingClientRect(), positions: [] };
+      const rect = container.getBoundingClientRect();
+      // PDF zoom previews transform the entire layer, including its children.
+      const width = container.style.transform ? container.offsetWidth : 0;
+      const scale = width && rect.width ? rect.width / width : 1;
+      layer = { rect, scale, positions: [] };
       layers.set(container, layer);
     }
-    const { rect, positions: used } = layer;
-    const right = Math.max(0, rect.width - BUBBLE_SIZE);
-    const preferred = Math.max(0, Math.min(right, point.x - rect.left));
-    let top = Math.max(0, point.y - rect.top - 6);
+    const { rect, scale, positions: used } = layer;
+    const right = Math.max(0, rect.width / scale - BUBBLE_SIZE);
+    const preferred = Math.max(
+      0,
+      Math.min(right, (point.x - rect.left) / scale),
+    );
+    let top = Math.max(0, (point.y - rect.top) / scale - 6);
     // Try the closest free spot on the line before moving down a row.
     for (;;) {
       const row = used.filter((p) => Math.abs(p.top - top) < BUBBLE_STEP);

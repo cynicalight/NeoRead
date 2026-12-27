@@ -1094,6 +1094,19 @@ it("keeps the card open across the gap and closes 300 ms after leaving both surf
   expect(bubbleFor().getAttribute("aria-expanded")).toBe("false");
 });
 
+it("keeps bubble coordinates local during a transformed PDF zoom preview", async () => {
+  const layer = pinAt("a", 1);
+  Object.defineProperty(layer, "offsetWidth", { value: 150 });
+  layer.style.transform = "translate(20px, 5px) scale(2)";
+  layer.getBoundingClientRect = () => new DOMRect(20, 5, 300, 600);
+  await render(null, annotations, null, { alwaysShow: true });
+  expect(bubbleFor().style.left).toBe("90px");
+  expect(bubbleFor().style.top).toBe("144px");
+  layer.getBoundingClientRect = () => new DOMRect(-90, 5, 300, 600);
+  await hoverBubble();
+  expect(bubbleFor().style.left).toBe("126px");
+});
+
 it("packs coincident bubbles and drops stale timers while moving between them", async () => {
   const layer = pinAt("a", 1);
   pinAt("b", 1, { layer });
