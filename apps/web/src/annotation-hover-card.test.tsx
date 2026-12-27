@@ -1013,6 +1013,49 @@ it("leaves figure notes in their existing card flow", async () => {
   expect(cards()[0].textContent).toContain("具体批注内容");
 });
 
+it("moves a bubble and its open preview when only the EPUB table scrolls", async () => {
+  const pane = document.createElement("div");
+  const table = document.createElement("table");
+  const cell = table.insertRow().insertCell();
+  const layer = document.createElement("div");
+  pane.append(table, layer);
+  document.body.append(pane);
+  layer.getBoundingClientRect = () => new DOMRect(0, 0, 600, 400);
+  cell.getBoundingClientRect = () =>
+    new DOMRect(260 - table.scrollLeft, 100, 40, 20);
+  const remove = addNoteAnchorSource((id) => {
+    if (id !== "a") return;
+    const rect = cell.getBoundingClientRect();
+    return {
+      rect,
+      pane,
+      container: layer,
+      scale: 1,
+      element: {
+        contextElement: cell,
+        getBoundingClientRect: cell.getBoundingClientRect,
+      },
+      textMarker: { point: { x: rect.right, y: rect.top } },
+    };
+  });
+  onTestFinished(() => {
+    remove();
+    pane.remove();
+  });
+  await render(null, annotations, null, { alwaysShow: true });
+  await hoverBubble();
+  const card = cards()[0];
+  const positioner = card.parentElement!;
+  const before = positioner.style.transform;
+  expect(bubbleFor().style.left).toBe("300px");
+  table.scrollLeft = 80;
+  table.dispatchEvent(new Event("scroll"));
+  await advance(50);
+  expect(bubbleFor().style.left).toBe("220px");
+  expect(cards()[0]).toBe(card);
+  expect(positioner.style.transform).not.toBe(before);
+});
+
 it("replaces a repainted marker even if the same notes are visible after a scroll", async () => {
   pinAt("a", 1);
   await render(null, annotations, null, { alwaysShow: true });

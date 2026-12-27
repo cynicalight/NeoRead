@@ -1038,10 +1038,10 @@ export function AnnotationHoverCard({
       window.removeEventListener("resize", interrupt);
     };
   }, []);
-  // Bubbles and pinned cards scroll with the page. Only refresh on scroll
-  // when the set near the view changes, unless the reader repainted anchors.
+  // Pane scrolling moves the card layer with the text. A nested scroller
+  // (such as an EPUB table) moves only the text, even for the same notes.
   const [, setFrame] = useState(0);
-  const shownIds = useRef("");
+  const visibleNotes = useRef<ReturnType<typeof alwaysShown>>([]);
   const latest = useRef({ annotations, editing: editor?.annotationId });
   latest.current = { annotations, editing: editor?.annotationId };
   useEffect(() => {
@@ -1059,14 +1059,29 @@ export function AnnotationHoverCard({
           return;
         }
         const { annotations, editing } = latest.current;
-        const ids = alwaysShown(annotations, editing)
-          .map(({ annotation }) => annotation.id)
-          .join(" ");
-        if (ids !== shownIds.current) setFrame((n) => n + 1);
+        const notes = alwaysShown(annotations, editing);
+        const previous = visibleNotes.current;
+        if (
+          notes.length !== previous.length ||
+          notes.some(
+            ({ annotation }, i) => annotation.id !== previous[i]?.annotation.id,
+          )
+        )
+          setFrame((n) => n + 1);
       });
     };
     const rerender = () => schedule(true);
-    const scrolled = () => schedule(false);
+    const scrolled = ({ target }: Event) => {
+      schedule(
+        target instanceof Element &&
+          visibleNotes.current.some(
+            ({ textMarker, element, container }) =>
+              textMarker &&
+              target.contains(element.contextElement) &&
+              !target.contains(container),
+          ),
+      );
+    };
     const unsubscribe = subscribeNoteAnchors(rerender);
     window.addEventListener("scroll", scrolled, {
       capture: true,
@@ -1111,7 +1126,7 @@ export function AnnotationHoverCard({
   useLayoutEffect(() => {
     if (preview && (editor || !positions.has(preview))) setPreview(undefined);
   }, [preview, editor, positions]);
-  shownIds.current = always.map(({ annotation }) => annotation.id).join(" ");
+  visibleNotes.current = always;
   const covered = new Set(always.map(({ annotation }) => annotation.id));
   const noted = (card: ReaderAnnotationTarget | null) =>
     !editor && card
