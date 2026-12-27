@@ -419,6 +419,7 @@ func TestChatWorkspaceDeleteSessionsAtomicAndScoped(t *testing.T) {
 	if err := s.Store.saveMessage(question); err != nil {
 		t.Fatal(err)
 	}
+	target.HasMessages = true
 	const runID = "workspace-saved-run"
 	record := chatRunRecord{
 		ChatRun:    ChatRun{ID: runID, SessionID: target.ID, UserMessageID: question.ID, Provider: "api", Status: "interrupted", StartedAt: "start", FinishedAt: "finish"},
