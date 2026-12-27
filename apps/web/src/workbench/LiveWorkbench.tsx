@@ -370,14 +370,20 @@ export function LiveWorkbench({
     active && !requestedTask && chat.loaded && !loadError ? session?.sessionId : undefined,
     chat.messages,
   );
+  const drafts = useStore(composerStore, (state) => state.drafts);
+  const activeTurnId = chat.busy || chat.messages.length ? current?.id : undefined;
   const recent = useMemo(
     () =>
       sessions
-        .filter((s) => (!archivedOnly || s.archived) && (
-          !documentFilter || s.relatedDocumentIds?.includes(documentFilter) || s.documentId === documentFilter
-        ))
+        .filter((s) => {
+          if (archivedOnly && !s.archived) return false;
+          if (documentFilter && !s.relatedDocumentIds?.includes(documentFilter) && s.documentId !== documentFilter) return false;
+          if (s.hasMessages !== false || s.latestRun?.status === "running" || s.id === activeTurnId) return true;
+          const draft = drafts[s.id];
+          return draft?.prompt || draft?.files?.length || draft?.skill;
+        })
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-    [sessions, documentFilter, archivedOnly],
+    [sessions, documentFilter, archivedOnly, activeTurnId, drafts],
   );
   const running = recent.filter((s) => s.latestRun?.status === "running");
   const groups = groupWorkbenchSessions(workspaces, defaultWorkspace, recent);
@@ -406,7 +412,7 @@ export function LiveWorkbench({
     });
     return () => cancelAnimationFrame(frame);
   }, [active, draftId, loadError]);
-  const draft = useStore(composerStore, (state) => state.drafts[draftKey]) ?? defaultDraft;
+  const draft = drafts[draftKey] ?? defaultDraft;
   const preparing = useStore(composerStore, (state) => state.preparing);
   const busy =
     preparing || chat.busy || current?.latestRun?.status === "running";

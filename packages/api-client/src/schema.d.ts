@@ -9022,6 +9022,8 @@ export interface components {
             workExtensions?: boolean;
             createdAt: string;
             updatedAt: string;
+            /** @description Whether the session has any saved messages, including history without a run. */
+            hasMessages?: boolean;
             latestRun?: components["schemas"]["ChatRun"];
         };
         WorkTimelinePart: {

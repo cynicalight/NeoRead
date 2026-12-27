@@ -131,6 +131,7 @@ function workbenchScenario(
         id: sessionId,
         documentId: "",
         title: "新会话",
+        hasMessages: false,
         provider: "api",
         createdAt: "",
         updatedAt: "",
@@ -287,6 +288,7 @@ function workbenchScenario(
       updateCatalogSession(sessionId, (current) => ({
         ...current,
         title: current.latestRun ? current.title : input.prompt,
+        hasMessages: true,
         latestRun: run,
       }));
       transcript.push({
@@ -420,6 +422,35 @@ function workbenchScenario(
   };
   return { root, transcript, host, button, click, clickMenuItem, openArtifacts, typeInput, activeDraftRow, composerInput, typeMessage, enter, send, review, approval, openSettings, openAbout, catalog, initialDraft, revisedDraft, finishSave, finishRevision, confirmInstruction, sessionId, mount };
 }
+
+it("keeps history without runs, drafts and live tasks while hiding renamed empty sessions", async () => {
+  const store = createWorkbenchComposerStore();
+  const { catalog, mount, host } = workbenchScenario("sidebar", store);
+  const history = catalog[0]!;
+  const run = history.latestRun!;
+  history.title = "默认会话";
+  history.hasMessages = true;
+  history.latestRun = undefined;
+  const empty = { ...history, id: "empty-reader", documentId: "paper", title: "已改名", hasMessages: false };
+  catalog.push(
+    empty,
+    { ...empty, id: "empty-new", title: "新会话", documentId: "" },
+    { ...empty, id: "draft", title: "保留草稿" },
+    { ...empty, id: "running", title: "执行中", latestRun: { ...run, sessionId: "running", status: "running" } },
+    { ...empty, id: "finished", title: "无消息的已结束任务", latestRun: { ...run, sessionId: "finished" } },
+  );
+  store.setState({ drafts: { draft: { prompt: "待发送" } } });
+  await mount();
+  const rows = host.querySelector('[aria-label="工作区会话"]')!;
+  expect(rows.textContent).toContain("默认会话");
+  expect(rows.textContent).not.toContain("已改名");
+  expect(rows.textContent).not.toContain("新会话");
+  expect(rows.textContent).not.toContain("无消息的已结束任务");
+  expect(rows.textContent).toContain("执行中");
+  expect(rows.textContent).toContain("保留草稿");
+  await act(async () => store.setState({ drafts: {} }));
+  expect(rows.textContent).not.toContain("保留草稿");
+});
 
 it("mentions a document without limiting tools or changing sessions when filtering history", async () => {
   const { catalog, sessionId, mount, click, button, send, typeMessage, composerInput } =
