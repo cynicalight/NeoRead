@@ -33,7 +33,7 @@ export function CreateSkillDialog({
   onSaved,
 }: {
   draft: SkillDraft;
-  returnFocus: RefObject<HTMLTextAreaElement | null>;
+  returnFocus?: RefObject<HTMLElement | null>;
   onClose: () => void;
   onSaved: (skill: SkillSummary) => void;
 }) {

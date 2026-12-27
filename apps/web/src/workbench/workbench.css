@@ -656,6 +656,10 @@
   flex: 1 1 6rem;
   justify-content: flex-end;
 }
+.workbench-compose-tools .skill-picker-trigger,
+.workbench-compose-tools .skill-picker-pill {
+  max-width: 11rem;
+}
 
 @media (max-width: 720px) {
   .global-workbench {
@@ -1061,6 +1065,11 @@ body[data-resizing] .workbench-quick-chat-resizer::after {
 .workbench-quick-chat .compose-footer .model-select-trigger {
   height: 1.625rem;
   font-size: 12px;
+}
+.workbench-quick-chat .compose-footer .skill-picker-trigger,
+.workbench-quick-chat .compose-footer .skill-picker-pill {
+  height: 1.625rem;
+  max-width: 8rem;
 }
 .workbench-quick-chat .workbench-home-options [data-slot="button"] {
   font-size: 12px;

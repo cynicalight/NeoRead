@@ -8,6 +8,7 @@ import { AddChatFiles, ChatFileList } from "./ChatFiles";
 import { chatFileInput } from "./chat-files";
 import { WorkspacePermissionPicker, WorkspacePicker } from "./WorkspacePermissionPicker";
 import { ChatCommandInput } from "./ChatCommandInput";
+import { SkillPicker } from "./SkillPicker";
 import type { ChatDraft } from "./chat-draft";
 
 export type WorkbenchSuggestion = { title: string };
@@ -77,6 +78,7 @@ export function ChatComposer({
           onFocusChange={suggestion ? setFocused : undefined}
           onChange={(prompt) => onChange({ ...draft, prompt })}
           skill={draft.skill}
+          showSkillChip={false}
           onSkillChange={(skill) => onChange({ ...draft, skill })}
           onChooseSkill={(skill) => onChange({ ...draft, prompt: "", skill })}
           onNew={onNew}
@@ -109,6 +111,15 @@ export function ChatComposer({
             aria-label={t("提及文档")} title={t("提及文档")} onClick={() => mention.current?.()}>
             <AtSign />
           </Button>
+          <SkillPicker
+            value={draft.skill}
+            disabled={busy}
+            returnFocus={reader?.inputRef ?? inputRef}
+            onChange={(skill) => {
+              onChange({ ...draft, skill });
+              (reader?.inputRef ?? inputRef).current?.focus();
+            }}
+          />
           {draftPermission && (
             <WorkspacePermissionPicker draft session={{ workPermission: draftPermission }} disabled={busy}
               onChange={({ workPermission }) => onChange({ ...draft, workPermission })} />
