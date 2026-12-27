@@ -33,6 +33,9 @@ export function paperSentences(text: string) {
   return parts;
 }
 
+// Metric cutoffs such as mAP@0.5 are body text, not email domains.
+const email = /@\s*[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b/i;
+
 export function levelParagraphs(blocks: PDFBlock[]) {
   const paragraphs = new Map<string, ReadingLevelParagraph>();
   for (const b of blocks) {
@@ -42,7 +45,7 @@ export function levelParagraphs(blocks: PDFBlock[]) {
       isPDFPageDecoration(b) ||
       !b.text.trim() ||
       b.text.length > 12000 ||
-      /\S+@\S+\.\w+/.test(b.text)
+      email.test(b.text)
     )
       continue;
     const sentences = paperSentences(b.text);
@@ -63,7 +66,7 @@ export function paperExtras(blocks: PDFBlock[]) {
     const kind =
       block.label === "footnote"
         ? "footnotes"
-        : block.label === "text" && /\S+@\S+\.\w+/.test(block.text)
+        : block.label === "text" && email.test(block.text)
           ? "authors"
           : undefined;
     if (!kind) {
