@@ -61,6 +61,37 @@ export function extractAssistantSelection(
     : normalized;
 }
 
+/** Formats a rendered Mermaid or SVG diagram source as a fenced quote payload. */
+export function formatDiagramQuote(
+  language: "mermaid" | "svg",
+  source: string,
+): string {
+  const body = source.replace(/\r\n?/g, "\n").trim();
+  if (!body) return "";
+  const maxBody = maxAnswerQuoteChars - language.length - 10;
+  const chars = Array.from(body);
+  const clipped =
+    chars.length > maxBody
+      ? `${chars.slice(0, maxBody).join("").trimEnd()}\n…`
+      : body;
+  return `\`\`\`${language}\n${clipped}\n\`\`\``;
+}
+
+/** Extracts display metadata when an answer quote is a fenced Mermaid or SVG diagram. */
+export function parseDiagramQuote(
+  quote: string,
+): { language: "mermaid" | "svg"; preview: string } | null {
+  const match = /^```(mermaid|svg)\r?\n([\s\S]*?)\r?\n```$/i.exec(quote.trim());
+  if (!match) return null;
+  const language = match[1].toLowerCase() as "mermaid" | "svg";
+  const preview = match[2]
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join(" · ");
+  return { language, preview: preview || language.toUpperCase() };
+}
+
 /** Prepends a quoted assistant snippet as a Markdown blockquote before the user's question. */
 export function formatPromptWithAnswerQuote(
   prompt: string,

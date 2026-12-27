@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode, type RefObject } from "react";
-import { ArrowUp, AtSign, CornerDownRight, Square, X } from "lucide-react";
+import { ArrowUp, AtSign, CornerDownRight, Square, Workflow, X } from "lucide-react";
 import type { Document, DocumentChatSession, WorkPermission } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { t } from "../i18n";
@@ -9,6 +9,7 @@ import { chatFileInput } from "./chat-files";
 import { WorkspacePermissionPicker, WorkspacePicker } from "./WorkspacePermissionPicker";
 import { ChatCommandInput } from "./ChatCommandInput";
 import type { ChatDraft } from "./chat-draft";
+import { parseDiagramQuote } from "./answer-selection";
 
 export type WorkbenchSuggestion = { title: string };
 
@@ -53,6 +54,7 @@ export function ChatComposer({
   const fileInput = chatFileInput(files, (next) => onChange({ ...draft, files: next }), busy, reader?.figureCount);
   const hasPrompt = !!draft.prompt.trim() || !!files.length || !!reader?.figureCount;
   const sendable = canSend && !busy && !workspaceSaving && hasPrompt && !tooManyFiles;
+  const diagramQuote = draft.answerQuote ? parseDiagramQuote(draft.answerQuote) : null;
   return (
     <div className={reader ? "chat-compose" : "chat-compose workbench-compose"} data-tour={reader ? "compose" : undefined} onPaste={fileInput.onPaste}>
       <div className="max-h-[26vh] space-y-1 overflow-y-auto [scrollbar-width:none]">
@@ -62,8 +64,18 @@ export function ChatComposer({
           <div className="quote-chips">
             <div className="live-quote-chip" data-live-quote="answer">
               <div className="live-quote-head">
-                <CornerDownRight size={13} aria-hidden="true" />
-                <em className="quote-chip-label">{t("引用回答")}</em>
+                {diagramQuote ? (
+                  <Workflow size={13} aria-hidden="true" />
+                ) : (
+                  <CornerDownRight size={13} aria-hidden="true" />
+                )}
+                <em className="quote-chip-label">
+                  {diagramQuote
+                    ? diagramQuote.language === "svg"
+                      ? t("引用 SVG 图表")
+                      : t("引用 Mermaid 图表")
+                    : t("引用回答")}
+                </em>
                 <Button
                   size="icon-xs"
                   variant="ghost"
@@ -75,7 +87,7 @@ export function ChatComposer({
                 </Button>
               </div>
               <span className="live-quote-text" title={draft.answerQuote}>
-                {draft.answerQuote}
+                {diagramQuote ? diagramQuote.preview : draft.answerQuote}
               </span>
             </div>
           </div>

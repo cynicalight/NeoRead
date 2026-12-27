@@ -6,6 +6,7 @@ import {
   Fragment,
   lazy,
   Suspense,
+  useCallback,
   useEffect,
   useRef,
   useSyncExternalStore,
@@ -46,6 +47,7 @@ const MessageMarkdown = lazy(() =>
 );
 import { useChatScroll } from "./useChatScroll";
 import { extractAssistantSelection } from "./answer-selection";
+import { AnswerQuoteContext } from "./answer-quote-context";
 import { ChatRail } from "./rail/ChatRail";
 export type ChatRow = {
   key: string;
@@ -207,8 +209,8 @@ export function AssistantPanel({
     question: Message,
     answer: { id: string; content: string },
   ) => { saved: boolean; busy?: boolean; onClick: () => void } | undefined;
-  /** Syncs highlighted assistant answer prose to the composer without extra clicks. */
-  onSelectAnswer?: (text: string | null) => void;
+  /** Syncs highlighted assistant answer prose or quoted diagrams to the composer. */
+  onSelectAnswer?: (text: string | null, focus?: boolean) => void;
   renderAnswer?: (message: Message, content: ReactNode) => ReactNode;
   /**
    * Wraps the current unsaved answer from its first render until it is saved,
@@ -223,6 +225,11 @@ export function AssistantPanel({
   const showUsage = useReaderStore((s) => s.theme.showAgentTokenUsage === true);
   const onSelectAnswerRef = useRef(onSelectAnswer);
   onSelectAnswerRef.current = onSelectAnswer;
+  const quoteAnswerBlock = useCallback(
+    (quote: string) => onSelectAnswerRef.current?.(quote, true),
+    [],
+  );
+  const answerQuoteAction = onSelectAnswer ? quoteAnswerBlock : undefined;
   const scroll = useChatScroll(state.pending?.key, session);
   useEffect(() => {
     const container = scroll.contentRef.current;
@@ -482,17 +489,19 @@ export function AssistantPanel({
                   </Trace>
                 )}
                 {assistant ? (
-                  message ? (
-                    <div className="chat-answer-body">
-                      {renderAnswer(message, markdown(content))}
-                    </div>
-                  ) : answer && answer === pending ? (
-                    <div className="chat-answer-body">
-                      {renderPendingAnswer(answer, markdown(content))}
-                    </div>
-                  ) : answer || (stoppedOutput && content) ? (
-                    <div className="chat-answer-body">{markdown(content)}</div>
-                  ) : null
+                  <AnswerQuoteContext.Provider value={answerQuoteAction}>
+                    {message ? (
+                      <div className="chat-answer-body">
+                        {renderAnswer(message, markdown(content))}
+                      </div>
+                    ) : answer && answer === pending ? (
+                      <div className="chat-answer-body">
+                        {renderPendingAnswer(answer, markdown(content))}
+                      </div>
+                    ) : answer || (stoppedOutput && content) ? (
+                      <div className="chat-answer-body">{markdown(content)}</div>
+                    ) : null}
+                  </AnswerQuoteContext.Provider>
                 ) : (
                   <UserMessageBubble
                     content={content}
@@ -581,13 +590,20 @@ export function AssistantPanel({
                             }
                           />
                           {text.trim() && (
-                            <div className="chat-answer-body">
-                              {message
-                                ? renderAnswer(message, markdown(text))
-                                : answer && answer === pending
-                                  ? renderPendingAnswer(answer, markdown(text))
-                                  : markdown(text)}
-                            </div>
+                            <AnswerQuoteContext.Provider
+                              value={answerQuoteAction}
+                            >
+                              <div className="chat-answer-body">
+                                {message
+                                  ? renderAnswer(message, markdown(text))
+                                  : answer && answer === pending
+                                    ? renderPendingAnswer(
+                                        answer,
+                                        markdown(text),
+                                      )
+                                    : markdown(text)}
+                              </div>
+                            </AnswerQuoteContext.Provider>
                           )}
                         </div>
                       ) : null}

@@ -6,8 +6,10 @@ import type { ReaderSelection } from "@neoread/core";
 import { TooltipProvider } from "@neoread/ui/components/tooltip";
 import {
   extractAssistantSelection,
+  formatDiagramQuote,
   formatPromptWithAnswerQuote,
   mergeLiveReaderQuote,
+  parseDiagramQuote,
 } from "./answer-selection";
 import { AssistantPanel } from "./AssistantPanel";
 import { ChatComposer } from "./ChatComposer";
@@ -199,4 +201,45 @@ it("auto-quotes selected assistant text into ChatComposer and keeps it when focu
     host.querySelector<HTMLButtonElement>('[aria-label="移除回答引用"]')!.click();
   });
   expect(host.querySelector('[data-live-quote="answer"]')).toBeNull();
+});
+
+it("formats and renders quoted Mermaid and SVG diagrams cleanly in ChatComposer", async () => {
+  const mermaidQuote = formatDiagramQuote(
+    "mermaid",
+    "flowchart LR\n  A[Input] --> B[Encoder]\n",
+  );
+  expect(mermaidQuote).toBe("```mermaid\nflowchart LR\n  A[Input] --> B[Encoder]\n```");
+  expect(parseDiagramQuote(mermaidQuote)).toEqual({
+    language: "mermaid",
+    preview: "flowchart LR · A[Input] --> B[Encoder]",
+  });
+  expect(parseDiagramQuote("普通回答摘录")).toBeNull();
+
+  const onChange = vi.fn<(draft: ChatDraft) => void>();
+  await act(async () =>
+    root.render(
+      <TooltipProvider>
+        <ChatComposer
+          documents={[]}
+          draft={{ prompt: "", answerQuote: mermaidQuote }}
+          onChange={onChange}
+          canSend={true}
+          busy={false}
+          onSend={() => {}}
+          onNew={() => {}}
+          onExit={() => {}}
+          onRefresh={async () => {}}
+          onSettings={() => {}}
+        />
+      </TooltipProvider>,
+    ),
+  );
+  const chip = host.querySelector('[data-live-quote="answer"]');
+  expect(chip?.textContent).toContain("引用 Mermaid 图表");
+  expect(chip?.textContent).toContain("flowchart LR · A[Input] --> B[Encoder]");
+  expect(chip?.textContent).not.toContain("```mermaid");
+  await act(async () => {
+    host.querySelector<HTMLButtonElement>('[aria-label="移除回答引用"]')!.click();
+  });
+  expect(onChange).toHaveBeenCalledWith({ prompt: "", answerQuote: undefined });
 });

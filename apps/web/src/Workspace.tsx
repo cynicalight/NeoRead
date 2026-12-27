@@ -1986,9 +1986,10 @@ export function Workspace({
         onRegenerate={() => void regenerate()}
         regenerateDisabled={aiModelSaving || sending || scheduledRun}
         answerAnnotation={answerAnnotation}
-        onSelectAnswer={(answerQuote) =>
-          changeDraft({ answerQuote: answerQuote ?? undefined })
-        }
+        onSelectAnswer={(answerQuote, focus) => {
+          changeDraft({ answerQuote: answerQuote ?? undefined });
+          if (focus) requestAnimationFrame(() => composeInput.current?.focus());
+        }}
         empty={
           <div className="chat-empty">
             <Button
