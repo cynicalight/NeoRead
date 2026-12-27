@@ -401,6 +401,7 @@ function NoteCard({
     const pointerId = event.pointerId;
     const trackButtons = (event.buttons & 1) === 1;
     const origin = { x: event.clientX, y: event.clientY };
+    const belowBubble = nearBubble && card.dataset.side === "bottom";
     // Default reflowed cards add each resize to the last; others start from
     // zero.
     const before = topRight || block ? delta : { x: 0, y: 0 };
@@ -521,8 +522,7 @@ function NoteCard({
       }
       next = { w, h };
       setResized(next);
-      // A default reflowed card hangs from its bottom-right corner; a placed
-      // one keeps its top-left unless an upper or left edge moves.
+      // A bubble preview anchors its right edge at the corner facing the bubble.
       if (block)
         setDelta({
           x: before.x + left - start.left,
@@ -531,7 +531,9 @@ function NoteCard({
       else if (topRight)
         setDelta({
           x: before.x + left + w * scale - start.right,
-          y: before.y + top + h * scale - start.bottom,
+          y: belowBubble
+            ? before.y + top - start.top
+            : before.y + top + h * scale - start.bottom,
         });
       else if (element) setDelta({ x: left - start.left, y: top - start.top });
       else setDropped({ left, top });

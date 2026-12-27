@@ -1110,6 +1110,32 @@ it("keeps a fixed note mounted while another bubble previews and closes", async 
   expect(cards()).toHaveLength(0);
 });
 
+it("keeps the top edge fixed when resizing a bubble preview below its marker", async () => {
+  pinAt("a", 1);
+  Object.defineProperty(document.documentElement, "clientHeight", {
+    value: 900,
+    configurable: true,
+  });
+  onTestFinished(() => {
+    Reflect.deleteProperty(document.documentElement, "clientHeight");
+  });
+  await render(null, annotations, null, { alwaysShow: true });
+  const button = bubbleFor();
+  button.getBoundingClientRect = () => new DOMRect(200, 0, 24, 24);
+  await pointer(button, "pointerover");
+  await advance(100);
+  const card = cards()[0];
+  expect(card.dataset.side).toBe("bottom");
+  card.getBoundingClientRect = () => new DOMRect(100, 30, 124, 60);
+  const positioner = card.parentElement!;
+  Object.defineProperty(positioner, "offsetHeight", { value: 60 });
+  const before = positioner.style.transform;
+  await dragCard(card, card.querySelector('[data-resize="s"]')!);
+  await advance(100);
+  expect(card.style.height).toBe("80px");
+  expect(positioner.style.transform).toBe(before);
+});
+
 it.each(["drag", "resize"])(
   "keeps A pinned after a %s on preview B",
   async (gesture) => {
