@@ -27,10 +27,11 @@ func TestAgentCLIWorkbenchParity(t *testing.T) {
 	for _, tc := range []struct {
 		permission, library string
 		web, extensions     bool
+		focus               bool
 	}{
-		{workReadOnly, "papers", true, false}, {workWorkspaceWrite, "books", false, false},
-		{workDefault, "papers,books", true, false}, {workFullAccess, "papers", true, false},
-		{workFullAccess, "books", false, true},
+		{workReadOnly, "papers", true, false, false}, {workWorkspaceWrite, "books", false, false, false},
+		{workDefault, "papers,books", true, false, false}, {workFullAccess, "papers", true, false, false},
+		{workFullAccess, "books", false, true, false}, {workDefault, "books", false, false, true},
 	} {
 		t.Run(tc.permission+"-"+tc.library, func(t *testing.T) {
 			payloads := make(chan map[string]any, 2)
@@ -85,6 +86,17 @@ func TestAgentCLIWorkbenchParity(t *testing.T) {
 			}
 			workspaceRequest(t, s, "PATCH", path, jsonText(fields), 200)
 			input := map[string]any{"provider": "api", "context": "", "prompt": o.Prompts[0], "libraries": strings.Split(o.Library, ","), "webSearch": tc.web}
+			if tc.focus {
+				o.FocusDocument, o.Href = "the-art-of-reading.epub", "EPUB/chapter2.xhtml"
+				agentSample(t, o.Workspace, o.FocusDocument)
+				staged := agentSample(t, s.Store.Root, o.FocusDocument)
+				doc, _, err := s.importFile(t.Context(), staged, o.FocusDocument, "books", false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				input["focusedDocumentId"] = doc.ID
+				input["readingLocation"] = map[string]string{"type": "epub", "href": o.Href}
+			}
 			run := decodeBody[ChatRun](t, workspaceRequest(t, s, "POST", path+"/chat", jsonText(input), 202))
 			events := workspaceRequest(t, s, "GET", path+"/runs/"+run.ID+"/events", "", 200)
 			if !bytes.Contains(events, []byte("event: done")) {
@@ -108,9 +120,24 @@ func TestAgentCLIWorkbenchParity(t *testing.T) {
 			}
 			var names []string
 			for _, tool := range cli["tools"].([]any) {
-				names = append(names, tool.(map[string]any)["function"].(map[string]any)["name"].(string))
+				function := tool.(map[string]any)["function"].(map[string]any)
+				name := function["name"].(string)
+				names = append(names, name)
+				switch name {
+				case "read_passage", "get_outline", "search_document":
+					schema := function["parameters"].(map[string]any)
+					required, _ := schema["required"].([]any)
+					if schema["properties"].(map[string]any)["documentId"] == nil || slices.Contains(required, any("documentId")) == tc.focus {
+						t.Errorf("%s must accept documentId and require it exactly when no document is focused", name)
+					}
+				}
 			}
 			t.Logf("web=%t tools=%v", tc.web, names)
+			for _, name := range []string{"read", "library_status", "present_artifact", "library_plan_deletions", "read_passage", "get_outline", "search_document"} {
+				if !slices.Contains(names, name) {
+					t.Errorf("missing shared tool: %s", name)
+				}
+			}
 			for _, name := range []string{"fixture_extension", "mcp__fixture__ping"} {
 				if slices.Contains(names, name) != tc.extensions {
 					t.Errorf("unexpected dynamic tool policy: %s", name)
@@ -121,6 +148,145 @@ func TestAgentCLIWorkbenchParity(t *testing.T) {
 			}
 		})
 	}
+}
+
+func agentSample(t *testing.T, dir, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("../../../web/public/samples", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, name)
+	if err = os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestAgentCLIFocusedEPUB(t *testing.T) {
+	piTestRuntime(t)
+	const chapter = "EPUB/chapter2.xhtml"
+	const proof = "实验中的相关性不自动意味着因果关系"
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Messages []toolCompletionMessage
+			Tools    []struct{ Function struct{ Name string } }
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Messages) == 0 {
+			t.Error("invalid model input", err)
+			w.WriteHeader(400)
+			return
+		}
+		text, _ := body.Messages[len(body.Messages)-1].Content.(string)
+		switch calls.Add(1) {
+		case 1:
+			for _, tool := range body.Tools {
+				switch tool.Function.Name {
+				case "library_import", "library_import_paper", "write", "edit", "bash", "powershell":
+					t.Errorf("tool outside restricted scope: %s", tool.Function.Name)
+				}
+			}
+			prompt := jsonText(body.Messages)
+			if !strings.Contains(prompt, chapter) || !strings.Contains(prompt, "attachment-proof") || strings.Contains(prompt, proof) {
+				t.Error("lost position or attachment, or treated navigation as a source")
+			}
+			writeToolReply(w, "library_status", `{}`)
+		case 2:
+			var status struct {
+				Documents         int
+				CurrentDocumentID string
+			}
+			if json.Unmarshal([]byte(text), &status) != nil || status.Documents != 1 || status.CurrentDocumentID == "" {
+				t.Error("focus lost or seed escaped the document allowlist", text)
+			}
+			writeToolReply(w, "read_passage", `{"sectionId":"`+chapter+`"}`)
+		case 3:
+			var result struct{ Items []documentEvidence }
+			if json.Unmarshal([]byte(text), &result) == nil {
+				for _, item := range result.Items {
+					if item.SourceID != "" && strings.Contains(item.Text, proof) {
+						writeAPIReply(w, "相关性不等于因果关系 ["+item.SourceID+"]")
+						return
+					}
+				}
+			}
+			t.Error("missing original EPUB passage and source ID")
+			w.WriteHeader(400)
+		case 4:
+			if !strings.Contains(jsonText(body.Messages[len(body.Messages)-1]), "follow-up question") || !strings.Contains(jsonText(body.Messages), "相关性不等于因果关系") {
+				t.Error("follow-up lost the previous answer or current question")
+			}
+			writeAPIReply(w, "follow-up answer")
+		default:
+			t.Error("unexpected replay")
+			w.WriteHeader(400)
+		}
+	}))
+	defer server.Close()
+	o := agentAPIOptions(t, server.URL)
+	o.Library, o.LibraryOut = "papers,books", filepath.Join(t.TempDir(), "library")
+	o.FocusDocument, o.Href = "books:the-art-of-reading.epub", chapter+"#part"
+	o.Prompts = append(o.Prompts, "follow-up question")
+	o.Documents = []string{o.FocusDocument}
+	o.Seeds = []string{"papers:reading-notes.pdf"}
+	o.Attachments = []string{"note.md"}
+	agentSample(t, o.Workspace, "the-art-of-reading.epub")
+	agentSample(t, o.Workspace, "reading-notes.pdf")
+	if err := os.WriteFile(filepath.Join(o.Workspace, "note.md"), []byte("attachment-proof"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := RunAgent(t.Context(), o, "", &out, nil); err != nil {
+		t.Fatal(err, out.String())
+	}
+	type result struct {
+		Event, SessionID, RunID, MessageID, FocusedDocumentID, Text string
+		Turn, TurnCount                                             int
+		ReadingLocation                                             struct{ Type, Href string }
+		References                                                  []documentEvidence
+		Documents                                                   []Document
+	}
+	var replies []result
+	dec := json.NewDecoder(&out)
+	for dec.More() {
+		var frame result
+		if err := dec.Decode(&frame); err != nil {
+			t.Fatal(err)
+		}
+		if frame.Event == "done" {
+			replies = append(replies, frame)
+		}
+	}
+	if len(replies) != 2 {
+		t.Fatalf("expected two completed turns, got %d", len(replies))
+	}
+	done, follow := replies[0], replies[1]
+	if done.Turn != 1 || follow.Turn != 2 || follow.TurnCount != 2 || follow.SessionID != done.SessionID ||
+		follow.RunID == done.RunID || follow.FocusedDocumentID != done.FocusedDocumentID || follow.ReadingLocation != done.ReadingLocation ||
+		follow.MessageID == done.MessageID || follow.Text != "follow-up answer" || len(follow.References) != 0 {
+		t.Fatal("follow-up lost focus or reused the previous turn's answer or references", follow)
+	}
+	if done.FocusedDocumentID == "" || len(done.Documents) != 2 || done.ReadingLocation.Type != "epub" || done.ReadingLocation.Href != o.Href {
+		t.Fatal("missing focused document or native position", done)
+	}
+	if len(done.References) != 1 || !strings.Contains(done.References[0].Text, proof) || !strings.Contains(string(done.References[0].Location), chapter) {
+		t.Fatal("answer does not point back to the cited chapter", done.References)
+	}
+	store, err := OpenStore(o.LibraryOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.DB.Close()
+	s := NewServer(store, "test-secret", "")
+	defer s.Close()
+	path := workspaceGlobalChatsPath + "/" + done.SessionID
+	messages := decodeBody[[]Message](t, workspaceRequest(t, s, "GET", path+"/messages", "", 200))
+	if len(messages) != 4 || !slices.Equal(messages[0].DocumentIDs, []string{done.FocusedDocumentID}) || messages[1].ID != done.MessageID ||
+		!slices.Equal(messages[2].DocumentIDs, messages[0].DocumentIDs) || len(messages[2].Attachments) != 0 || messages[3].ID != follow.MessageID {
+		t.Fatal("reopened session lost the scope or answer")
+	}
+	workspaceRequest(t, s, "GET", "/api/documents/"+done.FocusedDocumentID+"/messages/"+done.MessageID+"/sources/"+done.References[0].SourceID, "", 200)
 }
 
 func fixtureWorkspaceCatalog(t *testing.T, dir string) {

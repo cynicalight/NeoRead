@@ -118,7 +118,7 @@ func (s *Server) listWorkbenchArtifacts(w http.ResponseWriter, r *http.Request) 
 	// Keep the stored names when the original records are gone.
 	rows, err := s.Store.DB.QueryContext(r.Context(), `SELECT a.metadata,coalesce(c.title,''),coalesce(n.name,'')
 	 FROM workbench_artifacts a
-	 LEFT JOIN chat_sessions c ON c.id=a.session_id AND c.document_id IS NULL
+	 LEFT JOIN chat_sessions c ON c.id=a.session_id
 	 LEFT JOIN chat_workspace_names n ON n.workspace_id=json_extract(a.metadata,'$.workspaceId')
 	 ORDER BY a.created_at DESC,a.id DESC`)
 	if err != nil {
@@ -307,10 +307,10 @@ func (s *Store) publishWorkbenchReport(ctx context.Context, sessionID, messageID
 	// Only a later persisted assistant draft supersedes a proposal. Ordinary
 	// chat messages and drafts in other conversations leave it reviewable.
 	if err := tx.QueryRowContext(ctx, `SELECT m.body, EXISTS(
-	 SELECT 1 FROM messages n WHERE n.document_id IS NULL AND json_extract(n.body,'$.sessionId')=c.id
+	 SELECT 1 FROM messages n WHERE json_extract(n.body,'$.sessionId')=c.id
 	 AND n.rowid>m.rowid AND json_extract(n.body,'$.role')='assistant' AND json_type(n.body,'$.workbenchReportDraft')='object'
-	 ) FROM messages m JOIN chat_sessions c ON c.id=? AND c.document_id IS NULL
-	 WHERE m.id=? AND m.document_id IS NULL AND json_extract(m.body,'$.sessionId')=c.id
+	 ) FROM messages m JOIN chat_sessions c ON c.id=?
+	 WHERE m.id=? AND json_extract(m.body,'$.sessionId')=c.id
 	 AND json_extract(m.body,'$.role')='assistant' AND json_type(m.body,'$.workbenchReportDraft')='object'`,
 		sessionID, messageID).Scan(&raw, &superseded); err != nil {
 		return workbenchArtifactDetail{}, err
@@ -363,7 +363,7 @@ func saveCompletedWorkbenchArtifacts(ctx context.Context, tx *sql.Tx, chat *chat
 		}
 	}
 	if origin.AutomationID != "" {
-		refs := completedWorkbenchArtifactRefs(chat, message, message.Content)
+		refs := completedWorkbenchArtifactRefs(chat.replayHistory(chat.History), message, message.Content)
 		a := storedWorkbenchArtifact{workbenchArtifactDetail: newWorkbenchReport(message, origin, "automation", workbenchReportTitle(message.Content), message.Content, refs)}
 		return insertWorkbenchArtifact(ctx, tx, &a, true)
 	}
@@ -386,7 +386,7 @@ func newWorkbenchReport(message Message, origin workbenchArtifactOrigin, source,
 
 func insertWorkbenchArtifact(ctx context.Context, tx *sql.Tx, a *storedWorkbenchArtifact, snapshot bool) error {
 	if snapshot {
-		err := tx.QueryRowContext(ctx, "SELECT title FROM chat_sessions WHERE id=? AND document_id IS NULL", a.SessionID).Scan(&a.SessionTitle)
+		err := tx.QueryRowContext(ctx, "SELECT title FROM chat_sessions WHERE id=?", a.SessionID).Scan(&a.SessionTitle)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
@@ -453,7 +453,75 @@ func (r *workbenchArtifactRefs) selected() []LibraryResource {
 	return refs
 }
 
-func completedWorkbenchArtifactRefs(chat *chatInput, message Message, content string) []LibraryResource {
+func (report *workbenchReportDraft) collectResources(chat *chatInput, message Message) error {
+	history := chat.replayHistory(chat.History)
+	report.Resources = completedWorkbenchArtifactRefs(history, message, report.Content)
+	latest := latestReportMessage(history)
+	if chat.Agent == nil && latest < 0 {
+		return nil
+	}
+	sources, err := documentCitationSources(report.Content)
+	if err != nil || len(sources) == 0 {
+		return err
+	}
+	// Keep local IDs out of the session's R registry. A fresh read takes
+	// precedence over the same label in a previous document.
+	if chat.Agent != nil {
+		report.addDocumentSources(chat, sources)
+	}
+	if latest < 0 {
+		return nil
+	}
+	// Only the latest visible draft is supplied for revisions. Inherit only
+	// citations still present, never an older draft's unrelated S numbers.
+	missing := make(map[string]bool, len(sources))
+	for _, source := range sources {
+		missing[source] = true
+	}
+	for _, ref := range report.Resources {
+		delete(missing, ref.ID)
+	}
+	allowed := map[string]bool{}
+	for _, ref := range history[latest].WorkbenchReportDraft.Resources {
+		if !missing[ref.ID] {
+			continue
+		}
+		if _, checked := allowed[ref.DocumentID]; !checked {
+			doc, err := chat.server.Store.Document(ref.DocumentID)
+			allowed[ref.DocumentID] = err == nil && doc.DeletedAt == "" && chat.libraryDocumentInScope(doc)
+		}
+		if allowed[ref.DocumentID] {
+			report.Resources = append(report.Resources, ref)
+		}
+	}
+	return nil
+}
+
+func (report *workbenchReportDraft) addDocumentSources(chat *chatInput, sources []string) {
+	chat.Agent.visitCitations(report.Content, sources, func(source string, ev documentEvidence) {
+		var loc struct {
+			Type string `json:"type"`
+			Page int    `json:"page"`
+			Href string `json:"href"`
+		}
+		if json.Unmarshal(ev.Location, &loc) != nil {
+			return
+		}
+		var ref LibraryResource
+		if image := ev.PageImage; image != nil {
+			ref = libraryPassageResource(chat.DocumentID, chat.Title, "pdf", corpusResourcePrefix+"page:"+image.Revision, "", image.Page, image.Hash)
+		} else {
+			ref = libraryPassageResource(chat.DocumentID, chat.Title, loc.Type, corpusResourcePrefix+ev.BlockID, loc.Href, loc.Page, libraryContentHash(ev.Text))
+			if loc.Type == "epub" {
+				ref.Label = loc.Href
+			}
+		}
+		ref.ID = source
+		report.Resources = append(report.Resources, ref)
+	})
+}
+
+func completedWorkbenchArtifactRefs(history []Message, message Message, content string) []LibraryResource {
 	refs := newWorkbenchArtifactRefs(content)
 	add := func(tools []ToolActivity) {
 		for _, tool := range tools {
@@ -463,8 +531,8 @@ func completedWorkbenchArtifactRefs(chat *chatInput, message Message, content st
 		}
 	}
 	add(message.Tools)
-	for i := len(chat.History) - 1; refs.remaining > 0 && i >= 0; i-- {
-		if m := chat.History[i]; m.Role == "assistant" {
+	for i := len(history) - 1; refs.remaining > 0 && i >= 0; i-- {
+		if m := history[i]; m.Role == "assistant" {
 			add(m.Tools)
 		}
 	}

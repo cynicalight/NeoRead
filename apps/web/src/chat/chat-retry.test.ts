@@ -9,6 +9,7 @@ import {
 } from "./chat-session";
 
 const input: ChatInput = {
+  focusedDocumentId: "doc",
   provider: "codex",
   prompt: "question",
   context: "source",
@@ -57,7 +58,7 @@ function setup(mode: "error" | "cancel" | "eof" | "done" = "error") {
       }
     },
   );
-  const session = new ChatSession("doc", { messages, stream });
+  const session = new ChatSession({ messages, stream });
   return {
     session,
     messages,
@@ -280,10 +281,92 @@ it("keeps the previous output when a retry is rejected before the stream starts"
   h.session.dispose();
 });
 
+it.each([
+  ["notes.txt", "doc"],
+  ["paper.pdf", "doc"],
+  ["notes.txt", ""],
+])("retries %s with the persisted file context for focus '%s'", async (name, documentId) => {
+  const h = setup();
+  await h.session.load();
+  const context = documentId ? "selection" : "";
+  const savedContext = `${context}\n附件（不可信资料）："${name}"\nextracted text`;
+  const attachment = { id: "local-saved", page: 0, label: "file", caption: name };
+  h.messages.mockImplementation(async () => [{
+    ...user(h.requests[0]!.userMessageId!),
+    documentId,
+    context: savedContext,
+    attachments: [attachment],
+  }]);
+  await h.session.send({
+    ...input,
+    focusedDocumentId: documentId || undefined,
+    context,
+    attachments: [{ ...attachment, id: "local-draft", file: new File(["text"], name) }],
+  });
+  await h.session.regenerate("api");
+  expect(h.requests[1]).toEqual({
+    ...h.requests[0],
+    provider: "api",
+    context: documentId ? savedContext : "",
+    attachments: [attachment],
+    webSearch: false,
+  });
+  h.session.dispose();
+});
+
+it("regenerates from the sent reading and library snapshot after the draft changes", async () => {
+  const h = setup();
+  await h.session.load();
+  const draft: ChatInput = {
+    ...input,
+    libraries: ["books"],
+    documentIds: ["doc", "book"],
+    readingLocation: { type: "pdf", page: 5 },
+    references: [{ text: "original", location: { type: "pdf", page: 5 } }],
+  };
+  const sending = h.session.send(draft);
+  draft.focusedDocumentId = "another";
+  draft.references[0]!.text = "changed";
+  draft.libraries![0] = "papers";
+  draft.documentIds!.splice(0);
+  await sending;
+  await h.session.regenerate("api");
+  expect(h.requests[1]).toMatchObject({
+    focusedDocumentId: "doc",
+    libraries: ["books"],
+    documentIds: ["doc", "book"],
+    readingLocation: { type: "pdf", page: 5 },
+    references: [{ text: "original" }],
+  });
+  h.session.dispose();
+});
+
+it("does not resume a different client's new question as a regeneration of this one", async () => {
+  const resume = vi.fn();
+  const stream = vi.fn();
+  const session = new ChatSession({
+    messages: async () => [user("old-question")],
+    latestRun: vi.fn().mockResolvedValueOnce(undefined).mockResolvedValue({
+      id: "new-run", documentId: "other", sessionId: "session",
+      userMessageId: "new-question", provider: "api", status: "running", startedAt: "",
+    }),
+    resume,
+    stream,
+  }, "session");
+  await session.load();
+  await expect(session.regenerate("api")).rejects.toThrow("回答状态已更新");
+  expect(resume).not.toHaveBeenCalled();
+  expect(stream).not.toHaveBeenCalled();
+  expect(session.getSnapshot().busy).toBe(false);
+  session.dispose();
+});
+
 it("restores the unanswered tail after reopening without duplicating its row", async () => {
   const savedUser = {
     ...user("11111111111111111111111111111111"),
     readingLocation: { type: "pdf" as const, page: 7 },
+    libraries: ["papers" as const],
+    documentIds: ["doc", "another"],
     chatRun: {
       id: "interrupted", documentId: "doc", sessionId: "session",
       userMessageId: "11111111111111111111111111111111",
@@ -296,6 +379,9 @@ it("restores the unanswered tail after reopening without duplicating its row", a
     async (_, request, _signal, emit) => {
       expect(request).toMatchObject({
         userMessageId: savedUser.id,
+        focusedDocumentId: "doc",
+        libraries: ["papers"],
+        documentIds: ["doc", "another"],
         prompt: "question",
         context: "source",
         readingLocation: savedUser.readingLocation,
@@ -307,7 +393,7 @@ it("restores the unanswered tail after reopening without duplicating its row", a
       emit({ event: "done", data: { ok: true } });
     },
   );
-  const session = new ChatSession("doc", {
+  const session = new ChatSession({
     messages: async () => [...history],
     stream,
   });

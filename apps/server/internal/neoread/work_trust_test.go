@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-func TestReaderWorkPreferenceRequiresExplicitMode(t *testing.T) {
+func TestReaderHistoryDoesNotGainWorkPermissions(t *testing.T) {
 	for _, tc := range []struct{ history, want string }{
 		{"fresh", workDefault}, {"transcript", workReadOnly}, {"continuation", workReadOnly},
 	} {
@@ -29,16 +29,16 @@ func TestReaderWorkPreferenceRequiresExplicitMode(t *testing.T) {
 				}
 			}
 			session := decodeBody[[]ChatSession](t, workspaceRequest(t, s, "GET", workspaceDocChatsPath, "", 200))[0]
-			if session.Mode != "chat" || session.WorkDirectory != "" || session.WorkPermission != workReadOnly || session.WorkExtensions {
-				t.Fatal("reader activated Work implicitly", session)
+			if session.WorkDirectory != "" || session.WorkPermission != tc.want || session.WorkExtensions {
+				t.Fatal("unexpected initial permission", session)
 			}
 			path := workspaceDocChatsPath + "/" + session.ID
-			workspaceRequest(t, s, "PATCH", path, `{"workPermission":"default"}`, 400)
-			workspaceRequest(t, s, "PATCH", path, `{"workExtensions":true}`, 400)
+			workspaceRequest(t, s, "PATCH", path, `{"workPermission":"full-access","trustedDirectory":""}`, 409)
+			workspaceRequest(t, s, "PATCH", path, `{"workExtensions":true}`, 409)
 			folder := registerWorkspaceTest(t, s, t.TempDir())
-			work := jsonText(map[string]string{"mode": "work", "workspaceId": folder.ID})
+			work := jsonText(map[string]string{"workspaceId": folder.ID})
 			got := decodeBody[ChatSession](t, workspaceRequest(t, s, "PATCH", path, work, 200))
-			if got.Mode != "work" || got.WorkPermission != tc.want || got.WorkExtensions {
+			if got.WorkDirectory != folder.Directory || got.WorkPermission != tc.want || got.WorkExtensions {
 				t.Fatalf("expected %s without extensions: %+v", tc.want, got)
 			}
 		})
@@ -107,11 +107,7 @@ func TestWorkTrustDoesNotFollowFoldersOrLegacyPermissions(t *testing.T) {
 		check(workFullAccess, false)
 		patch(enable, 200)
 		for _, target := range []chatWorkspace{second, first} {
-			move := map[string]any{"workspaceId": target.ID}
-			if session.DocumentID != "" {
-				move["mode"] = "work"
-			}
-			patch(move, 200)
+			patch(map[string]any{"workspaceId": target.ID}, 200)
 			check(workReadOnly, false)
 		}
 	}
@@ -170,8 +166,8 @@ func TestWorkTrustPiCatalogAndChatRoundTrip(t *testing.T) {
 			http.Error(w, "declined", http.StatusBadRequest)
 			return
 		default:
-			if slices.Contains(names, "read") != (step.Load() == 8) {
-				t.Errorf("only read-only Work should expose file reads on this step: %v", names)
+			if !slices.Contains(names, "read") {
+				t.Errorf("read-only session omitted scoped file reads: %v", names)
 			}
 			for _, name := range []string{shell, "powershell", "edit", "write", "codemode"} {
 				if slices.Contains(names, name) {
@@ -193,9 +189,10 @@ func TestWorkTrustPiCatalogAndChatRoundTrip(t *testing.T) {
 		}
 		return record
 	}
-	send(id(), "completed") // Chat has no folder or native tools.
-	work := jsonText(map[string]string{"mode": "work", "workspaceId": folder.ID})
-	workspaceRequest(t, s, "PATCH", path, work, 200)
+	workspaceRequest(t, s, "PATCH", path, `{"workPermission":"read-only"}`, 200)
+	send(id(), "completed")
+	work := jsonText(map[string]string{"workspaceId": folder.ID})
+	workspaceRequest(t, s, "PATCH", path, jsonText(map[string]string{"workspaceId": folder.ID, "workPermission": workDefault}), 200)
 	send(id(), "completed") // Default exposes the same tools but asks before risky use.
 	workspaceRequest(t, s, "PATCH", path, jsonText(map[string]string{"workPermission": workFullAccess, "trustedDirectory": folder.Directory}), 200)
 	question := id()
@@ -218,12 +215,13 @@ func TestWorkTrustPiCatalogAndChatRoundTrip(t *testing.T) {
 	if got, err := os.ReadFile(external); err != nil || string(got) != "updated" {
 		t.Errorf("external write: %q, %v", got, err)
 	}
-	workspaceRequest(t, s, "PATCH", path, `{"mode":"chat"}`, 200)
+	other := registerWorkspaceTest(t, s, t.TempDir())
+	workspaceRequest(t, s, "PATCH", path, jsonText(map[string]string{"workspaceId": other.ID}), 200)
 	workspaceRequest(t, s, "POST", path+"/runs/"+failed.ID+"/continue", `{}`, 409)
 	send(question, "completed")
 	workspaceRequest(t, s, "PATCH", path, work, 200)
 	send(id(), "completed")
 	if step.Load() != 8 {
-		t.Fatalf("expected a Chat retry and read-only Work turn, got %d calls", step.Load())
+		t.Fatalf("expected a read-only retry and a turn after moving back, got %d calls", step.Load())
 	}
 }

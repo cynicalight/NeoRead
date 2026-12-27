@@ -9,6 +9,39 @@ import (
 	"time"
 )
 
+func TestHistoricalInstructionsMatchEachQuestionFocus(t *testing.T) {
+	s, _ := prepareConversationFixture(t)
+	session := createSessionTest(t, s)
+	questions := []Message{
+		{ID: id(), SessionID: session.ID, Role: "user", DocumentID: "doc"},
+		{ID: id(), SessionID: session.ID, Role: "user"},
+		{ID: id(), SessionID: session.ID, Role: "user", DocumentID: "doc"},
+	}
+	for i, focus := range []string{"doc", "", ""} {
+		run := ChatRun{ID: id(), SessionID: session.ID, UserMessageID: questions[i].ID, DocumentID: focus,
+			Status: "completed", Instructions: []chatRunInstruction{{ID: id(), Text: questions[i].ID, Status: instructionApplied}}}
+		if _, err := s.Store.DB.Exec("INSERT INTO chat_runs(id,session_id,body) VALUES(?,?,?)", run.ID, session.ID, jsonText(run)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	applied, err := s.Store.appliedChatInstructions(t.Context(), session.ID, questions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Store.attachChatRuns(t.Context(), session.ID, questions); err != nil {
+		t.Fatal(err)
+	}
+	for _, question := range questions[:2] {
+		instructions := applied[question.ID]
+		if len(instructions) != 1 || instructions[0] != question.ID || question.ChatRun == nil || question.ChatRun.DocumentID != question.DocumentID {
+			t.Fatalf("lost run or instructions on a focus change: %+v %v", question, instructions)
+		}
+	}
+	if questions[2].ChatRun != nil || len(applied[questions[2].ID]) != 0 {
+		t.Fatal("mismatched run document supplied historical instructions")
+	}
+}
+
 func TestManagedChatRebuildReplaysAppliedSteering(t *testing.T) {
 	for _, tc := range []struct{ name, path string }{
 		{"workbench_scope", workspaceGlobalChatsPath},

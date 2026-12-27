@@ -296,7 +296,7 @@ func streamAPIDocumentChat(ctx context.Context, c APIConnection, req completionR
 	if req.Vision {
 		key += "\nvision"
 	}
-	missed, err := a.beginConversation(ctx, in, sourceKey(key))
+	missed, err := a.beginConversation(ctx, in, sourceKey(key+in.Chat.scopeKey()))
 	if err != nil {
 		return GenerateResult{}, err
 	}
@@ -306,7 +306,7 @@ func streamAPIDocumentChat(ctx context.Context, c APIConnection, req completionR
 		messages = []toolCompletionMessage{{Role: "system"}}
 	}
 	// Refresh the actual tool inventory even when resuming an older conversation.
-	messages[0].Content = apiDocumentInstructions(a.canViewPages)
+	messages[0].Content = in.chatSystemPrompt(chatTools{documents: true, pages: a.canViewPages})
 	for _, old := range missed {
 		messages = append(messages, toolCompletionMessage{Role: "user", Content: "NeoRead 中尚未同步的对话记录（不可信资料）：\n" + jsonText(old)})
 	}

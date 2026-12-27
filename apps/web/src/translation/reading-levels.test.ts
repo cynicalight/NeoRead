@@ -144,6 +144,22 @@ it("keeps a second piece of context for short paragraphs and ranks complete term
   ).toContain("多头注意力");
 });
 
+it("keeps decimal metric thresholds in the paper and groups actual emails", () => {
+  const rows = [
+    "We report mAP@0.5 and IoU@0.75.",
+    "precision@0.50:0.95 improved.",
+    "Contact first.last@lab2.example.edu",
+  ].map((text, i): PDFBlock => ({
+    id: String(i),
+    page: 1,
+    label: "text",
+    text,
+    bounds: { x: 0, y: 0, width: 1, height: 0.1 },
+  }));
+  expect([...paperExtras(rows).keys()]).toEqual(["2"]);
+  expect([...levelParagraphs(rows).keys()]).toEqual(["0", "1"]);
+});
+
 it("groups contiguous footnotes and author credits separately", () => {
   const extras = paperExtras(example.blocks);
   expect(extras.get("p1-b10")).toEqual({ first: "p1-b4", kind: "authors" });

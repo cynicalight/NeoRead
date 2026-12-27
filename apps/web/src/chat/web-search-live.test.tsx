@@ -52,7 +52,6 @@ for (const provider of ["codex", "api"])
         let cancelled = false;
         const observed: string[] = [];
         session = new ChatSession(
-          user.documentId,
           {
             messages: async () => history,
             cancel: async () => {},
@@ -90,6 +89,7 @@ for (const provider of ["codex", "api"])
         try {
           await session.load();
           await session.send({
+            focusedDocumentId: user.documentId,
             provider,
             prompt: user.content,
             context: user.context ?? "",

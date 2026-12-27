@@ -23,6 +23,15 @@ function waitForReconnect(delay: number, signal: AbortSignal) {
   });
 }
 
+export function sameChatRun(run: ChatRun, current: ChatRun) {
+  return (
+    current.id === run.id &&
+    current.sessionId === run.sessionId &&
+    current.userMessageId === run.userMessageId &&
+    current.documentId === run.documentId
+  );
+}
+
 /** Reattach only; never starts generation. The server replays this attempt from event zero. */
 export async function watchRunWithReconnect(
   run: ChatRun,
@@ -78,13 +87,7 @@ export async function watchRunWithReconnect(
           continue;
         }
         signal.throwIfAborted();
-        if (
-          !current ||
-          current.id !== run.id ||
-          current.documentId !== run.documentId ||
-          current.sessionId !== run.sessionId ||
-          current.userMessageId !== run.userMessageId
-        )
+        if (!current || !sameChatRun(run, current))
           throw new ChatStreamError(
             t("回答状态已更新，请重新加载对话。"),
             "protocol",

@@ -73,7 +73,8 @@ export function paperExtras(blocks: PDFBlock[]) {
     string,
     { first: string; kind: "authors" | "footnotes" | "publication" }
   >();
-  const email = /@\s*[\w-]+(?:\.[\w-]+)+/;
+  // Metric cutoffs such as mAP@0.5 are body text, not email domains.
+  const email = /@\s*[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b/i;
   const title = blocks.findIndex((b) => b.label === "doc_title");
   const start = blocks.findIndex(
     (b) => b.label === "abstract" || b.label === "paragraph_title",

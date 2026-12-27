@@ -94,6 +94,54 @@ it("clips highlights to the visible reader, honors reduced motion, and cleans up
   hover.destroy();
   expect(layers()).toHaveLength(0);
 });
+it.each([false, true])(
+  "joins raised footnote markers to their own line (wrapped: %s)",
+  (wrap) => {
+    host.innerHTML = 'Word<button class="pdf-footnote-ref">5,6</button>.';
+    const marker = host.querySelector("button");
+    if (!marker) throw new Error("Missing footnote");
+    marker.getBoundingClientRect = () =>
+      new DOMRect(wrap ? 0 : 50.5, 28, 22, 14);
+    const ranges = Array.from(host.childNodes, (node) => {
+      const part = document.createRange();
+      part.selectNodeContents(node.firstChild ?? node);
+      return part;
+    });
+    vi.mocked(Range.prototype.getClientRects).mockImplementation(function (
+      this: Range,
+    ) {
+      return [
+        this.startContainer === host.firstChild
+          ? new DOMRect(0, wrap ? 3 : 30, 50.5, 17)
+          : new DOMRect(wrap ? 22 : 72.5, 30, 16, 17),
+      ] as unknown as DOMRectList;
+    });
+    hover.show("note", ranges);
+    const layer = layers()[0];
+    const line = layer?.lastElementChild;
+    if (!(layer instanceof HTMLElement && line instanceof HTMLElement))
+      throw new Error("Missing sentence highlight");
+    expect(layer.children).toHaveLength(wrap ? 2 : 1);
+    expect(parseFloat(layer.style.top) + parseFloat(line.style.top)).toBe(30);
+    expect(line.style.height).toBe("17px");
+    expect(line.style.width).toBe(wrap ? "38px" : "88.5px");
+  },
+);
+it("clips a long note to both its scroll viewport and the reader", () => {
+  host.innerHTML =
+    '<div class="pdf-footnote-panel"><div data-slot="scroll-area-viewport">note</div></div>';
+  const viewport = host.querySelector("[data-slot]")!;
+  viewport.getBoundingClientRect = () => new DOMRect(5, 20, 150, 120);
+  const note = document.createRange();
+  note.selectNodeContents(viewport);
+  vi.mocked(Range.prototype.getClientRects).mockReturnValue([
+    new DOMRect(10, 10, 120, 150),
+  ] as unknown as DOMRectList);
+  hover.show("note", [note]);
+  const layer = layers()[0] as HTMLElement;
+  expect(layer.style.top).toBe("20px");
+  expect(layer.style.height).toBe("80px");
+});
 it("blends each pane by its own paper and follows a page sampled during hover", () => {
   host.innerHTML =
     '<div class="pdf-container"><div class="page">original</div></div>' +

@@ -175,6 +175,11 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
 
   private move = (event: PointerEvent) => {
     const target = event.target instanceof Element ? event.target : null;
+    // Scrollable PDF notes own their toolbar outside the clipped viewport.
+    if (target?.closest(".pdf-footnote-panel")) {
+      if (this.hovered) this.clear();
+      return;
+    }
     if (target?.closest(blockActionTarget)) {
       clearTimeout(this.leaving);
       this.leaving = undefined;

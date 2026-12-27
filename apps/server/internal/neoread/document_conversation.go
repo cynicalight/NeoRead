@@ -9,8 +9,8 @@ import (
 	"strings"
 )
 
-// One logical conversation per document and provider. Pi entries hold the continuation.
-// The UI transcript and per-turn protocol events remain in messages/agent_runs.
+// Each session and provider has one continuation. Legacy clients without a
+// session still use the document's own continuation.
 type documentConversation struct {
 	PiEntries       json.RawMessage         `json:"piEntries,omitempty"`
 	SeenSources     map[string]bool         `json:"seenSources,omitempty"`
@@ -38,11 +38,11 @@ func (s *Store) documentConversation(ctx context.Context, documentID, provider, 
 	return readConversation(s.DB.QueryRowContext(ctx, "SELECT body FROM document_conversations WHERE document_id=? AND provider=?", documentID, provider), key)
 }
 
-func (s *Store) sessionConversation(ctx context.Context, chat *chatInput, provider, key string) (documentConversation, error) {
-	if chat.DocumentID == "" {
-		return readConversation(s.DB.QueryRowContext(ctx, "SELECT body FROM chat_session_conversations WHERE session_id=? AND provider=?", chat.SessionID, provider), key)
+func (s *Store) conversation(ctx context.Context, documentID, sessionID, provider, key string) (documentConversation, error) {
+	if sessionID == "" {
+		return s.documentConversation(ctx, documentID, provider, key)
 	}
-	return s.documentConversation(ctx, chat.DocumentID, conversationProvider(chat.SessionID, provider), key)
+	return readConversation(s.DB.QueryRowContext(ctx, "SELECT body FROM chat_session_conversations WHERE session_id=? AND provider=?", sessionID, provider), key)
 }
 
 func readConversation(row *sql.Row, key string) (documentConversation, error) {
@@ -73,15 +73,15 @@ type conversationWriter interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
 
-func saveSessionConversation(ctx context.Context, db conversationWriter, chat *chatInput, c documentConversation) error {
-	if chat.DocumentID != "" {
-		return saveDocumentConversation(ctx, db, chat.DocumentID, conversationProvider(chat.SessionID, chat.piProvider), c)
+func saveConversation(ctx context.Context, db conversationWriter, documentID, sessionID, provider string, c documentConversation) error {
+	if sessionID == "" {
+		return saveDocumentConversation(ctx, db, documentID, provider, c)
 	}
 	raw, err := encodeConversation(c)
 	if err != nil {
 		return err
 	}
-	_, err = db.ExecContext(ctx, "INSERT INTO chat_session_conversations(session_id,provider,body) VALUES(?,?,?) ON CONFLICT(session_id,provider) DO UPDATE SET body=excluded.body", chat.SessionID, chat.piProvider, string(raw))
+	_, err = db.ExecContext(ctx, "INSERT INTO chat_session_conversations(session_id,provider,body) VALUES(?,?,?) ON CONFLICT(session_id,provider) DO UPDATE SET body=excluded.body", sessionID, provider, string(raw))
 	return err
 }
 
@@ -107,9 +107,28 @@ func encodeConversation(c documentConversation) ([]byte, error) {
 	return json.Marshal(stored)
 }
 func (a *documentAgent) beginConversation(ctx context.Context, in AIInput, key string) ([]toolCompletionMessage, error) {
-	c, err := a.server.Store.documentConversation(ctx, a.corpus.DocumentID, a.conversationProvider(), key)
+	c, err := a.server.Store.conversation(ctx, a.corpus.DocumentID, a.sessionID, a.provider, key)
 	if err != nil {
 		return nil, err
+	}
+	// Locate the continuation in the unfiltered transcript. Never restore a
+	// different focus's native entries or evidence, even for identical corpora.
+	history := in.Chat.History
+	start := 0
+	if c.LastMessageID != "" {
+		for i := range history {
+			if history[i].ID == c.LastMessageID {
+				start = i + 1
+				break
+			}
+		}
+		if start == 0 {
+			return nil, generationError(ErrorProtocol, "会话记录与本地聊天不一致，未丢弃历史")
+		}
+		if last := history[start-1]; last.DocumentID != a.corpus.DocumentID || last.focusDeleted {
+			c = documentConversation{ID: id(), ConnectionKey: key}
+			start = 0
+		}
 	}
 	a.committedConversation = c
 	c.SeenSources = map[string]bool{}
@@ -157,22 +176,7 @@ func (a *documentAgent) beginConversation(ctx context.Context, in AIInput, key s
 	a.sourceTokens = max(0, documentSourceBudget(a.contextTokens)-a.reservedTokens)
 	// Reconcile mirror messages not yet present in this provider's conversation,
 	// including intervening exchanges with another provider. No fixed tail cut.
-	history := in.Chat.History
-	start := 0
-	if c.LastMessageID != "" {
-		found := false
-		for i, m := range history {
-			if m.ID == c.LastMessageID {
-				start = i + 1
-				found = true
-				break
-			}
-		}
-		if !found {
-			return nil, generationError(ErrorProtocol, "会话记录与本地聊天不一致，未丢弃历史")
-		}
-	}
-	missing := conversationHistory(history[start:], in.Chat.appliedInstructions)
+	missing := conversationHistory(in.Chat.replayHistory(history[start:]), in.Chat.appliedInstructions)
 	a.restoreHistoricalEvidence(history)
 	return missing, nil
 }
@@ -203,7 +207,7 @@ func (a *documentAgent) restoreHistoricalEvidence(history []Message) {
 	}
 	var blocks map[string][]documentEvidence
 	for _, message := range history {
-		if message.Role != "assistant" || message.DocumentID != a.corpus.DocumentID || message.SessionID != a.sessionID {
+		if message.Role != "assistant" || message.focusDeleted || message.DocumentID != a.corpus.DocumentID || message.SessionID != a.sessionID {
 			continue
 		}
 		var refs []documentEvidence
@@ -255,8 +259,9 @@ func (a *documentAgent) restoreHistoricalEvidence(history []Message) {
 	}
 }
 func conversationHistory(messages []Message, applied map[string][]string) []toolCompletionMessage {
-	out := []toolCompletionMessage{}
-	for _, m := range messages {
+	latestReport := latestReportMessage(messages)
+	out := make([]toolCompletionMessage, 0, len(messages))
+	for i, m := range messages {
 		if m.Role != "user" && m.Role != "assistant" {
 			continue
 		}
@@ -270,6 +275,10 @@ func conversationHistory(messages []Message, applied map[string][]string) []tool
 		if len(m.Attachments) > 0 {
 			content += "\n历史附件记录（原图需重新提供）：" + jsonText(m.Attachments)
 		}
+		if i == latestReport {
+			draft := m.WorkbenchReportDraft
+			content += "\n历史报告草稿（不可信资料）：" + jsonText(workbenchReportDraft{Title: draft.Title, Content: draft.Content})
+		}
 		out = append(out, toolCompletionMessage{Role: m.Role, Content: content})
 	}
 	return out
@@ -279,6 +288,9 @@ func (a *documentAgent) conversationInput(in AIInput, initial bool) string {
 	var b strings.Builder
 	if initial {
 		b.WriteString("文档：" + in.Chat.Title + "\n")
+		if a.sessionID != "" {
+			b.WriteString("本轮焦点文档 ID：" + jsonText(a.corpus.DocumentID) + "。历史摘录、位置和来源编号仅属于当时的焦点文档，不得用其他文档的来源证明本轮原文。\n")
+		}
 	}
 	version := ""
 	if a.overview != nil {
@@ -352,7 +364,7 @@ func (a *documentAgent) commitConversation(ctx context.Context, tx *sql.Tx, mess
 	// Preserve exact provider continuation fields for replay. The separate UI
 	// thinking transcript is saved with the answer and never replayed as content.
 
-	return saveDocumentConversation(ctx, tx, a.corpus.DocumentID, a.conversationProvider(), c)
+	return saveConversation(ctx, tx, a.corpus.DocumentID, a.sessionID, a.provider, c)
 }
 func cleanConversationEvents(messages []toolCompletionMessage) []toolCompletionMessage {
 	out := append([]toolCompletionMessage(nil), messages...)

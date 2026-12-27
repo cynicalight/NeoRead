@@ -113,13 +113,13 @@ func TestLibraryFolderToolsEnforceRunScope(t *testing.T) {
 		}
 	}
 	const plan = `{"library":"papers","create":["biology"]}`
-	call(&chatInput{server: s, SessionID: "document", DocumentID: "doc"}, libraryFolderPlanToolName, plan, "tool_not_allowed")
+	call(&chatInput{server: s, SessionID: "document", AutomationSession: true, DocumentID: "doc"}, libraryFolderPlanToolName, plan, "tool_not_allowed")
 	call(&chatInput{server: s, SessionID: "automation", AutomationID: "job"}, libraryFolderPlanToolName, plan, "tool_not_allowed")
 	chat := &chatInput{server: s, SessionID: "books", Libraries: []string{"books"}}
 	call(chat, libraryFolderPlanToolName, plan, "library_outside_scope")
 	call(chat, libraryFoldersToolName, `{"library":"papers"}`, "library_outside_scope")
 	const deletion = `{"library":"papers","deleteFolders":["biology"]}`
-	call(&chatInput{server: s, SessionID: "document", DocumentID: "doc"}, libraryDeletionPlanToolName, deletion, "tool_not_allowed")
+	call(&chatInput{server: s, SessionID: "document", AutomationSession: true, DocumentID: "doc"}, libraryDeletionPlanToolName, deletion, "tool_not_allowed")
 	call(&chatInput{server: s, SessionID: "automation", AutomationID: "job"}, libraryDeletionPlanToolName, deletion, "tool_not_allowed")
 	call(chat, libraryDeletionPlanToolName, deletion, "library_outside_scope")
 	manual := &chatInput{server: s, SessionID: "global"}

@@ -40,7 +40,7 @@ func (run *chatRun) beginReadSources(attempt string, corpus *documentCorpus) {
 	raw, _ := json.Marshal(chatReadSourcesEvent{RunID: run.record.ID, AttemptID: attempt, Keys: []string{}})
 	run.mu.Lock()
 	defer run.mu.Unlock()
-	if run.terminal != nil || run.settled {
+	if run.terminal != nil || run.settled || run.record.DocumentID != corpus.DocumentID {
 		return
 	}
 	run.readSources = &chatReadSources{scope: chatReadSourceScope{AttemptID: attempt, Revision: corpus.Revision, Fingerprint: corpus.Fingerprint}}
@@ -90,65 +90,65 @@ func (run *chatRun) readSource(attempt, source string) (chatReadSourceScope, cha
 // A completed attempt can still be clicked during transcript reconciliation.
 // Bind its saved evidence to the winning attempt of this managed run, not any
 // agent run that happens to have supplied the same numbered source.
-func (s *Store) completedReadSource(ctx context.Context, doc, session, run, attempt, source string) (chatReadSourceScope, chatReadSourceProof, bool) {
+func (s *Store) completedReadSource(ctx context.Context, session, run, attempt, source string) (string, chatReadSourceScope, chatReadSourceProof, bool) {
 	scope := chatReadSourceScope{AttemptID: attempt}
 	var proof chatReadSourceProof
-	err := s.DB.QueryRowContext(ctx, `SELECT
+	var documentID string
+	err := s.DB.QueryRowContext(ctx, `SELECT a.document_id,
 		json_extract(r.body, '$.readSourceScope.revision'), json_extract(r.body, '$.readSourceScope.fingerprint'),
 		json_extract(ev.value, '$.sourceId'), json_extract(ev.value, '$.blockId'), json_extract(ev.value, '$.contentHash')
 		FROM chat_runs r
-		JOIN chat_agent_runs a ON a.id = ? AND a.document_id = ?
+		JOIN chat_agent_runs a ON a.id = ? AND a.document_id = json_extract(r.body, '$.documentId')
+		JOIN messages m ON m.id = json_extract(a.body, '$.messageId') AND m.document_id = a.document_id
+			AND json_extract(m.body, '$.sessionId') = r.session_id
 		JOIN json_each(a.body, '$.evidence') ev
-		WHERE r.id = ? AND r.session_id = ?
+		WHERE r.id = ? AND r.session_id = ? AND json_extract(r.body, '$.sessionId') = r.session_id
 		AND r.id = (SELECT id FROM chat_runs WHERE session_id = ? ORDER BY rowid DESC LIMIT 1)
-		AND json_extract(r.body, '$.documentId') = a.document_id
+		AND json_extract(m.body, '$.role') = 'assistant'
 		AND json_extract(r.body, '$.status') = 'completed'
 		AND json_extract(r.body, '$.readSourceScope.attemptId') = a.id
 		AND json_extract(a.body, '$.status') = 'complete'
 		AND json_extract(ev.value, '$.pageImage') IS NULL
 		AND json_extract(ev.value, '$.corpusRevision') = json_extract(r.body, '$.readSourceScope.revision')
 		AND (json_extract(ev.value, '$.sourceId') = ? OR json_extract(ev.value, '$.blockId') = ?)
-		LIMIT 1`, attempt, doc, run, session, session, source, source).Scan(&scope.Revision, &scope.Fingerprint, &proof.sourceID, &proof.blockID, &proof.hash)
-	return scope, proof, err == nil
+		LIMIT 1`, attempt, run, session, session, source, source).Scan(&documentID, &scope.Revision, &scope.Fingerprint, &proof.sourceID, &proof.blockID, &proof.hash)
+	return documentID, scope, proof, err == nil
 }
 
 func (s *Server) sessionRunReadSource(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	ctx := r.Context()
-	docID, sessionID, runID := r.PathValue("id"), r.PathValue("session"), r.PathValue("run")
+	requestedDoc, sessionID, runID := r.PathValue("id"), r.PathValue("session"), r.PathValue("run")
 	attempt, source := r.PathValue("attempt"), r.PathValue("source")
 	reject := func(status int, reason, message string) {
 		s.diagnosticEvent(slog.LevelWarn, "chat.read_source_rejected", "requestId", requestID(ctx), "reasonCode", reason)
 		fail(w, status, message)
 	}
+	s.chatMu.Lock()
+	run := s.chatRuns[sessionID]
+	s.chatMu.Unlock()
+	var docID string
+	var scope chatReadSourceScope
+	var proof chatReadSourceProof
+	var ok bool
+	if run != nil {
+		if run.record.ID == runID && run.record.SessionID == sessionID {
+			docID = run.record.DocumentID
+			scope, proof, ok = run.readSource(attempt, source)
+		}
+	} else {
+		docID, scope, proof, ok = s.Store.completedReadSource(ctx, sessionID, runID, attempt, source)
+	}
+	if !ok || docID == "" || requestedDoc != "" && requestedDoc != docID {
+		reject(http.StatusNotFound, "unknown_read_source", "本轮原文引用不存在或已失效")
+		return
+	}
+
 	doc, err := s.Store.Document(docID)
 	if err != nil || doc.DeletedAt != "" {
 		reject(http.StatusNotFound, "document_unavailable", "文档已不可用")
 		return
 	}
-	if _, err = s.Store.chatSession(docID, sessionID); err != nil {
-		reject(http.StatusNotFound, "session_unavailable", "会话不存在")
-		return
-	}
-
-	s.chatMu.Lock()
-	run := s.chatRuns[sessionID]
-	s.chatMu.Unlock()
-	var scope chatReadSourceScope
-	var proof chatReadSourceProof
-	var ok bool
-	if run != nil {
-		if run.record.ID == runID && run.record.DocumentID == docID {
-			scope, proof, ok = run.readSource(attempt, source)
-		}
-	} else {
-		scope, proof, ok = s.Store.completedReadSource(ctx, docID, sessionID, runID, attempt, source)
-	}
-	if !ok {
-		reject(http.StatusNotFound, "unknown_read_source", "本轮原文引用不存在或已失效")
-		return
-	}
-
 	fingerprint, err := s.corpusFingerprint(doc)
 	if err != nil || fingerprint != scope.Fingerprint {
 		reject(http.StatusConflict, "corpus_fingerprint_changed", "原文版本已更新")
@@ -165,10 +165,11 @@ func (s *Server) sessionRunReadSource(w http.ResponseWriter, r *http.Request) {
 	var raw string
 	err = s.Store.DB.QueryRowContext(ctx, `SELECT COALESCE(json_extract(c.body, ?), '') FROM document_corpora c
 		JOIN documents d ON d.id = c.document_id AND d.deleted_at = ''
-		JOIN chat_sessions session ON session.id = ? AND session.document_id = d.id
+		JOIN chat_session_documents sd ON sd.session_id = ? AND sd.document_id = d.id
+		JOIN chat_runs r ON r.id = ? AND r.session_id = sd.session_id AND json_extract(r.body, '$.documentId') = d.id
 		WHERE c.document_id = ? AND c.revision = ? AND c.fingerprint = ?
-		AND ? = (SELECT id FROM chat_runs WHERE session_id = session.id ORDER BY rowid DESC LIMIT 1)`,
-		"$.passages["+strconv.Itoa(index-1)+"]", sessionID, docID, scope.Revision, fingerprint, runID).Scan(&raw)
+		AND r.rowid = (SELECT max(rowid) FROM chat_runs WHERE session_id = sd.session_id)`,
+		"$.passages["+strconv.Itoa(index-1)+"]", sessionID, runID, docID, scope.Revision, fingerprint).Scan(&raw)
 	var passage documentPassage
 	if err != nil || json.Unmarshal([]byte(raw), &passage) != nil || passage.ID != proof.blockID || sourceKey(passage.Text) != proof.hash || len(passage.Location) == 0 {
 		reject(http.StatusConflict, "corpus_passage_changed", "原文引用位置已失效")
