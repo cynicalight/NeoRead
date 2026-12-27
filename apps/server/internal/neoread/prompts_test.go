@@ -38,6 +38,21 @@ func TestChatInstructionsRespectToolBoundaries(t *testing.T) {
 	}
 }
 
+func TestDocumentReadingPromptGuidance(t *testing.T) {
+	reader := AIInput{Chat: &chatInput{Agent: &documentAgent{}}}
+	for _, system := range []string{reader.chatSystemPrompt(chatTools{documents: true}), reader.chatSystemPrompt(chatTools{documents: true, pages: true})} {
+		for _, want := range []string{
+			"不要为了重复确认再次调用 search_document 或 read_passage",
+			"引用 read_passage 或 read_pdf_pages 返回的来源时",
+			"切勿在正文中写出不带方括号的内部编号",
+		} {
+			if !strings.Contains(system, want) {
+				t.Errorf("document system prompt missing %q", want)
+			}
+		}
+	}
+}
+
 // Inspect instructions at the provider boundary, for text and image requests.
 func TestAPISystemPrompt(t *testing.T) {
 	for _, vision := range []bool{false, true} {
