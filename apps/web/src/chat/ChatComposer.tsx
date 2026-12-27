@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode, type RefObject } from "react";
-import { ArrowUp, AtSign, Square } from "lucide-react";
+import { ArrowUp, AtSign, CornerDownRight, Square, X } from "lucide-react";
 import type { Document, DocumentChatSession, WorkPermission } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { t } from "../i18n";
@@ -58,6 +58,28 @@ export function ChatComposer({
       <div className="max-h-[26vh] space-y-1 overflow-y-auto [scrollbar-width:none]">
         {tooManyFiles && <p role="alert" className="text-xs text-destructive">{t("每次最多添加 4 个附件。")}</p>}
         {reader?.selections}
+        {draft.answerQuote && (
+          <div className="quote-chips">
+            <div className="live-quote-chip" data-live-quote="answer">
+              <div className="live-quote-head">
+                <CornerDownRight size={13} aria-hidden="true" />
+                <em className="quote-chip-label">{t("引用回答")}</em>
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  className="size-5 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+                  aria-label={t("移除回答引用")}
+                  onClick={() => onChange({ ...draft, answerQuote: undefined })}
+                >
+                  <X />
+                </Button>
+              </div>
+              <span className="live-quote-text" title={draft.answerQuote}>
+                {draft.answerQuote}
+              </span>
+            </div>
+          </div>
+        )}
         <ChatFileList items={files} remove={busy ? undefined : (id) => onChange({
           ...draft, files: files.filter((item) => item.id !== id),
         })} />
@@ -86,7 +108,7 @@ export function ChatComposer({
             else if (sendable) onSend();
           }}
         />
-        {suggestion && !draft.skill && !draft.prompt && (
+        {suggestion && !draft.skill && !draft.prompt && !draft.answerQuote && (
           // The textarea keeps the text as its placeholder for assistive
           // technology; this copy only draws it so it can fade between turns.
           <span

@@ -6,6 +6,8 @@ import {
   Fragment,
   lazy,
   Suspense,
+  useEffect,
+  useRef,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
@@ -43,6 +45,7 @@ const MessageMarkdown = lazy(() =>
   })),
 );
 import { useChatScroll } from "./useChatScroll";
+import { extractAssistantSelection } from "./answer-selection";
 import { ChatRail } from "./rail/ChatRail";
 export type ChatRow = {
   key: string;
@@ -189,6 +192,7 @@ export function AssistantPanel({
   onRegenerate,
   regenerateDisabled = false,
   answerAnnotation,
+  onSelectAnswer,
   renderAnswer = (_message, content) => content,
   renderPendingAnswer = (_answer, content) => content,
 }: {
@@ -203,6 +207,8 @@ export function AssistantPanel({
     question: Message,
     answer: { id: string; content: string },
   ) => { saved: boolean; busy?: boolean; onClick: () => void } | undefined;
+  /** Syncs highlighted assistant answer prose to the composer without extra clicks. */
+  onSelectAnswer?: (text: string | null) => void;
   renderAnswer?: (message: Message, content: ReactNode) => ReactNode;
   /**
    * Wraps the current unsaved answer from its first render until it is saved,
@@ -215,7 +221,61 @@ export function AssistantPanel({
 }) {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const showUsage = useReaderStore((s) => s.theme.showAgentTokenUsage === true);
+  const onSelectAnswerRef = useRef(onSelectAnswer);
+  onSelectAnswerRef.current = onSelectAnswer;
   const scroll = useChatScroll(state.pending?.key, session);
+  useEffect(() => {
+    const container = scroll.contentRef.current;
+    if (!container || !onSelectAnswer) return;
+    let tracking: "body" | "blank" | null = null;
+    const capture = () => {
+      const selected = extractAssistantSelection(
+        container,
+        window.getSelection(),
+      );
+      onSelectAnswerRef.current?.(selected);
+    };
+    const onMouseDown = (event: MouseEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (
+        !target ||
+        target.closest(
+          'button, a, input, textarea, [role="toolbar"], .answer-actions',
+        )
+      ) {
+        tracking = null;
+        return;
+      }
+      tracking = target.closest(".chat-answer-body") ? "body" : "blank";
+    };
+    const onMouseUp = () => {
+      if (!tracking) return;
+      const origin = tracking;
+      tracking = null;
+      if (origin === "body") {
+        capture();
+      } else if (window.getSelection()?.isCollapsed !== false) {
+        onSelectAnswerRef.current?.(null);
+      }
+    };
+    const onDoubleClick = (event: MouseEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest(".chat-answer-body")) capture();
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.shiftKey) capture();
+    };
+    container.addEventListener("mousedown", onMouseDown);
+    container.addEventListener("dblclick", onDoubleClick);
+    container.addEventListener("keyup", onKeyUp);
+    document.addEventListener("mouseup", onMouseUp);
+    return () => {
+      container.removeEventListener("mousedown", onMouseDown);
+      container.removeEventListener("dblclick", onDoubleClick);
+      container.removeEventListener("keyup", onKeyUp);
+      document.removeEventListener("mouseup", onMouseUp);
+    };
+  }, [scroll.contentRef, onSelectAnswer]);
   const rows = chatRows(state);
   const pending = state.pending;
   const retryAction = chatRetryAction(state);
@@ -423,11 +483,15 @@ export function AssistantPanel({
                 )}
                 {assistant ? (
                   message ? (
-                    renderAnswer(message, markdown(content))
+                    <div className="chat-answer-body">
+                      {renderAnswer(message, markdown(content))}
+                    </div>
                   ) : answer && answer === pending ? (
-                    renderPendingAnswer(answer, markdown(content))
+                    <div className="chat-answer-body">
+                      {renderPendingAnswer(answer, markdown(content))}
+                    </div>
                   ) : answer || (stoppedOutput && content) ? (
-                    markdown(content)
+                    <div className="chat-answer-body">{markdown(content)}</div>
                   ) : null
                 ) : (
                   <UserMessageBubble
@@ -516,12 +580,15 @@ export function AssistantPanel({
                                 : undefined
                             }
                           />
-                          {text.trim() &&
-                            (message
-                              ? renderAnswer(message, markdown(text))
-                              : answer && answer === pending
-                                ? renderPendingAnswer(answer, markdown(text))
-                                : markdown(text))}
+                          {text.trim() && (
+                            <div className="chat-answer-body">
+                              {message
+                                ? renderAnswer(message, markdown(text))
+                                : answer && answer === pending
+                                  ? renderPendingAnswer(answer, markdown(text))
+                                  : markdown(text)}
+                            </div>
+                          )}
                         </div>
                       ) : null}
                       <InstructionBubble instruction={instruction} />

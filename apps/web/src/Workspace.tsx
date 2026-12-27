@@ -2,6 +2,11 @@ import { CustomPrompts } from "./chat/CustomPrompts";
 import { useAnnotationUpdates } from "./useAnnotationUpdates";
 import { prepareEPUBImage } from "./readers/epub-image-raster";
 import { clearSentText, sendChatInstruction, startChatTurn } from "./chat/send-turn";
+import {
+  formatPromptWithAnswerQuote,
+  mergeLiveReaderQuote,
+  sameReaderQuote,
+} from "./chat/answer-selection";
 import { NavigationTree } from "./NavigationTree";
 import { isOutlineBookmark } from "./navigation-model";
 import { loadNavigation, useDocumentNavigation } from "./navigation-state";
@@ -347,6 +352,8 @@ export function Workspace({
   const [translationSelection, setTranslationSelection] =
     useState<ReaderSelection | null>(null);
   const [selection, setSelection] = useState<ReaderSelection | null>(null);
+  const [liveQuote, setLiveQuote] = useState<ReaderSelection | null>(null);
+  const pointerInChat = useRef(false);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const navigation = useDocumentNavigation(doc.id);
   useEffect(() => loadNavigation(doc.id), [doc.id]);
@@ -1073,6 +1080,25 @@ export function Workspace({
     window.addEventListener("keydown", toolKey, true);
     return () => window.removeEventListener("keydown", toolKey, true);
   }, [active, annotationTool]);
+  useEffect(() => {
+    const mark = (event: Event) => {
+      const target = event.target instanceof Node ? event.target : null;
+      pointerInChat.current = Boolean(
+        target &&
+          (chatHost.current?.contains(target) ||
+            (target instanceof Element &&
+              target.closest(
+                '[data-slot="popover-content"], [data-slot="dialog-content"]',
+              ))),
+      );
+    };
+    document.addEventListener("pointerdown", mark, true);
+    document.addEventListener("mousedown", mark, true);
+    return () => {
+      document.removeEventListener("pointerdown", mark, true);
+      document.removeEventListener("mousedown", mark, true);
+    };
+  }, []);
   const selectText = (next: ReaderSelection | null) => {
     if (
       next &&
@@ -1096,6 +1122,12 @@ export function Workspace({
     if (next) {
       setHoveredAnnotation(null);
       setTranslationSelection(null);
+      setLiveQuote(next);
+    } else if (
+      !pointerInChat.current &&
+      !chatHost.current?.contains(document.activeElement)
+    ) {
+      setLiveQuote(null);
     }
     setSelection(next);
     if (!next) setContextAnchor(null);
@@ -1384,6 +1416,7 @@ export function Workspace({
     if (selection) {
       addQuoteItem(selection);
       setSelection(null);
+      setLiveQuote(null);
       requestAnimationFrame(() => composeInput.current?.focus());
     }
   };
@@ -1400,6 +1433,10 @@ export function Workspace({
       return;
     }
     const fromComposer = explicitQuestion === undefined;
+    const activeLiveQuote = fromComposer && !useSection ? liveQuote : null;
+    const effectiveSelected = activeLiveQuote
+      ? mergeLiveReaderQuote(selected, activeLiveQuote)
+      : selected;
     setPreparing(true);
     setRight(true);
     setRightTab("ai");
@@ -1407,7 +1444,7 @@ export function Workspace({
     abort.current = controller;
     const serial = ++sendSerial.current;
     try {
-      const captured = await readingContext(adapter, selected, useSection, attachments.length > 0);
+      const captured = await readingContext(adapter, effectiveSelected, useSection, attachments.length > 0);
       const turn = await startChatTurn({
         draft: fromComposer ? draft : { prompt: explicitQuestion },
         provider,
@@ -1421,6 +1458,9 @@ export function Workspace({
       abort.current = null;
       setPreparing(false);
       if (fromComposer) {
+        if (activeLiveQuote) {
+          setLiveQuote((current) => (current === activeLiveQuote ? null : current));
+        }
         setDrafts((previous) => ({
           ...previous,
           [id]: clearSentText(previous[id] ?? initialDraft, draft),
@@ -1451,12 +1491,17 @@ export function Workspace({
     }
   };
   /** The reader's one-click "问 AI": asks about one passage, ignoring the draft. */
-  const askAboutText = (quote: ReaderSelection) =>
+  const askAboutText = (quote: ReaderSelection) => {
+    setLiveQuote((current) =>
+      current && sameReaderQuote(current, quote) ? null : current,
+    );
     void send(t("解释一下这段内容。"), [quote]);
+  };
   const sendInstruction = async () => {
     const requests = instructionRequests.current;
     if (!canSteer || requests.has(composerKey)) return;
-    const sent = await sendChatInstruction(session, prompt, (pending) => {
+    const instruction = formatPromptWithAnswerQuote(prompt, draft.answerQuote);
+    const sent = await sendChatInstruction(session, instruction, (pending) => {
       if (pending) requests.add(composerKey);
       else requests.delete(composerKey);
       setPendingInstructions(new Set(requests));
@@ -1465,7 +1510,17 @@ export function Workspace({
     setDrafts((previous) => {
       const value = previous[composerKey];
       return value?.prompt === prompt
-        ? { ...previous, [composerKey]: { ...value, prompt: "" } }
+        ? {
+            ...previous,
+            [composerKey]: {
+              ...value,
+              prompt: "",
+              answerQuote:
+                value.answerQuote === draft.answerQuote
+                  ? undefined
+                  : value.answerQuote,
+            },
+          }
         : previous;
     });
   };
@@ -1749,6 +1804,7 @@ export function Workspace({
     if (active) return;
     adapter?.clearSelection();
     setSelection(null);
+    setLiveQuote(null);
     setTranslationSelection(null);
     setLinkPreview(null);
     setAnnotationTarget(null);
@@ -1930,6 +1986,9 @@ export function Workspace({
         onRegenerate={() => void regenerate()}
         regenerateDisabled={aiModelSaving || sending || scheduledRun}
         answerAnnotation={answerAnnotation}
+        onSelectAnswer={(answerQuote) =>
+          changeDraft({ answerQuote: answerQuote ?? undefined })
+        }
         empty={
           <div className="chat-empty">
             <Button
@@ -2007,6 +2066,29 @@ export function Workspace({
                   ))}
                 </div>
               )}
+              {liveQuote &&
+                !quotes.some((item) => sameReaderQuote(item, liveQuote)) && (
+                  <div className="quote-chips">
+                    <div className="live-quote-chip" data-live-quote="reader">
+                      <div className="live-quote-head">
+                        <Quote size={13} aria-hidden="true" />
+                        <em className="quote-chip-label">{t("当前选区")}</em>
+                        <Button
+                          size="icon-xs"
+                          variant="ghost"
+                          className="size-5 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+                          aria-label={t("移除当前选区")}
+                          onClick={() => setLiveQuote(null)}
+                        >
+                          <X />
+                        </Button>
+                      </div>
+                      <span className="live-quote-text" title={liveQuote.text}>
+                        {liveQuote.text}
+                      </span>
+                    </div>
+                  </div>
+                )}
               {!!images.length && (
                 <ChatFigures documentId={doc.id} items={images} onPreview={setPreviewImage}
                   onRemove={(id) => changeDraft({ images: images.filter((item) => item.id !== id) })} />

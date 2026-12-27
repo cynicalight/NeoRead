@@ -71,6 +71,7 @@ import { ChatContext } from "../chat/ChatContext";
 import type { ChatSnapshot } from "../chat/chat-session";
 import { getChatSession, notifyChatSessionsChanged, subscribeChatSessions } from "../chat/session-registry";
 import { clearSentText, sendChatInstruction, startChatTurn } from "../chat/send-turn";
+import { formatPromptWithAnswerQuote } from "../chat/answer-selection";
 import { WorkspaceTrustDialog } from "../chat/WorkspacePermissionPicker";
 import { SidebarAppActions } from "../SidebarAppActions";
 import { LibrarySidebarResizer } from "../LibrarySidebarResizer";
@@ -632,7 +633,8 @@ export function LiveWorkbench({
   };
   const sendInstruction = async () => {
     if (!session || composerStore.getState().instructionRequests.has(draftKey)) return;
-    const sent = await sendChatInstruction(session, draft.prompt, (pending) => {
+    const instruction = formatPromptWithAnswerQuote(draft.prompt, draft.answerQuote);
+    const sent = await sendChatInstruction(session, instruction, (pending) => {
       composerStore.setState(({ instructionRequests }) => {
         const next = new Set(instructionRequests);
         if (pending) next.add(draftKey);
@@ -644,7 +646,19 @@ export function LiveWorkbench({
     composerStore.setState((state) => {
       const latest = state.drafts[draftKey];
       return latest?.prompt === draft.prompt
-        ? { drafts: { ...state.drafts, [draftKey]: { ...latest, prompt: "" } } }
+        ? {
+            drafts: {
+              ...state.drafts,
+              [draftKey]: {
+                ...latest,
+                prompt: "",
+                answerQuote:
+                  latest.answerQuote === draft.answerQuote
+                    ? undefined
+                    : latest.answerQuote,
+              },
+            },
+          }
         : state;
     });
   };
@@ -1184,6 +1198,20 @@ export function LiveWorkbench({
                   sessionRuns={sessionRuns}
                   onOpenArtifact={openArtifact}
                   onOpenRun={openAutomationRun}
+                  onSelectAnswer={(answerQuote) =>
+                    composerStore.setState(({ drafts }) => {
+                      const latest = drafts[draftKey] ?? defaultDraft;
+                      return {
+                        drafts: {
+                          ...drafts,
+                          [draftKey]: {
+                            ...latest,
+                            answerQuote: answerQuote ?? undefined,
+                          },
+                        },
+                      };
+                    })
+                  }
                   regenerateDisabled={!provider || busy || aiModelSaving || scheduledRun}
                   onRegenerate={() =>
                     void session

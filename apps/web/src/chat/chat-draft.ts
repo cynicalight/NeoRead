@@ -7,6 +7,7 @@ export interface ChatDraft {
   files?: ChatFile[];
   prompt: string;
   skill?: string;
+  answerQuote?: string;
 }
 
 export function matchingDocuments(documents: Document[], query: string) {
