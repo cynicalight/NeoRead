@@ -306,11 +306,13 @@ it("protects the whole window until handoff, then only the visible splash", asyn
   });
   veil.dispatchEvent(press);
   expect(press.defaultPrevented).toBe(true);
-  animations[1].resolve();
+  const [shrink, fade] = animations;
+  if (!shrink || !fade) throw new Error("Expected both startup animations");
+  fade.resolve();
   await Promise.resolve();
   expect(mark.style.pointerEvents).toBe("none");
   expect(veil.style.pointerEvents).toBe("auto");
-  animations[0].resolve();
+  shrink.resolve();
   await pending;
   assertClean();
 });
