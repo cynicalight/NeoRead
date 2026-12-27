@@ -24,6 +24,7 @@ import { CoverOverview, useOverviewJobs } from "./DocumentOverview";
 import { CoverProcessing } from "./ProcessingStatus";
 import { toggleDocumentSelection, trashWithUndo } from "./library-actions";
 import { BookCoverImage } from "./book-cover";
+import { BookGrid } from "./BookGrid";
 import { BookMenuItems } from "./BookMenu";
 import { ExportDocumentDialog } from "./ExportDocumentDialog";
 import { DocumentBatchBar } from "./DocumentBatchBar";
@@ -225,15 +226,24 @@ export function LibraryDocuments({
             onTrash={removeSelected}
           />,
         )}
-      <div
-        className={`book-grid ${libraryView === "list" ? "book-list" : ""}`}
-        data-bilingual-titles={showBilingualTitles || undefined}
+      <BookGrid
+        documents={documents}
+        view={libraryView}
+        bilingual={showBilingualTitles}
       >
-        {documents.map((doc, i) => (
-          <ContextMenu key={doc.id}>
+        {(doc, i, windowed, setMenu) => (
+          <ContextMenu
+            key={doc.id}
+            onOpenChange={
+              windowed ? (open) => setMenu(open ? doc.id : null) : undefined
+            }
+          >
             <ContextMenuTrigger
               render={<article />}
               className="book-card"
+              data-book-id={windowed ? doc.id : undefined}
+              aria-posinset={windowed ? i + 1 : undefined}
+              aria-setsize={windowed ? documents.length : undefined}
               data-selected={selecting && selected.has(doc.id)}
               data-active={
                 !selecting &&
@@ -458,8 +468,8 @@ export function LibraryDocuments({
               )}
             </ContextMenuContent>
           </ContextMenu>
-        ))}
-      </div>
+        )}
+      </BookGrid>
       {exportDocuments && (
         <ExportDocumentDialog
           key={exportDocuments.map((doc) => doc.id).join()}

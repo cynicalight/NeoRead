@@ -115,6 +115,68 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   withDetail = false;
 });
+it("bounds card mounts while scrolling and selects across unmounted rows", async () => {
+  const books = Array.from({ length: 3000 }, (_, i) => ({
+    ...docs[0]!,
+    id: String(i),
+    title: `Book ${i}`,
+  }));
+  host.className = "book-list-pane";
+  Object.defineProperty(host, "clientHeight", { value: 600 });
+  const rect = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      return new DOMRect(0, this === host ? 0 : -host.scrollTop, 800, 180);
+    });
+  try {
+    const grid = host.querySelector<HTMLElement>(".book-grid")!;
+    grid.style.gridTemplateColumns = "800px";
+    grid.style.rowGap = "20px";
+    await act(async () => useReaderStore.setState({ documents: books }));
+    const cards = () => host.querySelectorAll("article");
+    const card = (i: number) =>
+      host.querySelector<HTMLElement>(`article[aria-label="Book ${i}"]`)!;
+    expect(cards().length).toBeLessThan(20);
+    expect(card(2)).toBeTruthy();
+    await act(async () => button("批量").click());
+    expect(host.querySelectorAll("article [role=checkbox]").length).toBe(
+      cards().length,
+    );
+    await act(async () => card(1).click());
+    await act(async () => card(2).focus());
+    await act(async () => {
+      host.scrollTop = 400000;
+      host.dispatchEvent(new Event("scroll"));
+    });
+    expect(cards().length).toBeLessThan(20);
+    expect(document.activeElement).toBe(card(2));
+    expect(card(3)).toBeTruthy();
+    expect(card(500)).toBeNull();
+    expect(card(2000).getAttribute("aria-posinset")).toBe("2001");
+    expect(card(2000).getAttribute("aria-setsize")).toBe("3000");
+    await act(async () => {
+      card(2000).dispatchEvent(
+        new MouseEvent("click", { bubbles: true, shiftKey: true }),
+      );
+    });
+    expect(host.textContent).toContain("已选 2000 份");
+    await act(async () => {
+      card(2000).dispatchEvent(
+        new KeyboardEvent("keydown", {
+          bubbles: true,
+          key: "a",
+          ctrlKey: true,
+        }),
+      );
+    });
+    expect(host.textContent).toContain("已选 3000 份");
+    expect(cards().length).toBeLessThan(20);
+    expect(card(2999).dataset.selected).toBe("true");
+  } finally {
+    rect.mockRestore();
+  }
+});
+
 it("applies the existing author preference to books immediately", async () => {
   await act(async () => {
     useReaderStore.setState({
