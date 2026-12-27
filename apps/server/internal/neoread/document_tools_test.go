@@ -105,6 +105,65 @@ func TestDocumentToolsScopeBudgetsAndInvalidation(t *testing.T) {
 		t.Fatal("stale corpus accepted", e)
 	}
 }
+func TestPassageDeletionAfterUpgrade(t *testing.T) {
+	s, a := originalDocumentFixture(t)
+	db := s.Store.DB
+	// Simulate a library written before the lookup index existed.
+	if _, err := db.Exec(`DROP INDEX IF EXISTS passage_document;
+		INSERT INTO document_passages_fts VALUES('other','v1','other-block','cobalt');
+		INSERT INTO document_passages_fts VALUES('doc','old','stale','obsolete')`); err != nil {
+		t.Fatal(err)
+	}
+	hits := func() string {
+		t.Helper()
+		var blocks string
+		if err := db.QueryRow(`SELECT group_concat(block_id) FROM (
+			SELECT block_id FROM document_passages_fts WHERE document_id='doc' AND revision=?
+			AND document_passages_fts MATCH 'cobalt' ORDER BY bm25(document_passages_fts),rowid)`, a.corpus.Revision).Scan(&blocks); err != nil {
+			t.Fatal(err)
+		}
+		return blocks
+	}
+	before := hits()
+	store, err := OpenStore(s.Store.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.DB.Close()
+	db = store.DB
+	if got := hits(); got != before {
+		t.Fatalf("upgrade changed ranked hits: %q vs %q", got, before)
+	}
+	if _, err = db.Exec(`DELETE FROM document_corpora WHERE document_id='doc';
+		CREATE TRIGGER fail_save BEFORE INSERT ON document_corpora BEGIN SELECT RAISE(ABORT,'fail save'); END`); err != nil {
+		t.Fatal(err)
+	}
+	reopened := NewServer(store, "test-secret", "")
+	if _, err = reopened.documentCorpus(t.Context(), "doc", nil); err == nil || !strings.Contains(err.Error(), "fail save") {
+		t.Fatalf("expected failed rebuild: %v", err)
+	}
+	check := func(stale int) {
+		t.Helper()
+		var old, other int
+		if err := db.QueryRow(`SELECT count(*) FILTER (WHERE document_id='doc' AND block_id='stale'),
+			count(*) FILTER (WHERE document_id='other' AND block_id='other-block')
+			FROM document_passages_fts WHERE document_passages_fts MATCH 'obsolete OR cobalt'`).Scan(&old, &other); err != nil {
+			t.Fatal(err)
+		}
+		if old != stale || other != 1 || hits() != before {
+			t.Fatalf("stale=%d other=%d hits=%q, want %d, 1, %q", old, other, hits(), stale, before)
+		}
+	}
+	check(1)
+	if _, err = db.Exec(`DROP TRIGGER fail_save`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = reopened.documentCorpus(t.Context(), "doc", nil); err != nil {
+		t.Fatal(err)
+	}
+	check(0)
+}
+
 func TestDocumentToolsDeletionCancelsAndCleansFTS(t *testing.T) {
 	s, a := originalDocumentFixture(t)
 	ctx, finish, e := s.beginDocumentTask(context.Background(), "doc")
