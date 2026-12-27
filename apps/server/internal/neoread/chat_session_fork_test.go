@@ -63,7 +63,7 @@ func TestForkWorkbenchChatSessionCopiesCompletedPrefix(t *testing.T) {
 	fork := decodeBody[ChatSession](t, workspaceRequest(t, s, "POST", path+"/fork", "", 201))
 	if fork.ID == "" || fork.ID == source.ID || fork.DocumentID != "" || fork.Title != strings.Repeat("会", 76)+"（分叉）" ||
 		fork.Provider != source.Provider || fork.WorkDirectory != workspace.Directory || fork.WorkPermission != workWorkspaceWrite ||
-		fork.Pinned || fork.Archived || fork.Automation || fork.LatestRun != nil {
+		fork.Pinned || fork.Archived || fork.Automation || !fork.HasMessages || fork.LatestRun != nil {
 		t.Fatalf("unexpected fork metadata: %+v", fork)
 	}
 	if saved, err := s.Store.chatSession("", fork.ID); err != nil || !reflect.DeepEqual(saved, fork) {
@@ -110,6 +110,7 @@ func TestForkWorkbenchChatSessionCopiesCompletedPrefix(t *testing.T) {
 		t.Fatalf("fork retained source execution or provenance: count=%d, err=%v", inherited, err)
 	}
 	source.Automation = true
+	source.HasMessages = true
 	if saved, err := s.Store.chatSession("", source.ID); err != nil || !reflect.DeepEqual(saved, source) {
 		t.Fatal("fork changed source metadata", saved, err)
 	}

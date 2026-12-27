@@ -26,6 +26,7 @@ type ChatSession struct {
 	Pinned             bool     `json:"pinned,omitempty"`
 	Archived           bool     `json:"archived,omitempty"`
 	Automation         bool     `json:"automation,omitempty"`
+	HasMessages        bool     `json:"hasMessages"`
 	LatestRun          *ChatRun `json:"latestRun,omitempty"`
 }
 
@@ -138,10 +139,13 @@ const chatSessionTitleLimit = 80
 // Missing permissions remain read-only. Full access requires a bound directory.
 const chatSessionPermission = `CASE WHEN COALESCE(w.directory,'')='' AND p.permission='full-access'
 	THEN 'read-only' ELSE COALESCE(p.permission,'read-only') END`
+
+// Unary + removes the TEXT affinity of c.id so SQLite can seek messages_by_session.
 const chatSessionColumns = `SELECT c.id,COALESCE(c.document_id,''),c.title,c.provider,c.created_at,c.updated_at,COALESCE(w.directory,''),` +
 	chatSessionPermission + `,
 	COALESCE(w.directory<>'' AND p.permission='full-access' AND p.work_extensions,0),COALESCE(b.pinned,0),COALESCE(b.archived,0),
 	EXISTS(SELECT 1 FROM workbench_automation_runs r WHERE r.session_id=c.id),
+	EXISTS(SELECT 1 FROM messages m WHERE json_extract(m.body,'$.sessionId')=+c.id),
 	(SELECT json_group_array(d.document_id ORDER BY d.document_id) FROM chat_session_documents d WHERE d.session_id=c.id),`
 const chatSessionTables = ` FROM chat_sessions c
 	LEFT JOIN chat_workspaces w ON w.session_id=c.id
@@ -157,7 +161,7 @@ const chatSessionView = chatSessionColumns + `(SELECT body FROM chat_runs WHERE 
 
 func (v *ChatSession) scan(row rowScanner) error {
 	var related, latest []byte
-	if err := row.Scan(&v.ID, &v.DocumentID, &v.Title, &v.Provider, &v.CreatedAt, &v.UpdatedAt, &v.WorkDirectory, &v.WorkPermission, &v.WorkExtensions, &v.Pinned, &v.Archived, &v.Automation, &related, &latest); err != nil {
+	if err := row.Scan(&v.ID, &v.DocumentID, &v.Title, &v.Provider, &v.CreatedAt, &v.UpdatedAt, &v.WorkDirectory, &v.WorkPermission, &v.WorkExtensions, &v.Pinned, &v.Archived, &v.Automation, &v.HasMessages, &related, &latest); err != nil {
 		return err
 	}
 	if len(related) > 2 { // json_group_array returns [] for no associations.

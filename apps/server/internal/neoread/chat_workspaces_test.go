@@ -337,6 +337,9 @@ func TestUnifiedChatSessionAssociationAndWorkspaceFilters(t *testing.T) {
 	if initial.DocumentID != "doc" || !slices.Equal(initial.RelatedDocumentIDs, []string{"doc"}) || len(list("")) != 2 {
 		t.Fatal("initial association created another session or lost its origin", initial)
 	}
+	if got := list("?documentId=doc"); len(got) != 1 || got[0].HasMessages {
+		t.Fatal("empty session reported a transcript", got)
+	}
 	path := workspaceGlobalChatsPath + "/" + initial.ID
 	otherPath := "/api/documents/other/chat-sessions/" + initial.ID
 	workspaceRequest(t, s, "GET", path+"/messages", "", 200)
@@ -353,6 +356,9 @@ func TestUnifiedChatSessionAssociationAndWorkspaceFilters(t *testing.T) {
 		if err := s.Store.saveMessage(m); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if got := list("?documentId=doc"); len(got) != 1 || !got[0].HasMessages || got[0].LatestRun != nil {
+		t.Fatal("missing transcript without a run", got)
 	}
 	run := ChatRun{ID: "latest", SessionID: initial.ID, DocumentID: "other", UserMessageID: "last", Status: "completed"}
 	if _, err := s.Store.DB.Exec(`INSERT INTO chat_runs VALUES(?,?,?)`, run.ID, initial.ID, jsonText(run)); err != nil {
@@ -413,6 +419,7 @@ func TestChatWorkspaceDeleteSessionsAtomicAndScoped(t *testing.T) {
 	if err := s.Store.saveMessage(question); err != nil {
 		t.Fatal(err)
 	}
+	target.HasMessages = true
 	const runID = "workspace-saved-run"
 	record := chatRunRecord{
 		ChatRun:    ChatRun{ID: runID, SessionID: target.ID, UserMessageID: question.ID, Provider: "api", Status: "interrupted", StartedAt: "start", FinishedAt: "finish"},
