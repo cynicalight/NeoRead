@@ -32,6 +32,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test:go
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
       - name: Fetch the pinned PDFium library for the rendering tests
         run: node apps/processor/prepare-pdfium.mjs
       - name: Test shared and macOS code

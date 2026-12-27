@@ -9,20 +9,26 @@ import (
 	"testing"
 )
 
+var piTestNode, piTestNodeErr = exec.LookPath("node")
+var buildPiTestWorker func() (string, error)
+
 func TestMain(m *testing.M) {
 	if os.Getenv("NEOREAD_CORPUS_TEST_CHILD") == "1" {
 		runMissingPageCorpusProcess()
 		os.Exit(0)
 	}
-	if node, err := exec.LookPath("node"); err == nil {
+	if piTestNodeErr == nil {
 		// Go-only suites never request a Pi worker and can run without pnpm install.
-		buildWorker := sync.OnceValues(func() (string, error) {
+		// The first test requesting the shared build may have changed its environment.
+		baseEnv := os.Environ()
+		buildPiTestWorker = sync.OnceValues(func() (string, error) {
 			root, err := filepath.Abs("../../../agent")
 			if err != nil {
 				return "", err
 			}
-			build := exec.Command(node, "build.mjs")
+			build := exec.Command(piTestNode, "build.mjs")
 			build.Dir = root
+			build.Env = baseEnv
 			if output, err := build.CombinedOutput(); err != nil {
 				return "", fmt.Errorf("build test Pi worker: %w\n%s", err, output)
 			}
@@ -30,10 +36,10 @@ func TestMain(m *testing.M) {
 		})
 		piRuntimePaths = func() (string, string, error) {
 			if worker := os.Getenv("NEOREAD_AGENT"); worker != "" {
-				return node, worker, nil
+				return piTestNode, worker, nil
 			}
-			worker, err := buildWorker()
-			return node, worker, err
+			worker, err := buildPiTestWorker()
+			return piTestNode, worker, err
 		}
 	}
 	// New sessions prepare the default workspace; keep it out of the user's Documents.
