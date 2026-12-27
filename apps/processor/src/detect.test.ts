@@ -46,7 +46,10 @@ it.skipIf(!path)(
       1260,
     );
     const regions = await detectRegions(session, page);
-    const chart = regions.find((r) => r.label === "chart");
+    // Both labels use the same figure crop. V4 calls this drawing an image.
+    const chart = regions.find(
+      (r) => r.label === "chart" || r.label === "image",
+    );
     expect(chart?.bounds.x).toBeCloseTo(0.15, 1);
     expect(chart?.bounds.y).toBeCloseTo(800 / 1400, 1);
     expect(chart?.bounds.width).toBeCloseTo(0.7, 1);

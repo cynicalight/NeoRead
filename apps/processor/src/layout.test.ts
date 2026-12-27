@@ -1,5 +1,40 @@
 import { describe, expect, it } from "vitest";
-import { assignText, decodeRegions, isAsset } from "./layout";
+import { assignText, decodeRegions as decodeQuads, isAsset } from "./layout";
+
+// Rectangular fixtures specify opposite corners and the intended rank.
+function decodeRegions(
+  data: number[],
+  width: number,
+  height: number,
+  panelConfidence?: number,
+) {
+  const quads: number[] = [];
+  for (let i = 0; i < data.length; i += 7) {
+    for (const offset of [0, 1, 2, 3, 4, 3, 4, 5, 2, 5])
+      quads.push(Number(data[i + offset]));
+  }
+  return decodeQuads(
+    quads,
+    width,
+    height,
+    (rows) => rows.map((i) => Number(data[i * 7 + 6])),
+    panelConfidence,
+  );
+}
+
+it("uses all corners of a skewed box and ranks only retained rows", () => {
+  const boxes = decodeQuads(
+    [
+      22, 0.1, 0, 0, 10, 0, 10, 10, 0, 10, 22, 0.9, 20, 10, 90, 30, 80, 70, 10,
+      50,
+    ],
+    100,
+    100,
+    (rows) => rows,
+  );
+  expect(boxes[0]?.order).toBe(1);
+  expect(boxes[0]?.bounds).toEqual({ x: 0.1, y: 0.1, width: 0.8, height: 0.6 });
+});
 describe("layout boundary", () => {
   it("rejects invalid boxes, clips coordinates and retains logical reading order", () => {
     const regions = decodeRegions(
@@ -67,6 +102,144 @@ describe("layout boundary", () => {
 });
 
 import { readingRegions } from "./layout";
+
+it("keeps both columns of the caption below a slightly oversized image", () => {
+  const regions = decodeRegions(
+    [
+      14, 0.31, 5, 5, 95, 83, 0, 22, 0.66, 5, 82, 48, 87, 1, 22, 0.94, 51, 82,
+      95, 86, 2,
+    ],
+    100,
+    100,
+  );
+  const { blocks } = readingRegions(regions, [
+    {
+      text: "Extended Data Fig. 4",
+      bounds: { x: 0.06, y: 0.821, width: 0.35, height: 0.008 },
+    },
+    {
+      text: "Green stars",
+      bounds: { x: 0.52, y: 0.821, width: 0.32, height: 0.008 },
+    },
+  ]);
+  expect(blocks.map((b) => b.text)).toEqual([
+    "",
+    "Extended Data Fig. 4",
+    "Green stars",
+  ]);
+  expect(blocks[0]?.bounds.height).toBeCloseTo(0.77);
+});
+
+it("keeps unbulleted contents at the cutoff without lowering the prose cutoff", () => {
+  const regions = decodeRegions(
+    [
+      4, 0.3, 10, 10, 90, 30, 0, 4, 0.299, 10, 40, 90, 50, 1, 22, 0.35, 10, 60,
+      90, 70, 2,
+    ],
+    100,
+    100,
+  );
+  expect(regions.map((r) => r.label)).toEqual(["content"]);
+  const spans = ["Methods", "Cell lines"].map((text, i) => ({
+    text,
+    bounds: { x: 0.12, y: 0.15 + i * 0.05, width: 0.2, height: 0.02 },
+  }));
+  expect(readingRegions(regions, spans).blocks.map((b) => b.text)).toEqual([
+    "Methods",
+    "Cell lines",
+  ]);
+});
+
+it("extracts a stacked matrix without losing the surrounding prose", () => {
+  const regions = decodeRegions(
+    [22, 0.95, 5, 10, 95, 20, 0, 15, 0.88, 30, 10, 70, 20, 1],
+    100,
+    100,
+  );
+  const glyph = (text: string, x: number, y: number) => ({
+    text,
+    bounds: { x, y, width: 0.02, height: 0.015 },
+  });
+  const { blocks } = readingRegions(regions, [
+    glyph("where", 0.1, 0.15),
+    glyph("⎡", 0.31, 0.11),
+    glyph("⎣", 0.31, 0.18),
+    glyph("⎤", 0.66, 0.11),
+    glyph("⎦", 0.66, 0.18),
+    glyph("and", 0.8, 0.15),
+  ]);
+  expect(blocks.map((b) => b.label)).toEqual([
+    "text",
+    "display_formula",
+    "text",
+  ]);
+  expect([blocks[0]?.text, blocks[2]?.text]).toEqual(["where", "and"]);
+  expect(blocks[1]?.text).toContain("⎦");
+});
+
+it("retains long questionnaire answers and their labels in a weak table", () => {
+  const rows = [0.2, 0.3, 0.4];
+  const table = {
+    label: "table",
+    confidence: 0.42,
+    order: 0,
+    bounds: { x: 0.05, y: 0.18, width: 0.9, height: 0.3 },
+  };
+  const fields = rows.flatMap((y, i) => [
+    {
+      label: "paragraph_title",
+      confidence: 0.8,
+      order: 1 + i * 2,
+      bounds: { x: 0.06, y, width: 0.12, height: 0.02 },
+    },
+    {
+      label: "text",
+      confidence: 0.7,
+      order: 2 + i * 2,
+      bounds: { x: 0.2, y, width: 0.73, height: 0.05 },
+    },
+  ]);
+  const spans = fields.map(({ bounds }, i) => ({
+    bounds,
+    text:
+      [
+        "Sample size",
+        "Nine subjects",
+        "Blinding",
+        "Single blind",
+        "Replication",
+        "Three trials",
+      ][i] ?? "",
+  }));
+  expect(
+    readingRegions([table, ...fields], spans).blocks.map((b) => b.text),
+  ).toEqual([
+    "Sample size Nine subjects",
+    "Blinding Single blind",
+    "Replication Three trials",
+  ]);
+  expect(
+    readingRegions([{ ...table, confidence: 0.9 }, ...fields], spans).blocks[0]
+      ?.label,
+  ).toBe("table");
+});
+
+it("lets a margin notice claim its text without adding it to prose", () => {
+  const regions = decodeRegions(
+    [2, 0.9, 1, 15, 4, 85, 0, 22, 0.95, 7, 15, 45, 80, 1],
+    100,
+    100,
+  );
+  const { blocks, unmatched } = readingRegions(
+    regions,
+    regions.map(({ bounds }, i) => ({
+      bounds,
+      text: i === 0 ? "Side note" : "Body",
+    })),
+  );
+  expect(blocks.map((b) => b.text)).toEqual(["Body"]);
+  expect(unmatched).toBe("");
+});
 it("keeps inline symbols in prose and groups panels under their shared numbered caption", () => {
   const r = decodeRegions(
     [
@@ -292,6 +465,30 @@ it("merges irregular figure and table blocks with no text between them", () => {
   expect(blocks[0]?.bounds.height).toBeCloseTo(0.5);
 });
 
+it("keeps a faint plot without splitting its caption at a duplicate title box", () => {
+  const regions = decodeRegions(
+    [
+      3, 0.203, 10, 10, 90, 54, 0, 7, 0.203, 10, 56, 89, 59, 1, 7, 0.965, 10,
+      56, 90, 70, 2,
+    ],
+    100,
+    100,
+  );
+  const { blocks } = readingRegions(regions, [
+    {
+      text: "Fig. 4 | Joint weighted KDE",
+      bounds: { x: 0.11, y: 0.565, width: 0.7, height: 0.02 },
+    },
+    {
+      text: "contour plots of the four articulators.",
+      bounds: { x: 0.11, y: 0.6, width: 0.7, height: 0.02 },
+    },
+  ]);
+  expect(blocks.map((b) => b.label)).toEqual(["chart", "figure_title"]);
+  expect(blocks[1]?.text).toBe(
+    "Fig. 4 | Joint weighted KDE contour plots of the four articulators.",
+  );
+});
 it("keeps a weak numbered caption with its legend lines and drops weak panel letters", () => {
   const r = decodeRegions(
     [

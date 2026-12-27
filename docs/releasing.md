@@ -39,13 +39,15 @@ pnpm package      # 构建 DMG 或 NSIS 安装包，并执行相同检查
 
 产物在根目录 `release/`。脚本不上传任何文件，本地打包也不会生成官方 Pro 安装包。暂不支持交叉打包、Linux 安装包或 Windows ARM64。
 
-安装包包含 Electron、Go 服务、Web 资源、PDF 处理器的生产依赖、约 8 MB 的原生 PDFium 渲染库及约 67 MB 的 PP-DocLayoutV3 FP16 版面权重。终端用户无需安装 Node.js、Go、Python 或 PaddlePaddle；首次版面解析即可离线运行。安装包附带 Pi worker，AI 翻译需要已配置且通过文本检测的连接。
+安装包包含 Electron、Go 服务、Web 资源、PDF 处理器的生产依赖、约 8 MB 的原生 PDFium 渲染库及约 69 MB 的 `PP-DocLayoutV4-FP16` 版面权重。终端用户无需安装 Node.js、Go、Python 或 PaddlePaddle；首次版面解析即可离线运行。安装包附带 Pi worker，AI 翻译需要已配置且通过文本检测的连接。
 
 `pnpm package` 会先执行完整 `pnpm build`。PDF 处理器使用 workspace 锁文件部署为独立依赖目录，再裁剪其他平台的 ONNX 二进制；所有原生依赖必须来自当前 runner。临时 staging 和产物被 Git 忽略。
 
-处理器构建先按 `apps/processor/model.json` 的固定 revision 获取权重，并核对 67,372,587 字节的大小和 SHA256。通过校验后才将临时文件发布到 `apps/processor/models/` 构建缓存；网络中断、大小或哈希不符会清理临时文件并停止构建；进程被强制终止时可能留下 `.part` 文件，但不会作为模型使用。已有缓存每次校验，损坏时需删除该缓存文件后重建；不静默覆盖。构建将当前模型和 `model-license/` 下的许可、来源说明复制到 `dist/models/`，打包时放入应用资源的 `processor/models/`，不放进 `app.asar`。权重、构建缓存和安装包均不进入 Git，Git 只管理模型规格、脚本与许可说明。
+处理器首次构建按 `apps/processor/model.json` 下载 PaddlePaddle 的固定 revision，并核对官方 ONNX 文件的大小（136,832,715 字节）和 SHA256。随后脚本在临时 Python 虚拟环境中安装固定版本的转换依赖，将模型转换成混合 FP16，核对输出的大小（69,157,641 字节）和 SHA256，然后写入 `apps/processor/models/`。下载、转换或校验失败会停止构建并清理临时目录。已有缓存每次都会校验，发现损坏时需删除损坏的缓存文件再重建。
 
-构建机器首次需要联网，之后可复用已校验的缓存。完全离线构建时，将环境变量 `NEOREAD_BUILD_LAYOUT_MODEL` 设为已有权重的绝对路径；该文件必须与固定模型的大小和 SHA256 一致，校验失败不会回退下载。`pnpm dev`、`pnpm desktop` 和单独的处理器构建使用同一流程；`pnpm install`、类型检查和普通单元测试不获取权重。
+无缓存的在线构建需要 CPython 3.12–3.15、`venv` 及访问 Hugging Face 和 PyPI 的网络。Linux 发行版可能单独提供 `venv` 包。可通过 `NEOREAD_BUILD_PYTHON` 指定 Python 可执行文件的绝对路径。已有已校验缓存或通过 `NEOREAD_BUILD_LAYOUT_MODEL` 指定预转换模型的绝对路径时，模型准备无需 Python 或网络。可用 `node apps/processor/prepare-model.mjs` 单独准备模型。`pnpm dev`、`pnpm desktop` 和处理器构建使用同一流程。`pnpm install`、类型检查和普通单元测试不会准备模型。
+
+构建将转换后的模型和 `model-license/` 下的许可、来源说明复制到 `dist/models/`，打包时放入 `app.asar` 外的 `processor/models/` 应用资源目录。Git 只跟踪模型规格、脚本和许可说明。
 
 处理器构建还按 `apps/processor/pdfium.json` 获取当前平台的 PDFium 动态库，来源是 [bblanchon/pdfium-binaries](https://github.com/bblanchon/pdfium-binaries) 的固定 release。压缩包核对大小和 SHA256 后缓存到 `apps/processor/pdfium/`，每次构建重新校验，再把动态库和许可文本解到 `dist/pdfium/`；打包时放入应用资源的 `processor/pdfium/`，与其他原生文件一起签名。缓存损坏时停止构建，不静默覆盖。离线构建将 `NEOREAD_BUILD_PDFIUM` 设为已下载压缩包的绝对路径。koffi 的原生模块随 npm 依赖安装，只装当前平台的一份。升级 PDFium 时同时修改该文件的 `release` 和四个平台的 `sha256`、`bytes`。渲染测试需要这份库：CI 在测试前运行 `node apps/processor/prepare-pdfium.mjs`，本机尚未获取时相关测试跳过。
 
@@ -101,7 +103,7 @@ macOS 原地更新需要可写的应用目录、匹配架构的更新 ZIP，以�
 
 本地打包会将应用复制到仓库之外的临时目录，并启动包内 Electron 的 Node 模式，避免意外使用源码目录的依赖。检查 PDF.js、包内 PDFium 渲染、原生 canvas、真实 ONNX 推理，以及包内 Go 服务的 SQLite 初始化、loopback 绑定、API 鉴权和 Web 资源；macOS 还检查签名完整性。这些检查不启动 GUI，不代替 DMG 挂载、Gatekeeper、Windows 安装/卸载、SmartScreen 和真实用户文档的人工验收。
 
-版面检查使用包内真实 PP-DocLayoutV3 权重，核对大小、SHA256 和许可文件后，在全新的临时目录中启动完整 PDF 处理器。检查通过预加载脚本禁用 Node `fetch` 和 TCP 连接，不传入 `--model`，也不提供书库模型缓存；两页原创样例必须生成非空版面区域、正文、`paper.md` 和完整 `manifest.json`，并且不创建模型缓存目录。它验证包内模型加载和离线首次解析链路，不评价其他文档的版面准确率。
+版面检查使用包内真实 `PP-DocLayoutV4-FP16` 权重，核对大小、SHA256 和许可文件后，在全新的临时目录中启动完整 PDF 处理器。检查通过预加载脚本禁用 Node `fetch` 和 TCP 连接，不传入 `--model`，也不提供书库模型缓存；两页原创样例必须生成非空版面区域、正文、`paper.md` 和完整 `manifest.json`，并且不创建模型缓存目录。它验证包内模型加载和离线首次解析链路，不评价其他文档的版面准确率。
 
 ## 相关文件与依据
 

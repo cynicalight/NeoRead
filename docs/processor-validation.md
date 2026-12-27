@@ -1,20 +1,22 @@
 # Local PDF layout and Codex validation
 
-> This document records validation before the Pi migration. See the [current Pi runtime](agent-streaming-contract.md#内置-pi-与模型连接).
+> The validation records below predate the Pi migration and use the model version noted in each section. See the [current Pi runtime](agent-streaming-contract.md#内置-pi-与模型连接).
 
 The processor is now connected to the desktop two-stage import UI, with separate progress bars and detected-region hover. Full-document retrieval and image-click conversations remain separate work. The agreed workflow is in [reading-workflow.md](reading-workflow.md).
 
 ## Distribution decision
 
-The default installer includes PDF.js, the native PDFium rendering library, the native Canvas runtime, ONNX Runtime, the processor code and the pinned PP-DocLayoutV3 FP16 weights. The processor build downloads and verifies the weights once into an ignored build cache, then copies the current model into application resources alongside its Apache-2.0 license and provenance notice. Runtime inference verifies and reads that bundled copy, including on first use without network access or a library model cache. Users do not install Python or PaddlePaddle. See [releasing.md](releasing.md) for build caching and offline build inputs.
+The default installer includes PDF.js, native PDFium and Canvas, ONNX Runtime, the processor, and the pinned `PP-DocLayoutV4-FP16` model. The processor build verifies the official ONNX export, converts it to mixed FP16, and verifies the resulting 69,157,641-byte file before caching it. The installer bundles the converted file alongside its Apache-2.0 license and provenance notice. Runtime inference reads and verifies the bundled copy, including on first use offline. See [releasing.md](releasing.md) for the build cache and offline inputs.
 
 The desktop import flow now starts the worker automatically for PDFs. The UI exposes per-page learning progress, translation progress, connection waits and retries; model downloads occur only during builds. Per-asset image consolidation has since been removed; the consolidation results below are a historical record. Desktop installers are built with electron-builder.
 
-Weights: `bu44er/PP-DocLayoutV3-FP16-ONNX`, revision `58dfa00ba1135e027817cbd5802f1f0df62aa5c0`, file `PP-DocLayoutV3-fp16.onnx`, 67,372,587 bytes (about 67 MB / 64.3 MiB). SHA256: `8bb693ed3b5dcc1cf926b15d89dfe6abf62bc11cdd0afd33c8ffe039db6f8209`. It is a byte-identical mirror of [`stefanj0/PP-DocLayoutV3-FP16-ONNX`](https://huggingface.co/stefanj0/PP-DocLayoutV3-FP16-ONNX) at `ca5155572513b7832d297255a1f5cab0ff4b0202`, an FP16 export of [`PaddlePaddle/PP-DocLayoutV3_safetensors`](https://huggingface.co/PaddlePaddle/PP-DocLayoutV3_safetensors) without the mask head; box decoding and reading-order postprocessing stay in FP32. The mirror keeps the file available if the source repository disappears. Weights and generated user documents are not committed. Build downloads are checked before publication; partial downloads never become usable models. Runtime verifies the bundled file and fails locally if it is missing or corrupt, without downloading a replacement. Old per-library caches are left untouched.
+The source is `PaddlePaddle/PP-DocLayoutV4_onnx` at revision `beb3488e0d7f3a3610d5dc9c2277de8fbdf40d1c`. The converted model has SHA256 `df292be489eda3786e415a846ea3455a149d555c599499a7e796190b53e6b649`. Both file hashes are pinned in [`model.json`](../apps/processor/model.json). [Upstream model card](https://huggingface.co/PaddlePaddle/PP-DocLayoutV4_onnx/tree/beb3488e0d7f3a3610d5dc9c2277de8fbdf40d1c)
 
-I/O differs from the official paddle2onnx export: the output is `det` (`[300,7]`), boxes are in the 800×800 input space, and `scale_factor` is passed as `[1,1]`. `detectRegions` owns this contract. Set `NEOREAD_TEST_LAYOUT_MODEL` to a downloaded copy to run the real-model coordinate test.
+`detectRegions` supplies an 800×800 RGB image and a unit scale factor, then uses the model's box and query-index outputs plus its reading-order scores. To run the real-model coordinate test, set `NEOREAD_TEST_LAYOUT_MODEL` to the converted cache file from `node apps/processor/prepare-model.mjs`.
 
-The FP16 model replaced the official FP32 [`PaddlePaddle/PP-DocLayoutV3_onnx`](https://huggingface.co/PaddlePaddle/PP-DocLayoutV3_onnx) (revision `46bbdf1`, 130,502,049 bytes) on 2026-10-08. On 72 pages from four English papers with ONNX Runtime CPU: 1434 regions from each model, 1431 matched at IoU ≥ 0.5 with mean IoU 0.991, no label changes, 99.7% pairwise reading-order agreement, unchanged per-page latency (about 1.1 s), and peak inference RSS of 0.77 GB instead of 1.24 GB. The remaining differences were regions at the 0.5 confidence threshold. On the Oze paper the full worker produced the same 17 image blocks on the same pages and the same block count as the FP32 run. Scanned, CJK and vertical-text documents were not compared.
+### Historical PP-DocLayoutV3 comparison
+
+The V3 FP16 model replaced the official FP32 [`PaddlePaddle/PP-DocLayoutV3_onnx`](https://huggingface.co/PaddlePaddle/PP-DocLayoutV3_onnx) (revision `46bbdf1`, 130,502,049 bytes) on 2026-10-08. On 72 pages from four English papers with ONNX Runtime CPU: 1434 regions from each model, 1431 matched at IoU ≥ 0.5 with mean IoU 0.991, no label changes, 99.7% pairwise reading-order agreement, unchanged per-page latency (about 1.1 s), and peak inference RSS of 0.77 GB instead of 1.24 GB. The remaining differences were regions at the 0.5 confidence threshold. On the Oze paper the full worker produced the same 17 image blocks on the same pages and the same block count as the FP32 run. Scanned, CJK and vertical-text documents were not compared.
 
 Sources: [mirror model card](https://huggingface.co/bu44er/PP-DocLayoutV3-FP16-ONNX), [official FP32 configuration](https://huggingface.co/PaddlePaddle/PP-DocLayoutV3_onnx/blob/46bbdf188bb0a772c08aed74882ce7e51a8f1ea6/inference.yml), [PaddleX postprocessing](https://github.com/PaddlePaddle/PaddleX/blob/develop/paddlex/inference/models/object_detection/processors.py). Model license: Apache-2.0; the mirror carries the license text and upstream attribution.
 
@@ -39,7 +41,7 @@ NEOREAD_TEST_CODEX=1 go test ./internal/neoread -run '^TestLiveCodex$' -v -count
 
 The default automated test suite skips this call. To additionally test a paper image, set `NEOREAD_TEST_IMAGE` to its absolute PNG path and optionally `NEOREAD_TEST_OUTPUT` to a Markdown destination. The test runs in a fresh temporary working directory, disables shell tools and avoids user/project instruction configuration. It uses the CLI's authentication; NeoRead does not inspect credentials.
 
-## Bundled-model validation on 2026-10-12
+## Bundled PP-DocLayoutV3 FP16 validation on 2026-10-12
 
 On the development Apple Silicon Mac, `pnpm build` fetched the pinned weights into a fresh build cache and verified their exact size and SHA256. `pnpm package` reused that cache, produced the macOS ARM64 DMG and update ZIP, and passed the packaged-runtime checks after relocating the whole application outside the checkout.
 

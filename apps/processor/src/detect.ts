@@ -1,11 +1,10 @@
 import { createCanvas, type Canvas } from "@napi-rs/canvas";
 import * as ort from "onnxruntime-node";
 import { decodeRegions, defaultPanelConfidence } from "./layout";
-import { model } from "./model";
+import { readingOrder } from "./v4-order";
 
 const size = 800;
-// The page is stretched to the square model input. The FP16 export reports
-// boxes in that input space and ignores scale_factor, so decode against it.
+// A unit scale keeps the four corners in the square input's coordinate space.
 export async function detectRegions(
   session: ort.InferenceSession,
   page: Canvas,
@@ -32,13 +31,36 @@ export async function detectRegions(
       ),
       scale_factor: new ort.Tensor("float32", new Float32Array([1, 1]), [1, 2]),
     },
-    [model.output],
+    ["fetch_name_0", "fetch_name_2", "fetch_name_3", "fetch_name_4"],
   );
   try {
+    const boxes = result.fetch_name_0?.data;
+    const queries = result.fetch_name_2?.data;
+    const relative = result.fetch_name_3?.data;
+    const successor = result.fetch_name_4?.data;
+    const stride = result.fetch_name_3?.dims[2];
+    if (
+      !(boxes instanceof Float32Array) ||
+      !(queries instanceof BigInt64Array) ||
+      !(relative instanceof Float32Array) ||
+      !(successor instanceof Float32Array) ||
+      !stride ||
+      boxes.length !== queries.length * 10 ||
+      relative.length !== stride * stride ||
+      successor.length !== relative.length
+    )
+      throw new Error("PP-DocLayoutV4 输出格式不匹配");
     return decodeRegions(
-      result[model.output].data as Float32Array,
+      boxes,
       size,
       size,
+      (rows) =>
+        readingOrder(
+          rows.map((row) => Number(queries[row])),
+          relative,
+          successor,
+          stride,
+        ),
       panelConfidence,
     );
   } finally {
