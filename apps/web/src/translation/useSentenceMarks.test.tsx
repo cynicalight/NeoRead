@@ -410,7 +410,7 @@ it("only hovers and opens the visible portion of a clipped footnote mark", async
   const viewport = pane.querySelector<HTMLElement>("section")!;
   viewport.dataset.slot = "scroll-area-viewport";
   const note = viewport.querySelector<HTMLElement>("[data-translation-block]")!;
-  note.classList.add("pdf-footnote-text");
+  note.classList.add("pdf-footnote-text", "translation-sentences");
   await act(async () =>
     root.render(<App reflow pdfSurface annotations={[annotation]} />),
   );
@@ -420,7 +420,9 @@ it("only hovers and opens the visible portion of a clipped footnote mark", async
   const marker = note.querySelector(".neoread-note-marker");
   await act(async () => vi.advanceTimersByTimeAsync(100));
   expect(note.querySelector(".neoread-note-marker")).toBe(marker);
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 300, 20);
   viewport.getBoundingClientRect = () => new DOMRect(220, 0, 80, 20);
+  expect(noteAnchor("note")?.textMarker?.element).toBe(marker);
   await pointer("[data-source-sentence]", "pointermove", 210);
   expect(events.annotationHover).not.toHaveBeenCalledWith(
     expect.objectContaining({ ids: ["note"] }),

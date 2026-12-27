@@ -773,7 +773,8 @@ export function useSentenceMarks(
         const placed = page ? undefined : storedCard(annotation.card).text;
         const line = lastRect(last);
         // A saved card position cannot make clipped footnote text visible.
-        if (!line && node.closest(".pdf-footnote-text")) continue;
+        const footnote = node.closest(".pdf-footnote-text");
+        if (!line && footnote) continue;
         const visible =
           visibleIn(pane, line) ??
           (placed && visibleIn(pane, resolveCardBlock(pane, placed)?.rect()));
@@ -818,7 +819,7 @@ export function useSentenceMarks(
           rect: visible,
           textMarker: {
             point: line && { x: line.right, y: line.top },
-            element: pane.querySelector<HTMLElement>(
+            element: (footnote ?? pane).querySelector<HTMLElement>(
               `:scope > :is(.neoread-note-layer, .epub-web-note-layer) > .neoread-note-marker[data-annotation-id="${CSS.escape(id)}"]`,
             ),
           },
