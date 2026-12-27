@@ -85,9 +85,9 @@ type ReaderNavigation = {
 };
 
 export function ChatView({
-  session, chat, busy, reader, empty, answerAnnotation, onRegenerate, regenerateDisabled,
+  session, chat, busy, reader, empty, answerAnnotation, onSideChatAnswer, onRegenerate, regenerateDisabled,
   artifacts, sessionRuns, onOpenArtifact, onOpenRun,
-}: Pick<PanelProps, "session" | "answerAnnotation" | "onRegenerate" | "regenerateDisabled"> & {
+}: Pick<PanelProps, "session" | "answerAnnotation" | "onSideChatAnswer" | "onRegenerate" | "regenerateDisabled"> & {
   empty?: ReactNode;
   chat: ChatSnapshot;
   busy: boolean;
@@ -209,6 +209,7 @@ export function ChatView({
         session={session}
         empty={empty}
         answerAnnotation={answerAnnotation}
+        onSideChatAnswer={onSideChatAnswer}
         onRegenerate={onRegenerate}
         regenerateDisabled={regenerateDisabled}
         renderAnswer={(message, content) => message.documentId ? (

@@ -11,6 +11,7 @@ import {
   CircleAlert,
   LoaderCircle,
   MessageSquareDashed,
+  Quote,
   RotateCcw,
   Square,
   X,
@@ -38,6 +39,7 @@ import {
 import { ProviderGlyph } from "../ProviderIdentity";
 import { t } from "../i18n";
 import { AnswerActions } from "./AnswerActions";
+import { formatPromptWithAnswerQuote } from "./answer-selection";
 import { withEarlierResources } from "./citations";
 import { LibraryResourceScope } from "./LibraryResourceLinks";
 import { ToolActivities } from "./ToolActivities";
@@ -55,6 +57,8 @@ type SideChatMessage = {
   id: string;
   role: "user" | "assistant";
   content: string;
+  quote?: string;
+  question?: string;
   draft?: string;
   reasoning?: string;
   tools?: ToolActivity[];
@@ -118,6 +122,7 @@ type SideChatDrawerProps = {
   documentId?: string;
   provider: string;
   webSearch?: WebSearchConfig;
+  initialQuote?: string;
   getReadingLocation?: () => DocumentLocation | undefined;
 };
 
@@ -132,16 +137,25 @@ function SideChatDrawerBody({
   documentId,
   provider,
   webSearch,
+  initialQuote,
   getReadingLocation,
 }: SideChatDrawerProps) {
   const [messages, setMessages] = useState<SideChatMessage[]>([]);
   const [draft, setDraft] = useState("");
+  const [quote, setQuote] = useState(() => initialQuote?.trim() ?? "");
   const [busy, setBusy] = useState(false);
   const runSerialRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const followingRef = useRef(true);
+
+  useEffect(() => {
+    const next = initialQuote?.trim();
+    if (!next) return;
+    setQuote(next);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }, [initialQuote]);
 
   // Ephemeral by design: unmounting (on close or session switch) cancels streams and discards state.
   useEffect(() => {
@@ -190,11 +204,18 @@ function SideChatDrawerBody({
     );
   };
 
-  const canSend = !busy && !!provider && !!draft.trim();
+  const canSend = !busy && !!provider && (!!draft.trim() || !!quote);
 
   const send = async () => {
-    const prompt = draft.trim();
-    if (!prompt || busy || !provider) return;
+    const typed = draft.trim();
+    const attachedQuote = quote.trim();
+    if ((!typed && !attachedQuote) || busy || !provider) return;
+    const question =
+      typed || t("请结合当前上下文，简明解释这段内容。");
+    const prompt = formatPromptWithAnswerQuote(
+      question,
+      attachedQuote || undefined,
+    );
     const history = buildHistory(messages);
     const serial = ++runSerialRef.current;
     abortRef.current?.abort();
@@ -206,10 +227,18 @@ function SideChatDrawerBody({
     const assistantId = randomUUID();
     followingRef.current = true;
     setDraft("");
+    setQuote("");
     setBusy(true);
     setMessages((previous) => [
       ...previous,
-      { id: userId, role: "user", content: prompt, createdAt: now },
+      {
+        id: userId,
+        role: "user",
+        content: prompt,
+        quote: attachedQuote || undefined,
+        question,
+        createdAt: now,
+      },
       {
         id: assistantId,
         role: "assistant",
@@ -451,7 +480,15 @@ function SideChatDrawerBody({
               return (
                 <div key={message.id} className="chat-message user">
                   <div className="chat-user-bubble">
-                    <div className="chat-question">{message.content}</div>
+                    {message.quote && (
+                      <div className="side-chat-user-quote">
+                        <Quote className="size-3 shrink-0" aria-hidden="true" />
+                        <span>{message.quote}</span>
+                      </div>
+                    )}
+                    <div className="chat-question">
+                      {message.question ?? message.content}
+                    </div>
                   </div>
                 </div>
               );
@@ -554,40 +591,65 @@ function SideChatDrawerBody({
         </div>
       </ScrollArea>
 
-      <div className="side-chat-compose">
-        <Textarea
-          ref={inputRef}
-          rows={1}
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={handleKeyDown}
-          placeholder={t("临时问一个名词或细节，不影响主线…")}
-          aria-label={t("临时支线提问")}
-        />
-        {busy ? (
-          <Button
-            type="button"
-            size="icon-sm"
-            className="shrink-0 rounded-full"
-            aria-label={t("停止回答")}
-            title={t("停止回答")}
-            onClick={stop}
-          >
-            <Square />
-          </Button>
-        ) : (
-          <Button
-            type="button"
-            size="icon-sm"
-            className="shrink-0 rounded-full"
-            aria-label={t("发送问题")}
-            title={t("发送问题")}
-            disabled={!canSend}
-            onClick={() => void send()}
-          >
-            <ArrowUp />
-          </Button>
+      <div className="side-chat-compose-wrap">
+        {quote && (
+          <div className="side-chat-quote" data-side-chat-quote>
+            <Quote
+              className="size-3 shrink-0 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <span className="min-w-0 flex-1 truncate">{quote}</span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label={t("移除临时引用")}
+              title={t("移除临时引用")}
+              onClick={() => setQuote("")}
+            >
+              <X />
+            </Button>
+          </div>
         )}
+        <div className="side-chat-compose">
+          <Textarea
+            ref={inputRef}
+            rows={1}
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder={
+              quote
+                ? t("按 Enter 直接解释，或输入你想追问的问题…")
+                : t("临时问一个名词或细节，不影响主线…")
+            }
+            aria-label={t("临时支线提问")}
+          />
+          {busy ? (
+            <Button
+              type="button"
+              size="icon-sm"
+              className="shrink-0 rounded-full"
+              aria-label={t("停止回答")}
+              title={t("停止回答")}
+              onClick={stop}
+            >
+              <Square />
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              size="icon-sm"
+              className="shrink-0 rounded-full"
+              aria-label={t("发送问题")}
+              title={t("发送问题")}
+              disabled={!canSend}
+              onClick={() => void send()}
+            >
+              <ArrowUp />
+            </Button>
+          )}
+        </div>
       </div>
     </section>
   );

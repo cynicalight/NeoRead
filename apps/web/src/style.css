@@ -1759,11 +1759,46 @@ body[data-resizing] .library-sidebar {
   border-radius: 14px;
   font-size: calc(13.5px * var(--assistant-font-scale, 1));
 }
+.side-chat-compose-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 10px 10px;
+  flex-shrink: 0;
+}
+.side-chat-quote {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px 5px 10px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--foreground);
+  background: color-mix(in oklab, var(--foreground) 4%, var(--background));
+  box-shadow: 0 0 0 1px var(--border);
+}
+.dark .side-chat-quote {
+  background: color-mix(in oklab, var(--foreground) 7%, var(--background));
+}
+.side-chat-user-quote {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin-bottom: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid color-mix(in oklab, var(--foreground) 10%, transparent);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted-foreground);
+}
+.side-chat-user-quote svg {
+  margin-top: 2px;
+}
 .side-chat-compose {
   display: flex;
   align-items: flex-end;
   gap: 6px;
-  margin: 0 10px 10px;
   padding: 6px 6px 6px 10px;
   border-radius: 12px;
   flex-shrink: 0;

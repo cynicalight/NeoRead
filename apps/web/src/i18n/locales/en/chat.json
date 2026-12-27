@@ -256,5 +256,10 @@
   "清空临时支线": "Clear side chat",
   "关闭临时支线": "Close side chat",
   "临时追问不懂的名词或细节，已继承当前主线上下文，支持多轮追问，关闭后不留记录。": "Ask follow-up questions about unfamiliar terms or details. Inherits the current chat context, supports multi-turn replies, and clears when closed.",
-  "临时问一个名词或细节，不影响主线…": "Ask about a term or detail without affecting the main chat…"
+  "临时问一个名词或细节，不影响主线…": "Ask about a term or detail without affecting the main chat…",
+  "选中回答操作": "Selected answer actions",
+  "临时问一下": "Ask in side chat",
+  "移除临时引用": "Remove quoted text",
+  "按 Enter 直接解释，或输入你想追问的问题…": "Press Enter to explain, or type your question…",
+  "请结合当前上下文，简明解释这段内容。": "Please briefly explain this based on the current conversation context."
 }

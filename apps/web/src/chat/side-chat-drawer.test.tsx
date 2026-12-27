@@ -3,6 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ChatStreamEvent } from "@neoread/api";
+import { AssistantPanel } from "./AssistantPanel";
+import { ChatSession } from "./chat-session";
 import { SideChatDrawer } from "./SideChatDrawer";
 
 const mocks = vi.hoisted(() => ({
@@ -28,6 +30,17 @@ let host: HTMLDivElement;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  if (!Element.prototype.getAnimations) {
+    Element.prototype.getAnimations = () => [];
+  }
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
   vi.clearAllMocks();
   host = document.createElement("div");
   document.body.append(host);
@@ -35,6 +48,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  window.getSelection()?.removeAllRanges();
   await act(async () => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
@@ -226,4 +240,90 @@ it("aborts in-flight requests on stop and excludes incomplete turns from subsequ
   });
   expect(host.textContent).not.toContain("新问题完整回答");
   expect(host.querySelector('[aria-label="临时支线"]')).not.toBeNull();
+});
+
+it("seeds side-chat with initialQuote, sends default explanation prompt, and triggers from AssistantPanel selection bar", async () => {
+  const session = new ChatSession({
+    messages: async () => [
+      { id: "u1", documentId: "doc-1", role: "user", content: "讲讲位置编码", createdAt: "" },
+      { id: "a1", documentId: "doc-1", role: "assistant", content: "模型使用 RoPE 旋转位置编码处理长序列。", createdAt: "" },
+    ],
+    stream: async () => {},
+  });
+  await session.load();
+
+  const onSideChatAnswer = vi.fn();
+  await act(async () => {
+    root.render(
+      <AssistantPanel
+        session={session}
+        empty={null}
+        extras={() => null}
+        references={() => null}
+        onRegenerate={() => {}}
+        onSideChatAnswer={onSideChatAnswer}
+      />,
+    );
+  });
+
+  const answerText = host.querySelector(".chat-answer-body [data-testid='markdown']")!.firstChild!;
+  const range = document.createRange();
+  range.setStart(answerText, 5);
+  range.setEnd(answerText, 9);
+  const sel = window.getSelection()!;
+  await act(async () => {
+    answerText.parentElement!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    sel.removeAllRanges();
+    sel.addRange(range);
+    document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  });
+
+  const toolbar = host.querySelector('[aria-label="选中回答操作"]');
+  expect(toolbar).not.toBeNull();
+  const askSideBtn = [...toolbar!.querySelectorAll("button")].find((btn) =>
+    btn.textContent?.includes("临时问一下"),
+  );
+  expect(askSideBtn).toBeDefined();
+  await act(async () => {
+    askSideBtn!.click();
+  });
+  expect(onSideChatAnswer).toHaveBeenCalledExactlyOnceWith("RoPE");
+
+  // Render SideChatDrawer with that quoted text and submit without typing a custom question.
+  mocks.sideChat.mockImplementation(
+    async (
+      _sessionId: string,
+      _input: unknown,
+      _signal: AbortSignal,
+      emit: (event: ChatStreamEvent) => void,
+    ) => {
+      emit({ event: "delta", data: { text: "RoPE 通过复数旋转注入相对位置。" } });
+      emit({ event: "done", data: { ok: true } });
+    },
+  );
+
+  await act(async () => {
+    root.render(
+      <SideChatDrawer
+        open
+        onClose={() => {}}
+        sessionId="session-1"
+        provider="api"
+        initialQuote="RoPE"
+      />,
+    );
+  });
+
+  expect(host.querySelector("[data-side-chat-quote]")?.textContent).toContain("RoPE");
+  await act(async () => {
+    host
+      .querySelector<HTMLButtonElement>('button[aria-label="发送问题"]')!
+      .click();
+  });
+
+  expect(mocks.sideChat).toHaveBeenCalledTimes(1);
+  expect(mocks.sideChat.mock.calls[0]?.[1].prompt).toBe(
+    "> RoPE\n\n请结合当前上下文，简明解释这段内容。",
+  );
+  expect(host.querySelector("[data-side-chat-quote]")).toBeNull();
 });

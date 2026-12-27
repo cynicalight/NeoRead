@@ -211,6 +211,7 @@ export function LiveWorkbench({
   const [loadError, setLoadError] = useState("");
   const [showContext, setShowContext] = useState(!compact);
   const [sideChatOpen, setSideChatOpen] = useState(false);
+  const [sideChatQuote, setSideChatQuote] = useState<string>();
   // After the first send the composer moves from the new-task card to the
   // bottom of the conversation instead of jumping there.
   const layoutGroupId = useId();
@@ -255,6 +256,7 @@ export function LiveWorkbench({
   useEffect(() => reportSession(shownId, shownTitle), [shownId, shownTitle]);
   useEffect(() => {
     setSideChatOpen(false);
+    setSideChatQuote(undefined);
   }, [current?.id]);
   const session =
     view.kind === "thread" && current
@@ -1134,7 +1136,10 @@ export function LiveWorkbench({
                     aria-label={t("临时支线提问")}
                     title={t("临时支线提问")}
                     aria-pressed={sideChatOpen}
-                    onClick={() => setSideChatOpen((open) => !open)}
+                    onClick={() => {
+                      setSideChatQuote(undefined);
+                      setSideChatOpen((open) => !open);
+                    }}
                   >
                     <MessageSquareDashed />
                   </Button>
@@ -1200,6 +1205,14 @@ export function LiveWorkbench({
                   sessionRuns={sessionRuns}
                   onOpenArtifact={openArtifact}
                   onOpenRun={openAutomationRun}
+                  onSideChatAnswer={
+                    !compact
+                      ? (text) => {
+                          setSideChatQuote(text);
+                          setSideChatOpen(true);
+                        }
+                      : undefined
+                  }
                   regenerateDisabled={!provider || busy || aiModelSaving || scheduledRun}
                   onRegenerate={() =>
                     void session
@@ -1214,11 +1227,15 @@ export function LiveWorkbench({
                 </div>
                 <SideChatDrawer
                   open={sideChatOpen && !compact && !!current}
-                  onClose={() => setSideChatOpen(false)}
+                  onClose={() => {
+                    setSideChatOpen(false);
+                    setSideChatQuote(undefined);
+                  }}
                   sessionId={current.id}
                   documentId={current.documentId || undefined}
                   provider={provider}
                   webSearch={aiConfig?.webSearch}
+                  initialQuote={sideChatQuote}
                 />
               </div>
             </section>

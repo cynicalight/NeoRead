@@ -482,6 +482,7 @@ export function Workspace({
   const activity = use(ActivityContext);
   const [contextOpen, setContextOpen] = useState(false);
   const [sideChatOpen, setSideChatOpen] = useState(false);
+  const [sideChatQuote, setSideChatQuote] = useState<string>();
   const openWorkbench = (target: WorkbenchThreadTarget) => {
     setContextOpen(false);
     activity?.setTarget(target);
@@ -499,6 +500,7 @@ export function Workspace({
   const currentSession = sessionCatalog?.find((item) => item.id === selectedId);
   useEffect(() => {
     setSideChatOpen(false);
+    setSideChatQuote(undefined);
   }, [currentSession?.id, doc.id]);
   // Filtering the picker must not replace an open conversation (or its draft).
   // A source link can also open a session before this document was a focus.
@@ -1889,7 +1891,10 @@ export function Workspace({
             title={t("临时支线提问")}
             aria-label={t("临时支线提问")}
             aria-pressed={sideChatOpen}
-            onClick={() => setSideChatOpen((open) => !open)}
+            onClick={() => {
+              setSideChatQuote(undefined);
+              setSideChatOpen((open) => !open);
+            }}
           >
             <MessageSquareDashed />
           </Button>
@@ -1949,6 +1954,14 @@ export function Workspace({
         onRegenerate={() => void regenerate()}
         regenerateDisabled={aiModelSaving || sending || scheduledRun}
         answerAnnotation={answerAnnotation}
+        onSideChatAnswer={
+          currentSession
+            ? (text) => {
+                setSideChatQuote(text);
+                setSideChatOpen(true);
+              }
+            : undefined
+        }
         empty={
           <div className="chat-empty">
             <Button
@@ -2036,11 +2049,15 @@ export function Workspace({
       />
       <SideChatDrawer
         open={sideChatOpen && !!currentSession}
-        onClose={() => setSideChatOpen(false)}
+        onClose={() => {
+          setSideChatOpen(false);
+          setSideChatQuote(undefined);
+        }}
         sessionId={currentSession?.id ?? ""}
         documentId={doc.id}
         provider={provider}
         webSearch={aiConfig?.webSearch}
+        initialQuote={sideChatQuote}
         getReadingLocation={() => adapter?.getLocation()}
       />
     </>
