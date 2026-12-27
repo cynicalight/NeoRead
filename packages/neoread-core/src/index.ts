@@ -995,6 +995,8 @@ export interface Processing {
   };
 }
 export interface PDFBlock {
+  /** Extracted text with layout sub- and superscript markers. */
+  mathText?: string;
   id: string;
   page: number;
   label: string;

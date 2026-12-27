@@ -21,8 +21,8 @@ type Block = PDFBlock | EPUBReadingBlock;
 /**
  * Translation-pane hover, kept out of React state so a hover never re-renders
  * the paragraph list. It marks the hovered paragraph with data-hovered and
- * moves one shared toolbar into it. The toolbar is a DOM child of the
- * paragraph but renders in its own React root, so React reports a pointer
+ * moves one shared toolbar into it or its enclosing footnote panel.
+ * The toolbar renders in its own React root, so React reports a pointer
  * moving onto it as leaving the paragraph: leave handlers check
  * `movesOntoToolbar`, and the toolbar reports its own exits through `onLeave`.
  * Leaving goes through `deferLeave`, so the toolbar stays clickable while the
@@ -46,6 +46,33 @@ export class TranslationHover<B extends Block> {
     private tools: (block: B) => BlockTool[] = () => [],
   ) {
     this.host.className = "translation-block-actions";
+    this.host.addEventListener("focusin", () => this.stay());
+    // The shared toolbar follows all notes in DOM order. Continue Tab at
+    // the next note, and Shift+Tab back to the one owning these actions.
+    this.host.addEventListener("keydown", (event) => {
+      if (event.key !== "Tab" || !this.marked?.matches(".pdf-footnote-text"))
+        return;
+      const buttons = this.host.querySelectorAll("button:enabled");
+      if (event.target !== buttons[event.shiftKey ? 0 : buttons.length - 1])
+        return;
+      const next = event.shiftKey
+        ? this.marked
+        : this.marked.nextElementSibling;
+      if (next instanceof HTMLElement && next.matches(".pdf-footnote-text")) {
+        event.preventDefault();
+        next
+          .querySelector<HTMLElement>(".pdf-footnote-actions-trigger")
+          ?.focus();
+      }
+    });
+    this.host.addEventListener("focusout", (event) => {
+      const to = event.relatedTarget;
+      if (
+        !(to instanceof Node) ||
+        (!this.host.contains(to) && !this.marked?.contains(to))
+      )
+        onLeave();
+    });
     this.host.addEventListener("pointerover", () => {
       this.stay();
       this.aim.reset();
@@ -61,6 +88,11 @@ export class TranslationHover<B extends Block> {
   /** Ends the hover after the hold unless the pointer comes back first. */
   deferLeave(leave: () => void) {
     this.aim.pause();
+    if (
+      this.host.contains(document.activeElement) ||
+      this.marked?.querySelector(".pdf-footnote-actions-trigger:focus-visible")
+    )
+      return;
     this.leaving ??= setTimeout(leave, blockActionsHold);
   }
 
@@ -106,7 +138,7 @@ export class TranslationHover<B extends Block> {
         ? this.marked
         : blockId
           ? (pane?.querySelector<HTMLElement>(
-              `section[data-translation-block=${JSON.stringify(blockId)}]`,
+              `section[data-translation-block=${JSON.stringify(blockId)}], .pdf-footnote-text[data-reflow-block=${JSON.stringify(blockId)}]`,
             ) ?? undefined)
           : undefined;
     if (blockId !== this.id) this.aim.reset();
@@ -120,14 +152,16 @@ export class TranslationHover<B extends Block> {
       this.hideActions();
       return;
     }
-    if (this.host.parentElement === paragraph) return;
+    // The viewport clips and masks its children, so float outside it.
+    const mount = paragraph.closest(".pdf-footnote-panel") ?? paragraph;
+    if (this.host.parentElement === mount && this.block?.id === blockId) return;
     const block = blocks.find((b) => b.id === blockId);
     if (!block) {
       this.hideActions();
       return;
     }
     this.render(block);
-    paragraph.append(this.host);
+    if (this.host.parentElement !== mount) mount.append(this.host);
   }
 
   private render(block: B) {
