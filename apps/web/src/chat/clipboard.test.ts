@@ -56,7 +56,10 @@ it("falls back to a selection copy when the browser rejects the write", async ()
 });
 it("copies a figure's caption where images cannot be copied", async () => {
   vi.stubGlobal("navigator", {});
-  Object.assign(document, { execCommand: vi.fn(() => true) });
+  const execCommand = vi.fn(
+    () => (document.activeElement as HTMLTextAreaElement).value === "图 1",
+  );
+  Object.assign(document, { execCommand });
   expect(await copyImage("/pub/t/doc/assets/fig.png", "图 1")).toBe(true);
   expect(toast.info).toHaveBeenCalledOnce();
   expect(await copyImage("/pub/t/doc/assets/fig.png", "")).toBe(false);
@@ -95,7 +98,7 @@ it("copies figures through the desktop bridge", async () => {
   expect(await copyImage("/pub/t/doc/assets/fig.png", "图 1")).toBe(true);
   expect(writeClipboardImage).toHaveBeenCalledWith(
     new Uint8Array([137, 80]),
-    "图 1",
+    "",
   );
   expect(write).not.toHaveBeenCalled();
   expect(toast.success).not.toHaveBeenCalled();
@@ -133,8 +136,10 @@ it("writes the browser clipboard before the figure is ready", async () => {
       constructor(readonly items: Record<string, Promise<Blob>>) {}
     },
   );
-  const copied = copyImage("/pub/t/doc/assets/fig.png", "", ready);
-  expect(write).toHaveBeenCalledOnce();
+  const copied = copyImage("/pub/t/doc/assets/fig.png", "图 1", ready);
+  expect(write).toHaveBeenCalledExactlyOnceWith([
+    { items: { "image/png": expect.any(Promise) } },
+  ]);
   expect(fetch).not.toHaveBeenCalled();
   finish();
   expect(await copied).toBe(true);

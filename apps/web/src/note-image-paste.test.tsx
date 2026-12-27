@@ -99,6 +99,15 @@ it("replaces the selection with a timestamped image where it was pasted, despite
   expect(uploading).toHaveBeenLastCalledWith(false);
 });
 
+it("leaves plain text to the editor without uploading", async () => {
+  const upload = vi.spyOn(api, "uploadNoteImage");
+  const input = await mount("");
+  const event = paste([], "图 1");
+  await act(async () => input.dispatchEvent(event));
+  expect(event.defaultPrevented).toBe(false);
+  expect(upload).not.toHaveBeenCalled();
+});
+
 it("keeps text and mixed clipboards as ordinary Markdown paste", async () => {
   const upload = vi.spyOn(api, "uploadNoteImage");
   const input = await mount("text");

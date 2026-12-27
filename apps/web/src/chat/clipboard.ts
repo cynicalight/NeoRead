@@ -73,10 +73,11 @@ export async function copyText(text: string, successMessage?: string) {
  * Resolves false after reporting a failure; success is shown by the caller's
  * button. `ready` holds work that must finish before the image exists, such as
  * converting an SVG, without moving the clipboard write out of the click.
+ * Keep captions for fallback only. Notes prefer text over images on mixed pastes.
  */
 export async function copyImage(
   url: string,
-  text: string,
+  fallbackText: string,
   ready: Promise<void> = Promise.resolve(),
 ) {
   try {
@@ -86,13 +87,12 @@ export async function copyImage(
       if (!response.ok) throw new Error(response.statusText);
       await window.neoreadDesktop.writeClipboardImage(
         new Uint8Array(await response.arrayBuffer()),
-        text,
+        "",
       );
       return true;
     }
     if (!asyncClipboard() || typeof ClipboardItem === "undefined") {
-      // Images need the async Clipboard API; keep the caption at least.
-      if (!text || !copyBySelection(text))
+      if (!fallbackText || !copyBySelection(fallbackText))
         throw new Error("Clipboard API unavailable");
       toast.info(t("当前页面无法复制图片，已复制文字。"), {
         id: "neoread-clipboard",
@@ -107,10 +107,7 @@ export async function copyImage(
         return response.blob();
       });
     await navigator.clipboard.write([
-      new ClipboardItem({
-        "image/png": image,
-        ...(text && { "text/plain": new Blob([text], { type: "text/plain" }) }),
-      }),
+      new ClipboardItem({ "image/png": image }),
     ]);
     return true;
   } catch {
