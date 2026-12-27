@@ -47,7 +47,9 @@ it("groups adjacent file, directory and custom calls by full identity across dif
     "mcp__beta__lookup",
   ].map((tool, i) => call(tool, String(i)));
   await act(async () => root.render(<ToolActivities tools={tools} />));
-  const triggers = Array.from(host.querySelectorAll("button"));
+  const [outer, ...triggers] = Array.from(host.querySelectorAll("button"));
+  expect(outer.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => outer.click());
   expect(triggers.map((button) => button.textContent)).toEqual([
     "读取文件",
     "列出目录",
@@ -98,8 +100,9 @@ it("replays searches in timeline order and separates visible text and later turn
     ),
   );
   const buttons = host.querySelectorAll("button");
-  expect(buttons).toHaveLength(3);
+  expect(buttons).toHaveLength(5);
   await act(async () => buttons.item(0).click());
+  await act(async () => buttons.item(1).click());
   const entries = Array.from(
     host.querySelectorAll("li"),
     (item) => item.textContent,
@@ -139,8 +142,9 @@ it("keeps a long trace expanded as output and further calls arrive, then collaps
   const render = (tools: ToolActivity[]) =>
     act(async () => root.render(<ToolActivities tools={tools} />));
   await render([tool]);
-  const title = host.querySelector("button");
-  if (!title) throw new Error("Missing tool title");
+  const [outer, title] = host.querySelectorAll("button");
+  if (!outer || !title) throw new Error("Missing tool title");
+  await act(async () => outer.click());
   await act(async () => title.click());
   await act(async () => resize(90));
   expect(host.textContent).not.toContain("展开全部");

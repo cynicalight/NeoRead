@@ -104,6 +104,7 @@
   "正在思考…": "Thinking…",
   "思考过程（未完成）": "Thinking (incomplete)",
   "思考过程": "Thinking",
+  "执行过程": "Execution trace",
   "执行中": "Running",
   "失败": "Failed",
   "已取消": "Cancelled",

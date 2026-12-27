@@ -22,13 +22,13 @@ export function Thinking({
   incomplete?: boolean;
   nested?: boolean;
 }) {
-  const [open, setOpen] = useState<boolean>();
+  const [open, setOpen] = useState(false);
   // Some providers stream thinking that is only line breaks.
   if (!text.trim()) return null;
   return (
     <Trace className={nested ? undefined : "mb-2"}>
       <TraceCollapsible
-        open={open ?? (active && !nested)}
+        open={open}
         onOpenChange={setOpen}
       >
         <TraceCollapsibleTrigger>

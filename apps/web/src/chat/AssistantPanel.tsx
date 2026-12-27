@@ -377,6 +377,7 @@ export function AssistantPanel({
                   tools={tools}
                   sources={message?.webSources}
                   timeline={timeline}
+                  generating={answer?.phase === "generating" && !content}
                   thinking={
                     assistant && !timeline && reasoning
                       ? {

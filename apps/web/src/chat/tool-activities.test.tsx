@@ -80,8 +80,10 @@ it("keeps real execution states and saved web evidence accessible", async () => 
     await act(async () => root.render(<ToolActivities tools={[tool]} />));
     const button = host.querySelector("button")!;
     expect(button.textContent).toBe("正在读取网页 · example.com/docs");
-    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => button.click());
     expect(host.textContent).toContain("执行中");
+    await act(async () => button.click());
     await act(async () =>
       root.render(
         <ToolActivities
@@ -133,6 +135,8 @@ it("preserves tool details across updates and parent folding, and distinguishes 
   try {
     await act(async () => root.render(<ToolActivities tools={[tool]} />));
     const [summary, step] = host.querySelectorAll("button");
+    expect(summary.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => summary.click());
     expect(summary.getAttribute("aria-expanded")).toBe("true");
     expect(step.getAttribute("aria-expanded")).toBe("false");
     await act(async () => step.click());
@@ -273,6 +277,8 @@ it("keeps one live record for parallel calls and preserves a manually expanded t
     const [summary, thinking] = host.querySelectorAll("button");
     expect(summary.textContent).toContain("正在读取文件 · draft.md");
     expect(summary.textContent).toContain("2 项进行中");
+    expect(summary.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => summary.click());
     await act(async () => thinking.click());
     await act(async () => summary.click());
     await act(async () => summary.click());
@@ -333,7 +339,10 @@ it("shows Work request and live output in the same expanded card through failure
     await act(async () =>
       root.render(<ToolActivities tools={[shell, file]} />),
     );
-    const command = host.querySelector("button")!;
+    const outer = host.querySelector("button")!;
+    expect(outer.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => outer.click());
+    const command = host.querySelectorAll("button")[1]!;
     expect(
       Array.from(host.querySelectorAll("code"), (node) => node.textContent),
     ).toEqual(["printf start", "notes.md"]);
@@ -360,7 +369,10 @@ it("shows Work request and live output in the same expanded card through failure
         />,
       ),
     );
-    const reloaded = host.querySelectorAll("button")[1];
+    const [reloadedOuter, , reloaded] = host.querySelectorAll("button");
+    expect(reloadedOuter.getAttribute("aria-expanded")).toBe("false");
+    expect(reloadedOuter.textContent).toContain("1 项失败");
+    await act(async () => reloadedOuter.click());
     await act(async () => reloaded.click());
     expect(host.textContent).toContain("编辑文件");
     expect(host.textContent).toContain("文件改动");
@@ -403,6 +415,20 @@ it("keeps Work prose and thinking between tool rows instead of showing the merge
         />,
       ),
     );
+    const outer = host.querySelector("button")!;
+    expect(outer.getAttribute("aria-expanded")).toBe("false");
+    expect(outer.textContent).toContain("思考过程");
+    expect(outer.textContent).toContain("读取文件 2 次");
+    await act(async () => outer.click());
+    expect(outer.getAttribute("aria-expanded")).toBe("true");
+
+    const reasoningEl = host.querySelector("[data-work-kind=reasoning]")!;
+    expect(reasoningEl).not.toBeNull();
+    const reasoningBtn = reasoningEl.querySelector("button")!;
+    expect(reasoningBtn.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => reasoningBtn.click());
+    expect(reasoningBtn.getAttribute("aria-expanded")).toBe("true");
+
     const text = host.textContent ?? "";
     const ordered = [
       "first.txt",
@@ -415,8 +441,48 @@ it("keeps Work prose and thinking between tool rows instead of showing the merge
         (at, index) => at >= 0 && (index === 0 || at > ordered[index - 1]),
       ),
     ).toBe(true);
-    expect(host.querySelector("[data-work-kind=reasoning]")).not.toBeNull();
     expect(text).not.toContain("旧的合并思考");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("collapses reasoning-only timeline and standalone thinking without double nesting", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <ToolActivities
+          generating
+          timeline={[{ kind: "reasoning", text: "**分析公式**\n\n逐步展开推导。" }]}
+        />,
+      ),
+    );
+    expect(host.querySelectorAll("button")).toHaveLength(1);
+    const trigger = host.querySelector("button")!;
+    expect(trigger.textContent).toBe("正在思考…");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    await act(async () =>
+      root.render(
+        <ToolActivities
+          timeline={[{ kind: "reasoning", text: "**分析公式**\n\n逐步展开推导。" }]}
+        />,
+      ),
+    );
+    expect(trigger.textContent).toBe("思考过程 · 分析公式");
+    await act(async () => trigger.click());
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(host.textContent).toContain("逐步展开推导");
+
+    await act(async () =>
+      root.render(<ToolActivities thinking={{ text: "先通读摘要", active: false }} />),
+    );
+    expect(host.querySelectorAll("button")).toHaveLength(1);
   } finally {
     await act(async () => root.unmount());
     host.remove();

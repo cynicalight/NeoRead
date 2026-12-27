@@ -945,7 +945,8 @@ it("replays old Workbench output around multiple plain user supplements", async 
   expect(rows[1]?.textContent).toContain("追加前的工作草稿");
   expect(rows[2]?.textContent).toBe("加入引用");
   expect(rows[2]?.querySelector("time")).toBeNull();
-  expect(rows[3]?.textContent).toBe("补充后的思考");
+  expect(rows[3]?.querySelector("button")?.getAttribute("aria-expanded")).toBe("false");
+  expect(rows[3]?.textContent).toContain("补充后的思考");
   expect(rows[4]?.textContent).toBe("按主题分组");
   expect(rows[5]).toBe(firstAnswer);
   expect(firstAnswer?.textContent).toContain("继续推进");

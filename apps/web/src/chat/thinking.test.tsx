@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { Thinking } from "./Thinking";
 
-it("opens streamed thinking, folds after completion and keeps history readable", async () => {
+it("keeps streamed thinking collapsed by default and opens on click", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.createElement("div");
   document.body.append(host);
@@ -13,8 +13,11 @@ it("opens streamed thinking, folds after completion and keeps history readable",
     await act(async () => root.render(<Thinking text="核对原文" active />));
     const button = host.querySelector("button")!;
     expect(button.textContent).toContain("正在思考");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => button.click());
     expect(button.getAttribute("aria-expanded")).toBe("true");
     expect(host.textContent).toContain("核对原文");
+    await act(async () => button.click());
     await act(async () =>
       root.render(<Thinking text="核对原文并确认来源" active={false} />),
     );
@@ -29,7 +32,7 @@ it("opens streamed thinking, folds after completion and keeps history readable",
   }
 });
 
-it("respects manual folding while reasoning streams and after completion", async () => {
+it("preserves manual expansion while reasoning streams and after completion", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.createElement("div");
   document.body.append(host);
@@ -37,12 +40,12 @@ it("respects manual folding while reasoning streams and after completion", async
   try {
     await act(async () => root.render(<Thinking text="核对原文" active />));
     const button = host.querySelector("button")!;
+    expect(button.getAttribute("aria-expanded")).toBe("false");
     await act(async () => button.click());
     await act(async () =>
       root.render(<Thinking text="核对原文并确认来源" active />),
     );
-    expect(button.getAttribute("aria-expanded")).toBe("false");
-    await act(async () => button.click());
+    expect(button.getAttribute("aria-expanded")).toBe("true");
     await act(async () =>
       root.render(
         <Thinking text="核对原文并确认来源" active={false} incomplete />,
@@ -55,6 +58,8 @@ it("respects manual folding while reasoning streams and after completion", async
         .querySelector('[data-slot="trace-line"]')
         ?.hasAttribute("data-status"),
     ).toBe(false);
+    await act(async () => button.click());
+    expect(button.getAttribute("aria-expanded")).toBe("false");
   } finally {
     await act(async () => root.unmount());
     host.remove();

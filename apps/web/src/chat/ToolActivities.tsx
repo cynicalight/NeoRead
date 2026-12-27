@@ -8,6 +8,7 @@ import {
 import {
   ArrowUpRight,
   BookOpen,
+  Brain,
   Check,
   CircleSlash,
   CircleX,
@@ -164,66 +165,73 @@ function ToolIcon({ tool }: { tool: ToolActivity }) {
   );
 }
 
+function reasoningPreview(text: string): string {
+  for (const rawLine of text.split(/\r?\n/)) {
+    const cleaned = rawLine
+      .replace(/^\s*(?:#{1,6}\s+|[-*+>]\s+|\d+\.\s+)/, "")
+      .replace(/[*_`~]/g, "")
+      .trim();
+    if (cleaned) return cleaned;
+  }
+  return "";
+}
+
+function TimelineReasoning({
+  text,
+  active,
+}: {
+  text: string;
+  active: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const preview = reasoningPreview(text);
+  const title = active
+    ? t("正在思考…")
+    : preview
+      ? `${t("思考过程")} · ${preview}`
+      : t("思考过程");
+  return (
+    <div data-work-kind="reasoning" className="min-w-0">
+      <TraceCollapsible open={open} onOpenChange={setOpen}>
+        <TraceCollapsibleTrigger title={title}>
+          <TraceLine status={active ? "running" : undefined}>
+            <TraceIcon>
+              <Brain />
+            </TraceIcon>
+            <TraceTitle>{title}</TraceTitle>
+          </TraceLine>
+        </TraceCollapsibleTrigger>
+        <TraceCollapsibleContent
+          keepMounted
+          className="max-h-80 overflow-y-auto text-sm italic text-muted-foreground [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          <Suspense
+            fallback={
+              <div className="whitespace-pre-wrap wrap-anywhere">{text}</div>
+            }
+          >
+            <TimelineMarkdown content={text} />
+          </Suspense>
+        </TraceCollapsibleContent>
+      </TraceCollapsible>
+    </div>
+  );
+}
+
 export function ToolActivities({
   tools = [],
   sources = [],
   thinking,
   timeline,
+  generating = false,
 }: {
   tools?: ToolActivity[];
   sources?: WebSource[];
   thinking?: ComponentProps<typeof Thinking>;
   timeline?: readonly WorkTimelinePart[];
+  generating?: boolean;
 }) {
-  const [open, setOpen] = useState<boolean>();
-  if (timeline || tools.some((tool) => tool.work)) {
-    const steps = new Map(tools.map((tool) => [tool.id, tool]));
-    const blocks: ReactNode[] = [];
-    let consecutive: ToolActivity[] = [];
-    timeline?.forEach((part, index) => {
-      if (part.kind === "tool") {
-        const tool = steps.get(part.toolId);
-        steps.delete(part.toolId);
-        if (tool) consecutive.push(tool);
-        return;
-      }
-      if (!part.text.trim()) return;
-      blocks.push(...renderSteps(consecutive));
-      consecutive = [];
-      blocks.push(
-        <div
-          key={`text-${index}`}
-          data-work-kind={part.kind}
-          className={`min-w-0 text-sm ${part.kind === "reasoning" ? "italic text-muted-foreground" : ""}`}
-        >
-          <Suspense
-            fallback={
-              <div className="whitespace-pre-wrap wrap-anywhere">
-                {part.text}
-              </div>
-            }
-          >
-            <TimelineMarkdown content={part.text} />
-          </Suspense>
-        </div>,
-      );
-    });
-    for (const tool of steps.values()) consecutive.push(tool);
-    blocks.push(...renderSteps(consecutive));
-    return (
-      <Trace className="mb-3">
-        {!timeline && thinking && <Thinking {...thinking} />}
-        {blocks}
-        {sources.map((source) => (
-          <WebLink
-            key={source.id}
-            url={source.url}
-            title={source.title || source.url}
-          />
-        ))}
-      </Trace>
-    );
-  }
+  const [open, setOpen] = useState(false);
   const counts = new Map<string, number>();
   const finished = new Map<ToolActivity["status"], number>();
   let current: ToolActivity | undefined;
@@ -239,9 +247,6 @@ export function ToolActivities({
       finished.set(tool.status, (finished.get(tool.status) ?? 0) + 1);
     }
   }
-  const hasThinking = !!thinking?.text.trim();
-  if (!tools.length && !sources.length && !hasThinking) return null;
-  const active = !!current || (hasThinking && !!thinking?.active);
   const failed = finished.get("failed") ?? 0;
   const cancelled = finished.get("cancelled") ?? 0;
   const unavailable = finished.get("unavailable") ?? 0;
@@ -256,6 +261,188 @@ export function ToolActivities({
     ),
     sources.length && t("{{count}} 个网页来源", { count: sources.length }),
   ].filter(Boolean);
+
+  if (timeline || tools.some((tool) => tool.work)) {
+    const steps = new Map(tools.map((tool) => [tool.id, tool]));
+    const blocks: ReactNode[] = [];
+    let consecutive: ToolActivity[] = [];
+    let lastReasoningIndex = -1;
+    let reasoningCount = 0;
+    let commentaryCount = 0;
+    timeline?.forEach((part, index) => {
+      if (part.kind === "reasoning" && part.text.trim()) {
+        lastReasoningIndex = index;
+        reasoningCount++;
+      } else if (part.kind === "commentary" && part.text.trim()) {
+        commentaryCount++;
+      }
+    });
+    const hasThinking = !!thinking?.text.trim() && !timeline;
+    const hasReasoning = reasoningCount > 0 || hasThinking;
+    const reasoningOnly =
+      hasReasoning && !tools.length && !sources.length && commentaryCount === 0;
+    const active =
+      !!current ||
+      (generating && (hasReasoning || commentaryCount > 0 || tools.length > 0)) ||
+      (hasThinking && !!thinking?.active);
+
+    if (reasoningOnly && timeline) {
+      const merged = timeline
+        .flatMap((part) =>
+          part.kind === "reasoning" && part.text.trim()
+            ? [part.text.trim()]
+            : [],
+        )
+        .join("\n\n");
+      const preview = reasoningPreview(merged);
+      const summary = active
+        ? t("正在思考…")
+        : preview
+          ? `${t("思考过程")} · ${preview}`
+          : t("思考过程");
+      return (
+        <Trace className="mb-2">
+          <div data-work-kind="reasoning" className="min-w-0">
+            <TraceCollapsible open={open} onOpenChange={setOpen}>
+              <TraceCollapsibleTrigger title={summary}>
+                <TraceLine status={active ? "running" : undefined}>
+                  <TraceIcon>
+                    <Brain />
+                  </TraceIcon>
+                  <TraceTitle>{summary}</TraceTitle>
+                </TraceLine>
+              </TraceCollapsibleTrigger>
+              <TraceCollapsibleContent
+                keepMounted
+                className="max-h-80 overflow-y-auto text-sm italic text-muted-foreground [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              >
+                <Suspense
+                  fallback={
+                    <div className="whitespace-pre-wrap wrap-anywhere">
+                      {merged}
+                    </div>
+                  }
+                >
+                  <TimelineMarkdown content={merged} />
+                </Suspense>
+              </TraceCollapsibleContent>
+            </TraceCollapsible>
+          </div>
+        </Trace>
+      );
+    }
+
+    timeline?.forEach((part, index) => {
+      if (part.kind === "tool") {
+        const tool = steps.get(part.toolId);
+        steps.delete(part.toolId);
+        if (tool) consecutive.push(tool);
+        return;
+      }
+      if (!part.text.trim()) return;
+      blocks.push(...renderSteps(consecutive));
+      consecutive = [];
+      if (part.kind === "reasoning") {
+        blocks.push(
+          <TimelineReasoning
+            key={`reasoning-${index}`}
+            text={part.text}
+            active={generating && !current && index === lastReasoningIndex}
+          />,
+        );
+      } else {
+        blocks.push(
+          <div
+            key={`text-${index}`}
+            data-work-kind={part.kind}
+            className="min-w-0 text-sm"
+          >
+            <Suspense
+              fallback={
+                <div className="whitespace-pre-wrap wrap-anywhere">
+                  {part.text}
+                </div>
+              }
+            >
+              <TimelineMarkdown content={part.text} />
+            </Suspense>
+          </div>,
+        );
+      }
+    });
+    for (const tool of steps.values()) consecutive.push(tool);
+    blocks.push(...renderSteps(consecutive));
+    if (!blocks.length && !sources.length && !hasThinking) return null;
+
+    const summary = current
+      ? [
+          t("正在{{action}}", { action: action(current) }),
+          targetName(current, displayTarget(current)),
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : active
+        ? t("正在思考…")
+        : [hasReasoning && t("思考过程"), ...stats]
+            .filter(Boolean)
+            .join(" · ") || t("执行过程");
+
+    return (
+      <Trace className="mb-3">
+        <TraceCollapsible open={open} onOpenChange={setOpen}>
+          <TraceCollapsibleTrigger title={summary}>
+            <TraceLine
+              status={active ? "running" : failed ? "error" : undefined}
+            >
+              <TraceIcon>
+                {current ? (
+                  <ToolIcon tool={current} />
+                ) : hasReasoning && !tools.length && !sources.length ? (
+                  <Brain />
+                ) : (
+                  <ListChecks />
+                )}
+              </TraceIcon>
+              <TraceTitle>{summary}</TraceTitle>
+              {running > 1 && (
+                <TraceDescription>
+                  {t("{{count}} 项进行中", { count: running })}
+                </TraceDescription>
+              )}
+              {active && failed > 0 && (
+                <TraceDescription>
+                  {t("{{count}} 项失败", { count: failed })}
+                </TraceDescription>
+              )}
+            </TraceLine>
+          </TraceCollapsibleTrigger>
+          <TraceCollapsibleContent
+            keepMounted
+            className="max-h-96 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            <Trace>
+              {hasThinking && thinking && <Thinking {...thinking} nested />}
+              {blocks}
+              {sources.map((source) => (
+                <WebLink
+                  key={source.id}
+                  url={source.url}
+                  title={source.title || source.url}
+                />
+              ))}
+            </Trace>
+          </TraceCollapsibleContent>
+        </TraceCollapsible>
+      </Trace>
+    );
+  }
+
+  const hasThinking = !!thinking?.text.trim();
+  if (!tools.length && !sources.length && !hasThinking) return null;
+  if (!tools.length && !sources.length && thinking) {
+    return <Thinking {...thinking} />;
+  }
+  const active = !!current || (hasThinking && !!thinking?.active);
   const summary = current
     ? [
         t("正在{{action}}", { action: action(current) }),
@@ -269,7 +456,7 @@ export function ToolActivities({
         (thinking?.incomplete ? t("思考未完成") : t("思考过程"));
   return (
     <Trace className="mb-2">
-      <TraceCollapsible open={open ?? active} onOpenChange={setOpen}>
+      <TraceCollapsible open={open} onOpenChange={setOpen}>
         <TraceCollapsibleTrigger title={summary}>
           <TraceLine status={active ? "running" : failed ? "error" : undefined}>
             <TraceIcon>
