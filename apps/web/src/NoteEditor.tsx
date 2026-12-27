@@ -428,7 +428,22 @@ export function NoteEditor({
                 const stop = current.startsWith(selected, at)
                   ? at + selected.length
                   : at;
-                commit(current.slice(0, at) + markdown + current.slice(stop));
+                const insert = current[stop] === "\n" ? markdown : `${markdown}\n`;
+                if (!input.isConnected || input.value !== current) {
+                  commit(current.slice(0, at) + insert + current.slice(stop));
+                  return true;
+                }
+                const follow =
+                  document.activeElement === input &&
+                  current === value &&
+                  input.selectionStart === start &&
+                  input.selectionEnd === end;
+                input.setRangeText(insert, at, stop, "preserve");
+                if (follow) {
+                  const caret = at + markdown.length + 1;
+                  input.setSelectionRange(caret, caret);
+                }
+                commit(input.value);
                 return true;
               },
               release: () => textPoints.current.delete(point),

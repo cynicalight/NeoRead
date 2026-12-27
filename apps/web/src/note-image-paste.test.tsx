@@ -94,9 +94,43 @@ it("replaces the selection with a timestamped image where it was pasted, despite
   expect(uploading).toHaveBeenLastCalledWith(true);
   await act(async () => setValue(input, "new before middle after"));
   await act(async () => finish({ path: asset }));
-  expect(latest).toBe(`new before ![2026-11-18_09-05-07](${asset}) after`);
+  expect(latest).toBe(`new before ![2026-11-18_09-05-07](${asset})\n after`);
   expect(host.textContent).not.toContain("正在上传图片");
   expect(uploading).toHaveBeenLastCalledWith(false);
+});
+
+it.each(["", "后文", "\n后文"])(
+  "continues after the pasted image before %j",
+  async (suffix) => {
+    const upload = vi
+      .spyOn(api, "uploadNoteImage")
+      .mockResolvedValue({ path: asset });
+    const input = await mount(`前文${suffix}`);
+    input.focus();
+    input.setSelectionRange(2, 2);
+    await act(async () => input.dispatchEvent(paste([png])));
+    const prefix = `前文![2026-11-18_09-05-07](${asset})\n`;
+    expect(upload).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(input);
+    expect([input.selectionStart, input.selectionEnd]).toEqual([
+      prefix.length,
+      prefix.length,
+    ]);
+    expect(latest).toBe(prefix + suffix.trimStart());
+  },
+);
+
+it("preserves a new selection while an image uploads", async () => {
+  vi.spyOn(api, "uploadNoteImage").mockResolvedValue({ path: asset });
+  const input = await mount("前文后文");
+  input.focus();
+  input.setSelectionRange(2, 2);
+  await act(async () => {
+    input.dispatchEvent(paste([png]));
+    input.setSelectionRange(0, 1);
+  });
+  expect([input.selectionStart, input.selectionEnd]).toEqual([0, 1]);
+  expect(latest).toBe(`前文![2026-11-18_09-05-07](${asset})\n后文`);
 });
 
 it("leaves plain text to the editor without uploading", async () => {
