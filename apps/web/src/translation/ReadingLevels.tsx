@@ -74,18 +74,49 @@ function useNearbyRows(pane: Pane, blocks: PDFBlock[]) {
   const [near, setNear] = useState<Set<string> | null>(() =>
     typeof IntersectionObserver === "undefined" ? null : new Set(),
   );
+  const [selectingAll, setSelectingAll] = useState(false);
   const heights = useRef(new Map<string, number>());
   const restore = useRef<(() => void) | undefined>(undefined);
   useLayoutEffect(() => {
     restore.current?.();
     restore.current = undefined;
-  }, [near]);
+  }, [near, selectingAll]);
   useEffect(() => {
     const host = pane.current;
     if (!host || typeof IntersectionObserver === "undefined") return;
     const held = new Set<string>();
+    // Materialize only for an explicit select-all. The native selection and
+    // the reader's existing keyup handler then see the same paragraph ranges.
+    const selectAll = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.altKey ||
+        event.shiftKey ||
+        !(event.metaKey || event.ctrlKey) ||
+        event.key.toLowerCase() !== "a" ||
+        (event.target instanceof Element &&
+          event.target.closest("input, textarea, [contenteditable]"))
+      )
+        return;
+      const article = host.querySelector(".level-paper");
+      const selection = window.getSelection();
+      if (!article || !selection) return;
+      event.preventDefault();
+      restore.current = prepareLevelChange(host, undefined, false);
+      flushSync(() => setSelectingAll(true));
+      selection.selectAllChildren(article);
+    };
+    host.addEventListener("keydown", selectAll);
     const releaseSelection = () => {
-      if (!held.size || !window.getSelection()?.isCollapsed) return;
+      const selection = window.getSelection();
+      if (
+        !selection?.isCollapsed &&
+        host.contains(selection?.anchorNode ?? null)
+      )
+        return;
+      setSelectingAll(false);
+      if (!held.size) return;
       const released = [...held];
       held.clear();
       restore.current = prepareLevelChange(host, undefined, false);
@@ -130,12 +161,13 @@ function useNearbyRows(pane: Pane, blocks: PDFBlock[]) {
     for (const el of host.querySelectorAll("[data-level-row]"))
       observer.observe(el);
     return () => {
+      host.removeEventListener("keydown", selectAll);
       document.removeEventListener("selectionchange", releaseSelection);
       observer.disconnect();
       stopLevelMotion(host);
     };
   }, [blocks, pane]);
-  return { near, heights };
+  return { near: selectingAll ? null : near, heights };
 }
 
 /** This article has its own layout and controls. The PDF adapter continues to

@@ -4091,6 +4091,44 @@ function observePaperRows() {
   };
 }
 
+it.each(["metaKey", "ctrlKey"])(
+  "includes offscreen rows in %s+A and releases them after selection",
+  async (modifier) => {
+    const visible = observePaperRows();
+    await renderFoldablePaper();
+    await click("全文");
+    await click("切换到原文");
+    await visible(false);
+    const pane = host.querySelector<HTMLElement>(".translation-document")!;
+    const rows = () => pane.querySelectorAll("[data-reflow-source]");
+    expect(rows()).toHaveLength(0);
+    const keys = {
+      key: "a",
+      [modifier]: true,
+      bubbles: true,
+      cancelable: true,
+    };
+    await act(async () =>
+      pane.dispatchEvent(new KeyboardEvent("keydown", keys)),
+    );
+    const selected = window.getSelection()!;
+    expect(selected.toString()).toContain(levelExample.source);
+    expect(selected.toString()).toContain("A second paragraph.");
+    Object.assign(selected.getRangeAt(0), {
+      getBoundingClientRect: () => new DOMRect(10, 10, 100, 20),
+    });
+    await act(async () => pane.dispatchEvent(new KeyboardEvent("keyup", keys)));
+    expect(fixture.ready!.getSelection()?.location).toMatchObject({
+      sourceAnchors: [{ blockId: "p1-b1" }, { blockId: "p1-b2" }],
+    });
+    await act(async () => {
+      selected.removeAllRanges();
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    expect(rows()).toHaveLength(0);
+  },
+);
+
 it("keeps selected rows mounted outside the viewport until selection clears", async () => {
   const visible = observePaperRows();
   await renderFoldablePaper();
