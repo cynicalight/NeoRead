@@ -1,6 +1,5 @@
 import { t } from "./i18n";
-import { useState } from "react";
-import { create } from "zustand";
+import { useCallback, useState, useSyncExternalStore } from "react";
 import type { Document } from "@neoread/core";
 import { api, coverURL, publicationURL } from "@neoread/api";
 import workerURL from "pdfjs-dist/build/pdf.worker.min.mjs?url";
@@ -11,12 +10,32 @@ import { pdfCanvasDocument } from "./pdf-canvas-options";
 /** Width of a rendered PDF cover: twice the grid card for sharp screens. */
 const coverWidth = 420;
 
-const useCovers = create<{
-  /** Changes whenever the cover must be fetched again. */
-  revisions: Record<string, number>;
-  /** Documents without a cover; they keep the drawn placeholder. */
-  missing: Record<string, true>;
-}>(() => ({ revisions: {}, missing: {} }));
+// Keep the result across grid remounts, but notify only views of this cover.
+type Cover = { revision?: number; missing?: boolean };
+const covers = new Map<string, Cover>();
+const listeners = new Map<string, Set<() => void>>();
+const coverKey = (doc: Document) => `${doc.library}:${doc.id}`;
+
+function publish(key: string, cover: Cover) {
+  covers.set(key, cover);
+  listeners.get(key)?.forEach((notify) => notify());
+}
+
+function useCover(key: string) {
+  const subscribe = useCallback(
+    (notify: () => void) => {
+      const views = listeners.get(key) ?? new Set<() => void>();
+      if (!views.size) listeners.set(key, views);
+      views.add(notify);
+      return () => {
+        views.delete(notify);
+        if (!views.size) listeners.delete(key);
+      };
+    },
+    [key],
+  );
+  return useSyncExternalStore(subscribe, () => covers.get(key));
+}
 
 const attempted = new Set<string>();
 const rendering = new Map<string, Promise<void>>();
@@ -93,56 +112,52 @@ const thumbnails = new Map<
 const thumbnailLimit = 16;
 
 function preloadPaperCover(doc: Document) {
-  if (
-    doc.type !== "pdf" ||
-    useCovers.getState().missing[doc.id] ||
-    rendering.has(doc.id)
-  )
-    return;
-  const cached = thumbnails.get(doc.id);
+  const key = coverKey(doc);
+  const cover = covers.get(key);
+  if (doc.type !== "pdf" || cover?.missing || rendering.has(key)) return;
+  const cached = thumbnails.get(key);
   if (cached) {
-    thumbnails.delete(doc.id);
-    thumbnails.set(doc.id, cached);
+    thumbnails.delete(key);
+    thumbnails.set(key, cached);
     return;
   }
   if (thumbnails.size >= thumbnailLimit) {
     const oldest = thumbnails.keys().next();
     if (!oldest.done) thumbnails.delete(oldest.value);
   }
-  const revision = useCovers.getState().revisions[doc.id];
+  const revision = cover?.revision;
   const image = new Image();
   const entry = { image, ready: false };
-  thumbnails.set(doc.id, entry);
+  thumbnails.set(key, entry);
   image.onload = () => {
     image.onload = image.onerror = null;
     entry.ready = true;
     void image.decode().catch(() => {});
   };
   image.onerror = () => {
-    if (thumbnails.get(doc.id) !== entry) return;
-    thumbnails.delete(doc.id);
+    if (thumbnails.get(key) !== entry) return;
+    thumbnails.delete(key);
     coverFailed(doc, revision, true);
   };
   image.src = coverURL(doc.id, revision);
 }
 
 function coverFailed(doc: Document, revision?: number, warm = false) {
-  if (useCovers.getState().revisions[doc.id] !== revision) return;
-  const missing = () =>
-    useCovers.setState((s) => ({ missing: { ...s.missing, [doc.id]: true } }));
+  const key = coverKey(doc);
+  const cover = covers.get(key);
+  if (cover?.revision !== revision || cover?.missing) return;
+  const missing = () => publish(key, { revision, missing: true });
   // Another view of the same PDF is already rendering its cover.
-  if (rendering.has(doc.id)) return;
-  if (doc.type !== "pdf" || attempted.has(doc.id)) return missing();
+  if (rendering.has(key)) return;
+  if (doc.type !== "pdf" || attempted.has(key)) return missing();
   // A PDF has no stored cover until its first page is rendered once.
-  attempted.add(doc.id);
+  attempted.add(key);
   const task = limited(async () =>
     api.saveCover(doc.id, await renderPDFCover(doc)),
   )
     .then(() => {
-      thumbnails.delete(doc.id);
-      useCovers.setState((s) => ({
-        revisions: { ...s.revisions, [doc.id]: Date.now() },
-      }));
+      thumbnails.delete(key);
+      publish(key, { revision: Date.now() });
     })
     .catch((error) => {
       // The upload is logged by the API client; rendering is not.
@@ -154,25 +169,23 @@ function coverFailed(doc: Document, revision?: number, warm = false) {
       missing();
     })
     .finally(() => {
-      rendering.delete(doc.id);
+      rendering.delete(key);
       if (warm) preloadPaperCover(doc);
     });
-  rendering.set(doc.id, task);
+  rendering.set(key, task);
 }
 
 /** Reparse already rebuilds EPUB resources; PDF covers are drawn here. */
 export async function refreshDocumentCover(doc: Document) {
   // An earlier lazy render must finish before it can overwrite the new cover.
-  await rendering.get(doc.id);
-  const revision = Math.max(
-    Date.now(),
-    (useCovers.getState().revisions[doc.id] ?? 0) + 1,
-  );
+  const key = coverKey(doc);
+  await rendering.get(key);
+  const revision = Math.max(Date.now(), (covers.get(key)?.revision ?? 0) + 1);
   if (doc.type === "pdf") {
     const task = limited(async () =>
       api.saveCover(doc.id, await renderPDFCover(doc, revision)),
-    ).finally(() => rendering.delete(doc.id));
-    rendering.set(doc.id, task);
+    ).finally(() => rendering.delete(key));
+    rendering.set(key, task);
     try {
       await task;
     } catch (error) {
@@ -184,27 +197,23 @@ export async function refreshDocumentCover(doc: Document) {
       throw error;
     }
   }
-  thumbnails.delete(doc.id);
-  attempted.delete(doc.id);
-  useCovers.setState((s) => {
-    const missing = { ...s.missing };
-    delete missing[doc.id];
-    return { missing, revisions: { ...s.revisions, [doc.id]: revision } };
-  });
+  thumbnails.delete(key);
+  attempted.delete(key);
+  publish(key, { revision });
 }
 
 /** The document's cover image; renders nothing when it has none. */
 export function BookCoverImage({ doc }: { doc: Document }) {
-  const revision = useCovers((s) => s.revisions[doc.id]);
-  const missing = useCovers((s) => s.missing[doc.id]);
+  const key = coverKey(doc);
+  const cover = useCover(key);
+  const revision = cover?.revision;
   const src = coverURL(doc.id, revision);
   const [loaded, setLoaded] = useState(() =>
-    thumbnails.get(doc.id)?.ready ? src : undefined,
+    thumbnails.get(key)?.ready ? src : undefined,
   );
-  if (missing) return null;
+  if (cover?.missing) return null;
   // A failed prefetch may already be drawing page one when the sheet mounts.
-  const generating =
-    !revision && attempted.has(doc.id) && rendering.has(doc.id);
+  const generating = !revision && attempted.has(key) && rendering.has(key);
   return (
     <img
       key={src}
