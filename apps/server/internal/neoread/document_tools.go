@@ -523,8 +523,10 @@ func documentExcerpt(text string, limit int) string {
 	}
 	return strings.TrimSuffix(truncateChatText(text, limit), "…（历史回答已截短）") + "…"
 }
+// Verification hashes stay in Go-side evidence ledgers; the outer tool
+// response already reports corpusRevision once.
 func modelDocumentEvidence(ev documentEvidence) any {
-	return map[string]any{"sourceId": ev.SourceID, "blockId": ev.BlockID, "text": ev.Text, "location": compactDocumentLocation(ev.Location), "corpusRevision": ev.Revision, "contentHash": ev.Hash, "precision": ev.Precision}
+	return map[string]any{"sourceId": ev.SourceID, "blockId": ev.BlockID, "text": ev.Text, "location": compactDocumentLocation(ev.Location), "precision": ev.Precision}
 }
 func compactDocumentLocation(raw json.RawMessage) any {
 	var location map[string]any

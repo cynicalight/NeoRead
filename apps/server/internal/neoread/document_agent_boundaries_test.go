@@ -198,6 +198,60 @@ func TestDocumentReadReturnsAllRequestedNeighbors(t *testing.T) {
 	}
 }
 
+func TestReadPassageOmitsInternalHashesFromModelPayloadButKeepsLedger(t *testing.T) {
+	s, _ := epubRangeFixture(t, nil)
+	corpus, err := s.documentCorpus(t.Context(), "doc", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &documentAgent{server: s, corpus: corpus, ctx: t.Context(), ID: id()}
+	raw, err := a.call(t.Context(), "read_passage", json.RawMessage(`{"full":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		CorpusRevision string           `json:"corpusRevision"`
+		Items          []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.CorpusRevision != corpus.Revision || len(payload.Items) == 0 {
+		t.Fatalf("unexpected read_passage payload: rev=%q items=%d", payload.CorpusRevision, len(payload.Items))
+	}
+	for i, item := range payload.Items {
+		if _, has := item["corpusRevision"]; has {
+			t.Fatalf("item %d leaked corpusRevision into model payload", i)
+		}
+		if _, has := item["contentHash"]; has {
+			t.Fatalf("item %d leaked contentHash into model payload", i)
+		}
+		if item["sourceId"] == "" || item["blockId"] == "" || item["text"] == "" {
+			t.Fatalf("item %d missing required model fields: %+v", i, item)
+		}
+	}
+	if len(a.Evidence) != len(payload.Items) {
+		t.Fatalf("evidence ledger mismatch: %d vs %d", len(a.Evidence), len(payload.Items))
+	}
+	for i, ev := range a.Evidence {
+		if ev.Revision != corpus.Revision || ev.Hash != sourceKey(ev.Text) {
+			t.Fatalf("ledger %d lost verification hash: %+v", i, ev)
+		}
+	}
+	refsRaw, err := a.references("根据原文 [S1] 作答")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refs []struct {
+		SourceID string `json:"sourceId"`
+		Revision string `json:"corpusRevision"`
+		Hash     string `json:"contentHash"`
+	}
+	if err := json.Unmarshal(refsRaw, &refs); err != nil || len(refs) != 1 || refs[0].SourceID != "S1" || refs[0].Revision != corpus.Revision || refs[0].Hash != a.Evidence[0].Hash {
+		t.Fatalf("saved citation metadata lost verification hashes: %s %v", refsRaw, err)
+	}
+}
+
 func TestDocumentAgentInvalidToolArgumentsCanFinish(t *testing.T) {
 	s, _ := prepareConversationFixture(t)
 	calls := 0
