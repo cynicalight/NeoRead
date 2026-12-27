@@ -134,9 +134,30 @@ it("extracts plain prose and TeX formulas only from assistant answer bodies", ()
   sel.removeAllRanges();
   sel.addRange(diagramRange);
   expect(extractAssistantSelection(messages, sel)).toBeNull();
+
+  // Triple-click or gutter drag spilling onto the outer assistant wrapper still extracts the answer text cleanly.
+  const assistantRow = host.querySelector(".chat-message.assistant")!;
+  const spillRange = document.createRange();
+  spillRange.setStart(assistantRow, 0);
+  spillRange.setEnd(para.firstChild!, 5);
+  sel.removeAllRanges();
+  sel.addRange(spillRange);
+  expect(extractAssistantSelection(messages, sel)).toBe("注意力机制");
+
+  // Spanning two separate assistant answers returns null.
+  const secondAnswer = document.createElement("div");
+  secondAnswer.className = "chat-message assistant";
+  secondAnswer.innerHTML = `<div class="chat-answer-body"><p>第二段回答内容</p></div>`;
+  messages.append(secondAnswer);
+  const crossRange = document.createRange();
+  crossRange.setStart(para.firstChild!, 0);
+  crossRange.setEnd(secondAnswer.querySelector("p")!.firstChild!, 4);
+  sel.removeAllRanges();
+  sel.addRange(crossRange);
+  expect(extractAssistantSelection(messages, sel)).toBeNull();
 });
 
-it("auto-quotes selected assistant text into ChatComposer and keeps it when focusing the input", async () => {
+it("shows a floating quote bar on assistant selection without polluting ChatComposer until clicked", async () => {
   const session = new ChatSession({
     messages: async () => [
       { id: "u1", documentId: "doc-1", role: "user", content: "讲讲注意力", createdAt: "" },
@@ -148,8 +169,12 @@ it("auto-quotes selected assistant text into ChatComposer and keeps it when focu
 
   function Thread() {
     const [draft, setDraft] = useState<ChatDraft>({ prompt: "" });
+    const [, setTick] = useState(0);
     return (
       <TooltipProvider>
+        <button type="button" data-testid="rerender" onClick={() => setTick((n) => n + 1)}>
+          rerender
+        </button>
         <AssistantPanel
           session={session}
           empty={null}
@@ -186,22 +211,37 @@ it("auto-quotes selected assistant text into ChatComposer and keeps it when focu
   range.setStart(answerParagraph.firstChild!, 0);
   range.setEnd(answerParagraph.firstChild!, 10);
   const sel = window.getSelection()!;
-  sel.removeAllRanges();
-  sel.addRange(range);
 
+  // Start drag, trigger a parent re-render mid-drag, then release — must still capture selection.
   await act(async () => {
     answerParagraph.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    host.querySelector<HTMLButtonElement>('[data-testid="rerender"]')!.click();
+    sel.removeAllRanges();
+    sel.addRange(range);
     document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
   });
 
+  // Plain selection does NOT pollute the main composer (copying stays clean).
+  expect(host.querySelector('[data-live-quote="answer"]')).toBeNull();
+  const toolbar = host.querySelector('[aria-label="选中回答操作"]');
+  expect(toolbar).not.toBeNull();
+  const quoteButton = [...toolbar!.querySelectorAll("button")].find((btn) =>
+    btn.textContent?.includes("引用到主线"),
+  );
+  expect(quoteButton).toBeDefined();
+
+  // Clicking "引用到主线" attaches the answer quote to ChatComposer and dismisses the toolbar.
+  await act(async () => {
+    quoteButton!.click();
+  });
   const liveChip = host.querySelector('[data-live-quote="answer"]');
   expect(liveChip?.textContent).toContain("引用回答");
   expect(liveChip?.textContent).toContain("点积需要除以维度平方");
+  expect(host.querySelector('[aria-label="选中回答操作"]')).toBeNull();
 
-  // Focusing the textarea collapses DOM selection, but keeps the answer quote intact.
+  // Focusing the textarea keeps the committed answer quote intact.
   const textarea = host.querySelector("textarea")!;
   await act(async () => {
-    sel.removeAllRanges();
     textarea.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
     textarea.focus();
     document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));

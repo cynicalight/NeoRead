@@ -9,10 +9,11 @@ import {
   useCallback,
   useEffect,
   useRef,
+  useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { ArrowDown, BookOpen, CircleAlert, LoaderCircle } from "lucide-react";
+import { ArrowDown, BookOpen, CircleAlert, LoaderCircle, Quote } from "lucide-react";
 import { ProviderGlyph } from "../ProviderIdentity";
 import type {
   ChatRun,
@@ -46,8 +47,12 @@ const MessageMarkdown = lazy(() =>
   })),
 );
 import { useChatScroll } from "./useChatScroll";
-import { extractAssistantSelection } from "./answer-selection";
+import {
+  extractAssistantSelectionWithAnchor,
+  type AssistantSelectionMatch,
+} from "./answer-selection";
 import { AnswerQuoteContext } from "./answer-quote-context";
+import { SelectionToolbar } from "../SelectionToolbar";
 import { ChatRail } from "./rail/ChatRail";
 export type ChatRow = {
   key: string;
@@ -231,64 +236,88 @@ export function AssistantPanel({
     [],
   );
   const answerQuoteAction = hasSelectAnswer ? quoteAnswerBlock : undefined;
+  const threadRef = useRef<HTMLDivElement>(null);
+  const [answerSelection, setAnswerSelection] =
+    useState<AssistantSelectionMatch | null>(null);
   const scroll = useChatScroll(state.pending?.key, session);
   useEffect(() => {
     const container = scroll.contentRef.current;
-    if (!container || !hasSelectAnswer) return;
-    let tracking: "body" | "blank" | null = null;
-    const capture = () => {
-      const selected = extractAssistantSelection(
+    const viewport = scroll.viewportRef.current;
+    if (!container || !hasSelectAnswer) {
+      setAnswerSelection(null);
+      return;
+    }
+    let dragging = false;
+    let frame = 0;
+    const syncSelection = () => {
+      const match = extractAssistantSelectionWithAnchor(
         container,
         window.getSelection(),
       );
-      onSelectAnswerRef.current?.(selected);
-    };
-    const onMouseDown = (event: MouseEvent) => {
-      const target = event.target instanceof Element ? event.target : null;
-      if (
-        !target ||
-        target.closest(
-          'button, a, input, textarea, [role="toolbar"], .answer-actions, .markdown-mermaid, .mermaid-diagram',
-        )
-      ) {
-        tracking = null;
+      if (!match) {
+        setAnswerSelection(null);
         return;
       }
-      tracking = target.closest(".chat-answer-body") ? "body" : "blank";
-    };
-    const onMouseUp = () => {
-      if (!tracking) return;
-      const origin = tracking;
-      tracking = null;
-      if (origin === "body") {
-        capture();
-      } else if (window.getSelection()?.isCollapsed !== false) {
-        onSelectAnswerRef.current?.(null);
+      if (viewport) {
+        const box = viewport.getBoundingClientRect();
+        if (
+          box.height > 0 &&
+          (match.anchor.bottom < box.top || match.anchor.top > box.bottom)
+        ) {
+          setAnswerSelection(null);
+          return;
+        }
       }
+      setAnswerSelection(match);
     };
-    const onDoubleClick = (event: MouseEvent) => {
+    const scheduleSync = () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (!dragging) syncSelection();
+      });
+    };
+    const onPointerDown = (event: MouseEvent) => {
       const target = event.target instanceof Element ? event.target : null;
-      if (
-        target?.closest(".chat-answer-body") &&
-        !target.closest(".markdown-mermaid, .mermaid-diagram")
-      ) {
-        capture();
-      }
+      if (target?.closest(".selection-bar")) return;
+      dragging = true;
+      setAnswerSelection(null);
+    };
+    const onPointerUp = () => {
+      if (!dragging) return;
+      dragging = false;
+      syncSelection();
+      scheduleSync();
+    };
+    const onSelectionChange = () => {
+      if (!dragging) scheduleSync();
+    };
+    const onDoubleClick = () => {
+      dragging = false;
+      syncSelection();
     };
     const onKeyUp = (event: KeyboardEvent) => {
-      if (event.shiftKey) capture();
+      if (event.shiftKey) syncSelection();
     };
-    container.addEventListener("mousedown", onMouseDown);
+    const onScroll = () => {
+      if (!dragging) scheduleSync();
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("mouseup", onPointerUp);
+    document.addEventListener("selectionchange", onSelectionChange);
     container.addEventListener("dblclick", onDoubleClick);
     container.addEventListener("keyup", onKeyUp);
-    document.addEventListener("mouseup", onMouseUp);
+    viewport?.addEventListener("scroll", onScroll, { passive: true });
     return () => {
-      container.removeEventListener("mousedown", onMouseDown);
+      if (frame) cancelAnimationFrame(frame);
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("mouseup", onPointerUp);
+      document.removeEventListener("selectionchange", onSelectionChange);
       container.removeEventListener("dblclick", onDoubleClick);
       container.removeEventListener("keyup", onKeyUp);
-      document.removeEventListener("mouseup", onMouseUp);
+      viewport?.removeEventListener("scroll", onScroll);
     };
-  }, [scroll.contentRef, hasSelectAnswer]);
+  }, [scroll.contentRef, scroll.viewportRef, hasSelectAnswer]);
   const rows = chatRows(state);
   const pending = state.pending;
   const retryAction = chatRetryAction(state);
@@ -319,7 +348,7 @@ export function AssistantPanel({
   // The question an answer row replies to: the nearest earlier user row.
   let question: Message | undefined;
   return (
-    <div className="chat-thread">
+    <div className="chat-thread" ref={threadRef}>
       <ScrollArea className="chat-scroll" viewportRef={scroll.viewportRef}>
         <div className="chat-messages" ref={scroll.contentRef}>
           {session.sessionId && !state.loaded && (
@@ -645,6 +674,28 @@ export function AssistantPanel({
         rows={rows}
         scroll={scroll}
       />
+      {answerSelection && hasSelectAnswer && (
+        <SelectionToolbar
+          anchor={answerSelection.anchor}
+          pane={threadRef}
+          label={t("选中回答操作")}
+        >
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={() => {
+              const quoted = answerSelection.text;
+              setAnswerSelection(null);
+              window.getSelection()?.removeAllRanges();
+              onSelectAnswerRef.current?.(quoted, true);
+            }}
+          >
+            <Quote aria-hidden="true" />
+            {t("引用到主线")}
+          </Button>
+        </SelectionToolbar>
+      )}
       {!scroll.following && (
         <Button
           className="chat-follow"
