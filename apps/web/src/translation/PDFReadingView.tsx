@@ -29,6 +29,7 @@ import type {
   DocumentLocation,
   PDFBlock,
   PDFBlockAction,
+  PDFLocation,
   PDFReadingAnchor,
   Processing,
   ReaderAdapter,
@@ -277,6 +278,11 @@ export function PDFReadingView({
     control = useRef(new ReadingSync()),
     side = useRef<"source" | "translation">("source"),
     reading = useRef<PDFReadingAnchor | undefined>(undefined);
+  // An unparsed page in the comparison PDF has no paragraph to anchor to.
+  const unparsed = useRef<PDFLocation | undefined>(undefined);
+  useLayoutEffect(() => {
+    unparsed.current = undefined;
+  }, [doc.id, comparing]);
   const scrollOrigin = usePDFMiddleScroll(
     root,
     active ? doc.id : undefined,
@@ -312,6 +318,7 @@ export function PDFReadingView({
     const block = state.current?.blocks.find((b) => b.id === anchor.blockId);
     if (block) driftPage(block.page);
     reading.current = anchor;
+    unparsed.current = undefined;
     progressSeeded.current = true;
   };
   const blockLocation = (block: PDFBlock, fraction = 0.5) => ({
@@ -726,7 +733,8 @@ export function PDFReadingView({
       if (cancelled) return;
       const anchor = reading.current;
       if (anchor) followTranslation(anchor);
-      else if (visibleBlocks[0]) compareBlock(visibleBlocks[0].id);
+      else if (!unparsed.current && visibleBlocks[0])
+        compareBlock(visibleBlocks[0].id);
     });
     return () => {
       cancelled = true;
@@ -935,10 +943,17 @@ export function PDFReadingView({
     return layoutSettled();
   };
   const go = async (location: DocumentLocation, jump = false) => {
+    const total = engine?.getPageCount?.();
+    if (
+      location.type !== "pdf" ||
+      !Number.isInteger(location.page) ||
+      location.page < 1 ||
+      (total && location.page > total)
+    )
+      return;
     startJump();
     const operation = explicitFocus.current.operation;
-    if (location.type === "pdf") pinPage(location.page);
-    if (location.type !== "pdf") return;
+    pinPage(location.page);
     const block = locationBlock(location);
     if (
       block &&
@@ -999,12 +1014,12 @@ export function PDFReadingView({
       publishReading(anchor);
     } else {
       reading.current = undefined;
+      unparsed.current = comparing ? location : undefined;
       progressSeeded.current = true;
+      // Parsed blocks can lag behind valid jumps to unparsed pages.
       state.current.events.location(
         location,
-        location.page /
-          (engine?.getPageCount?.() ||
-            Math.max(1, ...state.current.blocks.map((b) => b.page))),
+        location.page / (total || Math.max(location.page, pageCount)),
       );
     }
     if (!reflow || (comparing && !block)) {
@@ -1249,7 +1264,7 @@ export function PDFReadingView({
           return (l: DocumentLocation) => actions.current.go(l, true);
         if (key === "next" || key === "previous")
           return () => {
-            if (!state.current.blocks.length) {
+            if (!state.current.blocks.length && !unparsed.current) {
               if (state.current.reflow) return Promise.resolve();
               actions.current.startJump();
               return target[key]();
@@ -1259,6 +1274,7 @@ export function PDFReadingView({
             );
             const current =
               block?.page ??
+              unparsed.current?.page ??
               (state.current.reflow
                 ? 1
                 : (target.getLocation() as { page: number }).page);
@@ -1278,7 +1294,7 @@ export function PDFReadingView({
             return block
               ? blockLocation(block, reading.current?.fraction)
               : state.current.reflow
-                ? { type: "pdf", page: 1 }
+                ? (unparsed.current ?? { type: "pdf", page: 1 })
                 : target.getLocation();
           };
         if (

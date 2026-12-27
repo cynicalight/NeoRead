@@ -3717,6 +3717,32 @@ it("keeps physical paragraphs separate in levels when translations join them", a
   });
 });
 
+it("keeps unparsed comparison jumps for bookmarks and page navigation", async () => {
+  await renderFoldablePaper();
+  await click("对照原文");
+  const reader = fixture.ready!;
+  const target = { type: "pdf" as const, page: 5, y: 0.36 };
+  await act(async () => reader.goTo(target));
+  expect(reader.getLocation()).toMatchObject(target);
+  await act(async () => reader.next());
+  expect(adapter.goTo).toHaveBeenLastCalledWith({ type: "pdf", page: 6 });
+  expect(reader.getLocation()).toMatchObject({ page: 6 });
+  adapter.getPageCount = () => 6;
+  try {
+    await act(async () => reader.next());
+    expect(reader.getLocation()).toMatchObject({ page: 6 });
+  } finally {
+    delete adapter.getPageCount;
+  }
+  await act(async () => reader.previous());
+  expect(adapter.goTo).toHaveBeenLastCalledWith({ type: "pdf", page: 5 });
+  await act(async () => reader.goTo({ type: "pdf", page: 1 }));
+  expect(reader.getLocation()).toMatchObject({
+    page: 1,
+    reflowBlockId: "p1-b1",
+  });
+});
+
 it("navigates an unparsed page only when the comparison PDF is visible", async () => {
   await renderFoldablePaper();
   const target = { type: "pdf" as const, page: 2 };
