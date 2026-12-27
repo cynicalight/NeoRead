@@ -168,6 +168,22 @@ const button = (label: string) =>
     (b) =>
       b.textContent?.trim() === label || b.getAttribute("aria-label") === label,
   )!;
+it("toggles only the labelled book without opening it in batch mode", async () => {
+  vi.stubGlobal("PointerEvent", MouseEvent);
+  await act(async () => button("批量").click());
+  const cards = host.querySelectorAll("article");
+  const checkbox = cards.item(1).querySelector<HTMLElement>('[role="checkbox"]')!;
+  const name = document.getElementById(checkbox.getAttribute("aria-labelledby")!);
+  expect(name?.textContent).toBe("选择 Beta");
+  await act(async () => name!.closest("label")!.click());
+  expect(checkbox.getAttribute("aria-checked")).toBe("true");
+  expect(cards.item(0).dataset.selected).toBe("false");
+  expect(host.textContent).toContain("已选 1 份");
+  await act(async () => checkbox.click());
+  expect(host.textContent).toContain("已选 0 份");
+  expect(open).not.toHaveBeenCalled();
+});
+
 it("moves selected documents to the trash, keeps failures and offers an undo", async () => {
   await act(async () => button("批量").click());
   await act(async () =>
