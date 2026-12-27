@@ -69,7 +69,7 @@ func (s *Server) prepareAgentInputs(ctx context.Context, turn *agentTurn, o Agen
 			return nil, errors.New("补充指令无效或过长")
 		}
 	}
-	if len(o.Attachments)+len(o.Documents)+len(o.Seeds) == 0 && o.Skill == "" {
+	if len(o.Attachments)+len(o.Documents)+len(o.Seeds) == 0 && o.Skill == "" && o.FocusDocument == "" {
 		return nil, nil
 	}
 	if o.Workspace == "" {
@@ -100,29 +100,8 @@ func (s *Server) prepareAgentInputs(ctx context.Context, turn *agentTurn, o Agen
 			return nil, errors.New("工作区没有对应的有效 SKILL.md")
 		}
 	}
-	libraries := q.Libraries
-	for group, paths := range [][]string{o.Seeds, o.Documents} {
-		for _, path := range paths {
-			library := libraries[0]
-			if prefix, rest, ok := strings.Cut(path, ":"); ok && validLibrary(prefix) {
-				library, path = prefix, rest
-			} else if len(libraries) > 1 {
-				return nil, errors.New("多书库输入请使用 papers:路径 或 books:路径")
-			}
-			if !slices.Contains(libraries, library) {
-				return nil, errors.New("文件不在所选书库范围内")
-			}
-			doc, err := s.agentImport(ctx, root, path, library)
-			if err != nil {
-				return nil, err
-			}
-			if doc.Library != library {
-				return nil, errors.New("相同文档已属于另一书库")
-			}
-			if group == 1 {
-				q.DocumentIDs = append(q.DocumentIDs, doc.ID)
-			}
-		}
+	if err := s.agentDocuments(ctx, root, o, q); err != nil {
+		return nil, err
 	}
 	if len(o.Attachments) == 0 {
 		return nil, nil
@@ -197,7 +176,76 @@ func agentReadFile(root *os.Root, name string, limit int64) ([]byte, error) {
 	}
 	return b, nil
 }
-func (s *Server) agentImport(ctx context.Context, root *os.Root, name, library string) (Document, error) {
+
+// Import explicit inputs once. Focus is navigation for this turn, never an
+// implicit addition to the allowlist or a substitute for the chat corpus.
+func (s *Server) agentDocuments(ctx context.Context, root *os.Root, o AgentOptions, q *chatRequest) error {
+	for _, name := range o.Seeds {
+		if name == o.FocusDocument || slices.Contains(o.Documents, name) {
+			continue
+		}
+		if _, err := s.agentImport(ctx, root, name, q.Libraries); err != nil {
+			return err
+		}
+	}
+	var focus Document
+	for _, name := range o.Documents {
+		doc, err := s.agentImport(ctx, root, name, q.Libraries)
+		if err != nil {
+			return err
+		}
+		q.DocumentIDs = append(q.DocumentIDs, doc.ID)
+		if name == o.FocusDocument {
+			focus = doc
+		}
+	}
+	if o.FocusDocument == "" {
+		return nil
+	}
+	if focus.ID == "" {
+		var err error
+		focus, err = s.agentImport(ctx, root, o.FocusDocument, q.Libraries)
+		if err != nil {
+			return err
+		}
+		if len(q.DocumentIDs) > 0 && !slices.Contains(q.DocumentIDs, focus.ID) {
+			return errors.New("--focus-document 必须在 --document 指定的范围内")
+		}
+	}
+	q.FocusedDocumentID = focus.ID
+	switch {
+	case o.Page > 0:
+		if total, err := pdfPageCount(s.Store.File(focus)); err == nil && o.Page > total {
+			return errors.New("--page 超出 PDF 页数")
+		}
+		q.ReadingLocation = mustJSON(map[string]any{"type": "pdf", "page": o.Page})
+	case o.Href != "":
+		manifest, err := s.readerManifest(focus.ID)
+		if err != nil {
+			return errors.New("无法读取 EPUB 章节目录")
+		}
+		chapter, _, _ := strings.Cut(o.Href, "#")
+		if !slices.ContainsFunc(manifest.ReadingOrder, func(link epubReaderLink) bool {
+			href, _, _ := strings.Cut(link.Href, "#")
+			return href == chapter
+		}) {
+			return errors.New("--href 不在 EPUB 阅读顺序中")
+		}
+		q.ReadingLocation = mustJSON(map[string]string{"type": "epub", "href": o.Href})
+	}
+	return nil
+}
+
+func (s *Server) agentImport(ctx context.Context, root *os.Root, name string, libraries []string) (Document, error) {
+	library := libraries[0]
+	if prefix, rest, ok := strings.Cut(name, ":"); ok && validLibrary(prefix) {
+		library, name = prefix, rest
+	} else if len(libraries) > 1 {
+		return Document{}, errors.New("多书库输入请使用 papers:路径 或 books:路径")
+	}
+	if !slices.Contains(libraries, library) {
+		return Document{}, errors.New("文件不在所选书库范围内")
+	}
 	f, err := agentOpenFile(root, name, maxImportBytes)
 	if err != nil {
 		return Document{}, err
@@ -218,6 +266,9 @@ func (s *Server) agentImport(ctx context.Context, root *os.Root, name, library s
 		return Document{}, errors.New("无法暂存文档")
 	}
 	doc, _, err := s.importFile(ctx, tmp.Name(), filepath.Base(name), library, false)
+	if err == nil && doc.Library != library {
+		return Document{}, errors.New("相同文档已属于另一书库")
+	}
 	return doc, err
 }
 

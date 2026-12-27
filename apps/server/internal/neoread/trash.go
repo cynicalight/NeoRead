@@ -183,6 +183,16 @@ func (s *Server) trashList(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, docs)
 }
 
+// A session can span many documents. Only remove the questions, answers and
+// run journals whose own snapshot names this document, never the session.
+func removeFocusedTurns(ctx context.Context, tx *sql.Tx, documentID string) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM chat_runs WHERE json_extract(body,'$.documentId')=?", documentID); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "DELETE FROM messages WHERE document_id=?", documentID)
+	return err
+}
+
 func (s *Server) emptyTrash(w http.ResponseWriter, r *http.Request) {
 	library := r.URL.Query().Get("library")
 	if !validLibrary(library) {
@@ -199,7 +209,7 @@ func (s *Server) emptyTrash(w http.ResponseWriter, r *http.Request) {
 	}
 	removed := 0
 	for _, d := range docs {
-		if status, message := s.purgeDocument(r.Context(), d.ID); message != "" {
+		if status, message := s.purgeDocumentWithChat(r.Context(), d.ID, r.URL.Query().Get("clearChat") == "true"); message != "" {
 			respond(w, status, map[string]any{"error": message, "removed": removed})
 			return
 		}

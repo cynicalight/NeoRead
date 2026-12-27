@@ -84,7 +84,15 @@ const windows = process.platform === "win32";
 const shell = windows ? "powershell" : "bash";
 const python = windows ? "python" : "python3";
 
-async function scenario(run, dir, permission, flags, calls, expected) {
+async function scenario(
+  run,
+  dir,
+  permission,
+  flags,
+  calls,
+  expected,
+  answer = () => `ok:${permission}`,
+) {
   let step = 0;
   let failure;
   const server = createServer(async (req, res) => {
@@ -113,7 +121,7 @@ async function scenario(run, dir, permission, flags, calls, expected) {
       }
       const call = calls[index];
       if (call) assert(names.includes(call[0]), `缺少工具 ${call[0]}`);
-      sendFixtureReply(res, model, index, call, `ok:${permission}`);
+      sendFixtureReply(res, model, index, call, call ? "" : answer());
     } catch (err) {
       failure ??= err;
       res.writeHead(400).end();
@@ -158,7 +166,9 @@ async function scenario(run, dir, permission, flags, calls, expected) {
     assert.equal(step, calls.length + 1);
     assert.equal(end.event, "done");
     assert.equal(end.runId, start.runId);
-    assert.equal(end.text, `ok:${permission}`);
+    assert.equal(end.sessionId, start.sessionId);
+    assert.equal(end.focusedDocumentId, start.focusedDocumentId);
+    assert.equal(end.text, answer());
     const approvals = events.filter((e) => e.event === "approval");
     const decisions = events.filter((e) => e.event === "approval_end");
     assert.equal(decisions.length, approvals.length);
@@ -200,6 +210,7 @@ export async function runSmoke(home, env, run) {
     return items[0].document.id;
   };
   let documentId;
+  const explicitPage = { fromPage: 1, toPage: 1 };
   const denied = () =>
     assert.rejects(stat(join(dir, "denied.xlsx")), { code: "ENOENT" });
   const done = await scenario(
@@ -260,12 +271,29 @@ export async function runSmoke(home, env, run) {
         importArgs,
         (text) => {
           documentId = imported(text, "imported");
+          explicitPage.documentId = documentId;
         },
       ],
       [
         "library_import",
         importArgs,
         (text) => assert.equal(imported(text, "existing"), documentId),
+      ],
+      [
+        "read_passage",
+        explicitPage,
+        (text) => {
+          const { items } = JSON.parse(text);
+          assert(
+            items.some(
+              (item) =>
+                item.location.page === 1 &&
+                item.sourceId &&
+                /Start\s+with\s+a\s+question/.test(item.text),
+            ),
+            "无焦点时未能按文档 ID 读取刚导入的 PDF",
+          );
+        },
       ],
       [
         "present_artifact",
@@ -307,6 +335,7 @@ export async function runSmoke(home, env, run) {
       bytes: xlsx.size,
       cells: ["NeoRead", 42],
       imports: ["imported", "existing"],
+      readByDocumentId: true,
       documents: done.documents.length,
     }),
   );
@@ -364,5 +393,86 @@ export async function runSmoke(home, env, run) {
       written: "full.txt",
     }),
   );
-  console.log(JSON.stringify({ event: "done", smoke: true, cases: 3 }));
+  await writeFile(
+    join(dir, "book.epub"),
+    await readFile("apps/web/public/samples/the-art-of-reading.epub"),
+  );
+  let passage;
+  const focused = await scenario(
+    run,
+    dir,
+    "default",
+    [
+      "--library",
+      "papers,books",
+      "--focus-document",
+      "papers:paper.pdf",
+      "--page",
+      "2",
+      "--seed",
+      "books:book.epub",
+    ],
+    [
+      [
+        "library_status",
+        {},
+        (text, messages) => {
+          const status = JSON.parse(text);
+          assert.equal(status.documents, 2, "聚焦不应限制书库范围");
+          assert.equal(status.currentDocumentId, documentId);
+          const prompt = messages
+            .filter((m) => m.role === "user")
+            .flatMap((m) => m.content)
+            .map((part) => (typeof part === "string" ? part : part.text))
+            .join("");
+          assert.match(prompt, /"fromPage":2,"toPage":2/);
+          assert.doesNotMatch(prompt, /Preserve\s+the\s+source\s+location/);
+        },
+      ],
+      [
+        "read_passage",
+        { fromPage: 2, toPage: 2 },
+        (text) => {
+          const { items } = JSON.parse(text);
+          passage = items.find((p) =>
+            /Preserve\s+the\s+source\s+location/.test(p.text),
+          );
+          assert(passage?.sourceId, "缺少原文与可引用来源");
+          assert.equal(passage.location.page, 2);
+        },
+      ],
+      [
+        "present_artifact",
+        { title: "阅读笔记", markdown: "笔记应保留原文位置。", publish: true },
+        (text) => assert.equal(JSON.parse(text).publishesOnCompletion, true),
+      ],
+    ],
+    [],
+    () => `笔记应保留原文位置 [${passage.sourceId}]`,
+  );
+  assert.equal(focused.focusedDocumentId, documentId);
+  assert.deepEqual(focused.readingLocation, { type: "pdf", page: 2 });
+  assert.equal(focused.references.length, 1);
+  const [ref] = focused.references;
+  assert.equal(ref.sourceId, passage.sourceId);
+  assert.equal(ref.corpusRevision, passage.corpusRevision);
+  assert.equal(ref.contentHash, passage.contentHash);
+  assert.equal(ref.location.page, 2);
+  assert(
+    focused.artifacts.some(
+      (a) => a.kind === "markdown" && a.messageId === focused.messageId,
+    ),
+    "聚焦文档后未保存本轮报告",
+  );
+  console.log(
+    JSON.stringify({
+      event: "smoke",
+      permission: "default",
+      page: ref.location.page,
+      cited: ref.sourceId,
+      documents: focused.documents.length,
+      report: "阅读笔记",
+    }),
+  );
+  console.log(JSON.stringify({ event: "done", smoke: true, cases: 4 }));
 }

@@ -285,24 +285,24 @@ NEOREAD_TEST_STREAM_PROVIDER=kimi go test ./internal/neoread -run '^TestLiveAgen
 
 本轮真实 CLI 的版本、文字/合成图片首段与完成时间、取消结果及未验证项，以 [后端进度](./implementation/backend-streaming-progress.md) 为准。上文原有历史实测仅描述先前基线。Claude 未登录、商业备用 API 实测、合并前端后的真实人工验收仍待完成；模拟协议和 HTTP gated 测试不替代这些验收。
 
-## Side chat sessions 与 pi · #128
+## 统一会话与每轮文档上下文
 
-侧栏会话以 `chat_sessions.id` 为稳定身份，`documentId` 只是文档关联。同一文档可新建、重命名和切换会话。后端统一在设置中选择自有 API Agent（pi）、Codex、Claude Code 或 Kimi；侧栏仅管理会话，不提供后端选择器。各会话的新消息和重新生成使用当前全局选择，session 的 provider 元数据不覆盖设置。模型及 Effort 仍复用对应后端的偏好，开始运行时冻结配置；修改设置不改变已开始的请求。会话不是工作目录，也没有新增终端、写文件、RAG 或 Memory 工具。
+阅读器、快捷聊天、工作台和无头客户端统一按 `sessionId` 定位会话。会话的 `documentId` 仅表示可空的创建来源，`relatedDocumentIds` 用于筛选；消息和运行的 `documentId` 表示发送时的当前文档，空字符串表示无焦点。切换窗口只更改下一次输入，不改变正在执行的运行。旧版按文档寻址的接口继续校验关联，文档来源跳转始终按实际证据校验。
 
-首次访问会话列表时，将旧消息的 JSON 增补 `sessionId`，原消息 ID、引用、附件、阅读位置与批注关联保持不变，旧 provider continuation 一起迁入默认会话。迁移有事务保护并可重复执行。旧 `/messages` 和 `/chat` 客户端在文档迁移后指向默认会话，保留 SSE 形态；未迁移文档的旧端点保留兼容实现。新侧栏使用显式会话接口。
+- `GET /api/chat-sessions` 返回全部会话，支持 `documentId` 和 `workspaceId` 交集筛选。`POST` 可指定初始关联文档和工作区。
+- `GET /api/chat-sessions/{session}` 返回单条会话和最新运行；`PATCH` 修改名称、侧栏状态或授权，`DELETE` 删除会话，`POST .../fork` 从最近已提交回答分叉。
+- `GET .../{session}/messages` 读取同一会话的完整历史。文档导出只包含该文档的问答。
+- `POST .../{session}/chat` 通过 JSON 或 multipart 提交问题，返回 `202 ChatRun`。`focusedDocumentId` 指定本轮当前文档；`readingLocation`、`references` 和原文摘录随问题保存。`libraries` 与 `documentIds` 独立限定书库范围，焦点超出范围的请求不会保存或执行。
+- `GET .../{session}/runs/{run}/events` 回放并订阅同一运行；取消、审批、插话、继续均从运行定位原问题，而非当前窗口。`GET .../runs/{run}/read-sources/{attempt}/{source}` 由运行解析原文文档，核验版本和出处。
+- 手动会话的文档工具可显式传 `documentId`，无当前文档时必填。跨文档结果按 `[R…]` 书库来源引用，不复用另一份文档的局部原文编号。会话重新聚焦或范围改变时，按本轮获准内容重建历史，禁止复用不匹配的 Pi 原生上下文。
 
-- `GET/POST /api/documents/{id}/chat-sessions`：列表和创建；列表包含最新运行状态。
-- `PATCH .../chat-sessions/{session}`：名称或后端；运行中禁止切换后端。
-- `GET .../{session}/messages`：只读取该会话的消息。
-- `POST .../{session}/chat`：验证并保存用户问题、记录运行后返回 `202 ChatRun`。
-- `GET .../{session}/runs/{run}/events`：从头回放，再订阅同一运行，使用已有 SSE 事件契约。
-- `POST .../{session}/runs/{run}/cancel`：只取消该运行，等待退出和保存状态核对。
+阅读器自动带上文档和位置，工作台不继承上一轮的位置。`@` 只向问题插入文档标题，不设置 `documentIds` 或 `libraries`。
 
 运行由 Go 服务管理，不依赖发起 POST 或订阅 SSE 的连接。最多同时运行四个会话，每个会话同时只运行一次；超过上限返回 429，同会话重复运行返回 409，均不保存新问题。切换文档、会话、侧栏或断开事件连接不会取消运行。前端按 session 保存独立的消息、思考、候选文本和取消状态，重新进入会话时查询服务端并订阅现有 run，不自动重新 POST。停止应用会取消并等待所有文档任务；重新打开时把残留 running 记录核对为已完成或已中断，由用户显式继续未回答的问题。
 
-自有 Agent 通过 `apps/agent` 的 pi SDK worker 执行模型与工具循环。Go 用私有临时目录启动进程，通过版本化 JSONL stdio 传入配置、已接受的 pi entries 和允许的工具清单；密钥不放入命令行。worker 使用内存凭据、内存 SessionManager 和显式 ResourceLoader，不发现用户 pi 配置、skills、extensions、AGENTS.md 或默认 shell/文件工具。读取工具仍在 Go 中绑定当前文档、版本、权限、预算和审计。Pi 第 255 轮通过 steering 提醒模型优先补充必要证据并尽快完成，不直接终止或禁用工具；可恢复的工具参数和执行错误回填模型，取消、失效文档/尝试及不可关联的协议错误仍为失败。API 连接与推理强度规则沿用 NeoRead，禁止跨源请求和跟随重定向；CLI 后端继续使用自身协议与登录。
+自有 Agent 通过 `apps/agent` 的 pi SDK worker 执行模型与工具循环。Go 用私有临时目录启动进程，通过版本化 JSONL stdio 传入配置、已接受的 pi entries 和允许的工具清单；密钥不放入命令行。worker 使用内存凭据、内存 SessionManager 和显式 ResourceLoader，仅在用户明确授权时加载项目扩展和 MCP；本机工具遵循会话的工作区授权。读取工具仍在 Go 中绑定当前文档、版本、权限、预算和审计。Pi 第 255 轮通过 steering 提醒模型优先补充必要证据并尽快完成，不直接终止或禁用工具；可恢复的工具参数和执行错误回填模型，取消、失效文档/尝试及不可关联的协议错误仍为失败。API 连接与推理强度规则沿用 NeoRead，禁止跨源请求和跟随重定向；CLI 后端继续使用自身协议与登录。
 
-每次运行使用独立的 Pi 会话和临时目录。Pi 的 `prompt` 完成且 `waitForIdle` 收敛后，常驻进程发送本轮终态，一次性进程还需要正常退出。最终答案完成来源记录解析后，Go 才在同一事务提交答案和 continuation。未匹配到已读来源的编号不导致失败，仅不生成跳转元数据；缺少正常终态、取消、超时、保存失败都不覆盖此前正式接受的 continuation；独立的私有运行checkpoint用于安全继续，不被当作成功助手消息。`done` 只在答案持久化后发送。运行事件也存入 SQLite，便于重新订阅已结束的 run；临时草稿不作为成功 assistant 消息保存。
+Pi 只在历史、配置和工作区授权一致时复用会话。Pi 的 `prompt` 完成且 `waitForIdle` 收敛后，常驻进程发送本轮终态，一次性进程还需要正常退出。最终答案完成来源记录解析后，Go 才在同一事务提交答案和 continuation。未匹配到已读来源的编号不导致失败，仅不生成跳转元数据；缺少正常终态、取消、超时、保存失败都不覆盖此前正式接受的 continuation；独立的私有运行checkpoint用于安全继续，不被当作成功助手消息。`done` 只在答案持久化后发送。运行事件也存入 SQLite，便于重新订阅已结束的 run；临时草稿不作为成功 assistant 消息保存。
 
 pi 原生 entries 保留工具调用配对、推理协议字段及压缩记录。历史图片与其他工具结果一起保留在原生 entries；Pi 压缩决定哪些内容仍进入模型上下文。移除宿主正文、候选正文、思考、运行事件和 native entries 的固定字节上限，不新增裁剪或淘汰算法。
 
@@ -336,16 +336,16 @@ Work 按流中顺序交错显示提供方可见的思考、普通过程说明和
 
 ## Pi 运行恢复契约
 
-ChatRun新增可选resumable。POST `/api/documents/{id}/chat-sessions/{session}/runs/{run}/continue` 无需重新提供问题正文，成功返回202 ChatRun；沿用原run ID及问题ID，不能并发继续或跨 API 配置、模型配置、文档版本和后续问题恢复。该恢复尝试重新开始事件序列，客户端明确继续时清理未完成文本并保留已完成工具，之后按同run事件流接收。普通断线重连不重置序列，核对并跳过完整重放前缀。
+ChatRun新增可选resumable。POST `/api/chat-sessions/{session}/runs/{run}/continue` 无需重新提供问题正文，成功返回202 ChatRun；沿用原run ID及问题ID，不能并发继续或跨 API 配置、模型配置、文档版本和后续问题恢复。该恢复尝试重新开始事件序列，客户端明确继续时清理未完成文本并保留已完成工具，之后按同run事件流接收。普通断线重连不重置序列，核对并跳过完整重放前缀。
 
 worker的checkpoint/ACK是Go与Pi之间的私有协议，不直接出现在UI事件或公共ChatRun中。保存确认失败禁止下一次模型或工具调用；工具执行中恢复点不可继续，避免重跑状态不明的工具。模型连接失败自动恢复仍使用Pi自身的会话重试与压缩机制。
 
 ## 工作台会话
 
-工作台可用 `/api/chat-sessions` 创建不绑定当前文档的本地会话；每轮可限制到选定书库或文档。它沿用应用已配置的模型和联网设置，不依赖额外账号。`library_list` 和 `library_show` 还返回 `importedAt`（UTC 入库时间），与书目日期 `date` 分开。
+工作台可用 `/api/chat-sessions` 创建不绑定当前文档的本地会话；普通聊天不限制检索范围。它沿用应用已配置的模型和联网设置，不依赖额外账号。`library_list` 和 `library_show` 还返回 `importedAt`（UTC 入库时间），与书目日期 `date` 分开。
 
 工作台支持本地定时任务和报告产出。定时任务用只读工作区执行。成功提交的 Markdown 报告可在产出视图中修改；工作区文件产出在交付前核对源文件，失败或取消不发布。
 
 运行中可用原输入框提交补充指令；`run_instruction` 事件回报排队、已应用或未应用，不改变原问题或开启第二轮。重建模型上下文时包含已应用的补充指令，未送达的不重放。工作台会话可分叉或归档。
 
-`library_folders` 按本轮范围查看目录及文档数量，包括整个书库范围内已保存的空目录。手动工作台对话可用 `library_plan_folder_changes` 拟定新建目录和批量归类。先选用合适的已有目录；只有明确要求或没有合适目录才新建。方案随完成的回答保存，只有用户在界面确认后才按原清单整批写入；默认不移除其他目录归属，目录或文档状态已变化时不写入。
+`library_folders` 按本轮范围查看目录及文档数量，包括整个书库范围内已保存的空目录。手动对话可用 `library_plan_folder_changes` 拟定新建目录和批量归类。先选用合适的已有目录；只有明确要求或没有合适目录才新建。方案随完成的回答保存，只有用户在界面确认后才按原清单整批写入；默认不移除其他目录归属，目录或文档状态已变化时不写入。

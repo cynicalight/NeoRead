@@ -1,8 +1,8 @@
 import { createStore, type StoreApi } from "zustand";
-import type { WorkbenchDraft } from "./WorkbenchComposer";
+import type { ChatDraft } from "../chat/chat-draft";
 
 interface WorkbenchComposerState {
-  drafts: Partial<Record<string, WorkbenchDraft>>;
+  drafts: Partial<Record<string, ChatDraft>>;
   requestedDraft?: string;
   requestDraft: (prompt: string) => void;
   preparing: boolean;
@@ -22,7 +22,7 @@ export function createWorkbenchComposerStore(): WorkbenchComposerStore {
       // separate from tasks opened by the library.
       const key = `draft:${++nextDraft}`;
       set(({ drafts }) => ({
-        drafts: { ...drafts, [key]: { prompt, documentIds: [] } },
+        drafts: { ...drafts, [key]: { prompt } },
         requestedDraft: key,
       }));
     },

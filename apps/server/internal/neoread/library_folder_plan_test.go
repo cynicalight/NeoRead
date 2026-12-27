@@ -155,8 +155,8 @@ func TestLibraryFolderPlanApplyRollsBackAndReplaysAtomically(t *testing.T) {
 	apply("session", "answer", strings.NewReader(`{"create":["Unapproved"]}`), 400)
 	apply("other", "answer", nil, 404)
 	apply("session", "user", nil, 404)
-	apply("session", "document-answer", nil, 404)
-	apply("docsession", "wrong-session-scope", nil, 404)
+	apply("docsession", "document-answer", nil, 404)
+	apply("session", "wrong-session-scope", nil, 404)
 	apply("session", "no-plan", nil, 404)
 	assertUnchanged := func() {
 		t.Helper()

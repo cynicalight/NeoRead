@@ -144,9 +144,10 @@ func TestSessionReadSourcesBeforeDone(t *testing.T) {
 		t.Fatalf("citation arrived without its exact read proof: keys=%v text=%q err=%v", keys, text.String(), scanner.Err())
 	}
 	lookup := path + "/read-sources/" + attempt + "/"
-	assertCitation := func(key, sourceID string) {
+	globalLookup := strings.Replace(lookup, "/documents/doc/", "/", 1)
+	assertCitation := func(prefix, key, sourceID string) {
 		t.Helper()
-		out := request(t, s, http.MethodGet, lookup+key, nil)
+		out := request(t, s, http.MethodGet, prefix+key, nil)
 		var source struct {
 			SourceID, BlockID, Text, Kind, CorpusRevision, ContentHash string
 			Location                                                   json.RawMessage
@@ -155,8 +156,10 @@ func TestSessionReadSourcesBeforeDone(t *testing.T) {
 			t.Fatalf("lookup did not resolve to the native EPUB passage: %d %s", out.Code, out.Body.String())
 		}
 	}
-	assertCitation(read.SourceID, read.SourceID)
-	assertCitation(read.BlockID, "")
+	assertCitation(lookup, read.SourceID, read.SourceID)
+	assertCitation(lookup, read.BlockID, "")
+	assertCitation(globalLookup, read.SourceID, read.SourceID)
+	assertCitation(globalLookup, read.BlockID, "")
 	for _, stale := range []string{
 		lookup + searchOnly.BlockID, lookup + searchOnly.SourceID, lookup + "S999999",
 		path + "/read-sources/previous-attempt/" + read.SourceID,
@@ -185,7 +188,8 @@ func TestSessionReadSourcesBeforeDone(t *testing.T) {
 	if !completed || scanner.Err() != nil {
 		t.Fatalf("run did not complete: %v", scanner.Err())
 	}
-	assertCitation(read.SourceID, read.SourceID)
+	assertCitation(globalLookup, read.SourceID, read.SourceID)
+	assertCitation(lookup, read.SourceID, read.SourceID)
 	replay := request(t, s, http.MethodGet, path+"/events", nil)
 	if replay.Code != http.StatusOK || !strings.Contains(replay.Body.String(), `"attemptId":"`+attempt+`"`) || !strings.Contains(replay.Body.String(), "event: done") {
 		t.Fatalf("replay lost the settled attempt: %d %s", replay.Code, replay.Body.String())
@@ -219,7 +223,10 @@ func TestSessionReadSourcesBeforeDone(t *testing.T) {
 
 func TestSessionReadSourcesSupersededAttempt(t *testing.T) {
 	s, a := prepareConversationFixture(t)
-	session := createSessionTest(t, s)
+	session := createWorkspaceSessionTest(t, s, workspaceGlobalChatsPath, "")
+	if err := s.Store.saveMessage(Message{SessionID: session.ID, DocumentID: "doc", Role: "user", Content: "Read this"}); err != nil {
+		t.Fatal(err)
+	}
 	run := &chatRun{ctx: t.Context(), changed: make(chan struct{}), record: chatRunRecord{ChatRun: ChatRun{ID: id(), SessionID: session.ID, DocumentID: "doc", Status: "running"}}}
 	if _, err := s.Store.DB.Exec("INSERT INTO chat_runs(id,session_id,body) VALUES(?,?,?)", run.record.ID, session.ID, jsonText(run.record)); err != nil {
 		t.Fatal(err)

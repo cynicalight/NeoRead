@@ -152,7 +152,7 @@ func (s *Store) renameChatWorkspace(ctx context.Context, workspaceID, name strin
 
 var (
 	errChatWorkspaceActiveSessions = errors.New("工作区中有会话正在运行，请等待运行结束后再删除")
-	errChatWorkspaceHasSessions    = errors.New("工作区仍有会话，请先将会话移到其他工作区（包括文档会话）")
+	errChatWorkspaceHasSessions    = errors.New("工作区仍有会话，请先将会话移到其他工作区")
 	errChatWorkspaceDefault        = errors.New("不能移除默认工作区")
 )
 
@@ -177,29 +177,24 @@ func (s *Server) deleteChatWorkspaceSessions(w http.ResponseWriter, r *http.Requ
 	}
 }
 
-const chatWorkspaceSessionTargets = `SELECT c.id FROM chat_sessions c
-	LEFT JOIN chat_workspaces w ON w.session_id=c.id
-	WHERE c.document_id IS NULL
-	AND (w.directory=? OR (? AND w.session_id IS NULL))`
+// The list filter and bulk delete must agree, even for unassigned legacy sessions.
+const chatWorkspaceMatch = `(w.directory=g.directory OR (g.is_default AND w.session_id IS NULL))`
 
-// deleteWorkspaceSessions permanently deletes every document-free session in
+// deleteWorkspaceSessions permanently deletes every session in
 // a workspace, including sessions without a directory for the default one.
 // Nothing is deleted while any of them is running or reserved.
 func (s *Server) deleteWorkspaceSessions(ctx context.Context, workspaceID string) ([]string, error) {
-	// Keep workspace moves, sidebar changes and run admission outside the transaction.
+	// Match single-session deletion's lock order before taking the DB connection.
 	s.chatMu.Lock()
 	defer s.chatMu.Unlock()
+	s.annotationMu.Lock()
+	defer s.annotationMu.Unlock()
 	tx, err := s.Store.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	var directory string
-	var isDefault bool
-	if err := tx.QueryRowContext(ctx, "SELECT directory,is_default FROM chat_workspace_registry WHERE id=?", workspaceID).Scan(&directory, &isDefault); err != nil {
-		return nil, err
-	}
-	ids, err := chatWorkspaceSessionIDs(ctx, tx, directory, isDefault)
+	ids, err := chatWorkspaceSessionIDs(ctx, tx, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -208,14 +203,20 @@ func (s *Server) deleteWorkspaceSessions(ctx context.Context, workspaceID string
 			return nil, errChatWorkspaceActiveSessions
 		}
 	}
-	if err = deleteGlobalChatSessions(ctx, tx, ids); err != nil {
+	if err = deleteChatSessions(ctx, tx, ids); err != nil {
 		return nil, err
 	}
 	return ids, tx.Commit()
 }
 
-func chatWorkspaceSessionIDs(ctx context.Context, tx *sql.Tx, directory string, isDefault bool) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, chatWorkspaceSessionTargets, directory, isDefault)
+func chatWorkspaceSessionIDs(ctx context.Context, tx *sql.Tx, workspaceID string) ([]string, error) {
+	var found int
+	if err := tx.QueryRowContext(ctx, "SELECT 1 FROM chat_workspace_registry WHERE id=?", workspaceID).Scan(&found); err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT c.id FROM chat_sessions c
+		LEFT JOIN chat_workspaces w ON w.session_id=c.id
+		JOIN chat_workspace_registry g ON g.id=? AND `+chatWorkspaceMatch, workspaceID)
 	if err != nil {
 		return nil, err
 	}

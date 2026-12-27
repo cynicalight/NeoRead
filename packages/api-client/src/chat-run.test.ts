@@ -4,17 +4,88 @@ afterEach(() => {
   vi.unstubAllGlobals();
   configureAPI("");
 });
-it.each([
-  ["", "/api/chat-sessions"],
-  ["paper", "/api/documents/paper/chat-sessions"],
-])("resolves only the addressed approval for document %s", async (documentId, path) => {
+it("only requests focused turn deletion when explicitly selected", async () => {
+  const fetch = vi.fn().mockImplementation(() => Response.json({ removed: 1 }));
+  vi.stubGlobal("fetch", fetch);
+  await api.removeDocument("a/b");
+  await api.removeDocument("a/b", true);
+  await api.emptyTrash("books", false);
+  await api.emptyTrash("papers", true);
+  expect(fetch.mock.calls.map(([url, init]) => [url, init.method])).toEqual([
+    ["/api/documents/a%2Fb", "DELETE"],
+    ["/api/documents/a%2Fb?clearChat=true", "DELETE"],
+    ["/api/trash?library=books", "DELETE"],
+    ["/api/trash?library=papers&clearChat=true", "DELETE"],
+  ]);
+});
+
+it("filters the shared pool without scoping subsequent reads to a document", async () => {
+  const fetch = vi.fn().mockImplementation(() => Response.json([]));
+  vi.stubGlobal("fetch", fetch);
+  const { signal } = new AbortController();
+  await api.chatSessions("");
+  await api.chatSessions("a/b", signal, "lab & home");
+  await api.createChatSession("a/b", "api", "test", "lab & home");
+  await api.chatSession("one/two", signal);
+  await api.sessionMessages("other", "one/two", signal);
+  await api.liveReadSource("other", "one/two", "run", "attempt", "S1", signal);
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual([
+    "/api/chat-sessions",
+    "/api/chat-sessions?documentId=a%2Fb&workspaceId=lab+%26+home",
+    "/api/chat-sessions",
+    "/api/chat-sessions/one%2Ftwo",
+    "/api/chat-sessions/one%2Ftwo/messages",
+    "/api/chat-sessions/one%2Ftwo/runs/run/read-sources/attempt/S1",
+  ]);
+  expect(JSON.parse(fetch.mock.calls[2]![1].body)).toEqual({
+    documentId: "a/b",
+    provider: "api",
+    title: "test",
+    workspaceId: "lab & home",
+  });
+  expect(fetch.mock.calls[3]![1].signal).toBe(signal);
+});
+
+it("sends turn focus independently of session identity and strict scope, including uploads", async () => {
+  const fetch = vi.fn().mockImplementation(() => Response.json({ id: "run" }));
+  vi.stubGlobal("fetch", fetch);
+  const input = { provider: "api", prompt: "question", context: "" };
+  await api.startChatRun("a", "thread", input);
+  await api.startChatRun("", "thread", input);
+  await api.startChatRun("a", "thread", {
+    ...input,
+    focusedDocumentId: "",
+    libraries: ["books"],
+  });
+  await api.startChatRun("", "thread", {
+    ...input,
+    focusedDocumentId: "b",
+    documentIds: ["b", "c"],
+    files: [new File(["abc"], "note.txt")],
+  });
+  for (const [url] of fetch.mock.calls)
+    expect(url).toBe("/api/chat-sessions/thread/chat");
+  const bodies = fetch.mock.calls.map(([, { body }]) => {
+    const value = body instanceof FormData ? body.get("input") : body;
+    if (typeof value !== "string") throw new Error("missing chat input");
+    return JSON.parse(value);
+  });
+  expect(bodies).toEqual([
+    { ...input, focusedDocumentId: "a" },
+    { ...input, focusedDocumentId: "" },
+    { ...input, focusedDocumentId: "", libraries: ["books"] },
+    { ...input, focusedDocumentId: "b", documentIds: ["b", "c"] },
+  ]);
+});
+
+it.each(["", "paper"])("resolves only the addressed approval for document %s", async (documentId) => {
   configureAPI("test-local-token");
   const fetch = vi.fn().mockResolvedValue(Response.json({ ok: true }));
   vi.stubGlobal("fetch", fetch);
   const controller = new AbortController();
   await api.resolveChatApproval(documentId, "thread", "turn", "a/b", "session", controller.signal);
   expect(fetch).toHaveBeenCalledExactlyOnceWith(
-    `${path}/thread/runs/turn/approvals/a%2Fb`,
+    "/api/chat-sessions/thread/runs/turn/approvals/a%2Fb",
     expect.objectContaining({
       method: "POST",
       body: JSON.stringify({ decision: "session" }),
@@ -40,9 +111,7 @@ it("posts continuation to the original run without resending question or history
   ).toMatchObject({ id: "run", status: "running" });
   expect(fetch).toHaveBeenCalledOnce();
   const [path, init] = fetch.mock.calls[0];
-  expect(path).toBe(
-    "/api/documents/doc/chat-sessions/session/runs/run/continue",
-  );
+  expect(path).toBe("/api/chat-sessions/session/runs/run/continue");
   expect(init.method).toBe("POST");
   expect(init.body).toBeUndefined();
   expect(init.headers.Authorization).toBe("Bearer test-local-token");

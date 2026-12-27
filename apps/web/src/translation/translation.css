@@ -120,6 +120,13 @@
      on release. */
   contain-intrinsic-size: auto 120px;
 }
+/* Match the reflow hover box without moving or narrowing the text. */
+.pdf-reading
+  .translation-document
+  section[data-translation-block][data-block-kind="text"] {
+  margin-inline: -8px;
+  padding-inline: 8px;
+}
 .translation-panes[data-divider-drag] .translation-document section {
   content-visibility: auto;
 }
@@ -188,6 +195,75 @@
 .reflow-sentence > .message-markdown > p {
   display: inline;
   margin: 0;
+}
+.translation-body:has(.pdf-footnote-ref) {
+  content-visibility: visible;
+}
+.pdf-reading .pdf-footnote-ref {
+  display: inline;
+  position: relative;
+  top: -0.38em;
+  vertical-align: baseline;
+  height: auto;
+  padding: 0 0.26em;
+  border: 0;
+  border-radius: 0.35em;
+  font-size: 0.78em;
+  line-height: 1.15;
+  color: inherit;
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  user-select: text;
+}
+.pdf-reading .pdf-footnote-ref[aria-expanded="false"] {
+  background: color-mix(in srgb, var(--primary) 26%, transparent);
+}
+.pdf-reading .pdf-footnote-ref:hover {
+  background: color-mix(in srgb, var(--primary) 35%, transparent);
+}
+.pdf-reading .pdf-footnote-ref:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.translation-document section:has(+ .pdf-footnote-panel) {
+  margin-bottom: 0;
+}
+.pdf-footnote-panel {
+  margin-block: 0.32em 1em;
+  padding-inline: 0.85em;
+  border-inline-start: 2px solid var(--border);
+  font-size: 0.88em;
+  overflow-wrap: anywhere;
+}
+.pdf-footnote-panel > [data-slot="scroll-area-viewport"] {
+  max-height: 33vh;
+}
+.translation-document section.pdf-footnote-text {
+  margin-bottom: 0;
+}
+/* Scroll and clip the bubble with the annotated line inside the note. */
+.pdf-footnote-text > .neoread-note-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.pdf-footnote-text .neoread-note-marker {
+  margin-top: 0;
+}
+/* The shared Button's size utilities otherwise extend the scrollable area
+   beyond a single line, triggering the bottom fade on a short note. */
+.pdf-footnote-text .pdf-footnote-actions-trigger {
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+}
+.pdf-footnote-panel > .translation-block-actions .block-actions {
+  right: 0.85em;
+  bottom: 100%;
+  z-index: 2;
+}
+.pdf-footnote-text + .pdf-footnote-text {
+  margin-block-start: 0.25em;
 }
 .reflow-sentence[data-paragraph-start]::before,
 .translation-sentence[data-paragraph-start]::before {
@@ -349,6 +425,18 @@
   border-radius: 4px;
   outline: 1px solid rgb(88 122 104 / 30%);
   box-shadow: 0 0 0 3px rgb(97 137 113 / 3%);
+}
+/* The note fills its scrollport. Keep the stroke inside the same rounded
+   box so clipping cannot leave only the corners of an outer outline. */
+.translation-document section.pdf-footnote-text[data-hovered] {
+  background: var(--primary-5);
+  outline-offset: -1px;
+  outline: 1px solid var(--primary-10);
+  box-shadow: none;
+}
+.translation-document
+  section.pdf-footnote-text:has(.pdf-footnote-actions-trigger:focus-visible) {
+  outline-color: var(--primary);
 }
 .translation-document [data-translation-block][data-search-hit] {
   background: var(--primary-10);

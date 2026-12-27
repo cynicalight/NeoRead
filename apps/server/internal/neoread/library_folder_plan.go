@@ -352,8 +352,8 @@ func (s *Server) applyStoredLibraryFolderPlan(ctx context.Context, session, mess
 
 	var raw []byte
 	if err := tx.QueryRowContext(ctx, `SELECT json_extract(m.body,'$.workbenchFolderPlan')
-		FROM messages m JOIN chat_sessions c ON c.id=? AND c.document_id IS NULL
-		WHERE m.id=? AND m.document_id IS NULL AND json_extract(m.body,'$.sessionId')=c.id
+		FROM messages m JOIN chat_sessions c ON c.id=?
+		WHERE m.id=? AND json_extract(m.body,'$.sessionId')=c.id
 		AND json_extract(m.body,'$.role')='assistant' AND json_type(m.body,'$.workbenchFolderPlan')='object'`, session, message).Scan(&raw); err != nil {
 		return nil, false, err
 	}

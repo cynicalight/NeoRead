@@ -1,5 +1,6 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import {
+  Archive,
   CalendarClock,
   ChevronDown,
   ChevronRight,
@@ -85,7 +86,7 @@ type WorkbenchSidebarProps = {
   forking: boolean;
   onAddWorkspace: () => void;
   onRenameWorkspace: (group: WorkbenchWorkspaceGroup) => void;
-  onDeleteWorkspaceSessions: (group: WorkbenchWorkspaceGroup) => void;
+  onDeleteWorkspaceSessions?: (group: WorkbenchWorkspaceGroup) => void;
   onRemoveWorkspace: (group: WorkbenchWorkspaceGroup) => void;
   onNew: (key: string) => void;
   onOpen: (session: DocumentChatSession) => void;
@@ -148,6 +149,7 @@ function SessionRow({
               aria-description={
                 [
                   session.automation && t("自动化任务会话"),
+                  session.archived && t("已归档"),
                   [running && t("运行中"), pinned && t("已置顶"), age]
                     .filter(Boolean)
                     .join(" "),
@@ -161,6 +163,7 @@ function SessionRow({
             />
           }
         >
+          {session.archived && <Archive className="size-3.5 shrink-0 text-muted-foreground" aria-label={t("已归档")} />}
           <span className="workbench-session-title min-w-0 truncate">
             {session.title}
           </span>
@@ -231,6 +234,7 @@ function SessionRow({
                   action: t("删除"),
                   title: session.title,
                 })}
+                disabled={busy}
                 onClick={() => actions.onDelete(session)}
               />
             }
@@ -469,9 +473,9 @@ export function WorkbenchSidebar({
                           <DropdownMenuItem
                             variant="destructive"
                             disabled={
-                              !canDeleteWorkspaceSessions(group.sessions)
+                              !onDeleteWorkspaceSessions || !canDeleteWorkspaceSessions(group.sessions)
                             }
-                            onClick={() => onDeleteWorkspaceSessions(group)}
+                            onClick={() => onDeleteWorkspaceSessions?.(group)}
                           >
                             <Trash2 />
                             {t("删除全部会话")}

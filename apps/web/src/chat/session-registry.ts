@@ -2,53 +2,70 @@ import { api, RequestError, watchChatRun } from "@neoread/api";
 import type { ChatRun } from "@neoread/core";
 import { ChatSession, type ChatTransport } from "./chat-session";
 import { refreshAIConfig } from "../store";
-import { watchRunWithReconnect } from "./run-stream";
+import { sameChatRun, watchRunWithReconnect } from "./run-stream";
+import { t } from "../i18n";
+
+const catalogListeners = new Set<() => void>();
+
+export function subscribeChatSessions(listener: () => void) {
+  catalogListeners.add(listener);
+  return () => {
+    catalogListeners.delete(listener);
+  };
+}
+
+/** Pass document IDs only after an explicit, successful clearChat purge. */
+export function notifyChatSessionsChanged(cleared?: string | readonly string[]) {
+  if (cleared?.length) {
+    const ids = new Set(typeof cleared === "string" ? [cleared] : cleared);
+    for (const session of sessions.values()) session.clearDocumentTurns(ids);
+  }
+  for (const listener of catalogListeners) listener();
+}
 
 const sessions = new Map<string, ChatSession>();
 /** Viewer lifetime is independent of run lifetime. Active stores are never evicted. */
-export function getChatSession(
-  documentId: string,
-  sessionId: string,
-): ChatSession {
-  const key = `${documentId}:${sessionId}`;
-  const existing = sessions.get(key);
+export function getChatSession(sessionId: string): ChatSession {
+  const existing = sessions.get(sessionId);
   if (existing) return existing;
-  let run: ChatRun | undefined;
   let starting: Promise<ChatRun> | undefined;
-  const latestRun = async (signal?: AbortSignal) =>
-    (
-      await api.chatSessions(
-        documentId,
-        signal
-          ? AbortSignal.any([signal, AbortSignal.timeout(15_000)])
-          : AbortSignal.timeout(15_000),
-      )
-    ).find((s) => s.id === sessionId)?.latestRun;
+  const latestRun = async (signal?: AbortSignal) => {
+    const record = await api.chatSession(
+      sessionId,
+      signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(15_000)])
+        : AbortSignal.timeout(15_000),
+    );
+    if (record.id !== sessionId || (record.latestRun && record.latestRun.sessionId !== sessionId))
+      throw new Error(t("回答状态已更新，请重新加载对话。"));
+    return record.latestRun;
+  };
   const watch: NonNullable<ChatTransport["resume"]> = (active, signal, emit) =>
     watchRunWithReconnect(
       active,
       signal,
       emit,
       (current, abort, receive) =>
-        watchChatRun(documentId, sessionId, current.id, abort, receive),
+        watchChatRun("", sessionId, current.id, abort, receive),
       () => latestRun(signal),
     );
   const io: ChatTransport = {
-    messages: (_id, signal) =>
-      api.sessionMessages(documentId, sessionId, signal),
+    messages: (signal) => api.sessionMessages("", sessionId, signal),
     latestRun,
     replay: (active, signal, emit) =>
-      watchChatRun(documentId, sessionId, active.id, signal, emit),
+      watchChatRun("", sessionId, active.id, signal, emit),
     resume: async (active, signal, emit) => {
-      run = active;
-      await watch(active, signal, emit);
+      try {
+        await watch(active, signal, emit);
+      } finally {
+        if (active.status === "running") notifyChatSessionsChanged();
+      }
     },
     continueRun: async (active, signal, emit, accepted) => {
-      run = active;
       // Let the POST acceptance resolve before server cancellation, just like a new run.
       // Aborting the viewer stream must not hide a successfully accepted continuation.
       starting = api
-        .continueChatRun(documentId, sessionId, active.id)
+        .continueChatRun("", sessionId, active.id)
         .catch(async (error) => {
           // The accepted continuation can outlive a lost POST response; only attach,
           // never issue another continuation or create a new question automatically.
@@ -59,22 +76,28 @@ export function getChatSession(
             throw error;
           const accepted = await latestRun();
           if (
-            accepted?.id === active.id &&
-            accepted.userMessageId === active.userMessageId &&
+            accepted && sameChatRun(active, accepted) &&
             (accepted.status === "running" || accepted.status === "completed")
           )
             return accepted;
           throw error;
+        })
+        .then((result) => {
+          if (!sameChatRun(active, result))
+            throw new Error(t("回答状态已更新，请重新加载对话。"));
+          return result;
         });
       try {
-        run = await starting;
+        const run = await starting;
         accepted(run);
+        notifyChatSessionsChanged();
         await watch(run, signal, emit);
       } finally {
         starting = undefined;
+        notifyChatSessionsChanged();
       }
     },
-    stream: async (_id, input, signal, emit, accepted) => {
+    stream: async (focusedDocumentId, input, signal, emit, accepted) => {
       const files: File[] = [];
       const attachments: string[] = [];
       for (const item of input.attachments) {
@@ -82,9 +105,8 @@ export function getChatSession(
         else attachments.push(item.id);
       }
       starting = api
-        .startChatRun(documentId, sessionId, {
+        .startChatRun(focusedDocumentId, sessionId, {
           ...input,
-          context: documentId ? input.context : "",
           attachments,
           ...(files.length && { files }),
         })
@@ -95,32 +117,44 @@ export function getChatSession(
           if (accepted && accepted.userMessageId === input.userMessageId)
             return accepted;
           throw error;
+        })
+        .then((result) => {
+          if (
+            result.sessionId !== sessionId ||
+            result.userMessageId !== input.userMessageId ||
+            result.documentId !== focusedDocumentId
+          ) throw new Error(t("回答状态已更新，请重新加载对话。"));
+          return result;
         });
       try {
-        run = await starting;
+        const run = await starting;
         accepted(run);
+        notifyChatSessionsChanged();
         await watch(run, signal, emit);
       } finally {
         starting = undefined;
+        notifyChatSessionsChanged();
         if (!signal.aborted) void refreshAIConfig().catch(() => {});
       }
     },
     resolveApproval: (active, id, decision, signal) =>
-      api.resolveChatApproval(documentId, sessionId, active.id, id, decision, signal),
+      api.resolveChatApproval("", sessionId, active.id, id, decision, signal),
     steer: (active, instruction, signal) =>
-      api.steerChatRun(documentId, sessionId, active.id, instruction, signal),
-    cancel: async () => {
-      const active = starting
-        ? await starting.catch(() => run ?? latestRun())
-        : (run ?? (await latestRun()));
-      if (active) await api.cancelChatRun(documentId, sessionId, active.id);
+      api.steerChatRun("", sessionId, active.id, instruction, signal),
+    cancel: async (input, run) => {
+      // A lost POST response can leave only the saved question identity.
+      // Never stop a newer question submitted by another client.
+      const active = starting ? await starting : (run ?? await latestRun());
+      if (active && active.userMessageId === input.userMessageId &&
+          active.documentId === (input.focusedDocumentId ?? ""))
+        await api.cancelChatRun("", sessionId, active.id);
     },
   };
-  const session = new ChatSession(documentId, io, sessionId);
-  sessions.set(key, session);
+  const session = new ChatSession(io, sessionId);
+  sessions.set(sessionId, session);
   if (sessions.size > 24) {
     for (const [oldKey, old] of sessions) {
-      if (oldKey !== key && !old.getSnapshot().busy) {
+      if (oldKey !== sessionId && old.idle) {
         old.dispose();
         sessions.delete(oldKey);
         break;

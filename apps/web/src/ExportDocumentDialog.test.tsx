@@ -25,6 +25,7 @@ vi.mock("@neoread/api", () => ({
     annotations: vi.fn(),
     chatSessions: vi.fn(),
     sessionMessages: vi.fn(),
+    messages: vi.fn(),
   },
 }));
 vi.mock("./chat/clipboard", () => ({ copyText: vi.fn() }));
@@ -127,6 +128,7 @@ beforeEach(() => {
   vi.mocked(api.annotations).mockResolvedValue(annotations);
   vi.mocked(api.chatSessions).mockResolvedValue(sessions);
   vi.mocked(api.sessionMessages).mockResolvedValue([]);
+  vi.mocked(api.messages).mockResolvedValue([]);
   vi.mocked(readPaperNote).mockResolvedValue(`![paper](${imagePath})`);
   vi.mocked(copyText).mockResolvedValue(true);
   vi.mocked(api.exportMarkdownArchive).mockResolvedValue(new Blob(["archive"]));
@@ -188,6 +190,8 @@ it.each(["Markdown", "PDF"])(
 it.each(["Markdown", "PDF"])("exports only the selected Agent sessions as %s", async (format) => {
   vi.mocked(api.sessionMessages).mockImplementation(async (_, id) => [
     chatMessage(id, `回答来自 ${id}`),
+    { ...chatMessage(id, "另一篇的回答"), documentId: "other" },
+    { ...chatMessage(id, "没有焦点的回答"), documentId: "" },
   ]);
   await mount();
   await selectTarget("Agent 对话");
@@ -205,7 +209,7 @@ it.each(["Markdown", "PDF"])("exports only the selected Agent sessions as %s", a
   await act(async () => checks[1].click());
   await act(async () => button("导出").click());
   expect(api.sessionMessages).toHaveBeenCalledExactlyOnceWith(
-    doc.id,
+    "",
     sessions[1].id,
     expect.any(AbortSignal),
   );
@@ -216,6 +220,21 @@ it.each(["Markdown", "PDF"])("exports only the selected Agent sessions as %s", a
     expect.any(AbortSignal),
   );
   expect(vi.mocked(exportMarkdownFile).mock.calls[0][0]).not.toContain("标准对话");
+  expect(vi.mocked(exportMarkdownFile).mock.calls[0]![0]).not.toMatch(/另一篇的回答|没有焦点的回答/);
+});
+
+it("omits unrelated session headings and keeps legacy exports without session rows", async () => {
+  vi.mocked(api.chatSessions).mockResolvedValue([]);
+  vi.mocked(api.messages).mockResolvedValue([
+    { ...chatMessage("", "旧回答"), sessionId: undefined },
+    { ...chatMessage("", "另一篇"), documentId: "other" },
+  ]);
+  await mount();
+  await exportTarget("Agent 对话");
+  const markdown = vi.mocked(exportMarkdownFile).mock.calls[0]![0];
+  expect(markdown).toContain("旧回答");
+  expect(markdown).not.toContain("另一篇");
+  expect(api.sessionMessages).not.toHaveBeenCalled();
 });
 
 it("resolves a question's answer from a non-default session", async () => {
@@ -644,9 +663,9 @@ it("exports exactly the planned files for random selections", async () => {
     [book],
     [doc, book, paper({ id: "doc2", title: "论文二" })],
   ];
-  vi.mocked(api.sessionMessages).mockImplementation(async (_, id) => [
-    chatMessage(id, "回答"),
-  ]);
+  vi.mocked(api.sessionMessages).mockImplementation(async (_, id) =>
+    mixes[2]!.map(({ id: documentId }) => ({ ...chatMessage(id, "回答"), documentId })),
+  );
   let seed = 7;
   const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
   for (let run = 0; run < 45; run++) {

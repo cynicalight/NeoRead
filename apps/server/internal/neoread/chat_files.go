@@ -2,6 +2,7 @@ package neoread
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -92,7 +93,7 @@ func readChatFile(header *multipart.FileHeader, index int) (ImageAttachment, []b
 // Failed runs already persist the exact provider input for continuation. On
 // reload the renderer has only IDs, so reuse that input for the same unsaved
 // turn. startSessionChat still checks the complete question under chatMu.
-func (s *Server) retryFileChat(w http.ResponseWriter, r *http.Request, d Document, req chatRequest, skill *chatSkill) {
+func (s *Server) retryFileChat(parent context.Context, w http.ResponseWriter, r *http.Request, d Document, req chatRequest, skill *chatSkill) {
 	session := r.PathValue("session")
 	var raw, runID string
 	err := s.Store.DB.QueryRow("SELECT body FROM messages WHERE id=? AND document_id IS NULLIF(?,'')", req.UserMessageID, d.ID).Scan(&raw)
@@ -130,5 +131,5 @@ func (s *Server) retryFileChat(w http.ResponseWriter, r *http.Request, d Documen
 		fail(w, 409, "重新生成必须保留原问题和附件")
 		return
 	}
-	s.startSessionChat(w, r, d, config, candidate, record.Input.Images, record.Input.Text, skill)
+	s.startSessionChat(parent, w, r, d, config, candidate, record.Input.Images, record.Input.Text, skill)
 }

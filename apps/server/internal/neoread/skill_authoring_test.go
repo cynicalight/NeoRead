@@ -249,19 +249,15 @@ func TestDraftSkillRequestValidation(t *testing.T) {
 	stamp := now()
 	if _, err := s.Store.DB.Exec(`INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,deleted_at)
 		VALUES('doc','epub','Document','',0,?,?,''),
-		      ('other','epub','Other','',0,?,?,''),
-		      ('deleted','epub','Deleted','',0,?,?,?)`, stamp, stamp, stamp, stamp, stamp, stamp, stamp); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Store.DB.Exec(`INSERT INTO chat_sessions(id,document_id,title,provider,created_at,updated_at)
-		VALUES('foreign','other','Other','api',?,?)`, stamp, stamp); err != nil {
+		      ('deleted','epub','Deleted','',0,?,?,?)`, stamp, stamp, stamp, stamp, stamp); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
 		name, body string
 		status     int
 	}{
-		{"missing document id", `{"request":"draft"}`, 400},
+		{"missing request", `{}`, 400},
+		{"missing unfocused session", `{"sessionId":"unknown","request":"draft"}`, 404},
 		{"bad id", `{"documentId":"doc ","request":"draft"}`, 400},
 		{"bad session id", `{"documentId":"doc","sessionId":"\n","request":"draft"}`, 400},
 		{"blank request", `{"documentId":"doc","request":" \n "}`, 400},
@@ -272,7 +268,6 @@ func TestDraftSkillRequestValidation(t *testing.T) {
 		{"missing document", `{"documentId":"unknown","request":"draft"}`, 404},
 		{"deleted document", `{"documentId":"deleted","request":"draft"}`, 404},
 		{"missing session", `{"documentId":"doc","sessionId":"unknown","request":"draft"}`, 404},
-		{"foreign session", `{"documentId":"doc","sessionId":"foreign","request":"draft"}`, 404},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if out := request(t, s, "POST", "/api/skills/draft", strings.NewReader(tc.body)); out.Code != tc.status {
@@ -288,6 +283,10 @@ func TestDraftSkillUsesCurrentAgentAndBoundedSession(t *testing.T) {
 	s, _ := originalDocumentFixture(t)
 	defaultID, err := s.ensureChatSession("doc", "api")
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Store.DB.Exec(`INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at)
+		VALUES('other','epub','Other','',0,?,?)`, now(), now()); err != nil {
 		t.Fatal(err)
 	}
 	selected := createSessionTest(t, s)
@@ -306,7 +305,9 @@ func TestDraftSkillUsesCurrentAgentAndBoundedSession(t *testing.T) {
 		add(fmt.Sprintf("selected-%d", i), selected.ID, "user", fmt.Sprintf("问题%d", i), "")
 	}
 	long := strings.Repeat("文", maxSkillDraftMessageRunes)
-	add("latest", selected.ID, "assistant", long+"TRUNCATED", "PRIVATE-REASONING")
+	if err := s.Store.saveMessage(Message{ID: "latest", SessionID: selected.ID, Role: "assistant", Content: long + "TRUNCATED", Reasoning: "PRIVATE-REASONING"}); err != nil {
+		t.Fatal(err)
+	}
 	add("tool", selected.ID, "tool", "PRIVATE-TOOL", "")
 
 	wantDraft := skillDraft{"drafted", "技能描述", "# 草稿正文"}
@@ -344,9 +345,9 @@ func TestDraftSkillUsesCurrentAgentAndBoundedSession(t *testing.T) {
 	}))
 	defer api.Close()
 	configureDocumentAPI(t, s, api.URL)
-	for _, sid := range []string{selected.ID, ""} {
+	for _, selection := range []struct{ doc, sid string }{{"doc", selected.ID}, {"other", selected.ID}, {"", selected.ID}, {"doc", ""}, {"", ""}} {
 		out := request(t, s, "POST", "/api/skills/draft", strings.NewReader(jsonText(map[string]string{
-			"documentId": "doc", "sessionId": sid, "request": " 提炼成技能 ",
+			"documentId": selection.doc, "sessionId": selection.sid, "request": " 提炼成技能 ",
 		})))
 		var got skillDraft
 		if out.Code != 200 || json.Unmarshal(out.Body.Bytes(), &got) != nil || got != wantDraft {
@@ -356,7 +357,11 @@ func TestDraftSkillUsesCurrentAgentAndBoundedSession(t *testing.T) {
 		if in.Request != "提炼成技能" {
 			t.Fatalf("wrong draft request: %q", in.Request)
 		}
-		if sid == "" {
+		if selection.sid == "" && selection.doc == "" {
+			if in.Conversation == nil || len(in.Conversation) != 0 {
+				t.Fatal("a new draft must not borrow another conversation")
+			}
+		} else if selection.sid == "" {
 			if len(in.Conversation) != 1 || in.Conversation[0].Content != "默认会话" {
 				t.Fatalf("did not use default session: %+v", in.Conversation)
 			}

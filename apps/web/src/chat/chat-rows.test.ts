@@ -9,6 +9,7 @@ it("keeps local user/answer row identity during persistence replacement and the 
     notice: "",
     fallback: "",
     input: {
+      focusedDocumentId: "doc",
       provider: "codex",
       prompt: "question",
       context: "",
@@ -32,6 +33,7 @@ it("keeps local user/answer row identity during persistence replacement and the 
     "request-1",
   ]);
   expect(chatRows(state)[0].message?.skill).toBe("review");
+  expect(chatRows(state)[0]?.message?.documentId).toBe("doc");
   expect(chatRows(state)[0].message?.readingLocation).toEqual({
     type: "pdf",
     page: 5,

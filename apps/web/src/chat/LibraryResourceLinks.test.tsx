@@ -9,8 +9,8 @@ import { openLinkTarget } from "../store";
 import {
   GroupedLibraryResourceLinks,
   LibraryResourceScope,
-  withEarlierResources,
 } from "./LibraryResourceLinks";
+import { LibraryResourceSession, withEarlierResources } from "./citations";
 import { MessageMarkdown } from "./MessageMarkdown";
 import { ToolActivities } from "./ToolActivities";
 
@@ -67,6 +67,30 @@ beforeEach(() => {
   }));
 });
 
+it("opens report-local evidence alongside session resources without linking unknown sources", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const source = { ...passage, id: "S1", blockId: "corpus:original-8" };
+  try {
+    vi.mocked(api.resolveLibraryPassage).mockResolvedValue(location);
+    await act(async () => root.render(
+      <LibraryResourceScope resources={[source, annotation]}>
+        <MessageMarkdown content="原文 [S1]、批注 [R2]、未知 [S999]" literalHtml />
+      </LibraryResourceScope>,
+    ));
+    const buttons = host.querySelectorAll<HTMLButtonElement>("button.chat-source-jump");
+    expect(buttons).toHaveLength(2);
+    await act(async () => buttons[0]!.click());
+    expect(api.resolveLibraryPassage).toHaveBeenCalledWith(source);
+    expect(openLinkTarget).toHaveBeenCalledWith(expect.objectContaining({ id: source.documentId, location }));
+    await act(async () => buttons[1]!.click());
+    expect(openLinkTarget).toHaveBeenLastCalledWith(expect.objectContaining({ annotation: annotation.annotationId }));
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
 it("opens a verified passage from either the Work card or the model reply", async () => {
   const host = document.createElement("div");
   document.body.append(host);
@@ -75,12 +99,12 @@ it("opens a verified passage from either the Work card or the model reply", asyn
     vi.mocked(api.resolveLibraryPassage).mockResolvedValue(location);
     await act(async () =>
       root.render(
-        <>
+        <LibraryResourceSession value="source-session">
           <ToolActivities tools={[tool]} />
           <LibraryResourceScope tools={[tool]}>
             <MessageMarkdown content="本地出处 [R1]，不存在的编号 [R999]。" />
           </LibraryResourceScope>
-        </>,
+        </LibraryResourceSession>,
       ),
     );
     const button = Array.from(host.querySelectorAll("button")).find(
@@ -94,8 +118,13 @@ it("opens a verified passage from either the Work card or the model reply", asyn
     expect(citation).not.toBeNull();
     await act(async () => citation!.click());
     expect(openLinkTarget).toHaveBeenCalledTimes(2);
+    expect(openLinkTarget).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      id: passage.documentId,
+      chatSessionId: "source-session",
+    }));
     expect(openLinkTarget).toHaveBeenLastCalledWith({
       id: passage.documentId,
+      chatSessionId: "source-session",
       annotation: undefined,
       location,
     });
@@ -109,6 +138,7 @@ it("opens a verified passage from either the Work card or the model reply", asyn
     );
     expect(openLinkTarget).toHaveBeenLastCalledWith({
       id: annotation.documentId,
+      chatSessionId: "source-session",
       annotation: "mark-1",
       location: undefined,
     });
