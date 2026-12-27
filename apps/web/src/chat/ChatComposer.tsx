@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { ArrowUp, AtSign, Square } from "lucide-react";
 import type { Document, DocumentChatSession, WorkPermission } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
@@ -9,6 +9,15 @@ import { chatFileInput } from "./chat-files";
 import { WorkspacePermissionPicker, WorkspacePicker } from "./WorkspacePermissionPicker";
 import { ChatCommandInput } from "./ChatCommandInput";
 import type { ChatDraft } from "./chat-draft";
+import {
+  COMPOSER_RESIZE_STEP,
+  MIN_COMPOSER_HEIGHT,
+  clampComposerHeight,
+  dragVertically,
+  maxComposerHeight,
+  readComposerHeight,
+  writeComposerHeight,
+} from "./composer-height";
 
 export type WorkbenchSuggestion = { title: string };
 
@@ -43,6 +52,49 @@ export function ChatComposer({
   };
 }) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const composeRef = useRef<HTMLDivElement>(null);
+  const resizerRef = useRef<HTMLButtonElement>(null);
+  const endDrag = useRef<(() => void) | undefined>(undefined);
+  const storageKey = reader
+    ? "neoread:reader-composer-height"
+    : "neoread:workbench-composer-height";
+  const [composerHeight, setComposerHeight] = useState<number | undefined>(() =>
+    readComposerHeight(
+      storageKey,
+      typeof window !== "undefined" ? window.innerHeight : undefined,
+    ),
+  );
+  useLayoutEffect(() => () => endDrag.current?.(), []);
+  const textareaRef = reader?.inputRef ?? inputRef;
+  const fallbackHeight = reader ? 36 : 48;
+  const maxHeight = maxComposerHeight(
+    typeof window !== "undefined" ? window.innerHeight : undefined,
+  );
+  const measureHeight = () => {
+    const el = textareaRef.current;
+    const measured = el?.getBoundingClientRect().height || el?.offsetHeight || 0;
+    return measured > 0 ? measured : (composerHeight ?? fallbackHeight);
+  };
+  const applyHeight = (next: number | undefined) => {
+    const compose = composeRef.current;
+    if (compose) {
+      if (next === undefined) {
+        delete compose.dataset.resized;
+        compose.style.removeProperty("--compose-textarea-height");
+      } else {
+        compose.dataset.resized = "";
+        compose.style.setProperty("--compose-textarea-height", `${next}px`);
+      }
+    }
+    resizerRef.current?.setAttribute(
+      "aria-valuenow",
+      String(next ?? fallbackHeight),
+    );
+  };
+  const commitHeight = (next: number | undefined) => {
+    setComposerHeight(next);
+    writeComposerHeight(storageKey, next);
+  };
   const [focused, setFocused] = useState(false);
   const [workspaceSaving, setWorkspaceSaving] = useState(false);
   const [suggestionIndex, setSuggestionIndex] = useState(0);
@@ -54,7 +106,85 @@ export function ChatComposer({
   const hasPrompt = !!draft.prompt.trim() || !!files.length || !!reader?.figureCount;
   const sendable = canSend && !busy && !workspaceSaving && hasPrompt && !tooManyFiles;
   return (
-    <div className={reader ? "chat-compose" : "chat-compose workbench-compose"} data-tour={reader ? "compose" : undefined} onPaste={fileInput.onPaste}>
+    <div
+      ref={composeRef}
+      className={reader ? "chat-compose" : "chat-compose workbench-compose"}
+      data-tour={reader ? "compose" : undefined}
+      data-resized={composerHeight !== undefined ? "" : undefined}
+      style={
+        composerHeight !== undefined
+          ? ({
+              "--compose-textarea-height": `${composerHeight}px`,
+            } as CSSProperties)
+          : undefined
+      }
+      onPaste={fileInput.onPaste}
+    >
+      <Button
+        ref={resizerRef}
+        type="button"
+        variant="ghost"
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label={t("调整输入框高度")}
+        aria-valuemin={MIN_COMPOSER_HEIGHT}
+        aria-valuemax={maxHeight}
+        aria-valuenow={composerHeight ?? fallbackHeight}
+        title={t("拖动调整输入框高度，双击恢复默认")}
+        className="chat-compose-resizer"
+        onPointerDown={(event) => {
+          endDrag.current?.();
+          const viewportHeight =
+            typeof window !== "undefined" ? window.innerHeight : undefined;
+          const start = clampComposerHeight(measureHeight(), viewportHeight);
+          let latest = start;
+          let moved = false;
+          endDrag.current = dragVertically(
+            event,
+            (dy) => {
+              if (!moved && Math.abs(dy) < 2) return;
+              moved = true;
+              latest = clampComposerHeight(start - dy, viewportHeight);
+              applyHeight(latest);
+            },
+            () => {
+              endDrag.current = undefined;
+              if (moved) commitHeight(latest);
+            },
+          );
+        }}
+        onDoubleClick={() => {
+          endDrag.current?.();
+          applyHeight(undefined);
+          commitHeight(undefined);
+        }}
+        onKeyDown={(event) => {
+          const viewportHeight =
+            typeof window !== "undefined" ? window.innerHeight : undefined;
+          if (event.key === "Escape") {
+            event.preventDefault();
+            applyHeight(undefined);
+            commitHeight(undefined);
+            return;
+          }
+          const current = clampComposerHeight(measureHeight(), viewportHeight);
+          const limit = maxComposerHeight(viewportHeight);
+          const next =
+            event.key === "ArrowUp"
+              ? clampComposerHeight(current + COMPOSER_RESIZE_STEP, viewportHeight)
+              : event.key === "ArrowDown"
+                ? clampComposerHeight(current - COMPOSER_RESIZE_STEP, viewportHeight)
+                : event.key === "Home"
+                  ? MIN_COMPOSER_HEIGHT
+                  : event.key === "End"
+                    ? limit
+                    : undefined;
+          if (next === undefined) return;
+          event.preventDefault();
+          applyHeight(next);
+          commitHeight(next);
+        }}
+      />
       <div className="max-h-[26vh] space-y-1 overflow-y-auto [scrollbar-width:none]">
         {tooManyFiles && <p role="alert" className="text-xs text-destructive">{t("每次最多添加 4 个附件。")}</p>}
         {reader?.selections}

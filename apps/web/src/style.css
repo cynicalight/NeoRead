@@ -1899,6 +1899,7 @@ body[data-resizing] .library-sidebar {
   margin-bottom: 7px;
 }
 .chat-compose {
+  position: relative;
   border-radius: 16px;
   margin: 4px 12px 12px;
   padding: 10px 10px 8px;
@@ -1909,6 +1910,60 @@ body[data-resizing] .library-sidebar {
 }
 .dark .chat-compose {
   background: color-mix(in oklab, var(--foreground) 8%, var(--background));
+}
+.chat-compose-resizer.chat-compose-resizer {
+  position: absolute;
+  z-index: 2;
+  top: -5px;
+  left: 20px;
+  right: 20px;
+  width: auto;
+  height: 10px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  cursor: ns-resize;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+}
+.chat-compose-resizer.chat-compose-resizer:hover,
+.chat-compose-resizer.chat-compose-resizer:focus-visible {
+  background: transparent;
+}
+.chat-compose-resizer::after {
+  content: "";
+  display: block;
+  width: 36px;
+  height: 3px;
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--muted-foreground) 26%, transparent);
+  transition:
+    background-color 150ms ease-out,
+    width 150ms ease-out;
+}
+.chat-compose-resizer:hover::after,
+body[data-resizing-vertical] .chat-compose-resizer::after {
+  width: 48px;
+  background: color-mix(in oklab, var(--foreground) 46%, transparent);
+}
+.chat-compose-resizer:focus-visible::after {
+  width: 48px;
+  background: var(--ring);
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-compose-resizer::after {
+    transition: none;
+  }
+}
+:where([data-reduced-motion="true"], [data-reduced-motion="true"] *) .chat-compose-resizer::after {
+  transition: none;
+}
+body[data-resizing-vertical],
+body[data-resizing-vertical] * {
+  cursor: ns-resize !important;
+  user-select: none;
 }
 .chat-compose textarea {
   background: transparent;
@@ -1923,6 +1978,12 @@ body[data-resizing] .library-sidebar {
   line-height: 1.5;
   padding: 7px 9px;
   outline: none;
+}
+.chat-compose[data-resized] textarea {
+  field-sizing: fixed;
+  height: clamp(36px, var(--compose-textarea-height), 50vh);
+  min-height: 36px;
+  max-height: none;
 }
 .compose-footer {
   display: flex;
