@@ -512,7 +512,7 @@ export const tourSteps: TourStep[] = [
     view: () => ({
       title: t("引用文字、图片与图表"),
       body: t(
-        "阅读时框选原文或译文，以及在 AI 回答里框选内容，都会自动引用到输入框；悬停论文图片点「引用此图」，或点 Mermaid / SVG 图表右上角的「引用图表」，都能直接带着上下文追问。",
+        "阅读时框选原文或译文会自动同步到输入框；在 AI 回答里划词点「引用到主线」，悬停论文图片点「引用此图」，或点 Mermaid / SVG 图表右上角的「引用图表」，都能直接带着上下文追问。",
       ),
       focus: [tour("compose")],
       anchor: tour("compose"),
