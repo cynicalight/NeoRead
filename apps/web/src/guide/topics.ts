@@ -129,7 +129,7 @@ export const guideTopics = (): GuideTopic[] => [
         id: "assistant",
         title: t("侧栏 Agent"),
         body: t(
-          "选中文字后，在浮动工具栏点「问 AI」，回答会出现在右侧 Agent 栏。也可以把多段文字引用到对话，或直接在底部输入框提问。",
+          "选中文字后可在浮动工具栏点「问 AI」，也会自动同步到右侧输入框；图片、AI 回答和 Mermaid 图表同样支持一键引用追问。",
         ),
         scene: "assistant",
       },
@@ -180,6 +180,14 @@ export const guideTopics = (): GuideTopic[] => [
     title: t("AI 深度阅读"),
     icon: BookSearch,
     steps: [
+      {
+        id: "quote",
+        title: t("引用文字、图片与图表"),
+        body: t(
+          "拖选原文、译文或 AI 回答会自动同步到输入框，无需多点一步；悬停论文图片或表格点「引用此图」，或在 AI 画出的 Mermaid / SVG 图表右上角点「引用图表」，都能带着完整上下文继续追问。",
+        ),
+        scene: "quote",
+      },
       {
         id: "research",
         title: t("AI 自主检索原文"),

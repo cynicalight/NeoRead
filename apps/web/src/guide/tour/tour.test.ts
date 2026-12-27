@@ -452,3 +452,23 @@ it("only offers 下一步 at Agent configuration and permits continuing without 
   expect(next.view?.title).toBe("稍后配置 Agent");
   expect(at(index("close-settings"), { settings: false }).id).toBe("import");
 });
+
+it("teaches quoting text, figures, and diagrams after opening the Agent composer", () => {
+  const inChat = {
+    reading: true,
+    assistant: true,
+    acknowledged: new Set(["assistant"]),
+  };
+  const step = at(index("assistant"), inChat);
+  expect(step.id).toBe("quote");
+  expect(step.view?.title).toBe("引用文字、图片与图表");
+  expect(step.view?.body).toContain("引用此图");
+  expect(step.view?.body).toContain("Mermaid");
+  expect(step.view?.next).toBe("知道了");
+  expect(
+    at(index("quote"), {
+      ...inChat,
+      acknowledged: new Set(["assistant", "quote"]),
+    }).id,
+  ).toBe("finish");
+});

@@ -1073,6 +1073,304 @@ const assistant = () =>
     },
   });
 
+// Quoting text selections, paper figures, and Mermaid/SVG diagrams into chat.
+const quoteTextY = page.y + 52;
+const quoteFigure: Rect = { x: textX, y: page.y + 124, w: 264, h: 102 };
+const quoteFigToolbar: Rect = {
+  x: quoteFigure.x + quoteFigure.w - 58,
+  y: quoteFigure.y - 28,
+  w: 58,
+  h: 24,
+};
+const quoteFigBtn: Rect = {
+  x: quoteFigToolbar.x + 4,
+  y: quoteFigToolbar.y + 2,
+  w: 24,
+  h: 20,
+};
+const quoteMermaid: Rect = {
+  x: side.x + 10,
+  y: side.y + 46,
+  w: side.w - 20,
+  h: 102,
+};
+const quoteMermaidBtn: Rect = {
+  x: quoteMermaid.x + quoteMermaid.w - 42,
+  y: quoteMermaid.y + 3,
+  w: 18,
+  h: 16,
+};
+
+const quoteSceneScript = () =>
+  script({ x: 300, y: 320 })
+    .wait(350)
+    .move({ x: textX, y: quoteTextY }, 550)
+    .mark("down")
+    .move({ x: textX + 260, y: quoteTextY + 18 }, 850)
+    .mark("up")
+    .wait(700)
+    .move({ x: quoteFigure.x + 120, y: quoteFigure.y + 50 }, 650)
+    .mark("figHover")
+    .wait(350)
+    .move(quoteFigBtn, 450)
+    .wait(400)
+    .click("figQuote")
+    .wait(650)
+    .move(quoteMermaidBtn, 750)
+    .wait(450)
+    .click("mermaidQuote")
+    .wait(1200)
+    .build(1600);
+
+function drawQuoteCard(
+  f: Frame,
+  r: Rect,
+  label: string,
+  excerpt: string,
+  appear = 1,
+) {
+  const { p, c } = f;
+  p.alpha(appear, () => {
+    p.box(r, {
+      fill: c.muted,
+      radius: 7,
+      stroke: c.border,
+    });
+    p.box(
+      { x: r.x + 6, y: r.y + 6, w: 2.5, h: r.h - 12 },
+      { fill: c.primary, radius: 1.25 },
+    );
+    p.text(label, r.x + 14, r.y + 11, {
+      size: 8.5,
+      weight: 600,
+      color: c.mutedForeground,
+      max: r.w - 22,
+    });
+    p.text(excerpt, r.x + 14, r.y + 24, {
+      size: 9.5,
+      color: c.foreground,
+      max: r.w - 22,
+    });
+  });
+}
+
+const quote = () =>
+  scene({
+    script: quoteSceneScript(),
+    draw(f) {
+      const { p, c } = f;
+      readerTop(f);
+      card(f, page);
+      const lines = wrap(f, pageText, textWidth, 11).slice(0, 2);
+      if (f.after("down")) {
+        const done = f.after("up");
+        const ends = [0, 1].map((i) => textX + p.measure(lines[i] ?? "", 11));
+        const second = done || f.cursor.y > quoteTextY + 10;
+        const spans = second
+          ? [ends[0], done ? ends[1] : Math.min(ends[1], f.cursor.x)]
+          : [Math.min(ends[0], Math.max(textX, f.cursor.x))];
+        spans.forEach((end, i) =>
+          p.box(
+            {
+              x: textX - 1,
+              y: quoteTextY + i * 18 - 9,
+              w: Math.max(0, end - textX + 2),
+              h: 18,
+            },
+            {
+              fill: c.dark ? "rgb(96 165 250 / 35%)" : "rgb(59 130 246 / 22%)",
+              radius: 2,
+            },
+          ),
+        );
+      }
+      p.text("Abstract", textX, page.y + 28, { size: 12.5, weight: 600 });
+      lines.forEach((line, i) =>
+        p.text(line, textX, quoteTextY + i * 18, { size: 11 }),
+      );
+
+      // Left figure block with hover outline and quote button.
+      const figHovered = f.after("figHover") && !f.after("figQuote", 280);
+      p.box(quoteFigure, {
+        fill: c.dark ? "#262426" : "#fafafa",
+        radius: 6,
+        stroke: figHovered ? c.ring : c.border,
+        line: figHovered ? 1.5 : 1,
+      });
+      const chartX = quoteFigure.x + 22;
+      const chartY = quoteFigure.y + 14;
+      const chartH = 60;
+      p.line(chartX, chartY, chartX, chartY + chartH, c.mutedForeground, 1);
+      p.line(
+        chartX,
+        chartY + chartH,
+        chartX + 196,
+        chartY + chartH,
+        c.mutedForeground,
+        1,
+      );
+      [0.45, 0.72, 0.94, 0.62, 0.85].forEach((v, i) =>
+        p.box(
+          {
+            x: chartX + 14 + i * 34,
+            y: chartY + chartH * (1 - v),
+            w: 18,
+            h: chartH * v,
+          },
+          { fill: ["#3b82f6", "#f97316", "#22c55e"][i % 3], radius: 2 },
+        ),
+      );
+      p.text(
+        "Figure 3: Training cost",
+        quoteFigure.x + 12,
+        quoteFigure.y + quoteFigure.h - 12,
+        { size: 9, color: c.mutedForeground },
+      );
+      if (figHovered) {
+        const appear =
+          f.progress("figHover", 180) *
+          (f.after("figQuote") ? 1 - f.progress("figQuote", 280) : 1);
+        p.alpha(appear, () => {
+          p.box(quoteFigToolbar, {
+            fill: c.popover,
+            radius: 7,
+            shadow: 10,
+            stroke: c.border,
+          });
+          if (f.hover(quoteFigBtn))
+            p.box(quoteFigBtn, { fill: c.accent, radius: 5 });
+          p.text(
+            "“",
+            quoteFigBtn.x + quoteFigBtn.w / 2,
+            quoteFigBtn.y + quoteFigBtn.h / 2 + 3,
+            { size: 15, weight: 600, align: "center" },
+          );
+          sparkle(
+            f,
+            quoteFigToolbar.x + 42,
+            quoteFigToolbar.y + quoteFigToolbar.h / 2,
+            5.5,
+            c.foreground,
+          );
+          if (f.hover(quoteFigBtn))
+            tooltip(
+              f,
+              quoteFigBtn.x + quoteFigBtn.w / 2,
+              quoteFigBtn.y - 2,
+              t("引用到对话"),
+            );
+        });
+      }
+
+      // Right Agent sidebar with a rendered Mermaid flowchart block.
+      assistantSide(f);
+      p.box(quoteMermaid, {
+        fill: c.dark ? "rgb(255 255 255 / 4%)" : "rgb(0 0 0 / 2.5%)",
+        radius: 8,
+        stroke: c.border,
+      });
+      p.line(
+        quoteMermaid.x,
+        quoteMermaid.y + 22,
+        quoteMermaid.x + quoteMermaid.w,
+        quoteMermaid.y + 22,
+        c.border,
+        1,
+      );
+      p.text("mermaid", quoteMermaid.x + 8, quoteMermaid.y + 11, {
+        size: 8.5,
+        color: c.mutedForeground,
+      });
+      if (f.hover(quoteMermaidBtn))
+        p.box(quoteMermaidBtn, { fill: c.accent, radius: 4 });
+      p.text(
+        "“",
+        quoteMermaidBtn.x + quoteMermaidBtn.w / 2,
+        quoteMermaidBtn.y + quoteMermaidBtn.h / 2 + 3,
+        { size: 13, weight: 600, align: "center" },
+      );
+      glyphs.file(
+        f,
+        quoteMermaid.x + quoteMermaid.w - 13,
+        quoteMermaid.y + 11,
+        c.mutedForeground,
+      );
+      if (f.hover(quoteMermaidBtn))
+        tooltip(
+          f,
+          quoteMermaidBtn.x + quoteMermaidBtn.w / 2,
+          quoteMermaidBtn.y - 2,
+          t("引用到对话"),
+        );
+
+      const nodeY = quoteMermaid.y + 48;
+      const nodes = ["Input", "Enc", "Dec"];
+      nodes.forEach((label, i) => {
+        const nx = quoteMermaid.x + 12 + i * 58;
+        p.box(
+          { x: nx, y: nodeY, w: 46, h: 24 },
+          { fill: c.background, radius: 5, stroke: c.border },
+        );
+        p.text(label, nx + 23, nodeY + 12, {
+          size: 9,
+          weight: 500,
+          align: "center",
+        });
+        if (i < nodes.length - 1) {
+          const ax = nx + 48;
+          p.line(ax, nodeY + 12, ax + 8, nodeY + 12, c.mutedForeground, 1.2);
+          p.line(ax + 5, nodeY + 9, ax + 8, nodeY + 12, c.mutedForeground, 1.2);
+          p.line(ax + 5, nodeY + 15, ax + 8, nodeY + 12, c.mutedForeground, 1.2);
+        }
+      });
+
+      // Live quote cards and attached figure pill above the composer.
+      let stackBottom = chatInput.y - 6;
+      if (f.after("figQuote")) {
+        const pill: Rect = {
+          x: chatInput.x,
+          y: stackBottom - 22,
+          w: 94,
+          h: 22,
+        };
+        p.alpha(f.progress("figQuote", 220), () => {
+          p.box(pill, { fill: c.muted, radius: 6, stroke: c.border });
+          p.box(
+            { x: pill.x + 6, y: pill.y + 5, w: 12, h: 12 },
+            { fill: "#3b82f6", radius: 2 },
+          );
+          p.text("Figure 3", pill.x + 23, pill.y + 11, {
+            size: 9,
+            weight: 500,
+          });
+        });
+        stackBottom = pill.y - 6;
+      }
+      if (f.after("mermaidQuote")) {
+        drawQuoteCard(
+          f,
+          { x: chatInput.x, y: stackBottom - 34, w: chatInput.w, h: 34 },
+          t("Mermaid 图表"),
+          "Input → Enc → Dec",
+          f.progress("mermaidQuote", 220),
+        );
+      } else if (f.after("up")) {
+        drawQuoteCard(
+          f,
+          { x: chatInput.x, y: stackBottom - 34, w: chatInput.w, h: 34 },
+          t("选区引用"),
+          lines[0] ?? "",
+          f.progress("up", 220),
+        );
+      }
+
+      composer(f, "", {
+        focus: f.after("mermaidQuote"),
+        ready: f.after("up"),
+      });
+    },
+  });
+
 // Agent activity, as the sidebar shows it while a model reads.
 function notice(f: Frame, text: string, y: number, appear = 1) {
   const { p, c } = f;
@@ -2744,6 +3042,7 @@ const builders = {
   pdf: () => pdf,
   modes: () => modes,
   assistant,
+  quote,
   research,
   pages,
   overview: () => overview,
