@@ -444,9 +444,10 @@ export function useSentenceMarks(
       const target =
         document.elementFromPoint?.(point.x, point.y) ?? point.target;
       const event = { clientX: point.x, clientY: point.y };
+      const marker = target.closest(".pdf-footnote-ref");
       if (
         !host.contains(target) ||
-        target.closest(skipTargets) ||
+        (!marker && target.closest(skipTargets)) ||
         window.getSelection()?.toString().trim()
       ) {
         deferClear();
@@ -486,6 +487,7 @@ export function useSentenceMarks(
         index = Number(reflowed.dataset.sourceSentence);
         if (
           t &&
+          !marker &&
           !sourceRanges(t, index).some((r) =>
             containsPoint(r, event.clientX, event.clientY),
           )
@@ -504,6 +506,7 @@ export function useSentenceMarks(
         fromTranslation = true;
         // The full-width sentence container includes whitespace outside the text.
         if (
+          !marker &&
           !targetRanges(blockId ?? "", index).some((r) =>
             containsPoint(r, event.clientX, event.clientY),
           )

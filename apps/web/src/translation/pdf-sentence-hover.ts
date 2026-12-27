@@ -104,7 +104,14 @@ export class PDFSentenceHover {
       if (viewport && !clips.has(viewport))
         clips.set(viewport, viewport.getBoundingClientRect());
       const bounds = (viewport && clips.get(viewport)) ?? hostBounds;
-      return formulaAwareRects([range], formulas).flatMap((rect) => {
+      // The marker text range omits the button padding and sits above the baseline.
+      const marker = start?.classList.contains("pdf-footnote-ref")
+        ? start
+        : null;
+      const rects = marker
+        ? [marker.getBoundingClientRect()]
+        : formulaAwareRects([range], formulas);
+      return rects.flatMap((rect) => {
         const left = Math.max(
             rect.left,
             clip.left,
@@ -125,13 +132,55 @@ export class PDFSentenceHover {
             bounds.bottom,
           );
         return right > left && bottom > top
-          ? [{ left, top, width: right - left, height: bottom - top, blend }]
+          ? [
+              {
+                left,
+                top,
+                width: right - left,
+                height: bottom - top,
+                blend,
+                marker,
+              },
+            ]
           : [];
       });
     });
     if (!boxes.length) {
       this.clear();
       return;
+    }
+    // Use the touching text on this line, including when the marker wraps
+    // with the punctuation. Paint a single box to avoid fractional seams.
+    for (let i = boxes.length - 1; i >= 0; i--) {
+      const mark = boxes[i];
+      if (!mark?.marker) continue;
+      const neighbor = (box: typeof mark | undefined) =>
+        box &&
+        !box.marker &&
+        box.blend === mark.blend &&
+        box.top < mark.top + mark.height &&
+        box.top + box.height > mark.top &&
+        (Math.abs(box.left + box.width - mark.left) < 1 ||
+          Math.abs(mark.left + mark.width - box.left) < 1)
+          ? box
+          : undefined;
+      const prev = neighbor(boxes[i - 1]),
+        next = neighbor(boxes[i + 1]);
+      const line = prev ?? next;
+      if (!line) continue;
+      const first = prev ?? mark,
+        last = next ?? mark;
+      const x = Math.min(first.left, mark.left, last.left);
+      const end = Math.max(
+        first.left + first.width,
+        mark.left + mark.width,
+        last.left + last.width,
+      );
+      boxes.splice(prev ? i - 1 : i, prev && next ? 3 : 2, {
+        ...line,
+        left: x,
+        width: end - x,
+      });
     }
     const hover = [...new Set(boxes.map((box) => box.blend))].map((blend) =>
       this.layer(
