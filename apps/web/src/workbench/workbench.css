@@ -125,6 +125,8 @@
 .live-workbench .ai-panel {
   width: 100%;
   min-width: 0;
+}
+.live-workbench .chat-messages {
   max-width: 52rem;
   margin-inline: auto;
 }
