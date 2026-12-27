@@ -5,9 +5,16 @@ import "testing"
 func TestDeleteChatSessionRemovesTranscriptAndKeepsOthers(t *testing.T) {
 	s, _ := prepareConversationFixture(t)
 	gone, kept := createSessionTest(t, s), createSessionTest(t, s)
+	if _, err := s.Store.DB.Exec(`INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at)
+		VALUES('other','epub','other','',0,'c','u')`); err != nil {
+		t.Fatal(err)
+	}
 	for _, m := range []Message{
 		{ID: "gone-q", DocumentID: "doc", SessionID: gone.ID, Role: "user", Content: "q"},
 		{ID: "gone-a", DocumentID: "doc", SessionID: gone.ID, Role: "assistant", Content: "a"},
+		{ID: "gone-global", SessionID: gone.ID, Role: "assistant", Content: "unfocused"},
+		{ID: "gone-other-q", DocumentID: "other", SessionID: gone.ID, Role: "user", Content: "q"},
+		{ID: "gone-other-a", DocumentID: "other", SessionID: gone.ID, Role: "assistant", Content: "a"},
 		{ID: "kept-a", DocumentID: "doc", SessionID: kept.ID, Role: "assistant", Content: "a"},
 	} {
 		if err := s.Store.saveMessage(m); err != nil {
@@ -23,6 +30,10 @@ func TestDeleteChatSessionRemovesTranscriptAndKeepsOthers(t *testing.T) {
 		{"INSERT INTO annotations VALUES(?,?,?)", []any{"note-kept", "doc", `{"id":"note-kept","answerId":"kept-a"}`}},
 		{"INSERT INTO annotations VALUES(?,?,?)", []any{"mark-mixed", "doc", `{"id":"mark-mixed","note":"Q/A","answerIds":["gone-a","kept-a"]}`}},
 		{"INSERT INTO chat_agent_runs VALUES(?,?,?)", []any{"agent-gone", "doc", `{"messageId":"gone-a"}`}},
+		{"INSERT INTO annotations VALUES(?,?,?)", []any{"other-note", "other", `{"answerId":"gone-other-a","answerIds":["gone-other-a","gone-global"]}`}},
+		{"INSERT INTO chat_agent_runs VALUES(?,?,?)", []any{"agent-other", "other", `{"messageId":"gone-other-a"}`}},
+		{"INSERT INTO chat_agent_runs VALUES(?,?,json_object('sessionId',?))", []any{"agent-failed", "other", gone.ID}},
+		{"INSERT INTO chat_session_conversations VALUES(?,?,'{}')", []any{gone.ID, "api"}},
 		{"INSERT INTO chat_agent_runs VALUES(?,?,?)", []any{"agent-kept", "doc", `{"messageId":"kept-a"}`}},
 		{"INSERT INTO chat_runs VALUES(?,?,?)", []any{"run-gone", gone.ID, `{}`}},
 	} {
@@ -31,12 +42,12 @@ func TestDeleteChatSessionRemovesTranscriptAndKeepsOthers(t *testing.T) {
 		}
 	}
 	for _, sid := range []string{gone.ID, kept.ID} {
-		if err := saveDocumentConversation(t.Context(), db, "doc", conversationProvider(sid, "codex"), documentConversation{ID: sid}); err != nil {
+		if _, err := db.Exec(`INSERT INTO document_conversations VALUES('doc','session:' || ? || ':codex','{}')`, sid); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	if out := request(t, s, "DELETE", "/api/documents/doc/chat-sessions/"+gone.ID, nil); out.Code != 200 {
+	if out := request(t, s, "DELETE", "/api/documents/other/chat-sessions/"+gone.ID, nil); out.Code != 200 {
 		t.Fatal(out.Code, out.Body.String())
 	}
 	count := func(sql string, args ...any) int {
@@ -45,6 +56,16 @@ func TestDeleteChatSessionRemovesTranscriptAndKeepsOthers(t *testing.T) {
 			t.Fatal(err)
 		}
 		return n
+	}
+	for _, table := range []string{"chat_session_conversations", "chat_session_documents", "chat_work_permissions"} {
+		if count("SELECT count(*) FROM "+table+" WHERE session_id=?", gone.ID) != 0 {
+			t.Fatal("orphaned session data in", table)
+		}
+	}
+	if count(`SELECT count(*) FROM messages WHERE json_extract(body,'$.sessionId')=?`, gone.ID) != 0 ||
+		count(`SELECT count(*) FROM chat_agent_runs WHERE id IN ('agent-failed','agent-other')`) != 0 ||
+		count(`SELECT count(*) FROM annotations WHERE id='other-note' AND json_extract(body,'$.answerIds')='[]' AND json_extract(body,'$.answerId')=''`) != 1 {
+		t.Fatal("cross-document transcript, evidence or dangling annotation survived deletion")
 	}
 	checks := map[string]int{
 		"SELECT count(*) FROM chat_sessions WHERE id='" + gone.ID + "'":                                                                          0,

@@ -44,19 +44,20 @@ func apiProvider(c APIConnection) Provider {
 var chatMessageIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
 type chatRequest struct {
-	ApprovalPolicy  string          `json:"approvalPolicy,omitempty"`
-	WebSearch       *bool           `json:"webSearch"`
-	UserMessageID   string          `json:"userMessageId"`
-	Provider        string          `json:"provider"`
-	Prompt          string          `json:"prompt"`
-	Skill           string          `json:"skill"`
-	Context         *string         `json:"context"`
-	ReadingLocation json.RawMessage `json:"readingLocation,omitempty"`
-	References      json.RawMessage `json:"references,omitempty"`
-	Attachments     []string        `json:"attachments"`
-	Libraries       []string        `json:"libraries"`
-	DocumentIDs     []string        `json:"documentIds"`
-	files           []*multipart.FileHeader
+	FocusedDocumentID string          `json:"focusedDocumentId,omitempty"`
+	ApprovalPolicy    string          `json:"approvalPolicy,omitempty"`
+	WebSearch         *bool           `json:"webSearch"`
+	UserMessageID     string          `json:"userMessageId"`
+	Provider          string          `json:"provider"`
+	Prompt            string          `json:"prompt"`
+	Skill             string          `json:"skill"`
+	Context           *string         `json:"context"`
+	ReadingLocation   json.RawMessage `json:"readingLocation,omitempty"`
+	References        json.RawMessage `json:"references,omitempty"`
+	Attachments       []string        `json:"attachments"`
+	Libraries         []string        `json:"libraries"`
+	DocumentIDs       []string        `json:"documentIds"`
+	files             []*multipart.FileHeader
 }
 
 func (req chatRequest) message(documentID string, search bool, skill *chatSkill) Message {
@@ -106,27 +107,30 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	retry := len(req.Attachments) > 0 && strings.HasPrefix(req.Attachments[len(req.Attachments)-1], "local-")
-	var d Document
-	if r.PathValue("id") == "" {
-		if *req.Context != "" || (!retry && len(req.Attachments) != 0) || !sameChatJSON(req.ReadingLocation, nil) || !sameChatJSON(req.References, nil) {
-			fail(w, 400, "工作台任务不接受阅读位置、摘录或阅读器附件")
+	// Document routes supply a focus for older clients. Global routes never
+	// infer it from session origin, history, or the last window to subscribe.
+	// The admission-only document task ends when this POST returns. A CLI
+	// turn must still be cancellable by its caller, not by that short task.
+	parent := chatRunParent(r.Context())
+	focus := req.FocusedDocumentID
+	if documentID := r.PathValue("id"); documentID != "" {
+		if focus != "" && focus != documentID {
+			fail(w, 400, "当前文档与请求路径不一致")
 			return
 		}
-		if err := s.validateWorkbenchScope(req.Libraries, req.DocumentIDs); err != nil {
-			fail(w, 400, err.Error())
+		focus = documentID
+	}
+	d, status, err := s.validateTurnScope(focus, req.Libraries, req.DocumentIDs)
+	if err != nil {
+		fail(w, status, err.Error())
+		return
+	}
+	if focus == "" {
+		if *req.Context != "" || (!retry && len(req.Attachments) != 0) || !sameChatJSON(req.ReadingLocation, nil) || !sameChatJSON(req.References, nil) {
+			fail(w, 400, "使用阅读位置、摘录或阅读器附件时请指定当前文档")
 			return
 		}
 	} else {
-		if req.Libraries != nil || req.DocumentIDs != nil {
-			fail(w, 400, "书库范围仅用于工作台任务")
-			return
-		}
-		var err error
-		d, err = s.Store.Document(r.PathValue("id"))
-		if err != nil {
-			fail(w, 404, "文档不存在")
-			return
-		}
 		if len(req.ReadingLocation) > 0 && (len(req.ReadingLocation) > 16384 || !validLocation(req.ReadingLocation, d.Type)) {
 			fail(w, 400, "阅读位置无效")
 			return
@@ -151,8 +155,8 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if retry {
-		s.retryFileChat(w, r, d, req, skill)
+		s.retryFileChat(parent, w, r, d, req, skill)
 		return
 	}
-	s.chatWithAttachments(w, r, d, req, skill)
+	s.chatWithAttachments(parent, w, r, d, req, skill)
 }

@@ -14,7 +14,7 @@ func TestWorkPermissionPersistsAndInvalidatesRun(t *testing.T) {
 	session := createSessionTest(t, s)
 	path := "/api/documents/doc/chat-sessions/" + session.ID
 	workspace := t.TempDir()
-	if out := request(t, s, "PATCH", path, strings.NewReader(jsonText(map[string]string{"mode": "work", "workDirectory": workspace, "workPermission": workWorkspaceWrite}))); out.Code != http.StatusOK {
+	if out := request(t, s, "PATCH", path, strings.NewReader(jsonText(map[string]string{"workDirectory": workspace, "workPermission": workWorkspaceWrite}))); out.Code != http.StatusOK {
 		t.Fatal(out.Code, out.Body.String())
 	}
 	run := chatRunRecord{ChatRun: ChatRun{ID: "work-run", SessionID: session.ID, Status: "failed"}, Checkpoint: &piCheckpoint{CanContinue: true}}
@@ -33,7 +33,8 @@ func TestWorkPermissionPersistsAndInvalidatesRun(t *testing.T) {
 	if err != nil || latest.Resumable {
 		t.Fatal(latest, err)
 	}
-	for _, body := range []string{`{"mode":"chat"}`, jsonText(map[string]string{"mode": "work", "workDirectory": workspace})} {
+	for _, directory := range []string{t.TempDir(), workspace} {
+		body := jsonText(map[string]string{"workDirectory": directory})
 		if out := request(t, s, "PATCH", path, strings.NewReader(body)); out.Code != http.StatusOK {
 			t.Fatal(out.Code, out.Body.String())
 		}

@@ -1,6 +1,21 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { reportRequestFinish, setDiagnosticReporter } from "./diagnostics";
-afterEach(() => setDiagnosticReporter());
+import { diagnosticFetch, reportRequestFinish, setDiagnosticReporter } from "./diagnostics";
+afterEach(() => {
+  setDiagnosticReporter();
+  vi.unstubAllGlobals();
+});
+
+it("distinguishes session operations without recording turn identifiers or filters", async () => {
+  const report = vi.fn();
+  setDiagnosticReporter(report);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 404 })));
+  await diagnosticFetch("/api/chat-sessions?workspaceId=private&documentId=paper");
+  await diagnosticFetch("/api/chat-sessions/thread/runs/turn/read-sources/attempt/source");
+  expect(report.mock.calls.map(([event]) => event.route)).toEqual([
+    "/api/chat-sessions",
+    "/api/chat-sessions/:id/runs/:id/read-sources/:id/:id",
+  ]);
+});
 it("drops routine fast reads but keeps writes, failures and slow calls", () => {
   const report = vi.fn();
   setDiagnosticReporter(report);

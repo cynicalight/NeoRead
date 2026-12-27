@@ -85,8 +85,8 @@ func TestPiChatLibraryToolsAlongsideDocumentTools(t *testing.T) {
 				t.Errorf("missing library tool %s", step.tool)
 			}
 		}
-		if !offered["web_search"] || !offered["web_fetch"] || !offered["read_passage"] {
-			t.Errorf("expected search and document tools, got %+v", payload.Tools)
+		if !offered["web_search"] || !offered["web_fetch"] || !offered["read_passage"] || !offered["library_import"] || !offered["read"] {
+			t.Errorf("expected search, workspace and document tools, got %+v", payload.Tools)
 		}
 		if calls > 0 && calls <= len(steps) {
 			last := payload.Messages[len(payload.Messages)-1]
@@ -206,6 +206,9 @@ func TestPiChatImportsPathsChosenByAgent(t *testing.T) {
 	defer upstream.Close()
 	configureDocumentAPI(t, s, upstream.URL)
 	session := createSessionTest(t, s)
+	workspaceRequest(t, s, "PATCH", workspaceDocChatsPath+"/"+session.ID, jsonText(map[string]string{
+		"workPermission": workFullAccess, "trustedDirectory": session.WorkDirectory,
+	}), 200)
 	first := awaitRunTest(t, s, startSessionTest(t, s, session, "记下这三份文件，等我确认后再导入。\n"+strings.Join([]string{allowed, book, missing}, "\n")))
 	second := awaitRunTest(t, s, startSessionTest(t, s, session, "现在把刚才那三份资料收进库里吧。"))
 	if first.Status != "completed" || second.Status != "completed" || calls != 4 {

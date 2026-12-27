@@ -87,7 +87,7 @@ func (s *Store) workbenchLibraryResourceIDs(ctx context.Context, sessionID strin
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT resource.value FROM messages AS m, json_each(m.body, '$.tools') AS tool,
 			json_each(tool.value, '$.resources') AS resource
-		WHERE m.document_id IS NULL AND json_extract(m.body, '$.sessionId')=?
+		WHERE json_extract(m.body, '$.sessionId')=?
 		ORDER BY m.rowid, tool.key, resource.key`, sessionID)
 	if err != nil {
 		return libraryResourceIDs{}, err
@@ -168,6 +168,15 @@ func (s *Server) resolveLibraryPassage(w http.ResponseWriter, r *http.Request) {
 	doc, err := s.Store.Document(r.PathValue("id"))
 	if err != nil || doc.DeletedAt != "" {
 		fail(w, http.StatusNotFound, "书库文档已不存在")
+		return
+	}
+	if block, ok := strings.CutPrefix(in.BlockID, corpusResourcePrefix); ok {
+		location, err := s.resolveCorpusResource(r.Context(), doc, block, in.Href, in.Page, in.ContentHash)
+		if err != nil {
+			fail(w, http.StatusConflict, "原文位置已失效，可打开文档查看")
+			return
+		}
+		respond(w, http.StatusOK, location)
 		return
 	}
 	if doc.Type == "pdf" && in.Page > 0 {

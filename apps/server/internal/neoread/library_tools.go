@@ -42,23 +42,18 @@ const libraryImportHelp = "\n根据这段对话判断用户是否要执行导入
 const libraryLocalImportHelp = "用 library_import 导入本地 PDF 或 EPUB，传入已经知道的绝对路径。"
 const libraryPaperImportHelp = "用 library_import_paper 导入在线论文，传入找到的链接、DOI、arXiv 编号或完整论文标题。需要查找时，使用已提供的搜索工具。"
 
-func libraryInstructions(base string, localImport, paperImport bool) string {
-	base = strings.ReplaceAll(base, "本轮实际可调用工具仅有：", "本轮当前文档工具：")
-	base = strings.ReplaceAll(base, "只使用提供的只读文档工具。", "仅调用本轮提供的工具。")
-	base = strings.ReplaceAll(base, "不使用工具、读取文件或运行命令。", "仅调用本轮提供的工具。")
-	base = strings.ReplaceAll(base, "Do not use tools, read files, browse, or execute commands.", "Use only the tools provided for this turn.")
-	base += libraryToolRules + libraryResourceRules
+func writeLibraryInstructions(b *strings.Builder, localImport, paperImport bool) {
+	b.WriteString(libraryToolRules + libraryResourceRules)
 	if localImport || paperImport {
-		base += libraryImportHelp
+		b.WriteString(libraryImportHelp)
 		if localImport {
-			base += libraryLocalImportHelp
+			b.WriteString(libraryLocalImportHelp)
 		}
 		if paperImport {
-			base += libraryPaperImportHelp
+			b.WriteString(libraryPaperImportHelp)
 		}
-		base += "按实际结果报告入库状态。"
+		b.WriteString("按实际结果报告入库状态。")
 	}
-	return base
 }
 
 type libraryToolError struct {
@@ -286,8 +281,16 @@ func libraryDocumentSummary(d Document) libraryDocumentView {
 	}
 }
 
-func (c *chatInput) globalLibraryTurn() bool {
-	return c.SessionID != "" && c.DocumentID == ""
+// The focus selects a default document, never the authorization boundary.
+func (c *chatInput) canProposeChanges() bool {
+	return c.SessionID != "" && c.AutomationID == "" && !c.AutomationSession
+}
+
+func (c *chatInput) scopeKey() string {
+	if c.SessionID == "" {
+		return ""
+	}
+	return "\nscope\n" + jsonText([]any{c.DocumentID, c.Libraries, c.DocumentIDs})
 }
 
 func librarySelectionIncludes(libraries []string, library string) bool {
@@ -295,7 +298,7 @@ func librarySelectionIncludes(libraries []string, library string) bool {
 }
 
 func (c *chatInput) libraryDocumentInScope(d Document) bool {
-	return !c.globalLibraryTurn() || librarySelectionIncludes(c.Libraries, d.Library) &&
+	return librarySelectionIncludes(c.Libraries, d.Library) &&
 		(len(c.DocumentIDs) == 0 || slices.Contains(c.DocumentIDs, d.ID))
 }
 
@@ -304,7 +307,7 @@ func (c *chatInput) libraryDocuments(library string) ([]Document, error) {
 	if err != nil {
 		return nil, err
 	}
-	if library == "" && (!c.globalLibraryTurn() || len(c.Libraries) == 0 && len(c.DocumentIDs) == 0) {
+	if library == "" && len(c.Libraries) == 0 && len(c.DocumentIDs) == 0 {
 		return docs, nil
 	}
 	return slices.DeleteFunc(docs, func(d Document) bool {
@@ -313,26 +316,24 @@ func (c *chatInput) libraryDocuments(library string) ([]Document, error) {
 }
 
 func (c *chatInput) libraryToolTarget(library string) string {
-	if c.globalLibraryTurn() {
-		if len(c.DocumentIDs) != 0 {
-			return "所选文档"
-		}
-		if library == "" && len(c.Libraries) == 1 {
-			library = c.Libraries[0]
-		}
+	if len(c.DocumentIDs) != 0 {
+		return "所选文档"
+	}
+	if library == "" && len(c.Libraries) == 1 {
+		library = c.Libraries[0]
 	}
 	return libraryScope(library)
 }
 
 func (c *chatInput) checkLibraryFilter(library string) error {
-	if c.globalLibraryTurn() && library != "" && !librarySelectionIncludes(c.Libraries, library) {
+	if library != "" && !librarySelectionIncludes(c.Libraries, library) {
 		return libraryFailure("authorize", "library_outside_scope", "该书库不在本轮选择的范围内。")
 	}
 	return nil
 }
 
 func (c *chatInput) allowsLibraryImport(tool string) bool {
-	return !c.globalLibraryTurn() || len(c.DocumentIDs) == 0 &&
+	return c.AutomationID == "" && !c.AutomationSession && len(c.DocumentIDs) == 0 &&
 		(tool != "library_import_paper" || librarySelectionIncludes(c.Libraries, "papers"))
 }
 
@@ -343,7 +344,7 @@ func libraryDocumentNotFound() libraryToolError {
 func (c *chatInput) resolveLibraryDocument(ref string) (Document, error) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
-		if c.globalLibraryTurn() {
+		if c.DocumentID == "" {
 			return Document{}, invalidLibraryArgs("missing_document_reference", "本轮没有当前文档，请指定文档 ID 或标题。")
 		}
 		ref = c.DocumentID
@@ -462,7 +463,7 @@ func (c *chatInput) runLibraryTool(ctx context.Context, name string, raw json.Ra
 			}
 			return nil, c.checkLibraryFilter("papers")
 		}
-		if c.globalLibraryTurn() && len(c.Libraries) != 0 {
+		if len(c.Libraries) != 0 {
 			ctx = context.WithValue(ctx, libraryImportSelectionKey{}, c.Libraries)
 		}
 		if name == "library_import_paper" {
@@ -597,7 +598,7 @@ func (c *chatInput) librarySearch(ctx context.Context, raw json.RawMessage, repo
 	}
 	coverage := &librarySearchCoverage{}
 	search := c.server.searchLibrary
-	if c.globalLibraryTurn() && len(c.DocumentIDs) > 1 && len(docs) > 1 {
+	if len(c.DocumentIDs) > 1 && len(docs) > 1 {
 		search = c.server.searchSelectedDocuments
 	}
 	hits, err := search(ctx, docs, terms, in.Offset, limit+1, coverage)

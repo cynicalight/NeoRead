@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// AgentOptions describes one isolated workbench conversation. Secrets never cross
+// AgentOptions describes one isolated chat conversation. Secrets never cross
 // the JSON boundary or get saved as desktop settings.
 type AgentOptions struct {
 	Provider, Model, Workspace, Permission, ConfirmWorkspace, Approval, Library, LibraryOut string
@@ -28,6 +28,8 @@ type AgentOptions struct {
 	SearchKeyStdin                                                                          bool   `json:"-"`
 	SearchKey                                                                               string `json:"-"`
 	Attachments, Documents, Seeds, Steer                                                    []string
+	FocusDocument, Href                                                                     string
+	Page                                                                                    int
 	AskContinue, TrustExtensions                                                            bool
 	ApprovalAnswers                                                                         []string
 	Terminal                                                                                AgentTerminal `json:"-"`
@@ -67,6 +69,18 @@ func (o AgentOptions) ValidateWorkOptions() error {
 	}
 	if (o.Permission == workFullAccess || o.Permission == workWorkspaceWrite) && o.Workspace == "" {
 		return errors.New("full-access 和 workspace-write 需要指定 --workspace")
+	}
+	if o.FocusDocument != "" && o.Workspace == "" {
+		return errors.New("--focus-document 需要指定 --workspace")
+	}
+	ext := strings.ToLower(filepath.Ext(o.FocusDocument))
+	if o.Page < 0 || o.Page != 0 && ext != ".pdf" {
+		return errors.New("--page 需要用 --focus-document 指定 PDF，页码从 1 开始")
+	}
+	if o.Href != "" {
+		if _, err := safeResource(o.Href); err != nil || ext != ".epub" {
+			return errors.New("--href 需要用 --focus-document 指定 EPUB 和有效的章节路径")
+		}
 	}
 	if o.Approval != "default" && o.Approval != "each" {
 		return errors.New("--approval 必须是 default 或 each")
@@ -505,7 +519,8 @@ func (a *agentConversation) answer(ctx context.Context, run ChatRun, start time.
 	}
 	err := emit(map[string]any{
 		"event": "started", "turn": a.number, "turnCount": len(o.Prompts), "sessionId": run.SessionID, "runId": run.ID,
-		"model": o.Model, "provider": o.Provider, "protocol": a.protocol, "effort": o.Effort, "webSearch": a.webSearch,
+		"focusedDocumentId": run.DocumentID,
+		"model":             o.Model, "provider": o.Provider, "protocol": a.protocol, "effort": o.Effort, "webSearch": a.webSearch,
 		"permission": a.session.WorkPermission, "workspace": a.session.WorkDirectory, "workExtensions": a.session.WorkExtensions,
 		"approval": o.Approval, "library": o.Library, "temporary": o.LibraryOut == "",
 	})
@@ -529,12 +544,14 @@ func (a *agentConversation) answer(ctx context.Context, run ChatRun, start time.
 
 func (w *agentStream) writeResult(store *Store, run ChatRun, turn, count int, libraryOut string, start time.Time) error {
 	// 只取当前问题紧邻的已保存回答，不能把上一轮的成功当作本轮结果。
-	var raw []byte
+	var raw, location []byte
 	var answer Message
-	err := store.DB.QueryRowContext(w.ctx, `SELECT body FROM messages
-		WHERE rowid > (SELECT rowid FROM messages WHERE id=?) AND json_extract(body,'$.sessionId')=?
-		ORDER BY rowid LIMIT 1`, run.UserMessageID, run.SessionID).Scan(&raw)
-	if err != nil || json.Unmarshal(raw, &answer) != nil || answer.Role != "assistant" {
+	err := store.DB.QueryRowContext(w.ctx, `SELECT a.body, json_extract(q.body,'$.readingLocation')
+		FROM messages q JOIN messages a ON a.rowid > q.rowid
+		WHERE q.id=?1 AND json_extract(q.body,'$.sessionId')=?2 AND json_extract(q.body,'$.role')='user'
+		AND COALESCE(q.document_id,'')=?3 AND json_extract(a.body,'$.sessionId')=?2
+		ORDER BY a.rowid LIMIT 1`, run.UserMessageID, run.SessionID, run.DocumentID).Scan(&raw, &location)
+	if err != nil || json.Unmarshal(raw, &answer) != nil || answer.Role != "assistant" || answer.DocumentID != run.DocumentID {
 		return errors.New("无法确认已保存的回答")
 	}
 	docs, err := store.Documents()
@@ -555,6 +572,8 @@ func (w *agentStream) writeResult(store *Store, run ChatRun, turn, count int, li
 	}
 	return w.output(map[string]any{
 		"event": "done", "turn": turn, "turnCount": count, "sessionId": run.SessionID, "runId": run.ID,
+		"messageId": answer.ID, "focusedDocumentId": answer.DocumentID,
+		"readingLocation": json.RawMessage(location), "references": answer.References,
 		"text": answer.Content, "durationMs": time.Since(start).Milliseconds(), "tokens": answer.Usage, "cacheHitRate": cacheHitRate,
 		"documents": items, "libraryOut": libraryOut, "webSources": answer.WebSources, "artifacts": artifacts,
 		"report": answer.WorkbenchReportDraft, "plan": answer.WorkbenchFolderPlan, "instructions": answer.AppliedInstructions,

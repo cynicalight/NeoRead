@@ -1,13 +1,18 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { api, chat } from "@neoread/api";
+import { api, watchChatRun } from "@neoread/api";
 import type { AIConfig } from "@neoread/core";
 import { useReaderStore, refreshAIConfig } from "../store";
-import { ChatSession } from "./chat-session";
+import { getChatSession } from "./session-registry";
 
 vi.mock("@neoread/api", () => ({
   randomUUID: () => crypto.randomUUID(),
-  api: { messages: vi.fn().mockResolvedValue([]), aiConfig: vi.fn() },
-  chat: vi.fn(),
+  api: {
+    sessionMessages: vi.fn().mockResolvedValue([]),
+    chatSession: vi.fn(async (id: string) => ({ id })),
+    startChatRun: vi.fn(),
+    aiConfig: vi.fn(),
+  },
+  watchChatRun: vi.fn(),
 }));
 const config: AIConfig = {
   primary: "codex",
@@ -41,11 +46,26 @@ it.each([false, true])(
       },
     };
     vi.mocked(api.aiConfig).mockResolvedValue(failed);
-    if (fails) vi.mocked(chat).mockRejectedValueOnce(new Error("failed"));
-    else vi.mocked(chat).mockResolvedValueOnce(undefined);
-    const session = new ChatSession("doc");
+    vi.mocked(api.startChatRun).mockImplementation(async (documentId, sessionId, input) => ({
+      id: "run",
+      documentId,
+      sessionId,
+      userMessageId: input.userMessageId!,
+      provider: input.provider,
+      status: "running" as const,
+      startedAt: "now",
+    }));
+    vi.mocked(watchChatRun).mockImplementationOnce(async (_doc, _session, _run, _signal, emit) => {
+      if (fails) {
+        emit({ event: "error", data: { error: "failed" } });
+        throw new Error("failed");
+      }
+      emit({ event: "done", data: { ok: true } });
+    });
+    const session = getChatSession(`capability-${fails}`);
     await session.load();
     await session.send({
+      focusedDocumentId: "doc",
       provider: "codex",
       prompt: "test",
       context: "",

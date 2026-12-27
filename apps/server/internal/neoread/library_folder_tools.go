@@ -32,8 +32,8 @@ var libraryDeletionPlanTool = documentToolDefinition{
 }
 
 func (c *chatInput) stageLibraryDeletionPlan(ctx context.Context, raw json.RawMessage, report *libraryToolReport) (any, error) {
-	if !c.globalLibraryTurn() || c.AutomationID != "" {
-		return nil, libraryFailure("authorize", "tool_not_allowed", "仅可在工作台的手动对话中拟定书库删除方案。")
+	if !c.canProposeChanges() {
+		return nil, libraryFailure("authorize", "tool_not_allowed", "仅可在手动对话中拟定书库删除方案。")
 	}
 	var in struct {
 		Library       string   `json:"library"`
@@ -67,8 +67,8 @@ func (c *chatInput) stageLibraryDeletionPlan(ctx context.Context, raw json.RawMe
 }
 
 func (c *chatInput) libraryFolders(ctx context.Context, raw json.RawMessage, report *libraryToolReport) (any, error) {
-	if !c.globalLibraryTurn() {
-		return nil, libraryFailure("authorize", "tool_not_allowed", "此工具仅可在工作台中使用。")
+	if c.SessionID == "" {
+		return nil, libraryFailure("authorize", "tool_not_allowed", "此工具仅可在会话中使用。")
 	}
 	var in struct {
 		Library string `json:"library"`
@@ -103,8 +103,8 @@ func (c *chatInput) libraryFolders(ctx context.Context, raw json.RawMessage, rep
 }
 
 func (c *chatInput) stageLibraryFolderPlan(ctx context.Context, raw json.RawMessage, report *libraryToolReport) (any, error) {
-	if !c.globalLibraryTurn() || c.AutomationID != "" {
-		return nil, libraryFailure("authorize", "tool_not_allowed", "仅可在工作台的手动对话中拟定目录变更。")
+	if !c.canProposeChanges() {
+		return nil, libraryFailure("authorize", "tool_not_allowed", "仅可在手动对话中拟定目录变更。")
 	}
 	var in libraryFolderPlanInput
 	if strictToolArguments(raw, &in) != nil || !validLibrary(in.Library) {

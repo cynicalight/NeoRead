@@ -79,6 +79,8 @@ export type FootnoteTemplate = { name: string; pattern: string };
 export type WorkbenchActivity = components["schemas"]["WorkbenchActivity"];
 export type SkillSummary = components["schemas"]["SkillSummary"];
 export type SkillDraft = components["schemas"]["SkillDraft"];
+export type ChatWorkspace = components["schemas"]["ChatWorkspace"];
+export type ChatSessionPatch = components["schemas"]["UpdateGlobalChatSession"];
 export function configureAPI(token: string) {
   sessionToken = token;
 }
@@ -287,18 +289,14 @@ export function isNoteImagePath(path: string): boolean {
   return /^assets\/[0-9a-f]{64}\.(png|jpg|gif|webp)$/.test(path);
 }
 
-function chatSessionsPath(documentId: string): string {
-  return documentId === ""
-    ? "/api/chat-sessions"
-    : `/api/documents/${encodeURIComponent(documentId)}/chat-sessions`;
+const chatSessionsPath = "/api/chat-sessions";
+
+function chatSessionPath(sessionId: string): string {
+  return `${chatSessionsPath}/${encodeURIComponent(sessionId)}`;
 }
 
-function chatSessionPath(documentId: string, sessionId: string): string {
-  return `${chatSessionsPath(documentId)}/${encodeURIComponent(sessionId)}`;
-}
-
-function chatRunPath(documentId: string, sessionId: string, runId: string): string {
-  return `${chatSessionPath(documentId, sessionId)}/runs/${encodeURIComponent(runId)}`;
+function chatRunPath(sessionId: string, runId: string): string {
+  return `${chatSessionPath(sessionId)}/runs/${encodeURIComponent(runId)}`;
 }
 
 export const api = {
@@ -801,10 +799,11 @@ export const api = {
       `/api/documents/${encodeURIComponent(id)}/metadata/lookup`,
       { method: "POST" },
     ),
-  removeDocument: (id: string) =>
-    request<void>(`/api/documents/${encodeURIComponent(id)}`, {
-      method: "DELETE",
-    }),
+  removeDocument: (id: string, clearChat?: boolean) =>
+    request<void>(
+      `/api/documents/${encodeURIComponent(id)}${clearChat ? "?clearChat=true" : ""}`,
+      { method: "DELETE" },
+    ),
   trashDocument: (id: string) =>
     request<Document>(`/api/documents/${encodeURIComponent(id)}/trash`, {
       method: "POST",
@@ -830,10 +829,11 @@ export const api = {
     }),
   trash: (library: LibraryMode) =>
     request<Document[]>(`/api/trash?library=${library}`),
-  emptyTrash: (library: LibraryMode) =>
-    request<{ removed: number }>(`/api/trash?library=${library}`, {
-      method: "DELETE",
-    }),
+  emptyTrash: (library: LibraryMode, clearChat?: boolean) =>
+    request<{ removed: number }>(
+      `/api/trash?library=${library}${clearChat ? "&clearChat=true" : ""}`,
+      { method: "DELETE" },
+    ),
   classify: (id: string) =>
     request<Document>(`/api/documents/${id}/classification`, {
       method: "POST",
@@ -1077,41 +1077,57 @@ export const api = {
       `${workbenchAutomationsPath}/runs?${new URLSearchParams({ sessionId })}`,
       { signal },
     ),
-  chatSessions: (id: string, signal?: AbortSignal) =>
-    request<DocumentChatSession[]>(chatSessionsPath(id), { signal }),
-  createChatSession: (id: string, provider: string, title?: string, workspaceId?: string) =>
-    request<DocumentChatSession>(chatSessionsPath(id), {
+  chatSessions: (documentId = "", signal?: AbortSignal, workspaceId?: string) => {
+    const query = new URLSearchParams();
+    if (documentId) query.set("documentId", documentId);
+    if (workspaceId) query.set("workspaceId", workspaceId);
+    return request<DocumentChatSession[]>(
+      `${chatSessionsPath}${query.size ? `?${query}` : ""}`,
+      { signal },
+    );
+  },
+  chatSession: (sessionId: string, signal?: AbortSignal) =>
+    request<DocumentChatSession>(chatSessionPath(sessionId), { signal }),
+  createChatSession: (
+    documentId: string,
+    provider: string,
+    title?: string,
+    workspaceId?: string,
+  ) =>
+    request<DocumentChatSession>(chatSessionsPath, {
       method: "POST",
-      body: JSON.stringify({ provider, title, workspaceId }),
+      body: JSON.stringify({ provider, title, workspaceId, documentId: documentId || undefined }),
     }),
   updateChatSession: (
-    id: string,
+    _documentId: string,
     sessionId: string,
-    patch: components["schemas"]["UpdateGlobalChatSession"] &
-      components["schemas"]["UpdateDocumentChatSession"],
+    patch: ChatSessionPatch,
   ) =>
-    request<DocumentChatSession>(
-      chatSessionPath(id, sessionId),
-      { method: "PATCH", body: JSON.stringify(patch) },
-    ),
-  /** An empty documentId deletes a workbench session. */
-  deleteChatSession: (documentId: string, sessionId: string) =>
-    request<{ ok: boolean }>(chatSessionPath(documentId, sessionId), {
+    request<DocumentChatSession>(chatSessionPath(sessionId), {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  deleteChatSession: (_documentId: string, sessionId: string) =>
+    request<{ ok: boolean }>(chatSessionPath(sessionId), {
       method: "DELETE",
     }),
   forkChatSession: (sessionId: string) =>
-    request<DocumentChatSession>(`${chatSessionPath("", sessionId)}/fork`, { method: "POST" }),
-  sessionMessages: (id: string, sessionId: string, signal?: AbortSignal) =>
-    request<Message[]>(`${chatSessionPath(id, sessionId)}/messages`, { signal }),
+    request<DocumentChatSession>(`${chatSessionPath(sessionId)}/fork`, {
+      method: "POST",
+    }),
+  sessionMessages: (_documentId: string, sessionId: string, signal?: AbortSignal) =>
+    request<Message[]>(`${chatSessionPath(sessionId)}/messages`, { signal }),
   applyWorkbenchFolderPlan: (sessionId: string, messageId: string) =>
     request<WorkbenchFolderPlan>(
-      `${chatSessionPath("", sessionId)}/messages/${encodeURIComponent(messageId)}/folder-plan/apply`,
+      `${chatSessionPath(sessionId)}/messages/${encodeURIComponent(messageId)}/folder-plan/apply`,
       { method: "POST" },
     ),
   startChatRun: (
-    id: string,
+    focusedDocumentId: string,
     sessionId: string,
     input: Pick<Message, "libraries" | "documentIds"> & {
+      /** Explicit question snapshot overrides the positional focus, even when empty. */
+      focusedDocumentId?: string;
       provider: string;
       approvalPolicy?: ChatRun["approvalPolicy"];
       prompt: string;
@@ -1126,6 +1142,7 @@ export const api = {
     },
   ) => {
     const { files, ...question } = input;
+    question.focusedDocumentId ??= focusedDocumentId;
     const json = JSON.stringify(question);
     let body: string | FormData = json;
     if (files?.length) {
@@ -1133,20 +1150,20 @@ export const api = {
       body.append("input", json);
       for (const file of files) body.append("files", file);
     }
-    return request<ChatRun>(`${chatSessionPath(id, sessionId)}/chat`, {
+    return request<ChatRun>(`${chatSessionPath(sessionId)}/chat`, {
       method: "POST",
       body,
       signal: AbortSignal.timeout(30_000),
     });
   },
   continueChatRun: (
-    id: string,
+    _documentId: string,
     sessionId: string,
     runId: string,
     signal?: AbortSignal,
   ) =>
     request<ChatRun>(
-      `${chatRunPath(id, sessionId, runId)}/continue`,
+      `${chatRunPath(sessionId, runId)}/continue`,
       {
         method: "POST",
         signal: signal
@@ -1154,13 +1171,13 @@ export const api = {
           : AbortSignal.timeout(30_000),
       },
     ),
-  cancelChatRun: (id: string, sessionId: string, runId: string) =>
+  cancelChatRun: (_documentId: string, sessionId: string, runId: string) =>
     request<{ ok: boolean }>(
-      `${chatRunPath(id, sessionId, runId)}/cancel`,
+      `${chatRunPath(sessionId, runId)}/cancel`,
       { method: "POST", signal: AbortSignal.timeout(30_000) },
     ),
   resolveChatApproval: (
-    id: string,
+    _documentId: string,
     sessionId: string,
     runId: string,
     approvalId: string,
@@ -1168,7 +1185,7 @@ export const api = {
     signal: AbortSignal,
   ) =>
     request<{ ok: true }>(
-      `${chatRunPath(id, sessionId, runId)}/approvals/${encodeURIComponent(approvalId)}`,
+      `${chatRunPath(sessionId, runId)}/approvals/${encodeURIComponent(approvalId)}`,
       {
         method: "POST",
         body: JSON.stringify({ decision }),
@@ -1176,13 +1193,13 @@ export const api = {
       },
     ),
   steerChatRun: (
-    id: string,
+    _documentId: string,
     sessionId: string,
     runId: string,
     input: Pick<ChatRunInstruction, "id" | "text">,
     signal?: AbortSignal,
   ) =>
-    request<ChatRunInstruction>(`${chatRunPath(id, sessionId, runId)}/steer`, {
+    request<ChatRunInstruction>(`${chatRunPath(sessionId, runId)}/steer`, {
       method: "POST",
       body: JSON.stringify(input),
       signal: signal
@@ -1190,7 +1207,7 @@ export const api = {
         : AbortSignal.timeout(15_000),
     }),
   liveReadSource: (
-    id: string,
+    _documentId: string,
     session: string,
     run: string,
     attempt: string,
@@ -1198,7 +1215,7 @@ export const api = {
     signal?: AbortSignal,
   ) =>
     request<SourceReference>(
-      `/api/documents/${encodeURIComponent(id)}/chat-sessions/${encodeURIComponent(session)}/runs/${encodeURIComponent(run)}/read-sources/${encodeURIComponent(attempt)}/${encodeURIComponent(source)}`,
+      `${chatRunPath(session, run)}/read-sources/${encodeURIComponent(attempt)}/${encodeURIComponent(source)}`,
       { signal },
     ),
   resolveLibraryPassage: (resource: LibraryResourceRef) =>
@@ -1492,14 +1509,14 @@ export async function chat(
 
 /** Attach/replay a run without starting another model request. */
 export async function watchChatRun(
-  id: string,
+  _documentId: string,
   sessionId: string,
   runId: string,
   signal: AbortSignal,
   emit: (event: ChatStreamEvent) => void,
 ) {
   const response = await diagnosticFetch(
-    `${chatRunPath(id, sessionId, runId)}/events`,
+    `${chatRunPath(sessionId, runId)}/events`,
     { headers: { Authorization: `Bearer ${sessionToken}` }, signal },
   );
   if (!response.ok) {

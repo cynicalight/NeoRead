@@ -144,7 +144,7 @@ func (s *Server) resolveApproval(w http.ResponseWriter, r *http.Request) {
 	run.mu.Lock()
 	key := r.PathValue("approval")
 	pending, ok := run.approvals[key]
-	if !ok || run.record.DocumentID != r.PathValue("id") || run.record.ID != r.PathValue("run") ||
+	if !ok || !matchesRunDocument(r, run.record.DocumentID) || run.record.ID != r.PathValue("run") ||
 		run.settled || run.terminal != nil || run.ctx.Err() != nil || pending.ctx.Err() != nil || !time.Now().Before(pending.deadline) {
 		run.mu.Unlock()
 		fail(w, 409, "审批已失效")

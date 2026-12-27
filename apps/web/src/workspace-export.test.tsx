@@ -13,6 +13,8 @@ import {
   defaultTheme,
   selectionTools,
   type Annotation,
+  type DocumentChatSession,
+  type Message,
   type PDFBlock,
   type Processing,
   type ReaderAdapter,
@@ -22,6 +24,7 @@ import { TooltipProvider } from "@neoread/ui/components/tooltip";
 import { api, watchChatRun } from "@neoread/api";
 import { Workspace } from "./Workspace";
 import { paper } from "./papers/fixtures";
+import { getChatSession } from "./chat/session-registry";
 import { useReaderStore } from "./store";
 import { useAnnotationTool } from "./annotation-tool";
 import type { ResizablePanelGroup } from "@neoread/ui/components/resizable";
@@ -70,6 +73,12 @@ vi.mock("@neoread/api", () => ({
     documentNote: vi.fn(async () => ({ body: "note", updatedAt: "" })),
     translations: vi.fn(async () => []),
     chatSessions: vi.fn(async () => []),
+    chatSession: vi.fn(async (id: string) => ({ id })),
+    createChatSession: vi.fn(),
+    customPromptPreferences: vi.fn(async () => ({ prompts: [] })),
+    chatWorkspaces: vi.fn(async () => []),
+    workbenchArtifacts: vi.fn(async () => []),
+    workbenchAutomationRunsForSession: vi.fn(async () => []),
     skills: vi.fn(async () => []),
     sessionMessages: vi.fn(async () => []),
     startChatRun: vi.fn(),
@@ -384,6 +393,187 @@ it("activates the independent note tab separately from annotations", async () =>
   expect(note()?.getAttribute("data-active")).toBe("true");
   await act(async () => tab("批注").click());
   expect(note()?.getAttribute("data-active")).toBe("false");
+});
+
+it("keeps the current reader position and selected quote when mentioning another paper", async () => {
+  const first = paper({ id: "first-focus", title: "First" });
+  const second = paper({ id: "second-focus", title: "Second", author: "" });
+  const previous = useReaderStore.getState();
+  useReaderStore.setState({ documents: [first, second] });
+  const sessions: DocumentChatSession[] = [];
+  const messages: Message[] = [];
+  const record = {
+    id: "reader-first-turn", documentId: first.id, provider: "codex",
+    title: "第一次提问", createdAt: "", updatedAt: "",
+  };
+  const originalConfig = await api.aiConfig();
+  vi.mocked(api.aiConfig).mockResolvedValue({ ...originalConfig, primary: "codex" });
+  onTestFinished(() => { vi.mocked(api.aiConfig).mockResolvedValue(originalConfig); });
+  vi.mocked(api.chatSessions).mockImplementation(async () => [...sessions]);
+  vi.mocked(api.createChatSession).mockImplementationOnce(async () => {
+    sessions.push(record);
+    return record;
+  });
+  vi.mocked(api.sessionMessages).mockImplementation(async () => [...messages]);
+  vi.mocked(api.startChatRun).mockImplementation(async (documentId, sessionId, input) => {
+    messages.push(
+      { id: input.userMessageId!, sessionId, documentId, role: "user", content: input.prompt, createdAt: "" },
+      { id: `answer-${messages.length}`, sessionId, documentId, role: "assistant", content: "回答", createdAt: "" },
+    );
+    return { id: `run-${messages.length}`, userMessageId: input.userMessageId!, documentId,
+      sessionId, status: "running", provider: input.provider, startedAt: "" };
+  });
+  vi.mocked(watchChatRun).mockImplementation(async (_doc, _session, _run, _signal, emit) => {
+    emit({ event: "done", data: { ok: true } });
+  });
+  onTestFinished(() => {
+    useReaderStore.setState(previous);
+    vi.mocked(api.sessionMessages).mockResolvedValue([]);
+    resetShortcutMocks();
+  });
+  await act(async () => render(0, defaultTheme, first));
+  const position = { type: "pdf" as const, page: 7 };
+  await act(async () => panels.reader!.onReady({
+    getLocation: () => position, goTo: async () => {}, clearSelection: () => {},
+  } as unknown as ReaderAdapter, []));
+  expect(api.createChatSession).not.toHaveBeenCalled();
+  const send = async (text: string) => {
+    await act(async () => panels.composer!.onChange(text));
+    await act(async () => panels.composer!.onSend());
+  };
+  await send("根据阅读位置回答");
+  expect(api.createChatSession).toHaveBeenCalledExactlyOnceWith(first.id, "codex");
+  expect(api.startChatRun).toHaveBeenLastCalledWith(first.id, record.id, expect.objectContaining({
+    focusedDocumentId: first.id, readingLocation: position,
+  }));
+  await act(async () => panels.reader!.events.selection({
+    text: "不应发往其他文档的引用", location: position, anchor: { x: 100, top: 100, bottom: 120 },
+  }));
+  await act(async () => clickIn("选中文字操作", "加入对话"));
+  await send("与@《Second》 对比");
+  expect(api.startChatRun).toHaveBeenLastCalledWith(first.id, record.id, expect.objectContaining({
+    focusedDocumentId: first.id, readingLocation: position,
+    references: [expect.objectContaining({ text: "不应发往其他文档的引用" })],
+  }));
+  const input = vi.mocked(api.startChatRun).mock.calls.at(-1)?.[2];
+  expect(input?.documentIds).toBeUndefined();
+  expect(input?.libraries).toBeUndefined();
+  expect(api.startChatRun).toHaveBeenCalledTimes(2);
+  expect(api.createChatSession).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the quote added while another quote is being answered", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const readerDoc = paper({ id: "quote-draft-doc" });
+  vi.mocked(api.aiConfig).mockResolvedValueOnce({
+    ...(await api.aiConfig()),
+    primary: "codex",
+  });
+  // The workspace polls the session list; keep answering every poll so a
+  // slow run never falls back to an unloaded empty conversation.
+  vi.mocked(api.chatSessions).mockResolvedValue([
+    {
+      id: "quotes",
+      documentId: readerDoc.id,
+      provider: "codex",
+      title: "",
+      createdAt: "now",
+      updatedAt: "now",
+    },
+  ]);
+  onTestFinished(() => {
+    vi.mocked(api.chatSessions).mockImplementation(async () => []);
+  });
+  const start = vi.mocked(api.startChatRun).mockImplementationOnce(
+    async (documentId, sessionId, input) => ({
+      id: "quote-run",
+      documentId,
+      sessionId,
+      userMessageId: input.userMessageId ?? "",
+      provider: input.provider,
+      status: "running",
+      startedAt: "now",
+    }),
+  );
+  let finish: (() => void) | undefined;
+  vi.mocked(watchChatRun).mockImplementationOnce(
+    async (_doc, _session, _run, _signal, emit) => {
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      emit({ event: "done", data: { ok: true } });
+    },
+  );
+  await act(async () => render(0, defaultTheme, readerDoc));
+  const reader = panels.reader;
+  if (!reader) throw new Error("Reader is not mounted");
+  const selection = (text: string): ReaderSelection => ({
+    text,
+    location: { type: "pdf", page: 1 },
+    anchor: { x: 100, top: 100, bottom: 120 },
+  });
+  const click = (label: string) => {
+    const control = host.querySelector<HTMLButtonElement>(
+      `[aria-label="${label}"]`,
+    );
+    if (!control) throw new Error(`Missing ${label}`);
+    control.click();
+  };
+  const readyTimeout = { timeout: 10_000 };
+  // Asking starts a run only once the AI provider and the saved conversation
+  // have loaded; on a slow machine they can still be pending here.
+  await vi.waitFor(() => {
+    expect(useReaderStore.getState().aiConfig?.primary).toBe("codex");
+    expect(getChatSession("quotes").getSnapshot().loaded).toBe(
+      true,
+    );
+  }, readyTimeout);
+  // The composer sends only once the reader has handed over its engine.
+  await act(async () =>
+    reader.onReady(
+      {
+        getLocation: () => undefined,
+        getContext: async () => "",
+        goTo: async () => {},
+        clearSelection: () => {},
+      } as unknown as ReaderAdapter,
+      [],
+    ),
+  );
+  // Send the first quote from the composer, which clears what it sent.
+  const first = selection("quote for this answer");
+  await act(async () => reader.events.selection(first));
+  await act(async () => click("加入对话"));
+  await act(async () => panels.composer!.onChange("这段在说什么？"));
+  await act(async () => panels.composer!.onSend());
+  await vi.waitFor(() => {
+    expect(start).toHaveBeenCalledWith(
+      readerDoc.id,
+      "quotes",
+      expect.objectContaining({
+        focusedDocumentId: readerDoc.id,
+        references: [expect.objectContaining({ text: first.text })],
+      }),
+    );
+    // The answer is streaming: its run is being watched until `finish`.
+    expect(finish).toBeTypeOf("function");
+  }, readyTimeout);
+  const next = selection("quote for the next answer");
+  await act(async () => reader.events.selection(next));
+  await act(async () => click("加入对话"));
+  await act(async () => finish?.());
+  // Only the quote that was sent leaves the composer once the run is saved.
+  await vi.waitFor(
+    () =>
+      expect(host.querySelector(".quote-chips")?.textContent).toBe(next.text),
+    readyTimeout,
+  );
 });
 
 it.each(["pdf", "epub"] as const)(
@@ -704,6 +894,9 @@ it("appends answers asked from a saved annotation to its note", async () => {
     },
   ]);
   vi.mocked(api.sessionMessages).mockResolvedValue([
+    // Another book can contain a selection and even the same annotation ID.
+    { ...fromAnnotation("foreign", "highlight"), documentId: "another-book" },
+    message("foreign-answer", { documentId: "another-book", role: "assistant", content: "Foreign." }),
     // Asked AI from a highlight's popover.
     fromAnnotation("from-highlight", "highlight"),
     message("from-highlight-answer", {
@@ -775,6 +968,7 @@ it("appends answers asked from a saved annotation to its note", async () => {
     );
   // A reading question's answer already belongs to that question.
   expect(button("question-answer")).toBeNull();
+  expect(button("foreign-answer")).toBeNull();
   expect(button("from-highlight-answer")?.getAttribute("aria-label")).toBe(
     "记为批注",
   );

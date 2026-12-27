@@ -1,17 +1,19 @@
-import { useEffect, useState } from "react";
-import { Check, LoaderCircle, Plus, Pencil, Trash2 } from "lucide-react";
-import { api } from "@neoread/api";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Archive, Check, ChevronDown, LoaderCircle, MoreHorizontal, Pin, Plus } from "lucide-react";
+import { api, type ChatWorkspace } from "@neoread/api";
 import type { DocumentChatSession } from "@neoread/core";
-import { SessionModePicker } from "./SessionModePicker";
-import { createDocumentChatSession } from "./create-session";
 import { Button } from "@neoread/ui/components/button";
 import {
-  Select,
-  SelectTrigger,
-  SelectValue,
-  SelectContent,
-  SelectItem,
-} from "@neoread/ui/components/select";
+  Popover,
+  PopoverContent,
+  PopoverTitle,
+  PopoverTrigger,
+} from "@neoread/ui/components/popover";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from "@neoread/ui/components/dropdown-menu";
 import {
   Dialog,
   DialogContent,
@@ -30,6 +32,12 @@ import {
 import { Input } from "@neoread/ui/components/input";
 import { toast } from "sonner";
 import { t } from "../i18n";
+import {
+  WorkbenchSessionMenuItems,
+  type WorkbenchSessionActions,
+} from "../workbench/WorkbenchSessionMenu";
+import { createDocumentChatSession } from "./create-session";
+import { notifyChatSessionsChanged } from "./session-registry";
 
 const statusLabel = (
   status: NonNullable<DocumentChatSession["latestRun"]>["status"],
@@ -41,182 +49,230 @@ const statusLabel = (
     cancelled: t("已停止"),
     interrupted: t("已中断"),
   })[status];
+
 export function SessionPicker({
+  children,
   documentId,
   sessions,
   current,
   provider,
   running = false,
-  workContext,
+  showAll,
+  onShowAllChange,
   onChange,
   onRefresh,
 }: {
+  children?: ReactNode;
   documentId: string;
   sessions: DocumentChatSession[];
   current?: DocumentChatSession;
   provider: string;
   running?: boolean;
-  workContext?: HTMLElement | null;
+  showAll: boolean;
+  onShowAllChange: (all: boolean) => void;
   onChange: (id: string) => void;
   onRefresh: () => Promise<void>;
 }) {
-  const [renaming, setRenaming] = useState(false);
+  const [renaming, setRenaming] = useState<DocumentChatSession>();
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
   const [open, setOpen] = useState(false);
   const [deleting, setDeleting] = useState<DocumentChatSession>();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [workspaces, setWorkspaces] = useState<ChatWorkspace[]>([]);
+  const visible = useMemo(() => open
+    ? [...sessions].sort((a, b) =>
+        Number(!!a.archived) - Number(!!b.archived) ||
+        Number(!!b.pinned) - Number(!!a.pinned) ||
+        b.updatedAt.localeCompare(a.updatedAt),
+      )
+    : [], [open, sessions]);
   useEffect(() => {
-    setRenaming(false);
-    setSaving(false);
-  }, [current?.id]);
-  const create = async () => {
+    if (!menuOpen) return;
+    const controller = new AbortController();
+    void api.chatWorkspaces(controller.signal).then(
+      (list) => {
+        if (!controller.signal.aborted) setWorkspaces(list);
+      },
+      () => {
+        if (!controller.signal.aborted) toast.error(t("无法更新工作区。"));
+      },
+    );
+    return () => controller.abort();
+  }, [menuOpen]);
+
+  const perform = async (action: () => Promise<void>) => {
+    if (saving) return;
     setSaving(true);
     try {
-      await createDocumentChatSession(
-        documentId,
-        provider,
-        onRefresh,
-        onChange,
-      );
+      await action();
     } catch (error) {
       toast.error((error as Error).message);
     } finally {
       setSaving(false);
     }
   };
-  const update = async (title: string) => {
-    if (!current) return;
-    setSaving(true);
-    try {
-      await api.updateChatSession(documentId, current.id, { title });
-      await onRefresh();
-      setRenaming(false);
-    } catch (error) {
-      toast.error((error as Error).message);
-    } finally {
-      setSaving(false);
-    }
+  const refresh = async () => {
+    notifyChatSessionsChanged();
+    await onRefresh();
   };
-  const remove = async (session: DocumentChatSession) => {
-    setSaving(true);
-    try {
-      await api.deleteChatSession(documentId, session.id);
-      await onRefresh();
-      const next = sessions.find((s) => s.id !== session.id);
-      if (session.id === current?.id && next) onChange(next.id);
-      setDeleting(undefined);
-    } catch (error) {
-      toast.error((error as Error).message);
-    } finally {
-      setSaving(false);
-    }
+  const update = (
+    session: DocumentChatSession,
+    patch: Parameters<typeof api.updateChatSession>[2],
+  ) => void perform(async () => {
+    await api.updateChatSession("", session.id, patch);
+    setRenaming(undefined);
+    await refresh();
+  });
+  const remove = (session: DocumentChatSession) => void perform(async () => {
+    await api.deleteChatSession("", session.id);
+    setDeleting(undefined);
+    await refresh();
+    if (session.id === current?.id)
+      onChange(sessions.find((s) => s.id !== session.id && !s.archived)?.id ?? "");
+  });
+  const actions: WorkbenchSessionActions = {
+    onRename: (session) => {
+      setOpen(false);
+      setName(session.title);
+      setRenaming(session);
+    },
+    onFork: (session) => void perform(async () => {
+      const fork = await api.forkChatSession(session.id);
+      setOpen(false);
+      // A fork ends at the last saved answer. The current document may
+      // appear only in an unfinished turn that wasn't copied.
+      if (!showAll && fork.documentId !== documentId &&
+          !fork.relatedDocumentIds?.includes(documentId)) {
+        onShowAllChange(true);
+        notifyChatSessionsChanged();
+      } else await refresh();
+      onChange(fork.id);
+    }),
+    onPin: (session) => update(session, { pinned: !session.pinned }),
+    onArchive: (session) => update(session, { archived: !session.archived }),
+    onMove: (session, workspaceId) => update(session, { workspaceId }),
+    onDelete: (session) => {
+      setOpen(false);
+      setDeleting(session);
+    },
   };
-  // Keep presses on the delete button from selecting its option.
-  const stop = (event: { stopPropagation: () => void }) =>
-    event.stopPropagation();
+  const defaultDirectory = workspaces.find((workspace) => workspace.isDefault)?.directory;
+  const busy = (session: DocumentChatSession) =>
+    (session.id === current?.id && running) || session.latestRun?.status === "running";
+  const menu = (session: DocumentChatSession, label: string) => (
+    <DropdownMenu onOpenChange={setMenuOpen}>
+      <DropdownMenuTrigger
+        render={<Button variant="ghost" size="icon-xs" disabled={saving} aria-label={label} />}
+      >
+        <MoreHorizontal />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="workbench-action-menu">
+        <WorkbenchSessionMenuItems
+          kind="dropdown"
+          session={session}
+          actions={actions}
+          moveChoices={workspaces.filter(
+            ({ directory }) => directory !== (session.workDirectory ?? defaultDirectory),
+          )}
+          busy={busy(session)}
+          forking={saving}
+        />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
   return (
     <div className="pointer-events-none absolute inset-x-3 top-2 z-10 min-w-0">
       <div className="flex min-w-0 items-center gap-1 [&>button]:pointer-events-auto">
-        <Select
-          open={open}
-          onOpenChange={setOpen}
-          value={current?.id ?? null}
-          onValueChange={(id) => {
-            if (id) onChange(id);
-          }}
-        >
-          <SelectTrigger
-            className="h-8 min-w-0 flex-1 bg-background dark:bg-background dark:hover:bg-muted"
-            aria-label={t("选择会话")}
-          >
-            <SelectValue className="truncate">
-              {current?.title ?? t("加载会话…")}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent align="start" alignItemWithTrigger={false}>
-            {sessions.map((s) => (
-              <SelectItem
-                key={s.id}
-                value={s.id}
-                className="pr-1 [&_[data-slot=select-item-indicator]]:hidden!"
-              >
-                <span className="max-w-44 truncate">{s.title}</span>
-                <span className="ml-2 flex items-center gap-1 text-xs text-muted-foreground">
-                  {s.latestRun?.status === "running" ? (
-                    <LoaderCircle
-                      className="size-4 animate-spin motion-reduce:animate-none"
-                      aria-label={t("运行中")}
-                    />
-                  ) : s.latestRun ? (
-                    statusLabel(s.latestRun.status)
-                  ) : null}
-                  {s.id === current?.id && s.latestRun?.status !== "running" ? (
-                    <Check
-                      className="size-4 text-picked!"
-                      aria-label={t("当前会话")}
-                    />
-                  ) : null}
-                </span>
-                <Button
-                  variant="destructive-ghost"
-                  size="icon-xs"
-                  className="ml-auto"
-                  aria-label={t("删除会话")}
-                  disabled={saving || s.latestRun?.status === "running"}
-                  onPointerDown={stop}
-                  onPointerUp={stop}
-                  onMouseDown={stop}
-                  onMouseUp={stop}
-                  onKeyDown={stop}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    event.preventDefault();
-                    setOpen(false);
-                    setDeleting(s);
-                  }}
-                >
-                  <Trash2 />
-                </Button>
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {current && (
-          <SessionModePicker
-            key={current.id}
-            session={current}
-            workContext={workContext}
-            disabled={
-              running || saving || current.latestRun?.status === "running"
+        <Popover open={open} onOpenChange={setOpen}>
+          <PopoverTrigger
+            render={
+              <Button
+                variant="outline"
+                className="h-8 min-w-0 flex-1 justify-between bg-background dark:bg-background dark:hover:bg-muted"
+                aria-label={t("选择会话")}
+              />
             }
-            onRefresh={onRefresh}
-          />
-        )}
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          className="bg-background dark:hover:bg-muted disabled:text-muted-foreground disabled:opacity-100"
-          aria-label={t("重命名会话")}
-          disabled={!current || saving}
-          onClick={() => {
-            setName(current?.title ?? "");
-            setRenaming(true);
-          }}
-        >
-          <Pencil />
-        </Button>
+          >
+            <span className="truncate">{current?.title ?? t("新会话")}</span>
+            <ChevronDown className="text-muted-foreground" />
+          </PopoverTrigger>
+          <PopoverContent align="start" className="max-h-[min(26rem,var(--available-height))] max-w-[calc(100vw-1.5rem)] gap-1 p-1.5">
+            <PopoverTitle className="sr-only">{t("选择会话")}</PopoverTitle>
+            <div className="flex gap-1">
+              {[false, true].map((all) => (
+                <Button
+                  key={String(all)}
+                  size="sm"
+                  variant={showAll === all ? "secondary" : "ghost"}
+                  className="flex-1"
+                  aria-pressed={showAll === all}
+                  onClick={() => onShowAllChange(all)}
+                >
+                  {all ? t("全部") : t("当前文档")}
+                </Button>
+              ))}
+            </div>
+            <div className="min-h-0 overflow-y-auto">
+              {open && !visible.length && (
+                <p className="px-2 py-1 text-sm text-muted-foreground">{t("暂无对话")}</p>
+              )}
+              {visible.map((session) => (
+                <div key={session.id} className="flex min-w-0 items-center gap-1">
+                  <Button
+                    variant="ghost"
+                    className="min-w-0 flex-1 justify-start gap-1.5"
+                    title={session.title}
+                    aria-current={session.id === current?.id || undefined}
+                    onClick={() => {
+                      setOpen(false);
+                      onChange(session.id);
+                    }}
+                  >
+                    <span className="min-w-0 flex-1 truncate text-left">{session.title}</span>
+                    {session.archived && <Archive aria-label={t("已归档")} />}
+                    {session.pinned && <Pin aria-label={t("已置顶")} />}
+                    {busy(session) ? (
+                      <LoaderCircle
+                        className="animate-spin motion-reduce:animate-none"
+                        aria-label={t("运行中")}
+                      />
+                    ) : session.latestRun ? (
+                      <span className="text-xs text-muted-foreground">
+                        {statusLabel(session.latestRun.status)}
+                      </span>
+                    ) : null}
+                    {session.id === current?.id && (
+                      <Check className="text-picked!" aria-label={t("当前会话")} />
+                    )}
+                  </Button>
+                  {menu(session, t("会话操作：{{title}}", { title: session.title }))}
+                </div>
+              ))}
+            </div>
+          </PopoverContent>
+        </Popover>
+        {children}
+        {current && menu(current, t("更多会话操作"))}
         <Button
           variant="ghost"
           size="icon-xs"
           className="bg-background dark:hover:bg-muted disabled:text-muted-foreground disabled:opacity-100"
           aria-label={t("新建会话")}
           disabled={saving}
-          onClick={() => void create()}
+          onClick={() => void perform(() =>
+            createDocumentChatSession(documentId, provider, onRefresh, onChange),
+          )}
         >
           <Plus />
         </Button>
       </div>
-      <Dialog open={renaming} onOpenChange={setRenaming}>
+      <Dialog
+        open={!!renaming}
+        onOpenChange={(next) => {
+          if (!next && !saving) setRenaming(undefined);
+        }}
+      >
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle>{t("重命名会话")}</DialogTitle>
@@ -225,7 +281,7 @@ export function SessionPicker({
             className="flex flex-col gap-3"
             onSubmit={(event) => {
               event.preventDefault();
-              void update(name);
+              if (renaming && name.trim()) update(renaming, { title: name.trim() });
             }}
           >
             <Input
@@ -242,7 +298,7 @@ export function SessionPicker({
         </DialogContent>
       </Dialog>
       <AlertDialog
-        open={deleting !== undefined}
+        open={!!deleting}
         onOpenChange={(next) => {
           if (!next && !saving) setDeleting(undefined);
         }}
@@ -259,10 +315,10 @@ export function SessionPicker({
           <AlertDialogFooter variant="action">
             <AlertDialogAction
               variant="destructive"
-              disabled={saving}
+              disabled={saving || (deleting && busy(sessions.find((s) => s.id === deleting.id) ?? deleting))}
               onClick={(event) => {
                 event.preventDefault();
-                if (deleting) void remove(deleting);
+                if (deleting) remove(deleting);
               }}
             >
               {t("删除")}

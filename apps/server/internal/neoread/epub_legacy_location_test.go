@@ -144,13 +144,19 @@ func TestLegacyEPUBDOMRangeAndNestedReferences(t *testing.T) {
 	dom["end"].(map[string]any)["charOffset"] = 9
 	encoded, _ := json.Marshal(old)
 	loc := map[string]any{"type": "epub", "href": "chapter.xhtml", "locator": string(encoded), "quote": "same"}
-	raw, _ := json.Marshal(map[string]any{"readingLocation": loc, "references": []any{map[string]any{"location": loc}}, "content": "{\"type\":\"epub\",\"locator\":\"do not parse\"}"})
-	output, n, failed := migrateEPUBPositionJSON(raw, blocks, map[string]string{"chapter.xhtml": source})
+	raw, _ := json.Marshal(map[string]any{"documentId": "book", "readingLocation": loc, "references": []any{
+		map[string]any{"location": loc}, map[string]any{"documentId": "other", "location": loc},
+	}, "content": "{\"type\":\"epub\",\"locator\":\"do not parse\"}"})
+	output, n, failed := migrateEPUBPositionJSON(raw, "book", blocks, map[string]string{"chapter.xhtml": source})
 	if n != 2 || failed != 0 {
 		t.Fatalf("converted=%d unresolved=%d", n, failed)
 	}
 	var result map[string]any
 	json.Unmarshal(output, &result)
+	other := result["references"].([]any)[1].(map[string]any)["location"].(map[string]any)
+	if other["locator"] != string(encoded) || other["unresolved"] != nil {
+		t.Fatal("another book's reference was rewritten")
+	}
 	position := result["readingLocation"].(map[string]any)
 	if position["start"] != float64(5) || position["end"] != float64(9) || position["locator"] != nil {
 		t.Fatal(string(output))
@@ -221,7 +227,7 @@ func TestLegacyEPUBQuoteAcrossParagraphsAndUnresolvedStatus(t *testing.T) {
 		raw, _ := json.Marshal(map[string]any{"type": "epub", "href": "chapter.xhtml", "locator": string(locator)})
 		return raw
 	}
-	output, n, failed := migrateEPUBPositionJSON(makeLocation("two  😀\nthree"), blocks)
+	output, n, failed := migrateEPUBPositionJSON(makeLocation("two  😀\nthree"), "book", blocks)
 	if n != 1 || failed != 0 {
 		t.Fatalf("%d %d %s", n, failed, output)
 	}
@@ -230,22 +236,22 @@ func TestLegacyEPUBQuoteAcrossParagraphsAndUnresolvedStatus(t *testing.T) {
 	if loc["blockId"] != blocks[0].ID || loc["endBlockId"] != blocks[1].ID || loc["start"] != float64(4) || loc["end"] != float64(5) {
 		t.Fatal(string(output))
 	}
-	unresolved, n, failed := migrateEPUBPositionJSON(makeLocation("missing"), blocks)
+	unresolved, n, failed := migrateEPUBPositionJSON(makeLocation("missing"), "book", blocks)
 	loc = nil
 	json.Unmarshal(unresolved, &loc)
 	if n != 0 || failed != 1 || loc["unresolved"] != true || loc["locator"] == nil {
 		t.Fatal(string(unresolved))
 	}
-	again, n, failed := migrateEPUBPositionJSON(unresolved, blocks)
+	again, n, failed := migrateEPUBPositionJSON(unresolved, "book", blocks)
 	if n != 0 || failed != 1 || string(again) != string(unresolved) {
 		t.Fatal("repeated failed migration changed data")
 	}
 	recovered, _ := epubTextBlocks("chapter.xhtml", "<html><body><p>missing</p></body></html>")
-	output, n, failed = migrateEPUBPositionJSON(unresolved, recovered)
+	output, n, failed = migrateEPUBPositionJSON(unresolved, "book", recovered)
 	if n != 0 || failed != 1 || string(output) != string(unresolved) {
 		t.Fatal("unresolved location was retried after source changed")
 	}
-	output, n, failed = migrateEPUBPositionJSON(makeLocation("missing"), recovered)
+	output, n, failed = migrateEPUBPositionJSON(makeLocation("missing"), "book", recovered)
 	loc = nil
 	json.Unmarshal(output, &loc)
 	if n != 1 || failed != 0 || loc["unresolved"] != nil || loc["locator"] != nil {

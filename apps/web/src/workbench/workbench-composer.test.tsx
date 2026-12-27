@@ -3,7 +3,12 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@neoread/ui/components/tooltip";
-import { WorkbenchComposer, type WorkbenchDraft } from "./WorkbenchComposer";
+import { ChatComposer } from "../chat/ChatComposer";
+import type { ChatDraft } from "../chat/chat-draft";
+
+vi.mock("../chat/custom-prompts", () => ({
+  useCustomPrompts: () => ({ prompts: [], loading: false }),
+}));
 
 let root: Root;
 let host: HTMLDivElement;
@@ -19,15 +24,17 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("fills the shown suggestion on Tab and keeps the documents picked with @", async () => {
-  const onChange = vi.fn<(draft: WorkbenchDraft) => void>();
+it("fills the shown suggestion on Tab without changing the selected skill", async () => {
+  const onChange = vi.fn<(draft: ChatDraft) => void>();
   await act(async () =>
     root.render(
       <TooltipProvider>
-        <WorkbenchComposer
+        <ChatComposer
           documents={[]}
-          libraries={["papers"]}
-          draft={{ prompt: "", documentIds: ["picked"] }}
+          onNew={() => {}}
+          onExit={() => {}}
+          onRefresh={async () => {}}
+          draft={{ prompt: "", skill: "review" }}
           onChange={onChange}
           canSend={false}
           busy={false}
@@ -48,6 +55,6 @@ it("fills the shown suggestion on Tab and keeps the documents picked with @", as
   );
   expect(onChange).toHaveBeenCalledExactlyOnceWith({
     prompt: "总结最近导入的论文",
-    documentIds: ["picked"],
+    skill: "review",
   });
 });

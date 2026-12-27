@@ -60,6 +60,11 @@ type Annotation struct {
 	Card json.RawMessage `json:"card,omitempty"`
 }
 type Message struct {
+	// History-only metadata. The immutable documentId in the snapshot remains
+	// available to the UI even if the live focus FK has since been cleared.
+	focusDeleted bool
+	focusLibrary string
+
 	Usage           *TokenCounts       `json:"usage,omitempty"`
 	WebSearch       bool               `json:"webSearch,omitempty"`
 	Skill           string             `json:"skill,omitempty"`
@@ -148,7 +153,6 @@ func OpenStore(root string) (*Store, error) {
  CREATE TABLE IF NOT EXISTS document_overview_jobs(document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,job_id TEXT NOT NULL,status TEXT NOT NULL,error TEXT NOT NULL DEFAULT '');
  CREATE VIRTUAL TABLE IF NOT EXISTS document_overviews_fts USING fts5(document_id UNINDEXED,revision UNINDEXED,content,tokenize='unicode61');
  CREATE TRIGGER IF NOT EXISTS document_overview_delete AFTER DELETE ON document_overviews BEGIN DELETE FROM document_overviews_fts WHERE document_id=old.document_id; END;
- CREATE TABLE IF NOT EXISTS document_conversations(document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,provider TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(document_id,provider));
  CREATE TABLE IF NOT EXISTS chat_sessions` + chatSessionSchema + `;
  CREATE TABLE IF NOT EXISTS chat_work_permissions` + chatWorkPermissionSchema + `;
  CREATE TABLE IF NOT EXISTS chat_workspaces(session_id TEXT PRIMARY KEY REFERENCES chat_sessions(id) ON DELETE CASCADE,directory TEXT NOT NULL);
@@ -178,6 +182,10 @@ func OpenStore(root string) (*Store, error) {
 		return nil, err
 	}
 	store := &Store{DB: db, Root: root}
+	if err = store.migrateUnassignedChatHistory(); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err = store.installNoteImageSchema(); err != nil {
 		db.Close()
 		return nil, err
@@ -187,12 +195,6 @@ func OpenStore(root string) (*Store, error) {
 		return nil, err
 	}
 	if err = store.migrateEPUBLocations(); err != nil {
-		db.Close()
-		return nil, err
-	}
-	// The workbench no longer archives sessions. Show previously archived
-	// sessions again instead of hiding or deleting their history.
-	if _, err = db.Exec(`UPDATE chat_session_sidebar SET archived=0 WHERE archived=1`); err != nil {
 		db.Close()
 		return nil, err
 	}

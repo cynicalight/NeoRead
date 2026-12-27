@@ -7,6 +7,7 @@ import { t } from "../i18n";
 import { relativeTime } from "../papers/format";
 import { useReaderStore } from "../store";
 import { ActivityContext } from "./workbench-activity";
+import { subscribeChatSessions } from "../chat/session-registry";
 
 type Workspace = Awaited<ReturnType<typeof api.chatWorkspaces>>[number];
 type Catalog = { sessions: DocumentChatSession[]; workspaces: Workspace[] };
@@ -24,7 +25,7 @@ function workspaceName(session: DocumentChatSession, workspaces: Workspace[]) {
   );
 }
 
-/** Workbench sessions whose titles match the quick-find query. */
+/** Search the whole conversation pool, including sessions opened in a reader. */
 export function WorkbenchSessionResults({
   open,
   query,
@@ -39,15 +40,26 @@ export function WorkbenchSessionResults({
   const [catalog, setCatalog] = useState<Catalog>();
   useEffect(() => {
     if (!open) return;
-    const controller = new AbortController();
-    Promise.all([
-      api.chatSessions("", controller.signal),
-      api.chatWorkspaces(controller.signal),
-    ])
-      .then(([sessions, workspaces]) => setCatalog({ sessions, workspaces }))
-      // Quick find still searches documents and settings without them.
-      .catch(() => {});
-    return () => controller.abort();
+    let request: AbortController | undefined;
+    const refresh = () => {
+      request?.abort();
+      request = new AbortController();
+      const { signal } = request;
+      Promise.all([api.chatSessions("", signal), api.chatWorkspaces(signal)])
+        .then(([sessions, workspaces]) => {
+          if (!signal.aborted) setCatalog({ sessions, workspaces });
+        })
+        // Quick find still searches documents and settings without them.
+        .catch(() => {
+          if (!signal.aborted) setCatalog(undefined);
+        });
+    };
+    refresh();
+    const unsubscribe = subscribeChatSessions(refresh);
+    return () => {
+      unsubscribe();
+      request?.abort();
+    };
   }, [open]);
   const needle = query.trim().toLocaleLowerCase();
   if (!needle || !catalog) return null;
