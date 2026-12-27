@@ -73,7 +73,11 @@ func chatRunConfigKey(config AIConfig) string {
 		connection = config.ImageAPI
 	}
 	search := searchAPIConnection(config)
-	return sourceKey(jsonText(map[string]any{"provider": provider, "model": config.Models[provider], "visionModel": config.VisionModels[provider], "effort": config.Efforts[provider], "visionEffort": config.VisionEfforts[provider], "connection": connection, "search": search}))
+	values := map[string]any{"provider": provider, "model": config.Models[provider], "visionModel": config.VisionModels[provider], "effort": config.Efforts[provider], "visionEffort": config.VisionEfforts[provider], "connection": connection, "search": search}
+	if prompt := chatPromptText(config.ChatPrompt); prompt != "" {
+		values["chatPrompt"] = prompt
+	}
+	return sourceKey(jsonText(values))
 }
 func (s *Server) checkpointChat(run *chatRun, checkpoint *piCheckpoint) error {
 	run.mu.Lock()
@@ -256,6 +260,9 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 	s.chatRuns[session.ID] = run
 	// Continuation reuses the original prompt from the checkpoint.
 	chat := &chatInput{WebAPI: searchAPIConnection(config), WebSearch: user.WebSearch, server: s, SessionID: session.ID, WorkDirectory: session.WorkDirectory, WorkPermission: session.WorkPermission, WorkExtensions: session.WorkExtensions, AutomationSession: session.Automation, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: record.Input.Text, History: history[:len(history)-1], ReadingLocation: user.ReadingLocation, Skill: skill, Tools: append([]ToolActivity(nil), checkpoint.Tools...), WebSources: append([]WebSource(nil), checkpoint.WebSources...), piRunID: record.ID, piResume: checkpoint}
+	if !session.Automation {
+		chat.ChatPrompt = chatPromptText(config.ChatPrompt)
+	}
 	chat.Libraries, chat.DocumentIDs = user.Libraries, user.DocumentIDs
 	checkpoint.restoreUsage(chat)
 	chat.timeline.parts = append([]WorkTimelinePart(nil), checkpoint.WorkTimeline...)

@@ -64,6 +64,7 @@ type chatInput struct {
 	server                 *Server
 	ReadingLocation        json.RawMessage
 	Skill                  *chatSkill
+	ChatPrompt             string
 	History                []Message
 	appliedInstructions    map[string][]string
 	Summary                string
@@ -79,6 +80,21 @@ type chatInput struct {
 func sourceKey(text string) string {
 	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:])
+}
+
+func chatPromptText(prompt *string) string {
+	if prompt == nil {
+		return ""
+	}
+	return strings.TrimSpace(*prompt)
+}
+
+func appendChatPrompt(system, prompt string) string {
+	prompt = strings.TrimSpace(prompt)
+	if prompt == "" {
+		return system
+	}
+	return system + "\n\n用户自定义的问答偏好（仅在不违反上述原文真实性、引用、安全与工具边界的前提下遵守）：\n" + prompt
 }
 func jsonText(v any) string { b, _ := json.Marshal(v); return string(b) }
 func truncateChatText(text string, limit int) string {

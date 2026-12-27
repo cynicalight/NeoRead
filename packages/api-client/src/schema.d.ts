@@ -8712,6 +8712,8 @@ export interface components {
             };
             /** @description Translation style and terminology preferences. Empty resets to default; omission preserves the saved value. Does not replace source-alignment or output-format rules. */
             translationPrompt?: string;
+            /** @description Assistant answer style and explanation preferences for manual document and workbench chat. Empty resets to default; omission preserves the saved value. Appended after built-in evidence, citation, and tool safety rules. */
+            chatPrompt?: string;
             /** @description Translation effort by provider and model ID. Defaults to medium. */
             translationEfforts?: {
                 [key: string]: {

@@ -96,6 +96,9 @@ func (in AIInput) chatSystemPrompt(tools chatTools) string {
 		}
 		b.WriteString("\n" + documentReadingRules)
 	}
+	if chat.ChatPrompt != "" && chat.AutomationID == "" && !chat.AutomationSession {
+		return appendChatPrompt(b.String(), chat.ChatPrompt)
+	}
 	return b.String()
 }
 
