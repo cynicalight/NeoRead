@@ -10,11 +10,14 @@ import { pdfCanvasDocument } from "./pdf-canvas-options";
 /** Width of a rendered PDF cover: twice the grid card for sharp screens. */
 const coverWidth = 420;
 
-// Keep the result across grid remounts, but notify only views of this cover.
-type Cover = { revision?: number; missing?: boolean };
+// Moving a document changes its library, but a new revision replaces the
+// same stored image and invalidates failures in both views.
+type Cover = {
+  revision?: number;
+  missing?: Partial<Record<Document["library"], true>>;
+};
 const covers = new Map<string, Cover>();
 const listeners = new Map<string, Set<() => void>>();
-const coverKey = (doc: Document) => `${doc.library}:${doc.id}`;
 
 function publish(key: string, cover: Cover) {
   covers.set(key, cover);
@@ -112,9 +115,10 @@ const thumbnails = new Map<
 const thumbnailLimit = 16;
 
 function preloadPaperCover(doc: Document) {
-  const key = coverKey(doc);
+  const key = doc.id;
   const cover = covers.get(key);
-  if (doc.type !== "pdf" || cover?.missing || rendering.has(key)) return;
+  if (doc.type !== "pdf" || cover?.missing?.[doc.library] || rendering.has(key))
+    return;
   const cached = thumbnails.get(key);
   if (cached) {
     thumbnails.delete(key);
@@ -143,10 +147,14 @@ function preloadPaperCover(doc: Document) {
 }
 
 function coverFailed(doc: Document, revision?: number, warm = false) {
-  const key = coverKey(doc);
+  const key = doc.id;
   const cover = covers.get(key);
-  if (cover?.revision !== revision || cover?.missing) return;
-  const missing = () => publish(key, { revision, missing: true });
+  if (cover?.revision !== revision || cover?.missing?.[doc.library]) return;
+  const missing = () =>
+    publish(key, {
+      revision,
+      missing: { ...cover?.missing, [doc.library]: true },
+    });
   // Another view of the same PDF is already rendering its cover.
   if (rendering.has(key)) return;
   if (doc.type !== "pdf" || attempted.has(key)) return missing();
@@ -178,7 +186,7 @@ function coverFailed(doc: Document, revision?: number, warm = false) {
 /** Reparse already rebuilds EPUB resources; PDF covers are drawn here. */
 export async function refreshDocumentCover(doc: Document) {
   // An earlier lazy render must finish before it can overwrite the new cover.
-  const key = coverKey(doc);
+  const key = doc.id;
   await rendering.get(key);
   const revision = Math.max(Date.now(), (covers.get(key)?.revision ?? 0) + 1);
   if (doc.type === "pdf") {
@@ -204,14 +212,14 @@ export async function refreshDocumentCover(doc: Document) {
 
 /** The document's cover image; renders nothing when it has none. */
 export function BookCoverImage({ doc }: { doc: Document }) {
-  const key = coverKey(doc);
+  const key = doc.id;
   const cover = useCover(key);
   const revision = cover?.revision;
   const src = coverURL(doc.id, revision);
   const [loaded, setLoaded] = useState(() =>
     thumbnails.get(key)?.ready ? src : undefined,
   );
-  if (cover?.missing) return null;
+  if (cover?.missing?.[doc.library]) return null;
   // A failed prefetch may already be drawing page one when the sheet mounts.
   const generating = !revision && attempted.has(key) && rendering.has(key);
   return (

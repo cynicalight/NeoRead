@@ -155,7 +155,7 @@ it("keeps the drawn cover when an EPUB has no cover image", async () => {
   expect(mocks.getDocument).not.toHaveBeenCalled();
 });
 
-it("shares a missing cover across views and remounts until that library refreshes it", async () => {
+it("isolates missing covers by library until the document refreshes in either library", async () => {
   const doc = book({ id: "missing-shared" });
   const other = { ...doc, library: "papers" as const };
   const views = (
@@ -174,8 +174,6 @@ it("shares a missing cover across views and remounts until that library refreshe
   await act(async () => root.render(views));
   expect(host.querySelectorAll("img")).toHaveLength(1);
   await act(async () => refreshDocumentCover(other));
-  expect(host.querySelectorAll("img")).toHaveLength(1);
-  await act(async () => refreshDocumentCover(doc));
   expect(
     host.querySelectorAll('img[src="/cover/missing-shared?v"]'),
   ).toHaveLength(3);
