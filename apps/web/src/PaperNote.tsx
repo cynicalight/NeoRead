@@ -103,6 +103,7 @@ export function PaperNote({
   // Expanding or collapsing swaps editors; an upload outlives the one it began in.
   const imageProps = {
     documentId,
+    newlineAfterImagePaste: true,
     onUploadingChange: (uploading: boolean) => {
       uploads.current += uploading ? 1 : -1;
     },

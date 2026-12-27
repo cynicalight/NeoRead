@@ -21,6 +21,7 @@ function mount(text: string, onChange?: (value: string) => void, slash?: (open: 
   const editor = createNoteEditor(host, doc, onChange ?? (() => {}), {
     onSlash: (state) => slash?.(!!state),
     onPasteImages,
+    newlineAfterImagePaste: true,
   });
   editors.push(editor);
   const caret = text.indexOf("|");

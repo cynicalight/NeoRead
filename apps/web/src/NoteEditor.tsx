@@ -54,6 +54,7 @@ export type NoteEditorScope = "paper_note" | "annotation_note" | "workbench_repo
  */
 export function NoteEditor({
   documentId,
+  newlineAfterImagePaste = false,
   body,
   disabled,
   onChange,
@@ -73,6 +74,7 @@ export function NoteEditor({
 }: {
   /** Pasted images are uploaded only when a paper attachment ID is supplied. */
   documentId?: string;
+  newlineAfterImagePaste?: boolean;
   body: string;
   disabled: boolean;
   onChange: (body: string) => void;
@@ -234,6 +236,7 @@ export function NoteEditor({
             onOpenImage: (request) => {
               if (active) openNoteImagePreview(request);
             },
+            newlineAfterImagePaste,
             onPasteImages: documentId
               ? (files, point) => pasteRef.current(documentId, files, point)
               : undefined,
@@ -296,7 +299,7 @@ export function NoteEditor({
       mount.remove();
       void created?.destroy();
     };
-  }, [disabled, failed, ariaLabel, autoFocus, documentId, placeholder, diagnosticScope]);
+  }, [disabled, failed, ariaLabel, autoFocus, documentId, placeholder, diagnosticScope, newlineAfterImagePaste]);
   const canCite = !!citations;
   const toolbarContext = useMemo<NoteToolbarContext>(
     () => ({ canUpload: !!documentId, canCite }),
@@ -428,12 +431,15 @@ export function NoteEditor({
                 const stop = current.startsWith(selected, at)
                   ? at + selected.length
                   : at;
-                const insert = current[stop] === "\n" ? markdown : `${markdown}\n`;
+                const insert = newlineAfterImagePaste && current[stop] !== "\n"
+                  ? `${markdown}\n`
+                  : markdown;
                 if (!input.isConnected || input.value !== current) {
                   commit(current.slice(0, at) + insert + current.slice(stop));
                   return true;
                 }
                 const follow =
+                  newlineAfterImagePaste &&
                   document.activeElement === input &&
                   current === value &&
                   input.selectionStart === start &&

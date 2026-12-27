@@ -96,6 +96,7 @@ export interface NoteEditorOptions {
   onOpenImage?: (request: NoteImageRequest) => void;
   /** Receives pasted image files and where their Markdown belongs. */
   onPasteImages?: (files: File[], point: NoteInsertionPoint) => void;
+  newlineAfterImagePaste?: boolean;
   /** ⌘/Ctrl+click on a link; the editor itself never navigates. */
   onOpenLink?: (url: string) => void;
   /** Every view update, for toolbars that follow the selection. */
@@ -280,7 +281,7 @@ export function createNoteEditor(
         const files = pastedNoteImages(event.clipboardData);
         if (!files.length) return false;
         event.preventDefault();
-        options.onPasteImages(files, insertionPoint(view, true));
+        options.onPasteImages(files, insertionPoint(view, options.newlineAfterImagePaste));
         return true;
       },
       mousedown(event, view) {

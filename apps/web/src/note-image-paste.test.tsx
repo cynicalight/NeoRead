@@ -43,6 +43,7 @@ function Note({ initial }: { initial: string }) {
   return (
     <NoteEditor
       documentId="doc"
+      newlineAfterImagePaste
       body={body}
       disabled={false}
       onChange={setBody}
