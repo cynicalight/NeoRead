@@ -225,15 +225,16 @@ export function AssistantPanel({
   const showUsage = useReaderStore((s) => s.theme.showAgentTokenUsage === true);
   const onSelectAnswerRef = useRef(onSelectAnswer);
   onSelectAnswerRef.current = onSelectAnswer;
+  const hasSelectAnswer = !!onSelectAnswer;
   const quoteAnswerBlock = useCallback(
     (quote: string) => onSelectAnswerRef.current?.(quote, true),
     [],
   );
-  const answerQuoteAction = onSelectAnswer ? quoteAnswerBlock : undefined;
+  const answerQuoteAction = hasSelectAnswer ? quoteAnswerBlock : undefined;
   const scroll = useChatScroll(state.pending?.key, session);
   useEffect(() => {
     const container = scroll.contentRef.current;
-    if (!container || !onSelectAnswer) return;
+    if (!container || !hasSelectAnswer) return;
     let tracking: "body" | "blank" | null = null;
     const capture = () => {
       const selected = extractAssistantSelection(
@@ -282,7 +283,7 @@ export function AssistantPanel({
       container.removeEventListener("keyup", onKeyUp);
       document.removeEventListener("mouseup", onMouseUp);
     };
-  }, [scroll.contentRef, onSelectAnswer]);
+  }, [scroll.contentRef, hasSelectAnswer]);
   const rows = chatRows(state);
   const pending = state.pending;
   const retryAction = chatRetryAction(state);

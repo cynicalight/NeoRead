@@ -1987,7 +1987,18 @@ export function Workspace({
         regenerateDisabled={aiModelSaving || sending || scheduledRun}
         answerAnnotation={answerAnnotation}
         onSelectAnswer={(answerQuote, focus) => {
-          changeDraft({ answerQuote: answerQuote ?? undefined });
+          const next = answerQuote ?? undefined;
+          setDrafts((previous) => {
+            const current = previous[composerKey];
+            if ((current?.answerQuote ?? undefined) === next) return previous;
+            return {
+              ...previous,
+              [composerKey]: {
+                ...(current ?? initialDraft),
+                answerQuote: next,
+              },
+            };
+          });
           if (focus) requestAnimationFrame(() => composeInput.current?.focus());
         }}
         empty={

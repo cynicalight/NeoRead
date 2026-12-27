@@ -1199,14 +1199,18 @@ export function LiveWorkbench({
                   onOpenArtifact={openArtifact}
                   onOpenRun={openAutomationRun}
                   onSelectAnswer={(answerQuote) =>
-                    composerStore.setState(({ drafts }) => {
-                      const latest = drafts[draftKey] ?? defaultDraft;
+                    composerStore.setState((state) => {
+                      const next = answerQuote ?? undefined;
+                      const latest = state.drafts[draftKey];
+                      if ((latest?.answerQuote ?? undefined) === next) {
+                        return state;
+                      }
                       return {
                         drafts: {
-                          ...drafts,
+                          ...state.drafts,
                           [draftKey]: {
-                            ...latest,
-                            answerQuote: answerQuote ?? undefined,
+                            ...(latest ?? defaultDraft),
+                            answerQuote: next,
                           },
                         },
                       };
