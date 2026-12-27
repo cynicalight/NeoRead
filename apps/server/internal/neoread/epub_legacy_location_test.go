@@ -381,6 +381,74 @@ func TestEPUBMigrationQuoteRepairSkipsImageText(t *testing.T) {
 	}
 }
 
+func TestEPUBMigrationBatchRollbackAndRestart(t *testing.T) {
+	root := t.TempDir()
+	s, err := OpenStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.DB.Close()
+	if _, err = s.DB.Exec(`INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at) VALUES
+		('a','epub','A','',0,'',''),('b','epub','B','',0,'',''),('p','pdf','P','',0,'','');
+		INSERT INTO messages VALUES('global',NULL,'{"locator":"x"}','');
+		CREATE TRIGGER fail_second AFTER INSERT ON epub_location_migrations
+		WHEN (SELECT count(*) FROM epub_location_migrations)=2 BEGIN SELECT RAISE(FAIL,'interrupted'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.migrateEPUBLocations(); err == nil {
+		t.Fatal("expected interrupted batch")
+	}
+	var count int
+	if err = s.DB.QueryRow("SELECT count(*) FROM epub_location_migrations").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("partial markers after rollback: %d, %v", count, err)
+	}
+	if _, err = s.DB.Exec("DROP TRIGGER fail_second"); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.DB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.DB.Close()
+	var ids string
+	if err = reopened.DB.QueryRow(`SELECT group_concat(document_id ORDER BY document_id) FROM epub_location_migrations WHERE version=1`).Scan(&ids); err != nil || ids != "a,b" {
+		t.Fatalf("markers after restart: %q, %v", ids, err)
+	}
+}
+
+func TestEPUBMigrationMixedOwners(t *testing.T) {
+	s := testServer(t).Store
+	// Each source must independently keep its owner out of the empty batch.
+	if _, err := s.DB.Exec(`INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at) VALUES
+		('a','epub','A','',0,'',''),('b','epub','B','',0,'',''),('c','epub','C','',0,'',''),
+		('d','epub','D','',0,'',''),('e','epub','E','',0,'',''),('f','epub','F','',0,'',''),('g','epub','G','',0,'','');
+		INSERT INTO chat_sessions VALUES('s',NULL,'','','','');
+		INSERT INTO annotations VALUES('note','a','{"location":{"type":"epub","locator":"x"}}');
+		INSERT INTO messages VALUES('msg','b','{"type":"epub","locator":"x"}','');
+		INSERT INTO document_navigation VALUES('c',1,'{"type":"epub","locator":"x"}');
+		UPDATE documents SET progress='{"type":"epub","locator":"x"}' WHERE id='d';
+		INSERT INTO chat_agent_runs VALUES('agent','e','{"type":"epub","locator":"x"}');
+		INSERT INTO chat_runs VALUES('run','s','{"documentId":"f","type":"epub","locator":"x"}');`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := s.migrateEPUBLocations(); err != nil {
+			t.Fatal(err)
+		}
+		var owners string
+		if err := s.DB.QueryRow(`SELECT group_concat(document_id ORDER BY document_id) FROM epub_location_backups WHERE body LIKE '%"locator":"x"%'`).Scan(&owners); err != nil || owners != "a,b,c,d,e,f" {
+			t.Fatalf("missing original positions: %q, %v", owners, err)
+		}
+		var count int
+		if err := s.DB.QueryRow("SELECT count(*) FROM epub_location_migrations WHERE version=1").Scan(&count); err != nil || count != 7 {
+			t.Fatalf("completion markers: %d, %v", count, err)
+		}
+	}
+}
+
 func TestEPUBMigrationCompletionSkipsLaterReadsAndStarts(t *testing.T) {
 	s := testServer(t)
 	var doc Document
