@@ -308,6 +308,7 @@ export function EPUBReadingView({
     {
       linked: theme.linkTranslationAnnotations !== false,
       syncAnnotations: theme.syncTranslationAnnotations,
+      theme,
     },
     mode,
     events,

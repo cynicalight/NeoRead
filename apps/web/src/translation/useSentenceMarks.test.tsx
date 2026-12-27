@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { defaultTheme } from "@neoread/core";
 import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -67,6 +68,7 @@ const engine = {
   },
 } as unknown as ReaderAdapter;
 function App({
+  theme = defaultTheme,
   linked = true,
   syncAnnotations,
   mode = "parallel",
@@ -78,6 +80,7 @@ function App({
   searchQuery = "",
   searchResults = [],
 }: {
+  theme?: typeof defaultTheme;
   linked?: boolean;
   syncAnnotations?: boolean;
   mode?: string;
@@ -97,7 +100,7 @@ function App({
     epub ? epubBlocks : blocks,
     translations,
     annotations,
-    { linked, syncAnnotations },
+    { linked, syncAnnotations, theme },
     mode,
     events,
     searchQuery,
@@ -111,7 +114,10 @@ function App({
         data-reflow=""
       >
         <div className="translation-panes" data-mode="translation">
-          <div className="translation-document">
+          <div
+            className="translation-document"
+            style={{ lineHeight: theme.lineHeight }}
+          >
             <section data-reflow-block="p1-b1">
               <div data-reflow-source="p1-b1">
                 <span data-source-sentence="0">Original sentence.</span>
@@ -1052,6 +1058,50 @@ it("drops the note bubble when its note is removed", async () => {
   ).toHaveLength(1);
   await act(async () => root.render(<App reflow annotations={[]} />));
   expect(document.querySelector(".neoread-note-layer")).toBeNull();
+});
+
+it("remeasures reflow note markers after a line-height-only change", async () => {
+  const props = {
+    reflow: true,
+    pdfSurface: true,
+    translations: [t],
+    searchResults: [],
+    annotations: [
+      {
+        id: "reflow",
+        documentId: "doc",
+        kind: "highlight",
+        quote: "sentence",
+        note: "note",
+        color: "#6cc58c",
+        createdAt: "",
+        location: {
+          type: "pdf",
+          page: 1,
+          quote: "sentence",
+          rects: [{ x: 0.1, y: 0.1, width: 0.2, height: 0.05 }],
+        },
+      },
+    ] satisfies Annotation[],
+  };
+  const renderAt = (lineHeight: number) =>
+    act(async () =>
+      root.render(<App {...props} theme={{ ...defaultTheme, lineHeight }} />),
+    );
+  Object.defineProperty(Range.prototype, "getClientRects", {
+    configurable: true,
+    value: () => {
+      const pane = host.querySelector<HTMLElement>(".translation-document")!;
+      return [new DOMRect(0, Number(pane.style.lineHeight) * 5, 90, 5)];
+    },
+  });
+  await renderAt(1);
+  const top = () =>
+    host.querySelector<HTMLElement>(".neoread-note-marker")?.style.top;
+  expect(top()).toBe("5px");
+  await renderAt(2);
+  expect(top()).toBe("10px");
+  expect(noteAnchor("reflow")?.textMarker?.point?.y).toBe(10);
 });
 
 it("anchors noted reflow highlights above their paragraph's right edge", async () => {

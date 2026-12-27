@@ -19,6 +19,7 @@ import type {
   EPUBReadingBlock,
   ReaderAdapter,
   ReaderEvents,
+  ReaderTheme,
   ReaderAnnotationTarget,
   SearchResult,
   TranslationBlock,
@@ -80,7 +81,8 @@ export function useSentenceMarks(
   {
     linked,
     syncAnnotations = true,
-  }: { linked: boolean; syncAnnotations?: boolean },
+    theme,
+  }: { linked: boolean; syncAnnotations?: boolean; theme: ReaderTheme },
   mode: string,
   events: ReaderEvents,
   searchQuery = "",
@@ -930,5 +932,20 @@ export function useSentenceMarks(
   }, [root, engine, linked, syncAnnotations, mode, prefix]);
   useEffect(() => {
     repaint.current?.();
-  }, [blocks, translations, annotations, searchQuery, searchResults]);
+  }, [
+    blocks,
+    translations,
+    annotations,
+    searchQuery,
+    searchResults,
+    // Typography can move text without resizing the observed reader root.
+    theme.fontFamily,
+    theme.fontSize,
+    theme.fontWeight,
+    theme.translationFontFamily,
+    theme.translationFontSize,
+    theme.translationFontWeight,
+    theme.lineHeight,
+    theme.readingMargin,
+  ]);
 }
