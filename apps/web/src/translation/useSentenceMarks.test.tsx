@@ -28,7 +28,7 @@ vi.mock("./sentence-hover", () => ({
 }));
 import { useSentenceMarks } from "./useSentenceMarks";
 import { sentenceLink } from "./sentence-links";
-import { noteAnchor } from "../readers/note-anchors";
+import { noteAnchor, subscribeNoteAnchors } from "../readers/note-anchors";
 const t: TranslationBlock = {
   blockId: "p1-b1",
   sourceHash: "hash",
@@ -1060,33 +1060,63 @@ it("drops the note bubble when its note is removed", async () => {
   expect(document.querySelector(".neoread-note-layer")).toBeNull();
 });
 
-it("remeasures reflow note markers after a line-height-only change", async () => {
-  const props = {
-    reflow: true,
-    pdfSurface: true,
-    translations: [t],
-    searchResults: [],
-    annotations: [
-      {
-        id: "reflow",
-        documentId: "doc",
-        kind: "highlight",
+const reflowNoteProps = {
+  reflow: true,
+  pdfSurface: true,
+  translations: [t],
+  searchResults: [],
+  annotations: [
+    {
+      id: "reflow",
+      documentId: "doc",
+      kind: "highlight",
+      quote: "sentence",
+      note: "note",
+      color: "#6cc58c",
+      createdAt: "",
+      location: {
+        type: "pdf",
+        page: 1,
         quote: "sentence",
-        note: "note",
-        color: "#6cc58c",
-        createdAt: "",
-        location: {
-          type: "pdf",
-          page: 1,
-          quote: "sentence",
-          rects: [{ x: 0.1, y: 0.1, width: 0.2, height: 0.05 }],
-        },
+        rects: [{ x: 0.1, y: 0.1, width: 0.2, height: 0.05 }],
       },
-    ] satisfies Annotation[],
-  };
+    },
+  ] satisfies Annotation[],
+};
+
+it("refreshes note anchors when a lazy image moves text inside a fixed pane", async () => {
+  const image = document.createElement("img");
+  image.className = "translation-image";
+  image.loading = "lazy";
+  Object.defineProperty(Range.prototype, "getClientRects", {
+    configurable: true,
+    value: () => [new DOMRect(0, image.height, 90, 5)],
+  });
+  await act(async () => root.render(<App {...reflowNoteProps} />));
+  host.querySelector(".translation-document")!.prepend(image);
+  await act(async () => vi.advanceTimersByTimeAsync(50));
+  const top = () =>
+    host.querySelector<HTMLElement>(".neoread-note-marker")?.style.top;
+  expect(top()).toBe("0px");
+  const refreshed = vi.fn(() => noteAnchor("reflow")?.textMarker?.point?.y);
+  const unsubscribe = subscribeNoteAnchors(refreshed);
+  try {
+    image.height = 10;
+    image.dispatchEvent(new Event("load"));
+    await act(async () => vi.advanceTimersByTimeAsync(50));
+    expect(top()).toBe("10px");
+    expect(refreshed).toHaveReturnedWith(10);
+  } finally {
+    unsubscribe();
+  }
+});
+
+it("remeasures reflow note markers after a line-height-only change", async () => {
   const renderAt = (lineHeight: number) =>
     act(async () =>
-      root.render(<App {...props} theme={{ ...defaultTheme, lineHeight }} />),
+      root.render(
+        <App {...reflowNoteProps} theme={{ ...defaultTheme, lineHeight }} />,
+      ),
     );
   Object.defineProperty(Range.prototype, "getClientRects", {
     configurable: true,

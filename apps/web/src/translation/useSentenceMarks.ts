@@ -705,6 +705,15 @@ export function useSentenceMarks(
       characterData: true,
       attributeFilter: ["data-preview", "data-sentence"],
     });
+    // Lazy crops can move text without resizing the pane. Image load does not bubble.
+    const imageLoaded = (event: Event) => {
+      if (
+        event.target instanceof HTMLImageElement &&
+        event.target.classList.contains("translation-image")
+      )
+        schedule();
+    };
+    host.addEventListener("load", imageLoaded, true);
     const resize = new ResizeObserver(schedule);
     resize.observe(host);
     repaint.current = paint;
@@ -903,6 +912,7 @@ export function useSentenceMarks(
     // A zoom moves the pages without scrolling; drop the hover the same way.
     host.addEventListener("neoread:zoom", interruptHover);
     return () => {
+      host.removeEventListener("load", imageLoaded, true);
       observer.disconnect();
       resize.disconnect();
       cancelAnimationFrame(frame);
