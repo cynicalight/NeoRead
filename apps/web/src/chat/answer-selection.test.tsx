@@ -86,6 +86,9 @@ it("extracts plain prose and TeX formulas only from assistant answer bodies", ()
       <div class="chat-message assistant">
         <div class="chat-answer-body">
           <p>注意力机制使用 <span data-tex="\\sqrt{d_k}">√dk</span> 缩放点积。</p>
+          <div class="markdown-code markdown-mermaid">
+            <div class="mermaid-diagram"><span>Encoder</span></div>
+          </div>
         </div>
         <div class="answer-actions"><button type="button">复制回答</button></div>
       </div>
@@ -121,6 +124,15 @@ it("extracts plain prose and TeX formulas only from assistant answer bodies", ()
   btnRange.setEnd(buttonText, 4);
   sel.removeAllRanges();
   sel.addRange(btnRange);
+  expect(extractAssistantSelection(messages, sel)).toBeNull();
+
+  // Selecting text inside a rendered Mermaid/SVG diagram is ignored (use the toolbar Quote button instead).
+  const diagramText = host.querySelector(".mermaid-diagram span")!.firstChild!;
+  const diagramRange = document.createRange();
+  diagramRange.setStart(diagramText, 0);
+  diagramRange.setEnd(diagramText, 7);
+  sel.removeAllRanges();
+  sel.addRange(diagramRange);
   expect(extractAssistantSelection(messages, sel)).toBeNull();
 });
 

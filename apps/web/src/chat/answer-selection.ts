@@ -3,6 +3,7 @@ import { texText } from "./tex-text";
 
 const maxAnswerQuoteChars = 4000;
 const interactiveSelector = 'button, input, textarea, [role="toolbar"]';
+const diagramSelector = ".markdown-mermaid, .mermaid-diagram";
 
 function elementOf(node: Node | null): Element | null {
   if (!node) return null;
@@ -40,12 +41,15 @@ export function extractAssistantSelection(
   const startBody = answerBodyOf(range.startContainer, root);
   if (!startBody || answerBodyOf(range.endContainer, root) !== startBody)
     return null;
-  const startControl = elementOf(range.startContainer)?.closest(
-    interactiveSelector,
-  );
+  const startEl = elementOf(range.startContainer);
+  const endEl = elementOf(range.endContainer);
+  if (startEl?.closest(diagramSelector) || endEl?.closest(diagramSelector)) {
+    return null;
+  }
+  const startControl = startEl?.closest(interactiveSelector);
   if (
     startControl &&
-    elementOf(range.endContainer)?.closest(interactiveSelector) === startControl
+    endEl?.closest(interactiveSelector) === startControl
   ) {
     return null;
   }

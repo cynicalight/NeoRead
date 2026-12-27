@@ -248,7 +248,7 @@ export function AssistantPanel({
       if (
         !target ||
         target.closest(
-          'button, a, input, textarea, [role="toolbar"], .answer-actions',
+          'button, a, input, textarea, [role="toolbar"], .answer-actions, .markdown-mermaid, .mermaid-diagram',
         )
       ) {
         tracking = null;
@@ -268,7 +268,12 @@ export function AssistantPanel({
     };
     const onDoubleClick = (event: MouseEvent) => {
       const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest(".chat-answer-body")) capture();
+      if (
+        target?.closest(".chat-answer-body") &&
+        !target.closest(".markdown-mermaid, .mermaid-diagram")
+      ) {
+        capture();
+      }
     };
     const onKeyUp = (event: KeyboardEvent) => {
       if (event.shiftKey) capture();
