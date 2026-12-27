@@ -7313,6 +7313,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat-sessions/{session}/side-chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stream an ephemeral side-thread reply inheriting the session's completed context
+         * @description Runs a read-only SSE chat turn inheriting the parent session's completed history and optional prior side-chat turns without persisting messages, runs, or conversation state.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    session: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        provider: string;
+                        prompt: string;
+                        context?: string;
+                        focusedDocumentId?: string;
+                        readingLocation?: components["schemas"]["DocumentLocation"];
+                        webSearch?: boolean;
+                        history?: {
+                            /** @enum {string} */
+                            role: "user" | "assistant";
+                            content: string;
+                        }[];
+                    };
+                };
+            };
+            responses: {
+                /** @description SSE stream (status, activity, tool, reasoning, draft, delta, fallback, error, done) */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/event-stream": string;
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat-sessions/{session}/messages": {
         parameters: {
             query?: never;

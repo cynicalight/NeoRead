@@ -128,6 +128,9 @@
   max-width: 52rem;
   margin-inline: auto;
 }
+.live-workbench .side-chat-drawer {
+  inset: 8px 12px 12px;
+}
 .live-workbench .workbench-context {
   width: min(280px, 28%);
   font-size: 12px;

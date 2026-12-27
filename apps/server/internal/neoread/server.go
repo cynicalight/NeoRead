@@ -300,6 +300,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PATCH /api/chat-sessions/{session}", s.updateChatSession)
 	mux.HandleFunc("DELETE /api/chat-sessions/{session}", s.deleteChatSession)
 	mux.HandleFunc("POST /api/chat-sessions/{session}/fork", s.forkChatSession)
+	mux.HandleFunc("POST /api/chat-sessions/{session}/side-chat", s.sideChat)
 	mux.HandleFunc("GET /api/chat-sessions/{session}/messages", s.sessionMessages)
 	mux.HandleFunc("POST /api/chat-sessions/{session}/messages/{message}/folder-plan/apply", s.applyLibraryFolderPlan)
 	mux.HandleFunc("POST /api/chat-sessions/{session}/chat", s.chat)

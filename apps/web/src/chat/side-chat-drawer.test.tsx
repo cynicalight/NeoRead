@@ -1,0 +1,229 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { ChatStreamEvent } from "@neoread/api";
+import { SideChatDrawer } from "./SideChatDrawer";
+
+const mocks = vi.hoisted(() => ({
+  sideChat: vi.fn(),
+}));
+
+vi.mock("@neoread/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@neoread/api")>();
+  return {
+    ...actual,
+    sideChat: mocks.sideChat,
+  };
+});
+
+vi.mock("./MessageMarkdown", () => ({
+  MessageMarkdown: ({ content }: { content: string }) => (
+    <div data-testid="markdown">{content}</div>
+  ),
+}));
+
+let root: Root;
+let host: HTMLDivElement;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.clearAllMocks();
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+});
+
+function setTextareaValue(textarea: HTMLTextAreaElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(
+    HTMLTextAreaElement.prototype,
+    "value",
+  )?.set;
+  setter?.call(textarea, value);
+  textarea.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+it("streams multi-turn replies with accumulated history and clears cleanly on close or session switch", async () => {
+  mocks.sideChat.mockImplementation(
+    async (
+      _sessionId: string,
+      input: { prompt: string; history?: { role: string; content: string }[] },
+      _signal: AbortSignal,
+      emit: (event: ChatStreamEvent) => void,
+    ) => {
+      if (input.prompt === "什么是 KV Cache？") {
+        emit({ event: "reasoning", data: { text: "先解释缓存机制" } });
+        emit({ event: "delta", data: { text: "KV Cache 缓存注意力键值" } });
+        emit({ event: "done", data: { ok: true } });
+        return;
+      }
+      emit({ event: "delta", data: { text: "显存随序列长度线性增长" } });
+      emit({ event: "done", data: { ok: true } });
+    },
+  );
+
+  const onClose = vi.fn();
+  const render = async (open: boolean, sessionId = "session-1") => {
+    await act(async () => {
+      root.render(
+        <SideChatDrawer
+          open={open}
+          onClose={onClose}
+          sessionId={sessionId}
+          documentId="doc-1"
+          provider="api"
+          webSearch={{ provider: "off", url: "", hasKey: false }}
+          getReadingLocation={() => ({ type: "pdf", page: 5 })}
+        />,
+      );
+    });
+  };
+
+  await render(true);
+  expect(host.querySelector('[aria-label="临时支线"]')).not.toBeNull();
+
+  // Turn 1
+  const input = () =>
+    host.querySelector<HTMLTextAreaElement>('textarea[aria-label="临时支线提问"]')!;
+  const sendBtn = () =>
+    host.querySelector<HTMLButtonElement>('button[aria-label="发送问题"]')!;
+
+  await act(async () => {
+    setTextareaValue(input(), "什么是 KV Cache？");
+  });
+  await act(async () => {
+    sendBtn().click();
+  });
+
+  expect(mocks.sideChat).toHaveBeenCalledTimes(1);
+  expect(mocks.sideChat.mock.calls[0]?.[0]).toBe("session-1");
+  expect(mocks.sideChat.mock.calls[0]?.[1]).toMatchObject({
+    provider: "api",
+    prompt: "什么是 KV Cache？",
+    focusedDocumentId: "doc-1",
+    readingLocation: { type: "pdf", page: 5 },
+    webSearch: false,
+    history: [],
+  });
+  expect(host.textContent).toContain("KV Cache 缓存注意力键值");
+
+  // Turn 2: verifies completed turn 1 is passed in history
+  await act(async () => {
+    setTextareaValue(input(), "它为什么占显存？");
+  });
+  await act(async () => {
+    sendBtn().click();
+  });
+
+  expect(mocks.sideChat).toHaveBeenCalledTimes(2);
+  expect(mocks.sideChat.mock.calls[1]?.[1].history).toEqual([
+    { role: "user", content: "什么是 KV Cache？" },
+    { role: "assistant", content: "KV Cache 缓存注意力键值" },
+  ]);
+  expect(host.textContent).toContain("显存随序列长度线性增长");
+
+  // Switching parent session clears ephemeral history
+  await render(true, "session-2");
+  expect(host.textContent).not.toContain("KV Cache 缓存注意力键值");
+  expect(host.textContent).not.toContain("显存随序列长度线性增长");
+
+  // Closing hides drawer
+  await render(false, "session-2");
+  expect(host.querySelector('[aria-label="临时支线"]')).toBeNull();
+});
+
+it("aborts in-flight requests on stop and excludes incomplete turns from subsequent history", async () => {
+  let capturedSignal: AbortSignal | undefined;
+  mocks.sideChat
+    .mockImplementationOnce(
+      async (
+        _sessionId: string,
+        _input: unknown,
+        signal: AbortSignal,
+        emit: (event: ChatStreamEvent) => void,
+      ) => {
+        capturedSignal = signal;
+        emit({ event: "delta", data: { text: "写到一半…" } });
+        await new Promise<void>((resolve) => {
+          signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+      },
+    )
+    .mockImplementationOnce(
+      async (
+        _sessionId: string,
+        _input: unknown,
+        _signal: AbortSignal,
+        emit: (event: ChatStreamEvent) => void,
+      ) => {
+        emit({ event: "delta", data: { text: "新问题完整回答" } });
+        emit({ event: "done", data: { ok: true } });
+      },
+    );
+
+  await act(async () => {
+    root.render(
+      <SideChatDrawer
+        open
+        onClose={() => {}}
+        sessionId="session-1"
+        provider="api"
+      />,
+    );
+  });
+
+  const input = host.querySelector<HTMLTextAreaElement>(
+    'textarea[aria-label="临时支线提问"]',
+  )!;
+  await act(async () => {
+    setTextareaValue(input, "第一个问题");
+  });
+  await act(async () => {
+    host
+      .querySelector<HTMLButtonElement>('button[aria-label="发送问题"]')!
+      .click();
+  });
+
+  expect(capturedSignal?.aborted).toBe(false);
+  const stopBtn = host.querySelector<HTMLButtonElement>(
+    'button[aria-label="停止回答"]',
+  )!;
+  expect(stopBtn).not.toBeNull();
+
+  await act(async () => {
+    stopBtn.click();
+  });
+  expect(capturedSignal?.aborted).toBe(true);
+  expect(host.textContent).toContain("已停止");
+
+  // Next turn should NOT include the cancelled pair in history
+  await act(async () => {
+    setTextareaValue(input, "第二个问题");
+  });
+  await act(async () => {
+    host
+      .querySelector<HTMLButtonElement>('button[aria-label="发送问题"]')!
+      .click();
+  });
+
+  expect(mocks.sideChat).toHaveBeenCalledTimes(2);
+  expect(mocks.sideChat.mock.calls[1]?.[1].history).toEqual([]);
+  expect(host.textContent).toContain("新问题完整回答");
+
+  // Clear button removes ephemeral turns without closing the drawer
+  const clearBtn = host.querySelector<HTMLButtonElement>(
+    'button[aria-label="清空临时支线"]',
+  )!;
+  expect(clearBtn).not.toBeNull();
+  await act(async () => {
+    clearBtn.click();
+  });
+  expect(host.textContent).not.toContain("新问题完整回答");
+  expect(host.querySelector('[aria-label="临时支线"]')).not.toBeNull();
+});

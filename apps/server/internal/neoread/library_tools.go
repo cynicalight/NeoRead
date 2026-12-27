@@ -283,7 +283,7 @@ func libraryDocumentSummary(d Document) libraryDocumentView {
 
 // The focus selects a default document, never the authorization boundary.
 func (c *chatInput) canProposeChanges() bool {
-	return c.SessionID != "" && c.AutomationID == "" && !c.AutomationSession
+	return c.SessionID != "" && c.AutomationID == "" && !c.AutomationSession && !c.Ephemeral
 }
 
 func (c *chatInput) scopeKey() string {

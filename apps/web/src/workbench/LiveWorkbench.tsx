@@ -15,6 +15,7 @@ import {
   FileText,
   Filter,
   LoaderCircle,
+  MessageSquareDashed,
   MoreHorizontal,
   PanelRight,
 } from "lucide-react";
@@ -68,6 +69,7 @@ import { ChatView } from "../chat/ChatView";
 import { ChatDocumentPicker } from "../chat/ChatDocumentPicker";
 import { chatFileInput } from "../chat/chat-files";
 import { ChatContext } from "../chat/ChatContext";
+import { SideChatDrawer } from "../chat/SideChatDrawer";
 import type { ChatSnapshot } from "../chat/chat-session";
 import { getChatSession, notifyChatSessionsChanged, subscribeChatSessions } from "../chat/session-registry";
 import { clearSentText, sendChatInstruction, startChatTurn } from "../chat/send-turn";
@@ -208,6 +210,7 @@ export function LiveWorkbench({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [showContext, setShowContext] = useState(!compact);
+  const [sideChatOpen, setSideChatOpen] = useState(false);
   // After the first send the composer moves from the new-task card to the
   // bottom of the conversation instead of jumping there.
   const layoutGroupId = useId();
@@ -250,6 +253,9 @@ export function LiveWorkbench({
   const shownId = view.kind === "thread" ? view.id : undefined;
   const shownTitle = view.kind === "thread" ? current?.title : undefined;
   useEffect(() => reportSession(shownId, shownTitle), [shownId, shownTitle]);
+  useEffect(() => {
+    setSideChatOpen(false);
+  }, [current?.id]);
   const session =
     view.kind === "thread" && current
       ? getChatSession(current.id)
@@ -1123,6 +1129,16 @@ export function LiveWorkbench({
                 </h2>
                 <div className="flex shrink-0 items-center gap-1">
                   <Button
+                    variant={sideChatOpen ? "secondary" : "ghost"}
+                    size="icon-sm"
+                    aria-label={t("临时支线提问")}
+                    title={t("临时支线提问")}
+                    aria-pressed={sideChatOpen}
+                    onClick={() => setSideChatOpen((open) => !open)}
+                  >
+                    <MessageSquareDashed />
+                  </Button>
+                  <Button
                     variant="ghost"
                     size="icon-sm"
                     aria-label={t("从对话创建自动化任务")}
@@ -1196,6 +1212,14 @@ export function LiveWorkbench({
                 <div className="workbench-compose-dock">
                   {composer(t("继续追问，或让 Agent 接着处理…"))}
                 </div>
+                <SideChatDrawer
+                  open={sideChatOpen && !compact && !!current}
+                  onClose={() => setSideChatOpen(false)}
+                  sessionId={current.id}
+                  documentId={current.documentId || undefined}
+                  provider={provider}
+                  webSearch={aiConfig?.webSearch}
+                />
               </div>
             </section>
             {showContext && (

@@ -249,5 +249,12 @@
   "重置缩放（当前 {{percent}}%）": "Reset zoom (currently {{percent}}%)",
   "全屏查看": "View full screen",
   "按住 Ctrl 或 ⌘ 滚动滚轮缩放，拖动平移": "Hold Ctrl or ⌘ and scroll to zoom; drag to pan",
-  "当前页面无法复制图片，已复制文字。": "This page can't copy images, so the text was copied."
+  "当前页面无法复制图片，已复制文字。": "This page can't copy images, so the text was copied.",
+  "临时支线提问": "Ask in temporary side chat",
+  "临时支线": "Side chat",
+  "继承上下文 · 不写入主线": "Inherits context · Not saved",
+  "清空临时支线": "Clear side chat",
+  "关闭临时支线": "Close side chat",
+  "临时追问不懂的名词或细节，已继承当前主线上下文，支持多轮追问，关闭后不留记录。": "Ask follow-up questions about unfamiliar terms or details. Inherits the current chat context, supports multi-turn replies, and clears when closed.",
+  "临时问一个名词或细节，不影响主线…": "Ask about a term or detail without affecting the main chat…"
 }

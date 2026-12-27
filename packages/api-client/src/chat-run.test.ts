@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { api, configureAPI } from "./index";
+import { api, configureAPI, sideChat, type ChatStreamEvent } from "./index";
 afterEach(() => {
   vi.unstubAllGlobals();
   configureAPI("");
@@ -117,4 +117,60 @@ it("posts continuation to the original run without resending question or history
   expect(init.headers.Authorization).toBe("Bearer test-local-token");
   controller.abort();
   expect(init.signal.aborted).toBe(true);
+});
+
+it("streams ephemeral side-chat turns to /side-chat with auth and history", async () => {
+  const controller = new AbortController();
+  configureAPI("test-local-token");
+  const encoder = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    start(ctrl) {
+      ctrl.enqueue(
+        encoder.encode(
+          'event: delta\ndata: {"text":"LayerNorm"}\n\nevent: done\ndata: {"ok":true}\n\n',
+        ),
+      );
+      ctrl.close();
+    },
+  });
+  const fetch = vi.fn().mockResolvedValue(
+    new Response(body, {
+      status: 200,
+      headers: { "Content-Type": "text/event-stream" },
+    }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const events: ChatStreamEvent[] = [];
+  await sideChat(
+    "one/two",
+    {
+      provider: "api",
+      prompt: "继续解释一下",
+      focusedDocumentId: "doc-1",
+      history: [
+        { role: "user", content: "什么是 LayerNorm？" },
+        { role: "assistant", content: "按特征维度归一化。" },
+      ],
+    },
+    controller.signal,
+    (event) => events.push(event),
+  );
+  expect(fetch).toHaveBeenCalledOnce();
+  const [path, init] = fetch.mock.calls[0];
+  expect(path).toBe("/api/chat-sessions/one%2Ftwo/side-chat");
+  expect(init.method).toBe("POST");
+  expect(init.headers.Authorization).toBe("Bearer test-local-token");
+  expect(JSON.parse(init.body)).toMatchObject({
+    provider: "api",
+    prompt: "继续解释一下",
+    focusedDocumentId: "doc-1",
+    history: [
+      { role: "user", content: "什么是 LayerNorm？" },
+      { role: "assistant", content: "按特征维度归一化。" },
+    ],
+  });
+  expect(events).toEqual([
+    { event: "delta", data: { text: "LayerNorm" } },
+    { event: "done", data: { ok: true } },
+  ]);
 });

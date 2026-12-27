@@ -7600,6 +7600,73 @@
           }
         }
       },
+      "/api/chat-sessions/{session}/side-chat": {
+        "post": {
+          "summary": "Stream an ephemeral side-thread reply inheriting the session's completed context",
+          "description": "Runs a read-only SSE chat turn inheriting the parent session's completed history and optional prior side-chat turns without persisting messages, runs, or conversation state.",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "session",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["provider", "prompt"],
+                  "properties": {
+                    "provider": { "type": "string" },
+                    "prompt": { "type": "string" },
+                    "context": { "type": "string" },
+                    "focusedDocumentId": { "type": "string" },
+                    "readingLocation": { "$ref": "#/components/schemas/DocumentLocation" },
+                    "webSearch": { "type": "boolean" },
+                    "history": {
+                      "type": "array",
+                      "maxItems": 40,
+                      "items": {
+                        "type": "object",
+                        "required": ["role", "content"],
+                        "properties": {
+                          "role": { "type": "string", "enum": ["user", "assistant"] },
+                          "content": { "type": "string" }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "SSE stream (status, activity, tool, reasoning, draft, delta, fallback, error, done)",
+              "content": {
+                "text/event-stream": {
+                  "schema": { "type": "string" }
+                }
+              }
+            },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "/api/chat-sessions/{session}/messages": {
         "get": {
           "summary": "Read the entire session transcript across all turn focuses",

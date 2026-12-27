@@ -252,7 +252,7 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 			err = generationError(ErrorCanceled, "文档已不可用")
 		}
 	}
-	if err == nil {
+	if err == nil && in.Chat != nil && !in.Chat.Ephemeral {
 		if in.Chat.Agent != nil {
 			err = s.saveDocumentAgentAnswer(ctx, in.Chat.Agent, result.Text, result.Provider, result.Reasoning)
 		} else if err = s.Store.saveChatAnswer(ctx, in.Chat, result.Text, result.Reasoning); err != nil && ctx.Err() == nil && errorKind(err) != ErrorSave {
@@ -261,7 +261,7 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 	}
 	finalErr = err
 	if err != nil {
-		if in.Chat != nil && in.Chat.Agent != nil {
+		if in.Chat != nil && !in.Chat.Ephemeral && in.Chat.Agent != nil {
 			s.saveFailedDocumentRun(in.Chat.Agent, result.Provider, err)
 		}
 		if ctx.Err() == nil {

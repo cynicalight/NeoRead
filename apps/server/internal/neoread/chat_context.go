@@ -53,6 +53,7 @@ type chatInput struct {
 	AutomationSession      bool
 	AutomationID           string
 	AutomationRunID        string
+	Ephemeral              bool
 	artifactDrafts         []workbenchArtifactDraft
 	folderPlan             *libraryFolderPlan
 	SessionID              string

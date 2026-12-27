@@ -1533,3 +1533,59 @@ export async function watchChatRun(
   if (!response.body) throw new Error("没有收到运行事件");
   await consumeChatStream(response.body, signal, emit);
 }
+
+export type SideChatTurn = { role: "user" | "assistant"; content: string };
+
+export interface SideChatInput {
+  provider: string;
+  prompt: string;
+  context?: string;
+  focusedDocumentId?: string;
+  readingLocation?: DocumentLocation;
+  webSearch?: boolean;
+  history?: SideChatTurn[];
+}
+
+/** Streams an ephemeral side-thread turn inheriting the parent session's context without persisting. */
+export async function sideChat(
+  sessionId: string,
+  input: SideChatInput,
+  signal: AbortSignal,
+  emit: (event: ChatStreamEvent) => void,
+) {
+  const response = await diagnosticFetch(
+    `/api/chat-sessions/${encodeURIComponent(sessionId)}/side-chat`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${sessionToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(input),
+      signal,
+    },
+  );
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `AI 请求失败 (${response.status})`);
+  }
+  if (!response.body) throw new Error("没有收到 AI 输出");
+  try {
+    await consumeChatStream(response.body, signal, emit);
+    reportDiagnostic({
+      level: "info",
+      event: "chat.side_chat.stream_finish",
+      requestId: response.headers.get("X-NeoRead-Request-ID") || undefined,
+    });
+  } catch (error) {
+    reportDiagnostic({
+      level: signal.aborted ? "info" : "error",
+      event: signal.aborted
+        ? "chat.side_chat.stream_cancelled"
+        : "chat.side_chat.stream_failed",
+      requestId: response.headers.get("X-NeoRead-Request-ID") || undefined,
+      ...diagnosticError(error),
+    });
+    throw error;
+  }
+}
