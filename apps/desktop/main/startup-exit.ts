@@ -44,6 +44,8 @@ async function installStartupExit(snapshot: StartupSnapshot): Promise<void> {
   overlay.setAttribute("aria-hidden", "true");
   overlay.style.cssText =
     "all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:auto;overflow:hidden;isolation:isolate;";
+  // A press on the splash must not blur a focused control underneath it.
+  overlay.addEventListener("mousedown", (event) => event.preventDefault());
   const shadow = overlay.attachShadow({ mode: "open" });
   const fontStyle = document.createElement("style");
   fontStyle.dataset.neoreadStartupExitFonts = "";
@@ -125,14 +127,22 @@ async function installStartupExit(snapshot: StartupSnapshot): Promise<void> {
           },
         ),
       );
-      track(
-        surface.animate([{ opacity: 1 }, { opacity: 0 }], {
-          duration: 288,
-          delay: 108,
-          easing: "ease-out",
-          fill: "forwards",
-        }),
-      );
+      const fade = surface.animate([{ opacity: 1 }, { opacity: 0 }], {
+        duration: 288,
+        delay: 108,
+        easing: "ease-out",
+        fill: "forwards",
+      });
+      track(fade);
+      // After native handoff, let Chromium hit-test the shrinking circle and
+      // the logo and caption, without blocking the exposed UI around them.
+      veil.style.pointerEvents = "auto";
+      const mark = surface.querySelector("main");
+      mark?.style.setProperty("pointer-events", "auto");
+      overlay.style.pointerEvents = "none";
+      void fade.finished.then(() => {
+        mark?.style.setProperty("pointer-events", "none");
+      }, cleanup);
       void Promise.all(animations.map((animation) => animation.finished)).then(
         cleanup,
         cleanup,
