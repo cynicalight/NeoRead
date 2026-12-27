@@ -8,6 +8,7 @@ import {
   Suspense,
   lazy,
   use,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -235,6 +236,11 @@ export function PaperLibrary({
     exporting,
   } = ui;
   const listRef = useRef<HTMLDivElement>(null);
+  const [tableRoot, setTableRoot] = useState<HTMLDivElement | null>(null);
+  const setTableRef = useCallback((node: HTMLDivElement | null) => {
+    listRef.current = node;
+    setTableRoot(node);
+  }, []);
   const attachmentPicker = useRef<HTMLInputElement>(null);
   const attachmentTarget = useRef<Document | null>(null);
   const expandedAttachments = useAttachments((s) => s.expanded);
@@ -435,18 +441,17 @@ export function PaperLibrary({
   // A gap dragged out at the last boundary belongs to this layout only.
   const [manualGap, setManualGap] = useState(false);
   useLayoutEffect(() => {
-    const root = listRef.current;
-    if (loading || !table || !root) return;
+    if (!tableRoot) return;
     let lastWidth = 0;
     const measure = () => {
-      const measured = columnMinimums(root);
+      const measured = columnMinimums(tableRoot);
       setMinimumWidths((previous) =>
         JSON.stringify(previous) === JSON.stringify(measured)
           ? previous
           : measured,
       );
-      const width = root.clientWidth;
-      if (width !== lastWidth) {
+      const width = tableRoot.clientWidth;
+      if (width > 0 && width !== lastWidth) {
         lastWidth = width;
         setManualGap(false);
         setTableSpace(width);
@@ -454,12 +459,12 @@ export function PaperLibrary({
     };
     measure();
     const observer = new ResizeObserver(measure);
-    observer.observe(root);
-    root
+    observer.observe(tableRoot);
+    tableRoot
       .querySelectorAll(".paper-column-heading")
       .forEach((heading) => observer.observe(heading));
     return () => observer.disconnect();
-  }, [loading, table, visibleColumnKey]);
+  }, [tableRoot, visibleColumnKey]);
   const savedWidths: Partial<Record<TableColumn, number>> = {
     ...defaultColumnWidths,
     ...prefs.columnWidths,
@@ -1027,7 +1032,7 @@ export function PaperLibrary({
                   ))}
                 </div>
               ) : table ? (
-                <div className="paper-list paper-table" ref={listRef}>
+                <div className="paper-list paper-table" ref={setTableRef}>
                   <Table {...columnControls.target()} style={{ width: "100%" }}>
                     <caption className="sr-only">{t("论文库")}</caption>
                     <PaperTableHeader
