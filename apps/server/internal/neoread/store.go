@@ -239,12 +239,18 @@ func scanDocument(row rowScanner) (Document, error) {
 	return d, err
 }
 func (s *Store) Documents() ([]Document, error) {
+	// Document embeds the full metadata. Avoid copying the growing slice of
+	// large structs. The count is only a capacity hint, never a result limit.
+	var count int
+	if err := s.DB.QueryRow(`SELECT count(*) FROM documents WHERE deleted_at=''`).Scan(&count); err != nil {
+		return nil, err
+	}
 	rows, err := s.DB.Query(`SELECT ` + documentColumns + ` FROM documents WHERE deleted_at='' ORDER BY last_opened_at DESC,created_at DESC`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	docs := []Document{}
+	docs := make([]Document, 0, count)
 	for rows.Next() {
 		d, err := scanDocument(rows)
 		if err != nil {

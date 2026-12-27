@@ -3,6 +3,7 @@ package neoread
 import (
 	"archive/zip"
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"encoding/xml"
 	"io"
@@ -159,6 +160,50 @@ func sample(t *testing.T, name string) []byte {
 	}
 	return b
 }
+func TestDocumentListEncoding(t *testing.T) {
+	s := testServer(t)
+	get := func(accept string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "http://127.0.0.1/api/documents", nil)
+		r.Header.Set("Authorization", "Bearer test-secret")
+		r.Header.Set("Accept-Encoding", accept)
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if w.Code != 200 || w.Header().Get("Content-Type") != "application/json" {
+			t.Fatalf("document list: %d %v", w.Code, w.Header())
+		}
+		return w
+	}
+	if get("gzip").Header().Get("Content-Encoding") != "" {
+		t.Fatal("small list compressed")
+	}
+	_, err := s.Store.DB.Exec(`WITH RECURSIVE ids(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i<2000)
+		INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library)
+		SELECT printf('%032x',i),'pdf','论文 '||i,'Author',1000,'2026-01-01T00:00:00Z','','papers' FROM ids`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := get("").Body.Bytes()
+	for _, accept := range []string{"identity", "br, gzip;q=0", "xgzip"} {
+		w := get(accept)
+		if w.Header().Get("Content-Encoding") != "" || !bytes.Equal(plain, w.Body.Bytes()) {
+			t.Fatalf("unexpected encoding or body for %q", accept)
+		}
+	}
+	w := get("br, GZip, deflate")
+	if w.Header().Get("Content-Encoding") != "gzip" || w.Header().Get("Vary") != "Accept-Encoding" {
+		t.Fatalf("encoding headers: %v", w.Header())
+	}
+	z, err := gzip.NewReader(w.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer z.Close()
+	decoded, err := io.ReadAll(z)
+	if err != nil || !bytes.Equal(decoded, plain) {
+		t.Fatalf("decoded list differs from identity response: %v", err)
+	}
+}
+
 func TestLibraryRoundTrip(t *testing.T) {
 	s := testServer(t)
 	for _, name := range []string{"the-art-of-reading.epub", "reading-notes.pdf"} {

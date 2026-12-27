@@ -1,6 +1,7 @@
 package neoread
 
 import (
+	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -24,6 +25,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/net/http/httpguts"
 	"golang.org/x/sync/semaphore"
 	"golang.org/x/sync/singleflight"
 
@@ -109,6 +111,32 @@ func respond(w http.ResponseWriter, status int, v any) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
+
+const documentBatchSize = 1024
+
+// Encode one JSON array without retaining an encoded copy of the whole library.
+// Store.Documents has already released SQLite before any potentially slow writes.
+func writeCompressedDocuments(w io.Writer, docs []Document) error {
+	z, _ := gzip.NewWriterLevel(w, gzip.BestSpeed)
+	for start := 0; start < len(docs); start += documentBatchSize {
+		b, err := json.Marshal(docs[start:min(start+documentBatchSize, len(docs))])
+		if err != nil {
+			return err
+		}
+		// Keep the first opening bracket and replace later ones with separators.
+		if start > 0 {
+			b[0] = ','
+		}
+		if _, err := z.Write(b[:len(b)-1]); err != nil {
+			return err
+		}
+	}
+	if _, err := z.Write([]byte("]\n")); err != nil {
+		return err
+	}
+	return z.Close()
+}
+
 func fail(w http.ResponseWriter, status int, message string) {
 	failWithCode(w, status, message, "")
 }
@@ -160,6 +188,17 @@ func (s *Server) Handler() http.Handler {
 		if e != nil {
 			s.diagnosticEvent(slog.LevelError, "database.read_failed", "requestId", requestID(r.Context()), "cause", e.Error())
 			fail(w, 500, "无法读取书库")
+			return
+		}
+		w.Header().Add("Vary", "Accept-Encoding")
+		// Keep small loopback responses cheap. Only opt in for an explicit,
+		// unweighted gzip token, as sent by browsers and Go's HTTP client.
+		if len(v) >= documentBatchSize && httpguts.HeaderValuesContainsToken(r.Header.Values("Accept-Encoding"), "gzip") {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Content-Encoding", "gzip")
+			if err := writeCompressedDocuments(w, v); err != nil {
+				s.diagnosticEvent(slog.LevelError, "http.failure", "requestId", requestID(r.Context()), "errorCode", "document_list_write")
+			}
 			return
 		}
 		respond(w, 200, v)
