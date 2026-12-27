@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,21 +15,15 @@ import (
 
 func piTestRuntime(t *testing.T) {
 	t.Helper()
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Fatal("pi integration tests require Node", err)
+	if piTestNodeErr != nil {
+		t.Fatal("pi integration tests require Node", piTestNodeErr)
 	}
-	root, err := filepath.Abs("../../../agent")
+	worker, err := buildPiTestWorker()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(node, "build.mjs")
-	cmd.Dir = root
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build pi worker: %v\n%s", err, out)
-	}
-	t.Setenv("NEOREAD_NODE", node)
-	t.Setenv("NEOREAD_AGENT", filepath.Join(root, "dist/main.mjs"))
+	t.Setenv("NEOREAD_NODE", piTestNode)
+	t.Setenv("NEOREAD_AGENT", worker)
 }
 func createSessionTest(t *testing.T, s *Server) ChatSession {
 	t.Helper()
