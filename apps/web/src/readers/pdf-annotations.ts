@@ -148,6 +148,17 @@ export class PDFAnnotationLayer {
     this.paint();
   }
   paint = () => {
+    // A page detached during deletion can return with stale marks. Check the
+    // live DOM before skipping reconciliation, including the ink preview layer.
+    if (
+      !this.annotations.length &&
+      !this.host.querySelector(
+        ".neoread-annotation, .neoread-note-marker, .figure-note-marker, .pdf-ink",
+      )
+    ) {
+      noteAnchorsChanged();
+      return;
+    }
     const figures = this.figureBlocks;
     const byPage = new Map<number, Annotation[]>();
     const strokes = new Map<number, Annotation[]>();
