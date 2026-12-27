@@ -1107,6 +1107,25 @@ it("keeps bubble coordinates local during a transformed PDF zoom preview", async
   expect(bubbleFor().style.left).toBe("126px");
 });
 
+it("wraps dense bubbles at fractional coordinates after filling the row", async () => {
+  const notes = Array.from({ length: 9 }, (_, index) => ({
+    ...annotations[0],
+    id: String(index),
+  }));
+  const layer = pinAt("0", 1);
+  for (const note of notes.slice(1)) pinAt(note.id, 1, { layer });
+  // The shared anchor (200, 305) lands at (190, 236.4) inside the layer.
+  layer.getBoundingClientRect = () => new DOMRect(10, 68.6, 206, 650);
+  await render(null, notes, null, { alwaysShow: true });
+  const positions = notes.map(({ id }) => bubbleFor(id).style);
+  expect(positions.map((style) => parseFloat(style.left))).toEqual([
+    182, 156, 130, 104, 78, 52, 26, 0, 182,
+  ]);
+  for (const style of positions.slice(0, 8))
+    expect(parseFloat(style.top)).toBeCloseTo(230.4);
+  expect(parseFloat(positions[8].top)).toBeCloseTo(256.4);
+});
+
 it("packs coincident bubbles and drops stale timers while moving between them", async () => {
   const layer = pinAt("a", 1);
   pinAt("b", 1, { layer });

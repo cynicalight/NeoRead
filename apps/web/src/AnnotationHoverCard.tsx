@@ -769,6 +769,14 @@ const BUBBLE_STEP = BUBBLE_SIZE + 2;
 const BUBBLE_SURFACES = "[data-annotation-bubble], [data-annotation-preview]";
 type BubblePosition = { left: number; top: number };
 
+// Compare against the same boundaries used to place the next bubble.
+// Subtracting fractional coordinates can round a full step down, trapping a row.
+function overlapsBubble(candidate: number, occupied: number) {
+  return (
+    candidate > occupied - BUBBLE_STEP && candidate < occupied + BUBBLE_STEP
+  );
+}
+
 function bubblePositions(notes: ReturnType<typeof alwaysShown>) {
   const layers = new Map<
     HTMLElement,
@@ -796,7 +804,7 @@ function bubblePositions(notes: ReturnType<typeof alwaysShown>) {
     let top = Math.max(0, (point.y - rect.top) / scale - 6);
     // Try the closest free spot on the line before moving down a row.
     for (;;) {
-      const row = used.filter((p) => Math.abs(p.top - top) < BUBBLE_STEP);
+      const row = used.filter((p) => overlapsBubble(top, p.top));
       const left = [
         preferred,
         ...row.flatMap((p) => [p.left - BUBBLE_STEP, p.left + BUBBLE_STEP]),
@@ -806,7 +814,7 @@ function bubblePositions(notes: ReturnType<typeof alwaysShown>) {
           (x) =>
             x >= 0 &&
             x <= right &&
-            row.every((p) => Math.abs(p.left - x) >= BUBBLE_STEP),
+            row.every((p) => !overlapsBubble(x, p.left)),
         );
       if (left !== undefined) {
         const position = { left, top };
