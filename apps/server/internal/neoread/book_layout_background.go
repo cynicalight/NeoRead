@@ -56,11 +56,26 @@ func (s *Server) interruptBookLayout(id string) {
 	}
 }
 
-// queueBookLayout adds every book PDF without a job, covering import, moves
-// from the paper library and books imported before background parsing.
+// Install after the document columns have migrated. Enqueue in the same
+// transaction as the eligibility change, preserving existing progress and
+// failures. The partial index keeps completed books out of the polling path.
+const bookLayoutQueueSchema = `
+ CREATE INDEX IF NOT EXISTS book_layout_pending ON book_layout_jobs(priority DESC) WHERE status IN ('queued','running');
+ CREATE TRIGGER IF NOT EXISTS book_layout_insert AFTER INSERT ON documents
+ WHEN NEW.type='pdf' AND NEW.library='books' AND NEW.deleted_at='' BEGIN
+   INSERT INTO book_layout_jobs(document_id,status) VALUES(NEW.id,'queued') ON CONFLICT DO NOTHING;
+ END;
+ CREATE TRIGGER IF NOT EXISTS book_layout_update AFTER UPDATE OF type,library,deleted_at ON documents
+ WHEN NEW.type='pdf' AND NEW.library='books' AND NEW.deleted_at='' BEGIN
+   INSERT INTO book_layout_jobs(document_id,status) VALUES(NEW.id,'queued') ON CONFLICT DO NOTHING;
+ END;`
+
+// queueBookLayout repairs missing jobs once per worker start, including
+// books imported before background parsing was available.
 func (s *Store) queueBookLayout() error {
 	_, err := s.DB.Exec(`INSERT OR IGNORE INTO book_layout_jobs(document_id,status)
- SELECT id,'queued' FROM documents WHERE type='pdf' AND library='books' AND deleted_at=''`)
+ SELECT id,'queued' FROM documents WHERE type='pdf' AND library='books' AND deleted_at=''
+ AND NOT EXISTS (SELECT 1 FROM book_layout_jobs WHERE document_id=documents.id)`)
 	return err
 }
 
@@ -95,6 +110,7 @@ func (s *Server) bookLayoutWorker(ctx context.Context) {
 	if _, err := s.Store.DB.Exec("UPDATE book_layout_jobs SET status='queued' WHERE status IN ('running','failed')"); err != nil {
 		s.diagnosticEvent(slog.LevelWarn, "book.layout.recover_failed", "errorCode", errorKind(err))
 	}
+	backfilled := false
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
@@ -103,13 +119,18 @@ func (s *Server) bookLayoutWorker(ctx context.Context) {
 			return
 		case <-tick.C:
 		}
-		if err := s.Store.queueBookLayout(); err != nil {
-			continue
+		if !backfilled {
+			if err := s.Store.queueBookLayout(); err != nil {
+				s.diagnosticEvent(slog.LevelWarn, "book.layout.backfill_failed", "errorCode", errorKind(err))
+				continue
+			}
+			backfilled = true
 		}
 		var documentID string
-		// A requested chapter owns the layout lane until its pages are parsed.
-		err := s.Store.DB.QueryRowContext(ctx, `SELECT j.document_id FROM book_layout_jobs j
- JOIN documents d ON d.id=j.document_id LEFT JOIN document_processing p ON p.document_id=d.id
+		// Keep the pending index outermost even before SQLite has statistics.
+		// Starting from documents scans the entire library on an idle tick.
+		err := s.Store.DB.QueryRowContext(ctx, `SELECT j.document_id FROM book_layout_jobs j INDEXED BY book_layout_pending
+ CROSS JOIN documents d ON d.id=j.document_id LEFT JOIN document_processing p ON p.document_id=d.id
  WHERE j.status IN ('queued','running') AND d.type='pdf' AND d.library='books' AND d.deleted_at=''
  AND COALESCE(json_extract(p.body,'$.retranslating'),0)=0 AND NOT
  (COALESCE(p.phase,'')='learning' AND p.status IN ('queued','running'))

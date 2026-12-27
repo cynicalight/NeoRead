@@ -79,6 +79,9 @@ func (s *Store) migrateOrganization() error {
 			return err
 		}
 	}
+	if _, err = tx.Exec(bookLayoutQueueSchema); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 func validReadingStatus(status string) bool {
