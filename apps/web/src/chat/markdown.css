@@ -210,7 +210,28 @@
   max-width: 100%;
 }
 .markdown-math {
+  position: relative;
   max-width: 100%;
+}
+.markdown-math > .block-actions {
+  opacity: 0;
+  pointer-events: none;
+}
+.markdown-math.display > .block-actions {
+  top: 0;
+  bottom: auto;
+  right: 0;
+}
+.markdown-math:is(:hover, :focus-within) > .block-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+/* Recognized PDF blocks already offer this action beside image copy. */
+:is([data-translation-block], [data-reflow-block])
+  .translation-formula-row
+  .markdown-math
+  > .block-actions {
+  display: none;
 }
 .markdown-link {
   display: inline;

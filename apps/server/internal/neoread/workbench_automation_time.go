@@ -27,11 +27,27 @@ type automationCalendar struct {
 	clock    time.Time
 }
 
+// Intl.DateTimeFormat can return a fixed offset instead of an IANA name.
+func automationLocation(zone string) (*time.Location, error) {
+	if len(zone) == 6 && (zone[0] == '+' || zone[0] == '-') {
+		clock, err := time.Parse(automationTimeLayout, zone[1:])
+		if err != nil {
+			return nil, err
+		}
+		offset := clock.Hour()*3600 + clock.Minute()*60
+		if zone[0] == '-' {
+			offset = -offset
+		}
+		return time.FixedZone(zone, offset), nil
+	}
+	return time.LoadLocation(zone)
+}
+
 func parseAutomationCalendar(rule workbenchAutomationRule) (automationCalendar, error) {
 	if rule.TimeZone == "" || rule.TimeZone == "Local" || len(rule.TimeZone) > 128 {
 		return automationCalendar{}, errors.New("请选择有效的时区")
 	}
-	location, err := time.LoadLocation(rule.TimeZone)
+	location, err := automationLocation(rule.TimeZone)
 	if err != nil {
 		return automationCalendar{}, errors.New("时区无效")
 	}

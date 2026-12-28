@@ -196,7 +196,8 @@
   display: inline;
   margin: 0;
 }
-.translation-body:has(.pdf-footnote-ref) {
+.translation-body:has(.pdf-footnote-ref),
+.translation-body:has(.markdown-math:is(:hover, :focus-within)) {
   content-visibility: visible;
 }
 .pdf-reading .pdf-footnote-ref {
@@ -224,21 +225,64 @@
   outline: 2px solid var(--primary);
   outline-offset: 1px;
 }
-.translation-document section:has(+ .pdf-footnote-panel) {
+.translation-document section:has(+ .pdf-footnote) {
   margin-bottom: 0;
 }
-.pdf-footnote-panel {
+.pdf-footnote {
+  position: relative;
   margin-block: 0.32em 1em;
-  padding-inline: 0.85em;
+  padding-inline-start: 0.85em;
   border-inline-start: 2px solid var(--border);
   font-size: 0.88em;
   overflow-wrap: anywhere;
 }
+.pdf-footnote-panel[data-slot="scroll-area"] {
+  --scroll-fade: 10px;
+  margin-inline-end: 28px;
+}
+.pdf-footnote > .pdf-footnote-toggle {
+  width: 100%;
+  height: max(20px, 1lh);
+  padding: 0 3px 0 0;
+  border: none;
+  justify-content: space-between;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.pdf-footnote > .pdf-footnote-toggle[aria-expanded="true"] {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  width: 22px;
+  justify-content: center;
+  padding: 0;
+}
+.pdf-footnote-toggle > [data-note-preview]::before {
+  content: attr(data-note-preview);
+}
+.pdf-footnote-toggle > svg {
+  color: var(--muted-foreground);
+}
+.pdf-footnote > .pdf-footnote-toggle:hover {
+  background: var(--primary-5);
+}
 .pdf-footnote-panel > [data-slot="scroll-area-viewport"] {
   max-height: 33vh;
 }
+.pdf-footnote-panel:not([data-overflow-y-start], [data-overflow-y-end]) {
+  > [data-slot="scroll-area-viewport"] {
+    mask-image: none;
+  }
+  > [data-slot="scroll-area-edge"] {
+    display: none;
+  }
+}
 .translation-document section.pdf-footnote-text {
   margin-bottom: 0;
+  /* KaTeX script boxes can extend past the line box. Only the laid-out
+     note rows should contribute to the viewport's scroll height. */
+  overflow-y: clip;
 }
 /* Scroll and clip the bubble with the annotated line inside the note. */
 .pdf-footnote-text > .neoread-note-layer {
@@ -261,9 +305,6 @@
   right: 0.85em;
   bottom: 100%;
   z-index: 2;
-}
-.pdf-footnote-text + .pdf-footnote-text {
-  margin-block-start: 0.25em;
 }
 .reflow-sentence[data-paragraph-start]::before,
 .translation-sentence[data-paragraph-start]::before {

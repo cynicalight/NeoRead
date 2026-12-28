@@ -1,6 +1,5 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import {
-  Archive,
   CalendarClock,
   ChevronDown,
   ChevronRight,
@@ -149,7 +148,6 @@ function SessionRow({
               aria-description={
                 [
                   session.automation && t("自动化任务会话"),
-                  session.archived && t("已归档"),
                   [running && t("运行中"), pinned && t("已置顶"), age]
                     .filter(Boolean)
                     .join(" "),
@@ -163,7 +161,6 @@ function SessionRow({
             />
           }
         >
-          {session.archived && <Archive className="size-3.5 shrink-0 text-muted-foreground" aria-label={t("已归档")} />}
           <span className="workbench-session-title min-w-0 truncate">
             {session.title}
           </span>
