@@ -21,6 +21,7 @@
   "缓存读取 {{value}}": "Cache read {{value}}",
   "缓存写入 {{value}}": "Cache write {{value}}",
   "已复制": "Copied",
+  "已复制LaTeX公式。": "Copied",
   "复制消息": "Copy message",
   "复制回答": "Copy answer",
   "记为批注": "Save as note",

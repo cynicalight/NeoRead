@@ -26,7 +26,7 @@ export default function MathFormula({
           if (event.detail > 1 || window.getSelection()?.isCollapsed === false)
             return;
           event.stopPropagation();
-          void copyText(value, t("已复制"));
+          void copyText(value, t("已复制LaTeX公式。"));
         }}
         onKeyDown={(event) => {
           if (event.key !== "Enter" && event.key !== " ") return;
