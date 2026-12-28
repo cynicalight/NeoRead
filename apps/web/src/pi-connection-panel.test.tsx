@@ -7,6 +7,7 @@ import { copyText } from "./chat/clipboard";
 import { openExternalLink } from "./reading-links";
 import { PiConnectionPanel } from "./PiConnectionPanel";
 
+vi.mock("@lobehub/icons", () => import("./provider-icons.test-fixtures"));
 vi.mock("@neoread/api", () => ({
   api: {
     connectPiProvider: vi.fn(),

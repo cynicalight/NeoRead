@@ -3483,6 +3483,10 @@ it("does not look up the AI title if applying it fails", async () => {
       )!
       .click(),
   );
+  expect(api.update).toHaveBeenLastCalledWith("a", {
+    title: "Suggested paper title",
+    metadata: { suggestedTitle: "" },
+  });
   expect(api.lookupMetadata).not.toHaveBeenCalled();
 });
 

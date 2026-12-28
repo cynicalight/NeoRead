@@ -9,6 +9,7 @@ import { useReaderStore } from "./store";
 import type { LocalQuota } from "./useLocalQuota";
 import { readEmptyOCRStatus } from "./ocr-test-fixture";
 
+vi.mock("@lobehub/icons", () => import("./provider-icons.test-fixtures"));
 vi.mock("@neoread/api", () => ({
   api: {
     ocr: () => readEmptyOCRStatus(),
