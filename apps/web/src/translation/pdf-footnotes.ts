@@ -22,7 +22,7 @@ const normalize = (s: string) =>
 const raised =
   /\^\{\d+(?:\s*[,，]\s*\d+)*\}(?:\s*[,，]\s*\^\{\d+\})*|[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:\s*[,，]\s*[⁰¹²³⁴⁵⁶⁷⁸⁹]+)*/gu;
 const marker = new RegExp(
-  `\\$?(?:${raised.source})\\$?|\\d+(?:\\s*[,，]\\s*\\d+)*`,
+  String.raw`\$\^\{\\text\{(\d+(?:\s*[,，]\s*\d+)*)\}\}\$|\$?(?:${raised.source})\$?|\d+(?:\s*[,，]\s*\d+)*`,
   "gu",
 );
 const proseEnd = /(?:[\p{L}]{2,}|[\p{Script=Han}。！？.!?）)])\s*$/u;
@@ -37,7 +37,7 @@ function locate(parts: string[], numbers: string): Marker | undefined {
   let found: Marker | undefined;
   for (const [sentence, text] of parts.entries()) {
     for (const match of text.matchAll(marker)) {
-      const label = match[0].replace(/[$^{}]/g, "");
+      const label = match[1] ?? match[0].replace(/[$^{}]/g, "");
       if (normalize(label) !== numbers) continue;
       const start = match.index,
         end = start + match[0].length;

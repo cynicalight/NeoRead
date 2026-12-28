@@ -229,6 +229,10 @@
   position: relative;
   max-width: 100%;
 }
+.markdown-math[role="button"] {
+  cursor: pointer;
+  user-select: text;
+}
 .markdown-math > .block-actions {
   opacity: 0;
   pointer-events: none;

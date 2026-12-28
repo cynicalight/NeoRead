@@ -38,6 +38,44 @@ it.each([
   },
 );
 
+it("matches complete restored TeX markers before citation rendering", () => {
+  const body = { ...block("body", "Data 5,6."), mathText: "Data^{5,6}." };
+  const source = String.raw`Data$^{\text{5,6}}$.`;
+  const target = String.raw`数据$^{\text{5,6}}$。`;
+  const result = pdfFootnotes(
+    [
+      body,
+      block("a", "5 First", "footnote"),
+      block("b", "6 Second", "footnote"),
+    ],
+    new Map([
+      [
+        "body",
+        {
+          blockId: "body",
+          sourceHash: "hash",
+          status: "complete",
+          sentences: [{ source, target, anchor: body.text }],
+        },
+      ],
+    ]),
+    new Map(),
+    true,
+    true,
+  );
+  const group = result.rows.get("body")?.[0];
+  expect(group?.notes.map((note) => note.id)).toEqual(["a", "b"]);
+  for (const [mark, sentence] of [
+    [group?.source, source],
+    [group?.target, target],
+  ] as const) {
+    expect(mark?.label).toBe("5,6");
+    expect(sentence.slice(mark?.start, mark?.end)).toBe(
+      String.raw`$^{\text{5,6}}$`,
+    );
+  }
+});
+
 it("keeps prose visible and folds only notes-only units without sentence boundaries", () => {
   const blocks = [
     block("body", "First."),

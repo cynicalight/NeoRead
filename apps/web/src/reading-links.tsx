@@ -26,13 +26,46 @@ const citationPattern = /\[(\d+(?:\s*[,，–-]\s*\d+)*)\]/g;
 // Longer spans are more likely years or misreads than citation runs.
 const maxExpandedRange = 20;
 
-// Work on parsed Markdown text nodes so code, links and math stay untouched.
+// PDF translations store raised references as standalone TeX, e.g. ^{\text{8,9}}.
+// A base inside the expression (x^{2}) or a variable exponent is still math.
+function raisedReference(
+  value: string,
+  blockId?: string,
+): PhrasingContent | undefined {
+  const match = /^\^(?:\{(.+)\}|(\d|\*))$/.exec(value.trim());
+  const raw = match?.[1] ?? match?.[2];
+  if (!raw) return;
+  const label = raw
+    .replace(/^\\text\{([^{}]+)\}$/, "$1")
+    .replaceAll("\\,", " ")
+    .replaceAll("\\ddagger", "‡")
+    .replaceAll("\\dagger", "†")
+    .replaceAll("\\ast", "∗")
+    .trim();
+  const numeric = /^\d+(?:\s*[,，–-]\s*\d+)*$/.test(label);
+  if (!numeric && !/^(?:\d+\s*[,，]\s*)*[*∗†‡]+$/.test(label)) return;
+  return {
+    type: "emphasis",
+    data: { hName: "sup" },
+    children: numeric && blockId ? citationList(label, blockId) : [text(label)],
+  };
+}
 export function remarkReadingCitations({ blockId }: { blockId?: string }) {
   return (tree: Root) => {
-    if (!blockId) return;
     visit(tree, (node, index, parent) => {
       if (node.type === "link" || node.type === "linkReference") return SKIP;
-      if (node.type !== "text" || !parent || index === undefined) return;
+      if (!parent || index === undefined) return;
+      if (node.type === "inlineMath") {
+        if (String(node.data?.hProperties?.className).includes("math-display"))
+          return;
+        const before = parent.children[index - 1];
+        if (before?.type === "text" && /(?:\d|\b[a-zA-Z])$/.test(before.value))
+          return;
+        const ref = raisedReference(node.value, blockId);
+        if (ref) parent.children[index] = ref;
+        return SKIP;
+      }
+      if (!blockId || node.type !== "text") return;
       const parts = readingParts(node.value, blockId);
       if (!parts) return;
       // Text only lives in phrasing parents.
