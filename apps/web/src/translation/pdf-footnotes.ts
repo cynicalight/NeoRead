@@ -8,7 +8,6 @@ interface Marker {
   label: string;
 }
 export interface FootnoteGroup {
-  id: string;
   notes: PDFBlock[];
   source?: Marker;
   target?: Marker;
@@ -67,14 +66,17 @@ export function pdfFootnotes(
   previews: ReadonlyMap<string, unknown>,
   reflow: boolean,
   translated: boolean,
+  owners?: ReadonlyMap<string, string>,
 ) {
   const notes = new Map<string, PDFBlock | null>();
   const rows = new Map<string, FootnoteGroup[]>();
-  const hidden = new Map<string, string>();
   const parents = new Map<string, string>();
-  const ids: string[] = [];
+  const ids = new Set<string>();
   for (const b of blocks) {
     if (b.label !== "footnote" && b.label !== "vision_footnote") continue;
+    // A saved translation may combine a note with other blocks. Its owner
+    // renders the complete unit once, even when the owner is ordinary text.
+    ids.add(owners?.get(b.id) ?? b.id);
     const number = /^(?:\^\{(\d+)\}|([⁰¹²³⁴⁵⁶⁷⁸⁹]+)|(\d+)(?=\s|[.、]))/u.exec(
       (b.mathText ?? b.text).trimStart(),
     );
@@ -83,6 +85,7 @@ export function pdfFootnotes(
     notes.set(
       key,
       notes.has(key) ||
+        owners?.has(b.id) ||
         b.image ||
         previews.has(b.id) ||
         translations.get(b.id)?.group
@@ -94,7 +97,13 @@ export function pdfFootnotes(
     const refs: { block: PDFBlock; numbers: string; keys: string[] }[] = [];
     const seen = new Set<string>();
     for (const block of blocks) {
-      if (block.label !== "text" || block.image) continue;
+      if (
+        block.label !== "text" ||
+        block.image ||
+        ids.has(block.id) ||
+        owners?.has(block.id)
+      )
+        continue;
       const text = block.mathText ?? block.text;
       for (const match of text.matchAll(raised)) {
         const numbers = normalize(match[0].replace(/[^\p{N},，]/gu, ""));
@@ -141,16 +150,21 @@ export function pdfFootnotes(
           : undefined;
       if (target && target.sentence !== source.sentence) continue;
       if (!reflow && !target) continue;
-      const id = group[0].id;
       const row = rows.get(block.id) ?? [];
-      row.push({ id, notes: group, source, target });
+      row.push({ notes: group, source, target });
       rows.set(block.id, row);
-      ids.push(id);
-      for (const note of group) {
-        hidden.set(note.id, id);
-        parents.set(note.id, block.id);
-      }
+      for (const note of group) parents.set(note.id, block.id);
     }
   }
-  return { rows, hidden, parents, ids };
+  // A marker changes placement only. Keep unmatched units in reading order.
+  if (!parents.size && !owners?.size)
+    return { rows, parents, ids, ordered: blocks };
+  const ordered: PDFBlock[] = [];
+  for (const block of blocks) {
+    if (owners?.has(block.id) || parents.has(block.id)) continue;
+    ordered.push(block);
+    const groups = rows.get(block.id);
+    if (groups) for (const group of groups) ordered.push(...group.notes);
+  }
+  return { rows, parents, ids, ordered };
 }

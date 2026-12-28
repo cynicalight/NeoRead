@@ -1450,7 +1450,11 @@ it.each(["reflow", "translation"] as const)(
         )
           return new DOMRect(
             0,
-            1200 - pane.scrollTop,
+            1200 -
+              pane.scrollTop -
+              (this.matches(".pdf-footnote-text")
+                ? this.parentElement!.scrollTop
+                : 0),
             600,
             this.matches(".pdf-footnote-text") ? 2000 : 240,
           );
@@ -1474,7 +1478,9 @@ it.each(["reflow", "translation"] as const)(
         mode,
       );
       if (mode === "translation") {
-        expect(host.querySelector(".pdf-footnote-panel")).toBeNull();
+        expect(host.querySelector(".pdf-footnote-text")?.textContent).toContain(
+          "5 Note.",
+        );
         await act(async () =>
           fixture.push!({
             event: "snapshot",
@@ -1598,7 +1604,68 @@ it.each([true, false])(
     }
   },
 );
-it("folds page notes once per group, with independent keyboard and toolbar controls", async () => {
+it("keeps unmatched notes in order and reveals only the requested block", async () => {
+  Element.prototype.getAnimations = () => [];
+  const bounds = { x: 0.1, y: 0.7, width: 0.8, height: 0.05 };
+  const blocks = [
+    "† First. ‡ Second.",
+    "Next paragraph",
+    "Unnumbered.",
+    "5 One.",
+    "5 Another.",
+  ].map((text, i) => ({
+    id: `p1-b${i + 2}`,
+    page: 1,
+    bounds,
+    text,
+    label: i === 1 ? "text" : i === 0 ? "vision_footnote" : "footnote",
+  }));
+  await renderView(defaultTheme, blocks);
+  await click("重排");
+  const toggles = () =>
+    Array.from(
+      host.querySelectorAll<HTMLButtonElement>(".pdf-footnote-toggle"),
+    );
+  expect(
+    Array.from(host.querySelectorAll("[data-reflow-block]"), (e) =>
+      e.getAttribute("data-reflow-block"),
+    ).slice(-5),
+  ).toEqual(blocks.map((b) => b.id));
+  expect(toggles()).toHaveLength(4);
+  expect(host.querySelector(".pdf-footnote-ref")).toBeNull();
+  const first = toggles()[0]!;
+  await act(async () => first.click());
+  expect(first.textContent).toBe("† First. ‡ Second.");
+  expect(host.querySelectorAll(".pdf-footnote-text")).toHaveLength(3);
+  await act(async () => first.click());
+  expect(host.querySelectorAll(".pdf-footnote-text")).toHaveLength(4);
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="收起全部脚注"]')!
+      .click(),
+  );
+  await act(async () =>
+    fixture.ready!.jumpToAnnotation!({
+      type: "pdf",
+      page: 1,
+      reflowPosition: { page: 1, blockId: "p1-b4" },
+    }),
+  );
+  expect(host.querySelector(".pdf-footnote-text")?.textContent).toContain(
+    "Unnumbered.",
+  );
+  expect(host.querySelectorAll(".pdf-footnote-text")).toHaveLength(1);
+  const [hit] = await fixture.ready!.search("Another");
+  await act(async () => fixture.ready!.focusLocation!(hit!.location));
+  expect(
+    Array.from(
+      host.querySelectorAll(".pdf-footnote-text"),
+      (el) => el.textContent,
+    ),
+  ).toEqual(["Unnumbered.", "5 Another."]);
+});
+
+it("folds individual notes under shared markers with keyboard and toolbar controls", async () => {
   Element.prototype.getAnimations = () => [];
   const bounds = { x: 0.1, y: 0.7, width: 0.8, height: 0.05 };
   const blocks = [
@@ -1626,7 +1693,12 @@ it("folds page notes once per group, with independent keyboard and toolbar contr
         sourceHash: "hash",
         status: "complete",
         sentences: i
-          ? [{ source: block.text, target: `注释${block.id}` }]
+          ? [
+              {
+                source: block.text,
+                target: i === 4 ? "译文开头 $x_i$。" : `注释${block.id}`,
+              },
+            ]
           : [
               { source: "Example 5,6.", target: "示例 5,6。" },
               { source: "More 7.", target: "更多 7。" },
@@ -1654,27 +1726,32 @@ it("folds page notes once per group, with independent keyboard and toolbar contr
       await press("展开全部脚注");
     }
     expect(buttons()).toEqual(mode === "重排" ? ["true", "true"] : ["true"]);
-    expect(host.querySelectorAll(".pdf-footnote-panel")).toHaveLength(2);
+    expect(host.querySelectorAll(".pdf-footnote-panel")).toHaveLength(4);
+    const toggle = (id: string) =>
+      host.querySelector<HTMLButtonElement>(
+        `.pdf-footnote[data-footnote="${id}"] .pdf-footnote-toggle`,
+      )!;
     await act(async () => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      toggle("p1-b7").dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
     });
     expect(host.querySelector('[data-translation-block="p1-b7"]')).toBeNull();
     await press("脚注 5,6");
     expect(buttons()).toEqual(mode === "重排" ? ["false", "false"] : ["false"]);
     expect(host.querySelector('[data-translation-block="p1-b5"]')).toBeNull();
-    expect(host.textContent).toContain("注释p1-b8");
+    expect(toggle("p1-b8").getAttribute("aria-expanded")).toBe("true");
     await press("脚注 5,6");
-    expect(host.querySelectorAll(".pdf-footnote-panel")).toHaveLength(1);
-    const panel = host.querySelector(".pdf-footnote-panel")!;
-    expect(
-      Array.from(
-        panel.querySelectorAll("[data-translation-block]"),
-        (el) => el.textContent,
-      ),
-    ).toEqual(["注释p1-b5", "注释p1-b6"]);
-    const noteRows = panel.querySelectorAll<HTMLElement>(".pdf-footnote-text");
+    expect(host.querySelectorAll(".pdf-footnote-panel")).toHaveLength(3);
+    await act(async () => toggle("p1-b5").click());
+    expect(toggle("p1-b5").getAttribute("aria-expanded")).toBe("false");
+    expect(toggle("p1-b6").getAttribute("aria-expanded")).toBe("true");
+    expect(buttons().every((value) => value === "false")).toBe(true);
+    await press("脚注 5,6");
+    const panel = toggle("p1-b6").parentElement!;
+    const noteRows = host.querySelectorAll<HTMLElement>(".pdf-footnote-text");
     await act(async () =>
-      noteRows[0]!.dispatchEvent(
+      noteRows[1]!.dispatchEvent(
         new MouseEvent("pointerover", { bubbles: true }),
       ),
     );
@@ -1695,14 +1772,16 @@ it("folds page notes once per group, with independent keyboard and toolbar contr
     expect(vi.mocked(copyText)).toHaveBeenLastCalledWith(
       expect.stringContaining("注释p1-b6"),
     );
-    const sources = panel.querySelectorAll("[data-reflow-source]");
-    expect(sources).toHaveLength(mode === "重排" ? 2 : 0);
+    const sources = host.querySelectorAll(
+      ".pdf-footnote-text [data-reflow-source]",
+    );
+    expect(sources).toHaveLength(mode === "重排" ? 3 : 0);
     if (mode === "重排") {
       expect(sources[0]?.textContent).toBe("5 Note 5 [12].");
       expect(sources[0]?.querySelector("a")?.textContent).toBe("12");
     }
     await press("脚注 7");
-    expect(host.querySelectorAll(".pdf-footnote-panel")).toHaveLength(2);
+    expect(host.querySelectorAll(".pdf-footnote-panel")).toHaveLength(4);
     await press("脚注 5,6");
     expect(
       host.querySelector(".pdf-footnote-panel [data-translation-block]")
@@ -1711,11 +1790,15 @@ it("folds page notes once per group, with independent keyboard and toolbar contr
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     });
-    expect(host.querySelector(".pdf-footnote-panel")).toBeNull();
+    expect(host.querySelectorAll(".pdf-footnote-panel")).toHaveLength(1);
+    expect(toggle("p1-b8").getAttribute("aria-expanded")).toBe("true");
     await press("展开全部脚注");
-    expect(host.querySelectorAll(".pdf-footnote-panel")).toHaveLength(2);
+    expect(host.querySelectorAll(".pdf-footnote-panel")).toHaveLength(4);
     await press("收起全部脚注");
     expect(host.querySelector(".pdf-footnote-panel")).toBeNull();
+    expect(toggle("p1-b8").textContent).toBe(
+      mode === "重排" ? "8 Note 8 [12]." : "8 译文开头…",
+    );
     await act(async () =>
       fixture.ready!.goTo({
         type: "pdf",
@@ -1763,7 +1846,7 @@ it("folds page notes once per group, with independent keyboard and toolbar contr
       ranges.mockRestore();
       window.getSelection()!.removeAllRanges();
     }
-    await press("脚注 5,6");
+    await act(async () => toggle("p1-b6").click());
   }
 });
 
@@ -3153,7 +3236,10 @@ it("lets an explicit jump supersede the queued source viewport restore", async (
     expect(adapter.goTo).toHaveBeenCalledExactlyOnceWith(target);
     expect(adapter.discardSourceZoom).toHaveBeenCalledOnce();
     expect(adapter.restoreSourceZoom).not.toHaveBeenCalled();
-    expect(events.location).toHaveBeenLastCalledWith(target, expect.any(Number));
+    expect(events.location).toHaveBeenLastCalledWith(
+      target,
+      expect.any(Number),
+    );
   } finally {
     vi.useRealTimers();
   }

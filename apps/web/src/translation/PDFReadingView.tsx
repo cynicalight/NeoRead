@@ -1,7 +1,6 @@
 import { figureTarget } from "../readers/figure-references";
 import { readerLayout, updateReaderLayout } from "../neoread-layout";
 import {
-  Fragment,
   memo,
   useCallback,
   useEffect,
@@ -19,7 +18,14 @@ import {
 } from "react";
 import { useTranslations } from "./useTranslations";
 import { createPortal } from "react-dom";
-import { Crosshair, ListCollapse, ListEnd, Move } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Crosshair,
+  ListCollapse,
+  ListEnd,
+  Move,
+} from "lucide-react";
 import { usePDFMiddleScroll } from "./usePDFMiddleScroll";
 import { ScrollArea } from "@neoread/ui/components/scroll-area";
 import { pdfFootnotes } from "./pdf-footnotes";
@@ -108,6 +114,18 @@ import { t } from "../i18n";
 /** Scroll settling after a pinned jump or click does not move the chapter. */
 const pinHold = 800;
 const noTranslations: TranslationBlock[] = [];
+function footnotePreview(note: PDFBlock, translation?: TranslationBlock) {
+  const text = note.text.trimStart();
+  const first = translation?.sentences[0]?.target.trim();
+  if (!first) return text || note.caption;
+  const math = first.search(/\$[^$]+\$|\\\(|\\\[/);
+  const target =
+    math === 0 ? text : math > 0 ? first.slice(0, math).trimEnd() + "…" : first;
+  // Keep the source marker even when an existing translation omitted it.
+  const marker = /^(?:[\p{N}]+(?=\s|[.、])|[∗*†‡§¶※⁎⁑#]+)/u.exec(text)?.[0];
+  return marker && !target.startsWith(marker) ? `${marker} ${target}` : target;
+}
+
 function focusNoteActions(trigger: HTMLElement) {
   const button = trigger
     .closest(".pdf-footnote-panel")
@@ -392,7 +410,9 @@ export function PDFReadingView({
   );
   useEffect(() => {
     if (!active) return;
-    useFormulaSource.setState({ lookup: (id) => byId.get(id)?.formulaMarkdown });
+    useFormulaSource.setState({
+      lookup: (id) => byId.get(id)?.formulaMarkdown,
+    });
     return () => useFormulaSource.setState({ lookup: undefined });
   }, [active, byId]);
   const selecting = useRef(false),
@@ -441,10 +461,7 @@ export function PDFReadingView({
   const showTranslated = !sourceOnly && !nativeLanguage;
   const { visibleBlocks, notes } = useMemo(() => {
     const rows = blocks.filter(
-      (b) =>
-        !owners.has(b.id) &&
-        !isPDFPageDecoration(b) &&
-        !equationNumbers.pairedIds.has(b.id),
+      (b) => !isPDFPageDecoration(b) && !equationNumbers.pairedIds.has(b.id),
     );
     const notes = pdfFootnotes(
       rows,
@@ -452,11 +469,10 @@ export function PDFReadingView({
       previews,
       reflow,
       showTranslated && mode !== "source",
+      owners,
     );
     return {
-      visibleBlocks: notes.hidden.size
-        ? rows.filter((b) => !notes.hidden.has(b.id))
-        : rows,
+      visibleBlocks: notes.ordered,
       notes,
     };
   }, [
@@ -478,26 +494,32 @@ export function PDFReadingView({
     setNoteDocument(doc.id);
     setNoteChoices(new Map());
   }
-  const toggleNote = useCallback((id: string) => {
-    setNoteChoices((previous) => {
-      const next = new Map(previous);
-      next.delete(id);
-      next.set(id, previous.get(id) === false);
-      return next;
-    });
-  }, []);
+  const setNotesOpen = useCallback(
+    (ids: Iterable<string>, expanded: boolean) => {
+      setNoteChoices((previous) => {
+        const next = new Map(previous);
+        for (const id of ids) {
+          next.delete(id);
+          next.set(id, expanded);
+        }
+        return next;
+      });
+    },
+    [],
+  );
   const openNotes = useMemo(() => {
     const open = new Set(notes.ids);
     for (const [id, expanded] of noteChoices) {
-      // Move explicitly opened groups to the end for Escape priority.
+      // Escape prioritizes the most recently opened note.
       if (open.delete(id) && expanded) open.add(id);
     }
     return open;
   }, [notes.ids, noteChoices]);
-  const allOpen = openNotes.size === notes.ids.length;
+  const allOpen = openNotes.size === notes.ids.size;
+  const showNotes = mode !== "source" || reflow;
   const noteAction = allOpen ? t("收起全部脚注") : t("展开全部脚注");
   useEffect(() => {
-    if (!active || !openNotes.size) return;
+    if (!active || !showNotes || !openNotes.size) return;
     const escape = (event: KeyboardEvent) => {
       if (
         event.key !== "Escape" ||
@@ -518,12 +540,12 @@ export function PDFReadingView({
           : Array.from(openNotes).at(-1);
       if (id) {
         event.preventDefault();
-        toggleNote(id);
+        setNotesOpen([id], false);
       }
     };
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
-  }, [active, openNotes, toggleNote]);
+  }, [active, showNotes, openNotes, setNotesOpen]);
   const searchBlockIds = useMemo(
     () => [
       ...new Set(
@@ -767,11 +789,11 @@ export function PDFReadingView({
     settled.cancel();
     input(mode === "translation" || reflow ? "translation" : "source");
   };
-  // A folded note has no measurable node until its group has mounted.
+  // Explicit navigation reveals only the owning block, even under a shared marker.
   const revealNote = (blockId: string) => {
-    const group = notes.hidden.get(blockId);
-    if (!group || openNotes.has(group)) return;
-    setNoteChoices((previous) => new Map(previous).set(group, true));
+    const id = owners.get(blockId) ?? blockId;
+    if (!showNotes || !notes.ids.has(id) || openNotes.has(id)) return;
+    setNotesOpen([id], true);
     return layoutSettled();
   };
   const go = async (location: DocumentLocation, jump = false) => {
@@ -840,7 +862,12 @@ export function PDFReadingView({
   const focus = async (location: DocumentLocation) => {
     const block = locationBlock(location);
     const request = ++focusRequest.current;
-    if (block && !facade.current?.isNear?.(location)) {
+    const id = block && (owners.get(block.id) ?? block.id);
+    if (
+      block &&
+      ((id && notes.ids.has(id) && !openNotes.has(id)) ||
+        !facade.current?.isNear?.(location))
+    ) {
       await go(location);
       // Reader input while the layout settles supersedes this jump.
       const operation = explicitFocus.current.operation;
@@ -1187,9 +1214,8 @@ export function PDFReadingView({
       }
     }
     if (!changed) return;
-    const group = notes.hidden.get(anchor.blockId);
     const parent =
-      group && !openNotes.has(group) && notes.parents.get(anchor.blockId);
+      !openNotes.has(anchor.blockId) && notes.parents.get(anchor.blockId);
     void followTranslation(
       parent ? { blockId: parent, fraction: 0.5 } : anchor,
     );
@@ -1210,8 +1236,7 @@ export function PDFReadingView({
     void engine.focusSentences?.("", []);
     // Automatic restoration respects a manual collapse. Explicit jumps still reveal the note.
     const saved = reading.current;
-    const group = saved && notes.hidden.get(saved.blockId);
-    if (saved && group && !openNotes.has(group)) {
+    if (saved && !openNotes.has(saved.blockId)) {
       const owner = notes.parents.get(saved.blockId);
       if (owner) reading.current = { ...saved, blockId: owner };
     }
@@ -1673,7 +1698,7 @@ export function PDFReadingView({
           showTranslation={!sourceOnly && !nativeLanguage}
         />
       )}
-      {notes.ids.length > 0 && (
+      {showNotes && notes.ids.size > 0 && (
         <Tooltip>
           <TooltipTrigger
             render={
@@ -1681,16 +1706,7 @@ export function PDFReadingView({
                 variant="ghost"
                 size="icon-sm"
                 aria-label={noteAction}
-                onClick={() =>
-                  setNoteChoices((previous) => {
-                    const next = new Map(previous);
-                    for (const id of notes.ids) {
-                      if (allOpen) next.set(id, false);
-                      else next.delete(id);
-                    }
-                    return next;
-                  })
-                }
+                onClick={() => setNotesOpen(notes.ids, !allOpen)}
               />
             }
           >
@@ -1955,7 +1971,7 @@ export function PDFReadingView({
                 // The paragraph toolbar handles its own presses.
                 if (
                   (event.target as Element).closest(
-                    ".block-actions, .pdf-footnote-ref",
+                    ".block-actions, .pdf-footnote-ref, .pdf-footnote-toggle",
                   )
                 )
                   return;
@@ -2036,14 +2052,19 @@ export function PDFReadingView({
               )}
               {visibleBlocks.map((block) => {
                 const groups = notes.rows.get(block.id);
-                return (
-                  <Fragment key={block.id}>
+                if (!showNotes || !notes.ids.has(block.id))
+                  return (
                     <PDFTranslationRow
+                      key={block.id}
                       footnotes={
                         groups && {
                           groups,
                           open: openNotes,
-                          toggle: toggleNote,
+                          toggle: (members, expanded) =>
+                            setNotesOpen(
+                              members.map((note) => note.id),
+                              expanded,
+                            ),
                         }
                       }
                       block={block}
@@ -2065,99 +2086,122 @@ export function PDFReadingView({
                       tableOriginal={assets.tableOriginal}
                       events={rowEvents}
                     />
-                    {groups?.map(
-                      (group) =>
-                        openNotes.has(group.id) && (
-                          <ScrollArea
-                            key={group.id}
-                            className="pdf-footnote-panel"
-                            viewportProps={{
-                              onScroll: (event) =>
-                                translatedScroll(event.currentTarget),
+                  );
+                const note = block;
+                const expanded = openNotes.has(note.id);
+                const translation = byId.get(note.id);
+                const preview = byId.has(note.id)
+                  ? undefined
+                  : previews.get(note.id);
+                const translated =
+                  showTranslated &&
+                  (preview ||
+                    translation?.status === "failed" ||
+                    (translation?.status === "complete" &&
+                      translation.sentences.length > 0));
+                const source = (
+                  <ReflowSource
+                    block={note}
+                    translation={translation}
+                    onCitation={rowEvents.citation}
+                  />
+                );
+                return (
+                  <div
+                    className="pdf-footnote"
+                    key={note.id}
+                    data-footnote={note.id}
+                  >
+                    <Button
+                      variant="ghost"
+                      className="pdf-footnote-toggle"
+                      aria-expanded={expanded}
+                      aria-label={expanded ? t("收起脚注") : t("展开脚注")}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setNotesOpen([note.id], !expanded);
+                      }}
+                    >
+                      {!expanded && (
+                        <span className="truncate">
+                          {footnotePreview(
+                            note,
+                            !reflow && showTranslated ? translation : undefined,
+                          )}
+                        </span>
+                      )}
+                      {expanded ? <ChevronDown /> : <ChevronRight />}
+                    </Button>
+                    {expanded && (
+                      <ScrollArea
+                        className="pdf-footnote-panel"
+                        viewportProps={{
+                          onScroll: (event) =>
+                            translatedScroll(event.currentTarget),
+                        }}
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        <section
+                          className="pdf-footnote-text"
+                          onPointerEnter={(event) =>
+                            rowEvents.pointer(event, note.id)
+                          }
+                          onPointerMove={(event) =>
+                            rowEvents.pointer(event, note.id)
+                          }
+                          onPointerLeave={rowEvents.leave}
+                          data-reflow-block={reflow ? note.id : undefined}
+                          data-translation-block={reflow ? undefined : note.id}
+                          data-search-hit={searchHits.has(note.id) || undefined}
+                        >
+                          {translated || note.image ? (
+                            <TranslationText
+                              block={note}
+                              preview={preview}
+                              showTranslation={showTranslated}
+                              renderImage={
+                                blockImages &&
+                                ((id, width) => blockImages.url(id, width))
+                              }
+                              imageTheme={imageKey}
+                              onCitation={rowEvents.citation}
+                              source={
+                                reflow ||
+                                (!translation?.sentences.length && !preview)
+                                  ? source
+                                  : undefined
+                              }
+                              markTranslation={reflow}
+                              translation={translation}
+                              documentId={doc.id}
+                              retry={() => void translate(note.id)}
+                              inlineTools={false}
+                            />
+                          ) : (
+                            source
+                          )}
+                          <Button
+                            className="sr-only absolute top-0 left-0 pdf-footnote-actions-trigger"
+                            aria-label={t("脚注操作")}
+                            onFocus={() => hover("translation", note.id)}
+                            onBlur={rowEvents.leave}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              focusNoteActions(event.currentTarget);
                             }}
-                            data-footnote={group.id}
-                            onClick={(event) => event.stopPropagation()}
-                          >
-                            {group.notes.map((note) => {
-                              const translation = byId.get(note.id);
-                              const translated =
-                                showTranslated &&
-                                (translation?.status === "failed" ||
-                                  (translation?.status === "complete" &&
-                                    translation.sentences.length > 0));
-                              const source = (
-                                <ReflowSource
-                                  block={note}
-                                  translation={translation}
-                                  onCitation={rowEvents.citation}
-                                />
-                              );
-                              return (
-                                <section
-                                  key={note.id}
-                                  className="pdf-footnote-text"
-                                  onPointerEnter={(event) =>
-                                    rowEvents.pointer(event, note.id)
-                                  }
-                                  onPointerMove={(event) =>
-                                    rowEvents.pointer(event, note.id)
-                                  }
-                                  onPointerLeave={rowEvents.leave}
-                                  data-reflow-block={
-                                    reflow ? note.id : undefined
-                                  }
-                                  data-translation-block={
-                                    reflow ? undefined : note.id
-                                  }
-                                  data-search-hit={
-                                    searchHits.has(note.id) || undefined
-                                  }
-                                >
-                                  {translated ? (
-                                    <TranslationText
-                                      block={note}
-                                      onCitation={rowEvents.citation}
-                                      source={
-                                        reflow || !translation.sentences.length
-                                          ? source
-                                          : undefined
-                                      }
-                                      markTranslation={reflow}
-                                      translation={translation}
-                                      documentId={doc.id}
-                                      retry={() => void translate(note.id)}
-                                      inlineTools={false}
-                                    />
-                                  ) : (
-                                    source
-                                  )}
-                                  <Button
-                                    className="sr-only absolute top-0 left-0 pdf-footnote-actions-trigger"
-                                    aria-label={t("脚注操作")}
-                                    onFocus={() =>
-                                      hover("translation", note.id)
-                                    }
-                                    onBlur={rowEvents.leave}
-                                    onClick={(event) => {
-                                      event.stopPropagation();
-                                      focusNoteActions(event.currentTarget);
-                                    }}
-                                    onKeyDown={(event) => {
-                                      if (
-                                        event.key === "Tab" &&
-                                        !event.shiftKey &&
-                                        focusNoteActions(event.currentTarget)
-                                      )
-                                        event.preventDefault();
-                                    }}
-                                  />
-                                </section>
-                              );
-                            })}
-                          </ScrollArea>
-                        ),
+                            onKeyDown={(event) => {
+                              if (
+                                event.key === "Tab" &&
+                                !event.shiftKey &&
+                                focusNoteActions(event.currentTarget)
+                              )
+                                event.preventDefault();
+                            }}
+                          />
+                        </section>
+                      </ScrollArea>
                     )}
-                  </Fragment>
+                  </div>
                 );
               })}
             </div>

@@ -202,7 +202,7 @@ function sourceText(
 type Footnotes = {
   groups: FootnoteGroup[];
   open: ReadonlySet<string>;
-  toggle: (id: string) => void;
+  toggle: (notes: PDFBlock[], expanded: boolean) => void;
 };
 
 function renderSentence(
@@ -216,30 +216,33 @@ function renderSentence(
   const markers = footnotes.groups
     .flatMap((group) => {
       const mark = group[side];
-      return mark?.sentence === sentence ? [{ ...mark, id: group.id }] : [];
+      return mark?.sentence === sentence
+        ? [{ ...mark, notes: group.notes }]
+        : [];
     })
     .sort((a, b) => a.start - b.start);
   if (!markers.length) return render(text);
   const content: ReactNode[] = [];
   let offset = 0;
-  for (const { start, end, label, id } of markers) {
+  for (const { start, end, label, notes } of markers) {
+    const expanded = notes.every((note) => footnotes.open.has(note.id));
     content.push(
       <Fragment key={start}>
         {render(text.slice(offset, start))}
         <Button
           variant="ghost"
           className="pdf-footnote-ref"
-          data-footnote={id}
+          data-footnote={notes.find((note) => footnotes.open.has(note.id))?.id}
           data-footnote-marker={text.slice(start, end)}
           aria-label={t("脚注 {{number}}", { number: label })}
-          aria-expanded={footnotes.open.has(id)}
+          aria-expanded={expanded}
           onKeyDown={(event) => {
             if (event.key === "Enter" || event.key === " ")
               event.stopPropagation();
           }}
           onClick={(event) => {
             event.stopPropagation();
-            footnotes.toggle(id);
+            footnotes.toggle(notes, !expanded);
           }}
         >
           {label}

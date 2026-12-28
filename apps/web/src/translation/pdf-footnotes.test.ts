@@ -32,10 +32,34 @@ it.each([
       true,
       false,
     );
-    expect([...result.hidden.keys()]).toEqual([]);
+    expect([...result.parents.keys()]).toEqual([]);
+    expect([...result.ids]).toEqual(["note"]);
+    expect(result.ordered.map((b) => b.id)).toEqual(["body", "note"]);
   },
 );
 
+it("folds each saved translation unit once even when its first block is prose", () => {
+  const blocks = [
+    block("body", "First."),
+    block("a", "† Note", "vision_footnote"),
+    block("b", "Second", "footnote"),
+    block("c", "Continued", "footnote"),
+  ];
+  const result = pdfFootnotes(
+    blocks,
+    new Map(),
+    new Map(),
+    false,
+    true,
+    new Map([
+      ["a", "body"],
+      ["c", "b"],
+    ]),
+  );
+  expect([...result.ids]).toEqual(["body", "b"]);
+  expect(result.ordered.map((b) => b.id)).toEqual(["body", "b"]);
+  expect(result.rows.size).toBe(0);
+});
 it("requires a unique note on the same page and preserves an incomplete group", () => {
   const body = { ...block("body", "Data 5,6."), mathText: "Data^{5},^{6}." };
   const five = block("five", "5 Explanation", "footnote");
@@ -51,7 +75,7 @@ it("requires a unique note on the same page and preserves an incomplete group", 
         new Map(),
         true,
         false,
-      ).hidden.keys(),
+      ).parents.keys(),
     ]).toEqual([]);
   }
   expect([
@@ -61,6 +85,6 @@ it("requires a unique note on the same page and preserves an incomplete group", 
       new Map(),
       true,
       false,
-    ).hidden.keys(),
+    ).parents.keys(),
   ]).toEqual(["five", "six"]);
 });
