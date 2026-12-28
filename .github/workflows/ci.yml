@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [shared, workbench]
+        suite: [shared, export, workbench]
     env:
       # The Linux tests only need the CPU provider bundled with the package.
       ONNXRUNTIME_NODE_INSTALL: skip
@@ -43,7 +43,10 @@ jobs:
         run: pnpm build:agent
       - name: Test shared and macOS code
         if: matrix.suite == 'shared'
-        run: pnpm exec vitest run --exclude "apps/desktop/main/windows-proxy*.test.ts" --exclude "apps/web/src/workbench/LiveWorkbench.test.tsx"
+        run: pnpm exec vitest run --exclude "apps/desktop/main/windows-proxy*.test.ts" --exclude "apps/web/src/workbench/LiveWorkbench.test.tsx" --exclude "apps/web/src/workspace-export.test.tsx"
+      - name: Test workspace exports in isolation
+        if: matrix.suite == 'export'
+        run: pnpm exec vitest run apps/web/src/workspace-export.test.tsx --maxWorkers=1
       - name: Test Workbench interactions in isolation
         if: matrix.suite == 'workbench'
         run: pnpm exec vitest run apps/web/src/workbench/LiveWorkbench.test.tsx --maxWorkers=1 --testTimeout=45000
