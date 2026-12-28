@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import "katex/dist/katex.min.css";
 import { renderTeX } from "./tex-render";
+import { CopyLatexButton } from "../CopyButton";
 export default function MathFormula({
   value,
   display,
@@ -14,7 +15,11 @@ export default function MathFormula({
     <span
       className={rendered.display ? "markdown-math display" : "markdown-math"}
       data-tex={value}
-      dangerouslySetInnerHTML={{ __html: rendered.html }}
-    />
+    >
+      <span dangerouslySetInnerHTML={{ __html: rendered.html }} />
+      <span className="block-actions">
+        <CopyLatexButton tex={value} />
+      </span>
+    </span>
   );
 }

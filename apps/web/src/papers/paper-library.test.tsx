@@ -1213,6 +1213,79 @@ it("closes the detail panel when pressing empty library space", async () => {
   expect(host.querySelector(".paper-detail")).toBeNull();
 });
 
+it.each([924, 564])(
+  "refits a saved %ipx title after returning from trash and toggling details",
+  async (title) => {
+    const observers = new Map<Element, () => void>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class extends ResizeObserver {
+        private table?: Element;
+        constructor(private notify: () => void) {
+          super(notify);
+        }
+        observe(node: Element) {
+          if (!node.matches(".paper-table")) return;
+          this.table = node;
+          observers.set(node, this.notify);
+        }
+        disconnect() {
+          if (this.table) observers.delete(this.table);
+        }
+      },
+    );
+    let space = 1000;
+    const width = vi
+      .spyOn(Element.prototype, "clientWidth", "get")
+      .mockImplementation(function (this: Element) {
+        return this.matches(".paper-table") && this.isConnected ? space : 0;
+      });
+    const table = () => host.querySelector<HTMLElement>(".paper-table")!;
+    const expectFit = () => {
+      const cells = table().querySelectorAll<HTMLElement>("th[data-column]");
+      const used = [...cells].reduce(
+        (sum, cell) => sum + parseFloat(cell.style.width),
+        0,
+      );
+      // Two rounded columns and the trailing 32px menu should fill the list.
+      expect.soft(used + 32).toBeLessThanOrEqual(space);
+      expect.soft(used + 32).toBeGreaterThanOrEqual(space - 1);
+    };
+    try {
+      const columnWidths = { title, authors: 144 };
+      await act(async () =>
+        useReaderStore.setState({
+          libraryPreferences: {
+            papers: { columns: ["authors"], columnWidths },
+          },
+        }),
+      );
+      const previous = table();
+      expectFit();
+      await act(async () => navButton("回收站").click());
+      expect.soft(observers.has(previous)).toBe(false);
+      space = 1100;
+      await act(async () => navButton("全部论文").click());
+      expectFit(); // The replacement must be measured before its first resize.
+      space = 0;
+      await act(async () => observers.get(table())?.());
+      space = 1100;
+      expectFit(); // A hidden table retains its last usable width.
+      for (const next of [740, 1100, 740, 1100]) {
+        await act(async () => row(docs[0]!.title).click());
+        expect(!!host.querySelector(".paper-detail")).toBe(next === 740);
+        space = next;
+        await act(async () => observers.get(table())?.());
+        expectFit();
+      }
+      expect(prefs().columnWidths).toEqual({ title, authors: 144 });
+      expect(api.saveLibraryPreferences).not.toHaveBeenCalled();
+    } finally {
+      width.mockRestore();
+    }
+  },
+);
+
 it("drags the detail panel edge and saves the width once released", async () => {
   const rects = fakeWidths({ detail: 360 });
   await act(async () => usePaperUI.setState({ selectedId: "a" }));

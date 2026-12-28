@@ -1565,7 +1565,9 @@ export function Workspace({
       if (block.image)
         void copyImage(
           blockImageURL(doc.id, block.id, block.image),
-          (block.caption || block.text).trim(),
+          block.label === "display_formula" || block.label === "inline_formula"
+            ? ""
+            : (block.caption || block.text).trim(),
         );
       else void copyText(block.text.trim());
       return;

@@ -196,7 +196,8 @@
   display: inline;
   margin: 0;
 }
-.translation-body:has(.pdf-footnote-ref) {
+.translation-body:has(.pdf-footnote-ref),
+.translation-body:has(.markdown-math:is(:hover, :focus-within)) {
   content-visibility: visible;
 }
 .pdf-reading .pdf-footnote-ref {

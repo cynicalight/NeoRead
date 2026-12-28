@@ -56,7 +56,7 @@ import { animatePDFScroll } from "../readers/pdf-scroll";
 import { layoutSettled } from "../motion";
 import { TranslationPanes } from "./TranslationPanes";
 import { useSettledSourceFollow } from "./useSettledSourceFollow";
-import { formulaNumbers } from "./formulaNumbers";
+import { formulaNumbers, useFormulaSource } from "./formulaNumbers";
 import {
   ReflowSource,
   showsOriginal,
@@ -390,6 +390,11 @@ export function PDFReadingView({
     () => new Map(translations.map((t) => [t.blockId, t])),
     [translations],
   );
+  useEffect(() => {
+    if (!active) return;
+    useFormulaSource.setState({ lookup: (id) => byId.get(id)?.formulaMarkdown });
+    return () => useFormulaSource.setState({ lookup: undefined });
+  }, [active, byId]);
   const selecting = useRef(false),
     selection = useRef<ReaderSelection | null>(null),
     scrollFrame = useRef(0);
