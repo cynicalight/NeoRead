@@ -242,7 +242,13 @@ func composeRows(blocks []PDFBlock, saved map[string]TranslationBlock, translate
 	return out
 }
 
-func (s *Server) retryFailedTranslations(documentID string) error {
+func (s *Server) retryFailedTranslations(d Document, p Processing) error {
+	// A layout-only retry must leave the published translation errors intact.
+	// Explicit retranslation clears the page limit when the restart is queued.
+	if p.Reparsing && (d.Library == "books" || d.Type == "epub" || (p.AutoTranslateMaxPages != nil && *p.AutoTranslateMaxPages == 0)) {
+		return nil
+	}
+	documentID := d.ID
 	m, err := s.readTranslationSource(documentID)
 	if err != nil {
 		return nil

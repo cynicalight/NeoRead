@@ -148,7 +148,7 @@ func (s *Server) setAssistance(w http.ResponseWriter, r *http.Request) {
 			p.PagesDone = 0
 			p.Translating = nil
 		}
-		if e = s.retryFailedTranslations(d.ID); e != nil {
+		if e = s.retryFailedTranslations(d, p); e != nil {
 			fail(w, 500, "无法恢复译文")
 			return
 		}
