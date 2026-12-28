@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ChatStreamEvent } from "@neoread/api";
 import { AssistantPanel } from "./AssistantPanel";
 import { ChatSession } from "./chat-session";
-import { SideChatDrawer } from "./SideChatDrawer";
+import { buildSideChatHistory, SideChatDrawer } from "./SideChatDrawer";
 
 const mocks = vi.hoisted(() => ({
   sideChat: vi.fn(),
@@ -326,4 +326,122 @@ it("seeds side-chat with initialQuote, sends default explanation prompt, and tri
     "> RoPE\n\n请结合当前上下文，简明解释这段内容。",
   );
   expect(host.querySelector("[data-side-chat-quote]")).toBeNull();
+});
+
+it("forwards tool library resources across turns and trims multi-byte history within the UTF-8 byte budget", () => {
+  const r1 = {
+    id: "R1",
+    kind: "document" as const,
+    documentId: "doc-a",
+    title: "Paper A",
+  };
+  const r2 = {
+    id: "R2",
+    kind: "document" as const,
+    documentId: "doc-b",
+    title: "Paper B",
+  };
+  // Each 3000-char Chinese answer is 9000 UTF-8 bytes; 3 pairs exceed a 20,000-byte budget.
+  const longZh = "测".repeat(3000);
+  const messages = [
+    { role: "user" as const, content: "第一轮" },
+    {
+      role: "assistant" as const,
+      content: longZh,
+      status: "completed" as const,
+      tools: [
+        {
+          id: "t1",
+          kind: "tool" as const,
+          tool: "library_read",
+          title: "读取",
+          startedAt: "2026-12-28T00:00:00Z",
+          status: "completed" as const,
+          resources: [r1],
+        },
+      ],
+    },
+    { role: "user" as const, content: "第二轮" },
+    {
+      role: "assistant" as const,
+      content: longZh,
+      status: "completed" as const,
+      tools: [
+        {
+          id: "t2",
+          kind: "tool" as const,
+          tool: "library_read",
+          title: "读取",
+          startedAt: "2026-12-28T00:00:01Z",
+          status: "completed" as const,
+          resources: [r2],
+        },
+      ],
+    },
+    { role: "user" as const, content: "第三轮" },
+    {
+      role: "assistant" as const,
+      content: longZh,
+      status: "completed" as const,
+    },
+  ];
+
+  const trimmed = buildSideChatHistory(messages, 20_000);
+  // Keeps only the newest 2 pairs (4 messages) within 20,000 bytes, preserving R1 from dropped turn 1.
+  expect(trimmed).toHaveLength(4);
+  expect(trimmed[0]).toEqual({ role: "user", content: "第二轮" });
+  expect(trimmed[1]).toEqual({
+    role: "assistant",
+    content: longZh,
+    resources: [r1, r2],
+  });
+  expect(trimmed[2]).toEqual({ role: "user", content: "第三轮" });
+  expect(trimmed[3]).toEqual({ role: "assistant", content: longZh });
+
+  const totalBytes = trimmed.reduce(
+    (sum, turn) =>
+      sum +
+      new TextEncoder().encode(turn.content).length +
+      (turn.resources
+        ? new TextEncoder().encode(JSON.stringify(turn.resources)).length
+        : 0),
+    0,
+  );
+  expect(totalBytes).toBeLessThanOrEqual(20_000);
+
+  // Even a single oversized pair trims cleanly instead of exceeding the server's byte budget.
+  const singleOversized = buildSideChatHistory(
+    [
+      { role: "user", content: "问".repeat(500) },
+      {
+        role: "assistant",
+        content: "答".repeat(5000),
+        status: "completed",
+        tools: [
+          {
+            id: "t3",
+            kind: "tool",
+            tool: "library_read",
+            title: "读取",
+            startedAt: "2026-12-28T00:00:02Z",
+            status: "completed",
+            resources: [r1],
+          },
+        ],
+      },
+    ],
+    2000,
+  );
+  expect(singleOversized).toHaveLength(2);
+  expect(singleOversized[1]?.resources).toEqual([r1]);
+  const singleBytes = singleOversized.reduce(
+    (sum, turn) =>
+      sum +
+      new TextEncoder().encode(turn.content).length +
+      (turn.resources
+        ? new TextEncoder().encode(JSON.stringify(turn.resources)).length
+        : 0),
+    0,
+  );
+  expect(singleBytes).toBeLessThanOrEqual(2000);
 });

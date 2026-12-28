@@ -1,6 +1,7 @@
 package neoread
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -137,5 +138,170 @@ func TestSideChatInheritsMainContextAndSupportsMultiTurnWithoutPersisting(t *tes
 	missingRec := request(t, s, http.MethodPost, "/api/chat-sessions/missing-id/side-chat", strings.NewReader(`{"provider":"api","prompt":"hi"}`))
 	if missingRec.Code != http.StatusNotFound {
 		t.Fatalf("missing session status=%d, want 404", missingRec.Code)
+	}
+}
+
+func TestSideChatBlocksLibraryImportAndPreservesResourceNumbers(t *testing.T) {
+	piTestRuntime(t)
+	s, _ := prepareConversationFixture(t)
+	docs, err := s.Store.Documents()
+	if err != nil || len(docs) == 0 {
+		t.Fatalf("expected fixture document: %v", err)
+	}
+	doc := docs[0]
+	workspace := registerWorkspaceTest(t, s, t.TempDir())
+	session := createWorkspaceSessionTest(t, s, workspaceGlobalChatsPath, workspace.ID)
+
+	// Enable tool calling so no-focus side-chat registers its full allowed tool list.
+	var mu sync.Mutex
+	var seenToolNames []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			respond(w, http.StatusOK, map[string]any{"data": []any{map[string]string{"id": "test"}}})
+			return
+		}
+		var payload struct {
+			Tools []struct {
+				Function struct {
+					Name string `json:"name"`
+				} `json:"function"`
+			} `json:"tools"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Error(err)
+			return
+		}
+		mu.Lock()
+		for _, tool := range payload.Tools {
+			seenToolNames = append(seenToolNames, tool.Function.Name)
+		}
+		mu.Unlock()
+		writeConversationReply(w, "只读回答。", "")
+	}))
+	defer upstream.Close()
+	const model = "test"
+	cfg := AIConfig{
+		Primary:   "api",
+		API:       APIConnection{URL: upstream.URL + "/v1", Key: "sk-test"},
+		Models:    map[string]string{"api": model},
+		APIModels: []string{model},
+	}
+	passModels(&cfg, map[string]bool{model: false})
+	capKey := apiCapabilityKey(model)
+	cap := cfg.Capabilities[capKey]
+	cap.Tools, cap.ToolSchemaVersion = "passed", documentToolSchemaVersion
+	cfg.Capabilities[capKey] = cap
+	if err := s.writeAIConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	// Turn with prior side-chat resource R1; verify library_import / library_import_paper are NOT offered.
+	rec := request(t, s, http.MethodPost, "/api/chat-sessions/"+session.ID+"/side-chat", strings.NewReader(jsonText(map[string]any{
+		"provider": "api",
+		"prompt":   "帮我查下资料",
+		"history": []map[string]any{
+			{"role": "user", "content": "先读第一篇"},
+			{
+				"role":    "assistant",
+				"content": "已读 [R1]",
+				"resources": []LibraryResource{
+					{ID: "R1", Kind: "document", DocumentID: doc.ID, Title: doc.Title},
+				},
+			},
+		},
+	})))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "event: done") {
+		t.Fatalf("unexpected side-chat response: %d %s", rec.Code, rec.Body.String())
+	}
+
+	mu.Lock()
+	tools := append([]string(nil), seenToolNames...)
+	mu.Unlock()
+	if len(tools) == 0 {
+		t.Fatal("expected read-only library tools to be registered for tool-capable model")
+	}
+	for _, name := range tools {
+		if name == "library_import" || name == "library_import_paper" || name == libraryFolderPlanTool.Name || name == libraryDeletionPlanTool.Name || name == workbenchArtifactToolName {
+			t.Fatalf("ephemeral side-chat must not expose mutating tool %q (all=%v)", name, tools)
+		}
+	}
+
+	// Execution-time guard: ephemeral chat rejects library_import_paper and library_import directly.
+	ephemeralChat := &chatInput{server: s, SessionID: session.ID, Ephemeral: true}
+	if ephemeralChat.allowsLibraryImport("library_import_paper") || ephemeralChat.allowsLibraryImport("library_import") {
+		t.Fatal("allowsLibraryImport must return false for ephemeral side-chat")
+	}
+	for _, toolName := range []string{"library_import_paper", "library_import"} {
+		if _, err := ephemeralChat.runLibraryTool(context.Background(), toolName, json.RawMessage(`{"ref":"https://example.invalid/paper.pdf"}`), &libraryToolReport{}); err == nil {
+			t.Fatalf("expected ephemeral side-chat to reject %s execution", toolName)
+		}
+	}
+
+	// Cross-turn resource numbering: replayed turn resources keep R1 and allocate R2 to a new resource.
+	r1 := LibraryResource{ID: "R1", Kind: "document", DocumentID: doc.ID, Title: doc.Title}
+	r2 := LibraryResource{Kind: "document", DocumentID: "doc-other", Title: "Other Paper"}
+	replayChat := &chatInput{
+		SessionID: session.ID,
+		Ephemeral: true,
+		History: []Message{
+			{ID: "side-1", Role: "user", Content: "q1"},
+			{ID: "side-2", Role: "assistant", Content: "a1 [R1]", Tools: []ToolActivity{{Resources: []LibraryResource{r1}}}},
+		},
+	}
+	assigned := replayChat.registerLibraryResources([]LibraryResource{
+		{Kind: "document", DocumentID: doc.ID, Title: doc.Title},
+		r2,
+	})
+	if len(assigned) != 2 || assigned[0].ID != "R1" || assigned[1].ID != "R2" {
+		t.Fatalf("expected [R1, R2] across side-chat turns, got %+v", assigned)
+	}
+
+	// Validation: resources on a user turn or with invalid ID must return 400.
+	badUserRes := request(t, s, http.MethodPost, "/api/chat-sessions/"+session.ID+"/side-chat", strings.NewReader(jsonText(map[string]any{
+		"provider": "api",
+		"prompt":   "hi",
+		"history": []map[string]any{
+			{"role": "user", "content": "q", "resources": []LibraryResource{r1}},
+		},
+	})))
+	if badUserRes.Code != http.StatusBadRequest {
+		t.Fatalf("user-turn resources status=%d, want 400", badUserRes.Code)
+	}
+	badIDRes := request(t, s, http.MethodPost, "/api/chat-sessions/"+session.ID+"/side-chat", strings.NewReader(jsonText(map[string]any{
+		"provider": "api",
+		"prompt":   "hi",
+		"history": []map[string]any{
+			{"role": "user", "content": "q"},
+			{"role": "assistant", "content": "a", "resources": []LibraryResource{{ID: "bad", Kind: "document", DocumentID: doc.ID}}},
+		},
+	})))
+	if badIDRes.Code != http.StatusBadRequest {
+		t.Fatalf("invalid resource id status=%d, want 400", badIDRes.Code)
+	}
+
+	// Degraded focus: when a session's origin document was moved to Trash, omitting focusedDocumentId
+	// succeeds (global context), while passing it explicitly returns 404.
+	docSessRec := request(t, s, http.MethodPost, "/api/documents/"+doc.ID+"/chat-sessions", strings.NewReader(`{"provider":"api"}`))
+	if docSessRec.Code != http.StatusCreated {
+		t.Fatalf("create doc session status=%d: %s", docSessRec.Code, docSessRec.Body.String())
+	}
+	docSession := decodeBody[ChatSession](t, docSessRec.Body.Bytes())
+	if _, err := s.Store.DB.Exec(`UPDATE documents SET deleted_at='2026-12-28T00:00:00Z' WHERE id=?`, doc.ID); err != nil {
+		t.Fatal(err)
+	}
+	degraded := request(t, s, http.MethodPost, "/api/chat-sessions/"+docSession.ID+"/side-chat", strings.NewReader(jsonText(map[string]any{
+		"provider": "api",
+		"prompt":   "来源文档被删后还能继续问吗？",
+	})))
+	if degraded.Code != http.StatusOK || !strings.Contains(degraded.Body.String(), "event: done") {
+		t.Fatalf("omitting focusedDocumentId on trashed-origin session should degrade cleanly, got %d %s", degraded.Code, degraded.Body.String())
+	}
+	explicitTrashed := request(t, s, http.MethodPost, "/api/chat-sessions/"+docSession.ID+"/side-chat", strings.NewReader(jsonText(map[string]any{
+		"provider":          "api",
+		"prompt":            "显式传入已删文档",
+		"focusedDocumentId": doc.ID,
+	})))
+	if explicitTrashed.Code != http.StatusNotFound {
+		t.Fatalf("explicit trashed focusedDocumentId status=%d, want 404", explicitTrashed.Code)
 	}
 }

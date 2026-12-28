@@ -1534,7 +1534,11 @@ export async function watchChatRun(
   await consumeChatStream(response.body, signal, emit);
 }
 
-export type SideChatTurn = { role: "user" | "assistant"; content: string };
+export type SideChatTurn = {
+  role: "user" | "assistant";
+  content: string;
+  resources?: LibraryResourceRef[];
+};
 
 export interface SideChatInput {
   provider: string;

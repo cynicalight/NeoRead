@@ -7636,7 +7636,14 @@
                         "required": ["role", "content"],
                         "properties": {
                           "role": { "type": "string", "enum": ["user", "assistant"] },
-                          "content": { "type": "string" }
+                          "content": { "type": "string" },
+                          "resources": {
+                            "type": "array",
+                            "maxItems": 200,
+                            "items": {
+                              "$ref": "#/components/schemas/LibraryResourceRef"
+                            }
+                          }
                         }
                       }
                     }

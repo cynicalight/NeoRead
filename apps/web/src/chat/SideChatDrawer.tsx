@@ -24,6 +24,7 @@ import {
 } from "@neoread/api";
 import type {
   DocumentLocation,
+  LibraryResourceRef,
   ToolActivity,
   WebSearchConfig,
 } from "@neoread/core";
@@ -52,6 +53,48 @@ const MessageMarkdown = lazy(() =>
 );
 
 const MAX_HISTORY_TURNS = 40;
+// Stay safely under the server's 256,000-byte chatContextBytes limit so long
+// multi-byte side-chat threads trim cleanly instead of looping on HTTP 413.
+const MAX_HISTORY_BYTES = 248_000;
+const MAX_TURN_RESOURCES = 200;
+const utf8Encoder = new TextEncoder();
+
+const utf8Bytes = (text: string) => utf8Encoder.encode(text).length;
+
+function truncateUtf8(text: string, maxBytes: number): string {
+  if (maxBytes <= 0) return "";
+  if (utf8Bytes(text) <= maxBytes) return text;
+  const suffix = "…";
+  const suffixBytes = utf8Bytes(suffix);
+  const limit = maxBytes - suffixBytes;
+  if (limit <= 0) return "";
+  let out = "";
+  let used = 0;
+  for (const ch of text) {
+    const size = utf8Bytes(ch);
+    if (used + size > limit) break;
+    out += ch;
+    used += size;
+  }
+  return out.trimEnd() ? `${out.trimEnd()}${suffix}` : "";
+}
+
+function collectTurnResources(
+  tools: ToolActivity[] | undefined,
+): LibraryResourceRef[] {
+  if (!tools?.length) return [];
+  const resources: LibraryResourceRef[] = [];
+  const seen = new Set<string>();
+  for (const tool of tools) {
+    for (const resource of tool.resources ?? []) {
+      if (!resource.id || seen.has(resource.id)) continue;
+      seen.add(resource.id);
+      resources.push(resource);
+      if (resources.length >= MAX_TURN_RESOURCES) return resources;
+    }
+  }
+  return resources;
+}
 
 type SideChatMessage = {
   id: string;
@@ -92,27 +135,123 @@ function failRunningTools(
   );
 }
 
-/** Collect completed user/assistant pairs only, keeping provider turn alternation valid. */
-function buildHistory(messages: readonly SideChatMessage[]): SideChatTurn[] {
-  const history: SideChatTurn[] = [];
+/** Collect completed user/assistant pairs only, keeping provider turn alternation, resource numbering, and byte budget valid. */
+export function buildSideChatHistory(
+  messages: readonly Pick<SideChatMessage, "role" | "content" | "status" | "tools">[],
+  maxBytes = MAX_HISTORY_BYTES,
+): SideChatTurn[] {
+  type CompletedPair = {
+    userContent: string;
+    assistantContent: string;
+    resources: LibraryResourceRef[];
+  };
+  const pairs: CompletedPair[] = [];
   for (let i = 0; i + 1 < messages.length; i += 2) {
     const user = messages[i];
     const assistant = messages[i + 1];
+    const userContent = user?.content.trim() ?? "";
+    const assistantContent = assistant?.content.trim() ?? "";
     if (
       user?.role === "user" &&
       assistant?.role === "assistant" &&
       assistant.status === "completed" &&
-      assistant.content.trim()
+      userContent &&
+      assistantContent
     ) {
-      history.push(
-        { role: "user", content: user.content },
-        { role: "assistant", content: assistant.content },
-      );
+      pairs.push({
+        userContent,
+        assistantContent,
+        resources: collectTurnResources(assistant.tools),
+      });
     }
   }
-  if (history.length <= MAX_HISTORY_TURNS) return history;
-  // Keep an even number of trailing entries so history always starts on a user turn.
-  return history.slice(-(MAX_HISTORY_TURNS - (MAX_HISTORY_TURNS % 2)));
+  if (!pairs.length) return [];
+
+  const maxPairs = Math.floor(MAX_HISTORY_TURNS / 2);
+  const kept: CompletedPair[] = [];
+  let usedBytes = 0;
+  let splitIndex = pairs.length;
+  for (let i = pairs.length - 1; i >= 0 && kept.length < maxPairs; i--) {
+    const pair = pairs[i];
+    const resBytes = pair.resources.length
+      ? utf8Bytes(JSON.stringify(pair.resources))
+      : 0;
+    const pairBytes =
+      utf8Bytes(pair.userContent) + utf8Bytes(pair.assistantContent) + resBytes;
+    if (usedBytes + pairBytes > maxBytes) break;
+    kept.unshift({ ...pair, resources: pair.resources.slice() });
+    usedBytes += pairBytes;
+    splitIndex = i;
+  }
+
+  // Fallback when even the latest single pair alone exceeds the byte budget:
+  // trim it to fit instead of failing every subsequent turn with HTTP 413.
+  if (!kept.length) {
+    const latest = pairs[pairs.length - 1];
+    const candidateResources: LibraryResourceRef[] = [];
+    const resourceBudget = Math.floor(maxBytes / 4);
+    for (const resource of latest.resources) {
+      const next = [...candidateResources, resource];
+      if (utf8Bytes(JSON.stringify(next)) > resourceBudget) break;
+      candidateResources.push(resource);
+    }
+    const candidateResBytes = candidateResources.length
+      ? utf8Bytes(JSON.stringify(candidateResources))
+      : 0;
+    const textBudget = maxBytes - candidateResBytes;
+    const userBudget = Math.floor(textBudget / 3);
+    const userContent = truncateUtf8(latest.userContent, userBudget);
+    const remaining = textBudget - utf8Bytes(userContent);
+    const assistantContent = truncateUtf8(latest.assistantContent, remaining);
+    if (!userContent || !assistantContent) return [];
+    usedBytes =
+      utf8Bytes(userContent) + utf8Bytes(assistantContent) + candidateResBytes;
+    kept.push({ userContent, assistantContent, resources: candidateResources });
+    splitIndex = pairs.length - 1;
+  }
+
+  // Preserve earlier library resource IDs (R1, R2, ...) from dropped pairs so
+  // subsequent turns never overwrite citation IDs still visible in the drawer.
+  if (splitIndex > 0) {
+    const first = kept[0];
+    const seen = new Set<string>();
+    for (const pair of kept) {
+      for (const res of pair.resources) seen.add(res.id);
+    }
+    const baseResBytes = first.resources.length
+      ? utf8Bytes(JSON.stringify(first.resources))
+      : 0;
+    const carried: LibraryResourceRef[] = [];
+    for (let i = 0; i < splitIndex; i++) {
+      for (const res of pairs[i].resources) {
+        if (seen.has(res.id)) continue;
+        if (carried.length + first.resources.length >= MAX_TURN_RESOURCES) break;
+        const merged = [...carried, ...first.resources, res];
+        const delta = utf8Bytes(JSON.stringify(merged)) - baseResBytes;
+        if (usedBytes + delta > maxBytes) continue;
+        seen.add(res.id);
+        carried.push(res);
+      }
+    }
+    if (carried.length) {
+      first.resources = [...carried, ...first.resources];
+    }
+  }
+
+  const history: SideChatTurn[] = [];
+  for (const pair of kept) {
+    history.push(
+      { role: "user", content: pair.userContent },
+      pair.resources.length
+        ? {
+            role: "assistant",
+            content: pair.assistantContent,
+            resources: pair.resources,
+          }
+        : { role: "assistant", content: pair.assistantContent },
+    );
+  }
+  return history;
 }
 
 type SideChatDrawerProps = {
@@ -216,7 +355,7 @@ function SideChatDrawerBody({
       question,
       attachedQuote || undefined,
     );
-    const history = buildHistory(messages);
+    const history = buildSideChatHistory(messages);
     const serial = ++runSerialRef.current;
     abortRef.current?.abort();
     const controller = new AbortController();

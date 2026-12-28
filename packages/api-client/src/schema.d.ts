@@ -7348,6 +7348,7 @@ export interface paths {
                             /** @enum {string} */
                             role: "user" | "assistant";
                             content: string;
+                            resources?: components["schemas"]["LibraryResourceRef"][];
                         }[];
                     };
                 };

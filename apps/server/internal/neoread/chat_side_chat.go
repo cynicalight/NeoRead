@@ -10,11 +10,24 @@ import (
 	"time"
 )
 
-const maxSideChatHistoryTurns = 40
+const (
+	maxSideChatHistoryTurns  = 40
+	maxSideChatTurnResources = 200
+)
 
 type sideChatTurn struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role      string            `json:"role"`
+	Content   string            `json:"content"`
+	Resources []LibraryResource `json:"resources,omitempty"`
+}
+
+func validSideChatResource(resource LibraryResource) bool {
+	number, ok := strings.CutPrefix(resource.ID, "R")
+	n, err := strconv.Atoi(number)
+	if !ok || err != nil || n <= 0 {
+		return false
+	}
+	return strings.TrimSpace(resource.Kind) != "" && strings.TrimSpace(resource.DocumentID) != ""
 }
 
 type sideChatRequest struct {
@@ -61,6 +74,24 @@ func (s *Server) sideChat(w http.ResponseWriter, r *http.Request) {
 		if turn.Content == "" {
 			fail(w, http.StatusBadRequest, "临时支线历史消息不能为空")
 			return
+		}
+		if len(turn.Resources) > 0 {
+			if turn.Role != "assistant" || len(turn.Resources) > maxSideChatTurnResources {
+				fail(w, http.StatusBadRequest, "临时支线历史引用无效")
+				return
+			}
+			for _, resource := range turn.Resources {
+				if !validSideChatResource(resource) {
+					fail(w, http.StatusBadRequest, "临时支线历史引用无效")
+					return
+				}
+			}
+			encoded, err := json.Marshal(turn.Resources)
+			if err != nil {
+				fail(w, http.StatusBadRequest, "临时支线历史引用无效")
+				return
+			}
+			historyBytes += len(encoded)
 		}
 		historyBytes += len(turn.Content)
 		if historyBytes > chatContextBytes {
@@ -130,13 +161,17 @@ func (s *Server) sideChat(w http.ResponseWriter, r *http.Request) {
 	combined := make([]Message, 0, len(mainHistory)+len(req.History))
 	combined = append(combined, mainHistory...)
 	for i, turn := range req.History {
-		combined = append(combined, Message{
+		msg := Message{
 			ID:         "side-" + strconv.Itoa(i+1),
 			SessionID:  sessionID,
 			DocumentID: document.ID,
 			Role:       turn.Role,
 			Content:    turn.Content,
-		})
+		}
+		if len(turn.Resources) > 0 {
+			msg.Tools = []ToolActivity{{Resources: turn.Resources}}
+		}
+		combined = append(combined, msg)
 	}
 
 	chat := &chatInput{
