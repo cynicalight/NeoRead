@@ -78,6 +78,22 @@ func (s *Store) interruptWorkbenchAutomationRuns(message string) error {
 }
 
 func (s *Server) runWorkbenchAutomationScheduler(ctx context.Context, wake <-chan struct{}, previous time.Time) {
+	// Workspace and session checks can block. Keep dispatch serial without
+	// delaying the clock that records scheduled occurrences.
+	dispatch := make(chan struct{}, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-dispatch:
+				s.dispatchWorkbenchAutomations(ctx)
+			}
+		}
+	}()
+	defer func() { <-done }()
 	ticker := time.NewTicker(automationPollInterval)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
@@ -93,7 +109,7 @@ func (s *Server) runWorkbenchAutomationScheduler(ctx context.Context, wake <-cha
 			previous = current
 		case <-wake:
 		}
-		s.dispatchWorkbenchAutomations(ctx)
+		notifyAutomationWake(dispatch)
 	}
 }
 

@@ -7896,7 +7896,7 @@ export interface components {
         WorkbenchAutomationRule: {
             /** @enum {unknown} */
             kind: "once" | "daily" | "weekly" | "monthly" | "paper-import";
-            /** @description IANA time zone used for local clock times. */
+            /** @description IANA time zone or fixed UTC offset (±HH:MM) used for local clock times. */
             timeZone: string;
             /** @description Local date and time, YYYY-MM-DDTHH:mm, for a one-time occurrence. */
             at?: string;
