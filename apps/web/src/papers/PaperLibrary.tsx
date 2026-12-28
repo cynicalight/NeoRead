@@ -310,7 +310,13 @@ export function PaperLibrary({
   const [listPane, setListPane] = useState<HTMLElement | null>(null);
   const navigation = use(RelatedNavigationContext);
   const depth = navigation?.depth ?? 0;
-  useScrollMemoryOn(listPane, `library:papers:${view}:${layout}:${depth}`);
+  const memoryKey = `library:papers:${view}:${layout}:${depth}`;
+  const order = JSON.stringify([sort, reverse, query, tagFilter]);
+  useScrollMemoryOn(
+    listPane,
+    memoryKey,
+    graph || view === "duplicates" || view === "trash",
+  );
   useCardZoom(
     listPane,
     !table && !graph && view !== "duplicates" && view !== "trash",
@@ -331,6 +337,25 @@ export function PaperLibrary({
       .filter((group) => group.length > 0);
   }, [view, visible, documents, prefs.notDuplicates]);
   const visibleIds = useMemo(() => visible.map((d) => d.id), [visible]);
+  // Include offscreen children in the table's logical row order. AttachmentRows
+  // renders a primary row, the loaded items and sometimes a status row.
+  const expanded = useAttachments((s) =>
+    table && !picking && s.expanded.size ? s : null,
+  );
+  const childRows = useMemo(() => {
+    const offsets = new Map<number, number>();
+    let count = 0;
+    if (expanded)
+      visibleIds.forEach((id, index) => {
+        if (!expanded.expanded.has(id)) return;
+        const items = expanded.items[id];
+        const status = !items || expanded.errors[id] || expanded.uploads[id];
+        if (!items?.length && !status) return;
+        count += 1 + (items?.length ?? 0) + (status ? 1 : 0);
+        offsets.set(index, count);
+      });
+    return { count, offsets };
+  }, [expanded, visibleIds]);
   const selected = documents.find((d) => d.id === selectedId);
   const pickedDocs = documents.filter((d) => picked.has(d.id));
   const pickedById = new Map(pickedDocs.map((doc) => [doc.id, doc]));
@@ -726,16 +751,26 @@ export function PaperLibrary({
         )}
     </div>
   );
+  const tableRowIndex = (index: number) => {
+    let row = index + 2;
+    for (const [parent, extra] of childRows.offsets) {
+      if (parent >= index) break;
+      row = index + 2 + extra;
+    }
+    return row;
+  };
   const renderRow = (
     doc: Document,
     tableColumns?: TableColumn[],
     card = false,
     index?: number,
     onMenuChange?: (open: boolean) => void,
+    rowIndex?: number,
   ) => (
     <Fragment key={doc.id}>
       <PaperRow
         columns={tableColumns}
+        rowIndex={rowIndex}
         index={index}
         count={visible.length}
         onMenuChange={onMenuChange}
@@ -802,6 +837,8 @@ export function PaperLibrary({
       {!picking && !card && expandedAttachments.has(doc.id) && (
         <AttachmentRows
           doc={doc}
+          parentIndex={rowIndex}
+          onMenuChange={onMenuChange}
           colSpan={
             tableColumns
               ? tableColumns.length + 1 + (fillTableSpace ? 1 : 0)
@@ -959,7 +996,12 @@ export function PaperLibrary({
           <section
             className="paper-list-pane"
             ref={setListPane}
-            style={{ "--card-scale": cardScale } as React.CSSProperties}
+            style={
+              {
+                "--card-scale": cardScale,
+                overflowAnchor: table || layout === "card" ? "none" : undefined,
+              } as React.CSSProperties
+            }
             aria-label={graph ? t("论文图谱") : t("论文列表")}
             onKeyDown={onListKey}
           >
@@ -1042,10 +1084,8 @@ export function PaperLibrary({
                   <Table
                     {...columnControls.target()}
                     aria-rowcount={
-                      visible.length > 100
-                        ? expandedAttachments.size && !picking
-                          ? -1
-                          : visible.length + 1
+                      visible.length
+                        ? visible.length + childRows.count + 1
                         : undefined
                     }
                     style={{ width: "100%" }}
@@ -1156,6 +1196,8 @@ export function PaperLibrary({
                       <PaperWindow
                         documents={visible}
                         list={listRef}
+                        memoryKey={memoryKey}
+                        order={order}
                         table
                         selectedId={selectedId}
                       >
@@ -1166,6 +1208,7 @@ export function PaperLibrary({
                             false,
                             index,
                             menu,
+                            tableRowIndex(index),
                           )
                         }
                       </PaperWindow>
@@ -1196,6 +1239,8 @@ export function PaperLibrary({
                   <PaperWindow
                     documents={visible}
                     list={listRef}
+                    memoryKey={memoryKey}
+                    order={order}
                     selectedId={selectedId}
                   >
                     {(doc, index, menu) =>
@@ -1515,6 +1560,7 @@ const coverTone = (id: string) =>
 function PaperRow({
   doc,
   index,
+  rowIndex,
   count,
   onMenuChange,
   job,
@@ -1543,6 +1589,7 @@ function PaperRow({
   selected: boolean;
   index?: number;
   count: number;
+  rowIndex?: number;
   onMenuChange?: (open: boolean) => void;
   picking: boolean;
   picked: boolean;
@@ -1769,7 +1816,7 @@ function PaperRow({
       <ContextMenuTrigger
         render={columns ? <tr /> : <article />}
         data-paper-index={index}
-        aria-rowindex={columns && index !== undefined ? index + 2 : undefined}
+        aria-rowindex={rowIndex}
         aria-posinset={card && index !== undefined ? index + 1 : undefined}
         aria-setsize={card && index !== undefined ? count : undefined}
         role={columns ? undefined : "listitem"}

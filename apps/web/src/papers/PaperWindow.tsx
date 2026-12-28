@@ -1,17 +1,28 @@
 import {
   memo,
   useEffect,
+  useLayoutEffect,
+  useRef,
   useMemo,
   useState,
   type ReactNode,
   type RefObject,
 } from "react";
 import type { Document } from "@neoread/core";
+import { panelMemory } from "../panel-memory";
+
+// One logical position per view and layout. Never retain the document array.
+const positions = panelMemory<{
+  order: string;
+  id: string;
+  index: number;
+  inset: number;
+}>();
 
 type RenderPaper = (
   doc: Document,
-  index?: number,
-  menu?: (open: boolean) => void,
+  index: number,
+  menu: (open: boolean) => void,
 ) => ReactNode;
 
 // Keep overlapping rows out of React's render path during scrolling.
@@ -73,12 +84,16 @@ export function PaperWindow({
   list,
   table,
   selectedId,
+  memoryKey,
+  order,
   children,
 }: {
   documents: Document[];
   list: RefObject<HTMLDivElement | null>;
   table?: boolean;
   selectedId: string | null;
+  memoryKey: string;
+  order: string;
   children: RenderPaper;
 }) {
   const [focus, setFocus] = useState<string | null>(null);
@@ -89,11 +104,31 @@ export function PaperWindow({
   const { columns, gap, offset } = layout;
   const last = Math.ceil(documents.length / columns) - 1;
   const windowed = documents.length > 100;
+  const pending = useRef<{
+    pane: HTMLElement;
+    index: number;
+    inset: number;
+  } | null>(null);
+  const applied = useRef<number | null>(null);
+  // Apply only once the new spacers exist, or the browser clamps scrollTop.
+  useLayoutEffect(() => {
+    if (pending.current) {
+      const { pane, index, inset } = pending.current;
+      const anchor = pane.querySelector(`[data-paper-index="${index}"]`);
+      if (anchor)
+        pane.scrollTop +=
+          anchor.getBoundingClientRect().top -
+          pane.getBoundingClientRect().top +
+          inset;
+      applied.current = pane.scrollTop;
+      pending.current = null;
+    }
+  }, [layout]);
   useEffect(() => {
     const root = list.current;
     const body = table ? root?.querySelector("tbody") : root;
     const pane = root?.closest<HTMLElement>(".paper-list-pane");
-    if (!windowed || !body || !pane) return;
+    if (!body || !pane) return;
     const owner = (event: Event) => {
       if (!(event.target instanceof Element)) return null;
       const target = event.target.closest<HTMLElement>(
@@ -107,14 +142,39 @@ export function PaperWindow({
     body.addEventListener("focusin", onFocus);
     body.addEventListener("dragstart", onDrag);
     body.addEventListener("dragend", onEnd);
+    const detach = () => {
+      body.removeEventListener("focusin", onFocus);
+      body.removeEventListener("dragstart", onDrag);
+      body.removeEventListener("dragend", onEnd);
+    };
+    if (positions.get(memoryKey)?.order !== order) {
+      positions.delete(memoryKey);
+      pane.scrollTop = 0;
+    }
+    if (!documents.length) return detach;
     let current = geometry(1, 0, 0, new Map());
     const sizes = new Map<number, number>();
-    const update = () => {
-      if (!current.height || !pane.clientHeight) return;
-      const top =
-        pane.getBoundingClientRect().top - body.getBoundingClientRect().top;
+    const viewportTop = () =>
+      pane.getBoundingClientRect().top - body.getBoundingClientRect().top;
+    const update = (top: number, remember = true) => {
       const limit = Math.ceil(documents.length / current.columns) - 1;
-      const start = Math.max(0, current.locate(top, limit) - 3);
+      const row = current.locate(top, limit);
+      const index = row * current.columns;
+      const doc = documents[index];
+      const previous = positions.get(memoryKey);
+      if (doc && remember) {
+        // Reflow can put the anchor in the middle of the first visible row.
+        const keep =
+          previous && Math.floor(previous.index / current.columns) === row;
+        positions.set(memoryKey, {
+          order,
+          id: keep ? previous.id : doc.id,
+          index: keep ? previous.index : index,
+          inset: top - current.offset(row),
+        });
+      }
+      if (!windowed) return;
+      const start = Math.max(0, row - 3);
       const end = Math.min(
         limit,
         current.locate(top + pane.clientHeight, limit) + 3,
@@ -123,6 +183,14 @@ export function PaperWindow({
         prev.start === start && prev.end === end ? prev : { start, end },
       );
     };
+    const onScroll = () => {
+      if (!current.height || !pane.clientHeight || pending.current) return;
+      // Scroll events from our own correction can arrive before the next
+      // ResizeObserver delivery. Do not replace the anchor with an estimate.
+      if (pane.scrollTop === applied.current) return;
+      applied.current = null;
+      update(viewportTop());
+    };
     const measure = () => {
       const first = body.firstElementChild;
       if (!first || !pane.clientHeight) return;
@@ -130,12 +198,13 @@ export function PaperWindow({
       if (!height) return;
       const style = table ? null : getComputedStyle(body);
       const cols = style ? style.gridTemplateColumns.split(" ").length : 1;
-      const spacing = style ? parseFloat(style.rowGap) : 0;
-      let changed =
+      const spacing = style ? parseFloat(style.rowGap) || 0 : 0;
+      const reflow =
         current.columns !== cols ||
         current.height !== height ||
         current.gap !== spacing;
-      if (changed) sizes.clear();
+      let changed = reflow;
+      if (reflow) sizes.clear();
       for (const node of body.querySelectorAll<HTMLElement>(
         "[data-paper-index]",
       )) {
@@ -158,11 +227,27 @@ export function PaperWindow({
         else sizes.set(row, size);
         changed = true;
       }
-      if (changed) {
-        current = geometry(cols, height, spacing, sizes);
-        setLayout(current);
+      if (!changed) {
+        // A taller pane may need more rows even if their sizes stayed the same.
+        if (!pending.current) update(viewportTop(), false);
+        return;
       }
-      update();
+      current = geometry(cols, height, spacing, sizes);
+      const top = viewportTop();
+      const saved = positions.get(memoryKey);
+      let target = top;
+      if (saved) {
+        let index = saved.index;
+        if (documents[index]?.id !== saved.id) {
+          const found = documents.findIndex((doc) => doc.id === saved.id);
+          index = found < 0 ? Math.min(index, documents.length - 1) : found;
+          positions.delete(memoryKey);
+        }
+        target = current.offset(Math.floor(index / cols)) + saved.inset;
+        pending.current = { pane, index, inset: saved.inset };
+      }
+      setLayout(current);
+      update(target);
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -178,16 +263,14 @@ export function PaperWindow({
       }
     });
     mutations.observe(body, { childList: true });
-    pane.addEventListener("scroll", update, { passive: true });
+    pane.addEventListener("scroll", onScroll, { passive: true });
     return () => {
       observer.disconnect();
       mutations.disconnect();
-      pane.removeEventListener("scroll", update);
-      body.removeEventListener("focusin", onFocus);
-      body.removeEventListener("dragstart", onDrag);
-      body.removeEventListener("dragend", onEnd);
+      pane.removeEventListener("scroll", onScroll);
+      detach();
     };
-  }, [documents, list, table, windowed]);
+  }, [documents, list, table, windowed, memoryKey, order]);
 
   // Keep keyboard neighbors even when the user scrolls away from focus.
   const pinned = useMemo(() => {
@@ -204,10 +287,9 @@ export function PaperWindow({
     }
     return [...rows];
   }, [documents, windowed, columns, last, selectedId, focus, drag, menu]);
-  if (!windowed) return documents.map((doc) => children(doc));
   const rows = new Set(pinned);
-  for (let row = range.start; row <= range.end && row <= last; row++)
-    rows.add(row);
+  const end = windowed ? Math.min(range.end, last) : last;
+  for (let row = windowed ? range.start : 0; row <= end; row++) rows.add(row);
   const cells: ReactNode[] = [];
   let next = 0;
   for (const row of [...rows].sort((a, b) => a - b)) {

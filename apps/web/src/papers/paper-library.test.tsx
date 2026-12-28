@@ -17,6 +17,7 @@ import { useAttachments } from "./attachments";
 import * as attachments from "./attachments";
 import { paper } from "./fixtures";
 import { LibrarySidebarResizer } from "../LibrarySidebarResizer";
+import { clearPanelMemory } from "../panel-memory";
 vi.mock("@neoread/api", () => ({
   randomUUID: () => crypto.randomUUID(),
   api: {
@@ -104,6 +105,7 @@ function Harness({ navOpen = true }: { navOpen?: boolean } = {}) {
   );
 }
 beforeEach(async () => {
+  clearPanelMemory();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("PointerEvent", MouseEvent);
   vi.stubGlobal(
@@ -3111,6 +3113,110 @@ it("keeps a taller row's space while scrolling and leaves the focused paper moun
     expect(gap?.getAttribute("style")).toContain(
       `height: ${(next - 4) * 40 + 40}px`,
     );
+  } finally {
+    bounds.mockRestore();
+  }
+});
+
+it("keeps the focused paper when passing the window threshold in either direction", async () => {
+  const documents = Array.from({ length: 101 }, (_, i) => {
+    const id = String(i).padStart(3, "0");
+    return paper({ id, title: id });
+  });
+  const small = documents.slice(0, 100);
+  await act(async () => useReaderStore.setState({ documents: small }));
+  const focused = row("060");
+  await act(async () => focused.focus());
+  for (const next of [documents, small]) {
+    await act(async () => useReaderStore.setState({ documents: next }));
+    expect(document.activeElement).toBe(focused);
+  }
+});
+
+it("counts expanded attachment rows even after the parent scrolls out of the window", async () => {
+  vi.mocked(api.paperAttachments).mockResolvedValue([supplement]);
+  const documents = Array.from({ length: 150 }, (_, i) => {
+    const id = String(i).padStart(3, "0");
+    return paper({ id, title: id, attachmentCount: i === 1 ? 1 : 0 });
+  });
+  await act(async () => useReaderStore.setState({ documents }));
+  await act(async () => button("展开 001 的附件").click());
+  expect(
+    Array.from(host.querySelectorAll("tbody tr"))
+      .slice(0, 5)
+      .map((el) => el.getAttribute("aria-rowindex")),
+  ).toEqual(["2", "3", "4", "5", "6"]);
+  expect(row("149").getAttribute("aria-rowindex")).toBe("153");
+  expect(host.querySelector("table")?.getAttribute("aria-rowcount")).toBe(
+    "153",
+  );
+  await act(async () => usePaperUI.getState().startPicking());
+  expect(row("149").getAttribute("aria-rowindex")).toBe("151");
+});
+
+it("restores the paper and its inset across layout changes, metadata refresh and removal", async () => {
+  const pane = host.querySelector<HTMLElement>(".paper-list-pane")!;
+  Object.defineProperty(pane, "clientHeight", { value: 200 });
+  const bounds = vi
+    .spyOn(Element.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: Element) {
+      if (this.matches("tbody,.paper-grid"))
+        return new DOMRect(0, -pane.scrollTop, 500, 9000);
+      if (!this.matches("[data-paper-id]")) return new DOMRect(0, 0, 500, 200);
+      let top = -pane.scrollTop;
+      for (
+        let prev = this.previousElementSibling;
+        prev;
+        prev = prev.previousElementSibling
+      ) {
+        top +=
+          prev instanceof HTMLElement && prev.matches("[aria-hidden]")
+            ? parseFloat(prev.style.height)
+            : prev.getAttribute("data-paper-id") === "006"
+              ? 80
+              : 40;
+      }
+      return new DOMRect(
+        0,
+        top,
+        500,
+        this.getAttribute("data-paper-id") === "006" ? 80 : 40,
+      );
+    });
+  try {
+    const documents = Array.from({ length: 200 }, (_, i) => {
+      const id = String(i).padStart(3, "0");
+      return paper({ id, title: id });
+    });
+    await act(async () => useReaderStore.setState({ documents }));
+    await act(async () => {
+      pane.scrollTop = 4053;
+      pane.dispatchEvent(new Event("scroll"));
+    });
+    expect(row("100").getBoundingClientRect().top).toBe(-13);
+    for (const layout of ["card", "table"] as const) {
+      await act(async () =>
+        useReaderStore.setState({
+          libraryPreferences: {
+            mode: "papers",
+            papers: { sort: "title", layout },
+          },
+        }),
+      );
+    }
+    expect(row("100").getBoundingClientRect().top).toBe(-13);
+    await act(async () =>
+      useReaderStore.setState({ documents: documents.slice(1) }),
+    );
+    expect(row("100").getBoundingClientRect().top).toBe(-13);
+    await act(async () =>
+      useReaderStore.setState({
+        documents: documents.slice(1).filter((doc) => doc.id !== "100"),
+      }),
+    );
+    expect(row("101").getBoundingClientRect().top).toBe(-13);
+    await act(async () => usePaperUI.getState().setQuery("041"));
+    expect(pane.scrollTop).toBe(0);
   } finally {
     bounds.mockRestore();
   }
