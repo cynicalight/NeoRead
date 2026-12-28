@@ -496,6 +496,93 @@ func TestPDFRetryReusesNormalMergeProtocol(t *testing.T) {
 	}
 }
 
+func TestPDFRetryCitationContinuation(t *testing.T) {
+	for _, tc := range []struct {
+		sentence, offset, blocks int
+		tail                     string
+	}{
+		{7, 979, 2, " interpretation"},
+		{6, 622, 6, " citations"},
+	} {
+		t.Run(fmt.Sprintf("sentence%d", tc.sentence), func(t *testing.T) {
+			s, processing, original := translationFixture(t)
+			m := layoutManifest{Pages: 1}
+			var sentences []TranslationSentence
+			const intro = "We measured the sample. "
+			prefix := strings.Repeat(intro, tc.sentence-2)
+			for range tc.sentence - 2 {
+				sentences = append(sentences, TranslationSentence{Source: strings.TrimSpace(intro), Target: "测量样本。"})
+			}
+			const cited = "Study. 1 Result. 2"
+			padding := strings.Repeat("a", tc.offset-len(prefix)-len(cited)-1) + " "
+			first := PDFBlock{ID: "p1-b1", Page: 1, Label: "text", Text: prefix + padding + cited + tc.tail,
+				MathText: prefix + padding + "Study.^{1} Result.^{2}" + tc.tail}
+			m.Blocks = append(m.Blocks, first, PDFBlock{ID: "p1-b2", Page: 1, Label: "text", Text: "continues here."})
+			if tc.blocks == 6 {
+				m.Blocks = append(m.Blocks, PDFBlock{ID: "p1-b3", Page: 1, Label: "text", Text: "Further detail."})
+				for i := 4; i <= 6; i++ {
+					m.Blocks = append(m.Blocks, PDFBlock{ID: fmt.Sprintf("p1-b%d", i), Page: 1, Label: "text", Text: fmt.Sprintf("Independent %d.", i)})
+				}
+			}
+			for i := range m.Blocks {
+				m.Blocks[i].Bounds = original.Blocks[0].Bounds
+			}
+			if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), []byte(jsonText(m)), 0600); err != nil {
+				t.Fatal(err)
+			}
+			ps := m.translationParagraphs()
+			marked := strings.TrimSuffix(strings.TrimPrefix(ps[0].Prompt, prefix), tc.tail)
+			sentences = append(sentences, TranslationSentence{Source: marked, Target: "研究。[[cite:p1-b1:1]]结果。[[cite:p1-b1:2]]", Parts: []pdfSentencePart{{BlockID: first.ID, Text: marked}}})
+			last := TranslationSentence{Target: "下文继续。", Source: strings.TrimSpace(tc.tail), Parts: []pdfSentencePart{{BlockID: first.ID, Text: strings.TrimSpace(tc.tail)}}}
+			for _, p := range ps[1:min(3, len(ps))] {
+				last.Source += " " + p.Source
+				last.Parts = append(last.Parts, pdfSentencePart{BlockID: p.BlockID, Text: p.Source})
+			}
+			response := jsonText(TranslationBlock{BlockID: first.ID, Sentences: append(sentences, last)}) + "\n"
+			for _, p := range ps[min(3, len(ps)):] {
+				response += translationParagraphLine(p)
+			}
+			decoder := pdfParagraphDecoder{input: ps}
+			if prefixRows := decoder.decode(sentences); len(prefixRows) != 0 || decoder.units != tc.offset {
+				end := decoder.units
+				if len(prefixRows) > 0 {
+					end = prefixRows[0].Sentences[tc.sentence-2].Parts[0].End
+				}
+				t.Errorf("cursor before sentence %d: %d/%d, want %d", tc.sentence, end, len(first.Text), tc.offset)
+			}
+			var calls atomic.Int32
+			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if got := len(readTranslationInput(t, r).Batch.Paragraphs); got != tc.blocks {
+					t.Errorf("requested %d blocks, want %d", got, tc.blocks)
+				}
+				if calls.Add(1) == 1 {
+					writeAPIReply(w, `{}`)
+					return
+				}
+				writeAPIReply(w, response)
+			}))
+			defer provider.Close()
+			configureTranslationTest(t, s, provider.URL)
+			if err := s.settleTranslations(t.Context(), &processing, m); err != nil {
+				t.Fatal(err)
+			}
+			rows, err := s.translations("doc", m)
+			if err != nil || calls.Load() != 2 || len(rows) != tc.blocks {
+				t.Fatalf("calls=%d rows=%d err=%v", calls.Load(), len(rows), err)
+			}
+			done, total := translationCounts(rows)
+			if done != tc.blocks || total != tc.blocks {
+				t.Fatalf("%d/%d: %s, %s", done, total, rows[0].Error, rows[1].Error)
+			}
+			before := rows[0].Sentences[tc.sentence-2]
+			if before.Parts[0].End != tc.offset || before.Target != `研究。$^{\text{1}}$结果。$^{\text{2}}$` {
+				t.Fatalf("%d/%d at %d/%d target=%q", done, total, before.Parts[0].End, len(first.Text), before.Target)
+			}
+			t.Logf("%d/%d at %d/%d", done, total, before.Parts[0].End, len(first.Text))
+		})
+	}
+}
+
 func TestTranslationAsksOnceMoreForParagraphsTheModelSkipped(t *testing.T) {
 	s, p, m := translationFixture(t)
 	var calls atomic.Int32
@@ -545,7 +632,7 @@ func TestTranslationFailureNamesTheCauseWithoutSavingOutput(t *testing.T) {
 	if err != nil || len(items) != 2 {
 		t.Fatalf("read translations: %v, got %d items", err, len(items))
 	}
-	want := "补译后仍未完成：模型只返回了 0/1 段，另有 1 行无法解析（第 1 行不是合法的 JSON，请重试此段）"
+	want := "补译后仍未完成：请求 1 个原文块，0 个通过校验，另有 1 行无法解析（第 1 行不是合法的 JSON，请重试此段）"
 	if items[0].Status != "complete" || items[1].Status != "failed" || items[1].Error != want {
 		t.Fatalf("failure cause not recorded: %q", items[1].Error)
 	}

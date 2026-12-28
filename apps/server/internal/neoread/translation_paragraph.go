@@ -354,6 +354,17 @@ func (v *pdfValidation) pdfSentenceValid(s *TranslationSentence, anchor string) 
 	return true
 }
 
+// Only alignment uses extracted citation numbers. Keep the sentence markers
+// intact for paired source and target restoration after decoding.
+func (p translationParagraph) citationNumbers(text string) string {
+	if len(p.citations) != 0 && strings.Contains(text, "[[cite:") {
+		for _, ref := range p.citations {
+			text = strings.ReplaceAll(text, ref.marker, ref.number)
+		}
+	}
+	return text
+}
+
 // fallbackPDFSpan allocates a contiguous slice of trimmed when exact/LCS
 // matching cannot align a heavily repaired formula or OCR fragment.
 func fallbackPDFSpan(trimmed, partText string, restParts []string) string {
@@ -493,9 +504,13 @@ func (d *pdfParagraphDecoder) decode(sentences []TranslationSentence) []Translat
 					}
 				}
 			}
-			text, ok := d.check.matchPDFTextTail(trimmed, part.Text, false, len(restParts) == 0)
+			aligned := p.citationNumbers(part.Text)
+			text, ok := d.check.matchPDFTextTail(trimmed, aligned, false, len(restParts) == 0)
 			if !ok {
-				text = fallbackPDFSpan(trimmed, part.Text, restParts)
+				for i, rest := range restParts {
+					restParts[i] = p.citationNumbers(rest)
+				}
+				text = fallbackPDFSpan(trimmed, aligned, restParts)
 				d.check.Code, d.check.Message = "", ""
 			}
 			end := units + utf16Length(text)

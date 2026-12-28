@@ -498,7 +498,13 @@ func (a *translationAttempt) reason(blockID string) string {
 	if message := a.decoder.invalid[blockID]; message != "" {
 		return message
 	}
-	reason := fmt.Sprintf("模型只返回了 %d/%d 段", len(a.decoder.completed), a.paragraphs)
+	reason := fmt.Sprintf("请求 %d 个原文块，%d 个通过校验", a.paragraphs, len(a.decoder.completed))
+	for _, p := range a.decoder.ordered {
+		if message := a.decoder.invalid[p.BlockID]; message != "" {
+			reason += "，同批校验失败（" + message + "）"
+			break
+		}
+	}
 	if a.decoder.malformed > 0 {
 		reason += fmt.Sprintf("，另有 %d 行无法解析（%s）", a.decoder.malformed, a.decoder.firstMalformed)
 	}

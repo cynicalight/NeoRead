@@ -401,6 +401,75 @@ func TestPDFTranslationRelaxedValidation(t *testing.T) {
 	}
 }
 
+func TestPDFCitationNumbersStayInBlock(t *testing.T) {
+	p := translationParagraph{BlockID: "a", Prompt: "Study.^{12}"}
+	p.protectCitations()
+	if got := p.citationNumbers("[[cite:a:1]] [[cite:a:2]] [[cite:b:1]]"); got != "12 [[cite:a:2]] [[cite:b:1]]" {
+		t.Fatal(got)
+	}
+}
+
+func TestPDFCitationFallbackCountsRemainingNumbers(t *testing.T) {
+	p := translationParagraph{BlockID: "a", Source: "甲乙丙丁Study.1", Prompt: "甲乙丙丁Study.^{1}"}
+	p.protectCitations()
+	rows := decodePDFParagraph([]translationParagraph{p}, []TranslationSentence{
+		{Source: "ABCD", Target: "修复后的公式"},
+		{Source: "Study.[[cite:a:1]]", Target: "研究。[[cite:a:1]]"},
+	})
+	if len(rows) != 1 || rows[0].Sentences[0].Parts[0].Text != "甲乙丙丁" || rows[0].Sentences[1].Parts[0].Text != "Study.1" {
+		t.Fatal(rows)
+	}
+}
+
+func TestPDFCitationCoverage(t *testing.T) {
+	m := layoutManifest{Pages: 1, Blocks: []PDFBlock{
+		{ID: "a", Page: 1, Label: "text", Text: "Study. 1 X", MathText: "Study.^{1} X"},
+		{ID: "fig", Page: 1, Label: "figure_title", Text: "Figure 1. Data."},
+		{ID: "b", Page: 1, Label: "text", Text: "ends."},
+	}}
+	ps := m.translationParagraphs()
+	for _, tc := range []struct{ name, start, first, second, code string }{
+		{"wrong order", "b", "Study.[[cite:a:1]] X", "a", "block_order"},
+		{"missing tail", "a", "Study.[[cite:a:1]]", "b", "block_order"},
+		{"unknown block", "a", "Study.[[cite:a:1]] X", "unknown", "block_order"},
+		{"missing caption", "a", "Study.[[cite:a:1]] X", "b", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newTranslationJSONL(translationBatch{Paragraphs: ps}, func(TranslationBlock) error { return nil })
+			row := TranslationBlock{BlockID: "a", Sentences: []TranslationSentence{{Source: tc.first + " ends.", Target: "结束。[[cite:a:1]]",
+				Parts: []pdfSentencePart{{BlockID: tc.start, Text: tc.first}, {BlockID: tc.second, Text: "ends."}}}}}
+			if err := d.line(jsonText(row)); err != nil {
+				t.Fatal(err)
+			}
+			if d.completed["fig"] || d.checks["a"].Code != tc.code {
+				t.Fatal(d.completed, d.invalid)
+			}
+			a := translationAttempt{decoder: d, paragraphs: len(ps)}
+			if tc.code == "" {
+				if !d.completed["a"] || !d.completed["b"] || a.reason("fig") != "请求 3 个原文块，2 个通过校验" {
+					t.Fatal(d.completed, a.reason("fig"))
+				}
+			} else if len(d.completed) != 0 || !strings.Contains(a.reason("b"), "请求 3 个原文块，0 个通过校验") || !strings.Contains(a.reason("b"), "原文块编号或顺序错误") {
+				t.Fatal(d.completed, a.reason("b"))
+			}
+		})
+	}
+}
+
+func TestPDFCitationCannotSkipBodyAcrossPages(t *testing.T) {
+	m := layoutManifest{Pages: 2, Blocks: []PDFBlock{
+		{ID: "a", Page: 1, Label: "text", Text: "Study. 1", MathText: "Study.^{1}"},
+		{ID: "b", Page: 2, Label: "text", Text: "Missing paragraph."},
+		{ID: "c", Page: 2, Label: "text", Text: "continues."},
+	}}
+	d := pdfParagraphDecoder{input: m.translationParagraphs()}
+	rows := d.decode([]TranslationSentence{{Source: "Study.[[cite:a:1]] continues.", Target: "研究继续。[[cite:a:1]]",
+		Parts: []pdfSentencePart{{BlockID: "a", Text: "Study.[[cite:a:1]]"}, {BlockID: "c", Text: "continues."}}}})
+	if len(rows) != 0 || d.check.Code != "block_order" {
+		t.Fatal(rows, d.check)
+	}
+}
+
 func TestPDFContinuationSkipsFiguresAndRunningHeader(t *testing.T) {
 	m := layoutManifest{Pages: 3, Blocks: []PDFBlock{
 		{ID: "p1-b1", Page: 1, Label: "text", Text: "Similarly, we"},
