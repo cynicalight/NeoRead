@@ -314,6 +314,47 @@ export function parseDiagramQuote(
   return { language, preview: preview || language.toUpperCase() };
 }
 
+const maxSteeringInstructionBytes = 15_500;
+const utf8Encoder = new TextEncoder();
+const utf8Bytes = (text: string) => utf8Encoder.encode(text).length;
+
+function toBlockquote(quote: string): string {
+  return quote
+    .split(/\r?\n/)
+    .map((line) => (line.trim() ? `> ${line}` : ">"))
+    .join("\n");
+}
+
+function trimBlockquoteToUtf8Bytes(quote: string, maxBytes: number): string {
+  const full = toBlockquote(quote);
+  if (utf8Bytes(full) <= maxBytes) return full;
+  const suffix = "…";
+  const suffixBytes = utf8Bytes(suffix);
+  if (maxBytes <= suffixBytes + 2) return "";
+  const normalized = quote.replace(/\r\n?/g, "\n");
+  let out = "> ";
+  let used = 2;
+  let lineStart = false;
+  const limit = maxBytes - suffixBytes;
+  for (const ch of normalized) {
+    if (ch === "\n") {
+      if (used + 2 > limit) break;
+      out += "\n>";
+      used += 2;
+      lineStart = true;
+      continue;
+    }
+    const add = lineStart ? ` ${ch}` : ch;
+    const size = utf8Bytes(add);
+    if (used + size > limit) break;
+    out += add;
+    used += size;
+    lineStart = false;
+  }
+  const trimmed = out.replace(/(?:\n> ?)+$/, "").trimEnd();
+  return trimmed && trimmed !== ">" ? `${trimmed}${suffix}` : "";
+}
+
 /** Prepends a quoted assistant snippet as a Markdown blockquote before the user's question. */
 export function formatPromptWithAnswerQuote(
   prompt: string,
@@ -321,34 +362,65 @@ export function formatPromptWithAnswerQuote(
 ): string {
   const quote = answerQuote?.trim();
   if (!quote) return prompt;
-  const block = quote
-    .split(/\r?\n/)
-    .map((line) => (line.trim() ? `> ${line}` : ">"))
-    .join("\n");
+  const block = toBlockquote(quote);
   const question = prompt.trim();
   return question ? `${block}\n\n${question}` : block;
 }
 
-/** Prepends any active reader selection and/or assistant quote before a steering instruction. */
+/**
+ * Prepends any active reader selection and/or assistant quote before a steering
+ * instruction while keeping the combined UTF-8 payload within the server's
+ * 16,000-byte steering instruction limit.
+ */
 export function formatInstructionWithQuotes(
   prompt: string,
   readerQuote?: string,
   answerQuote?: string,
+  maxBytes = maxSteeringInstructionBytes,
 ): string {
   const quotes = [readerQuote?.trim(), answerQuote?.trim()].filter(
     (item): item is string => !!item,
   );
   if (!quotes.length) return prompt;
-  const blocks = quotes.map((quote) =>
-    quote
-      .split(/\r?\n/)
-      .map((line) => (line.trim() ? `> ${line}` : ">"))
-      .join("\n"),
-  );
   const question = prompt.trim();
-  return question
-    ? `${blocks.join("\n\n")}\n\n${question}`
-    : blocks.join("\n\n");
+  const questionBytes = utf8Bytes(question);
+  if (question && questionBytes >= maxBytes) return question;
+  const quoteBudget = question ? maxBytes - questionBytes - 2 : maxBytes;
+  if (quoteBudget <= 0) return question;
+
+  let blocks: string[];
+  if (quotes.length === 1) {
+    const block = trimBlockquoteToUtf8Bytes(quotes[0]!, quoteBudget);
+    blocks = block ? [block] : [];
+  } else {
+    const pairBudget = quoteBudget - 2; // "\n\n" between the two quote blocks
+    if (pairBudget <= 0) {
+      const first = trimBlockquoteToUtf8Bytes(quotes[0]!, quoteBudget);
+      blocks = first ? [first] : [];
+    } else {
+      const full0 = toBlockquote(quotes[0]!);
+      const full1 = toBlockquote(quotes[1]!);
+      const bytes0 = utf8Bytes(full0);
+      const bytes1 = utf8Bytes(full1);
+      if (bytes0 + bytes1 <= pairBudget) {
+        blocks = [full0, full1];
+      } else {
+        const half = Math.floor(pairBudget / 2);
+        const budget0 =
+          bytes1 < half ? pairBudget - bytes1 : Math.min(bytes0, half);
+        const budget1 = pairBudget - Math.min(bytes0, budget0);
+        const b0 = trimBlockquoteToUtf8Bytes(quotes[0]!, budget0);
+        const b1 = trimBlockquoteToUtf8Bytes(
+          quotes[1]!,
+          b0 ? pairBudget - utf8Bytes(b0) : quoteBudget,
+        );
+        blocks = [b0, b1].filter(Boolean);
+      }
+    }
+  }
+  if (!blocks.length) return question;
+  const joined = blocks.join("\n\n");
+  return question ? `${joined}\n\n${question}` : joined;
 }
 
 export function sameReaderQuote(

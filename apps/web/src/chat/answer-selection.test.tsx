@@ -363,4 +363,14 @@ it("formats steering instructions with active reader selection and optional answ
   expect(
     formatInstructionWithQuotes("对比两者", "原文段落", "回答摘录"),
   ).toBe("> 原文段落\n\n> 回答摘录\n\n对比两者");
+
+  // Two 3,000-CJK quotes exceed 18,000 UTF-8 bytes; steering payload must stay under 16,000 bytes
+  // while preserving the user's question verbatim.
+  const longReader = "原".repeat(3000);
+  const longAnswer = "答".repeat(3000);
+  const bounded = formatInstructionWithQuotes("请对比这两段", longReader, longAnswer);
+  expect(new TextEncoder().encode(bounded).length).toBeLessThanOrEqual(15_500);
+  expect(bounded.endsWith("\n\n请对比这两段")).toBe(true);
+  expect(bounded).toContain("> 原");
+  expect(bounded).toContain("> 答");
 });

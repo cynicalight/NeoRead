@@ -76,7 +76,7 @@ import {
   sendChatInstruction,
   startChatTurn,
 } from "../chat/send-turn";
-import { formatPromptWithAnswerQuote } from "../chat/answer-selection";
+import { formatInstructionWithQuotes } from "../chat/answer-selection";
 import { WorkspaceTrustDialog } from "../chat/WorkspacePermissionPicker";
 import { SidebarAppActions } from "../SidebarAppActions";
 import { LibrarySidebarResizer } from "../LibrarySidebarResizer";
@@ -639,7 +639,7 @@ export function LiveWorkbench({
   const sendInstruction = async () => {
     if (!session || composerStore.getState().instructionRequests.has(draftKey)) return;
     const sentDraft = { prompt: draft.prompt, answerQuote: draft.answerQuote };
-    const instruction = formatPromptWithAnswerQuote(draft.prompt, draft.answerQuote);
+    const instruction = formatInstructionWithQuotes(draft.prompt, undefined, draft.answerQuote);
     const sent = await sendChatInstruction(session, instruction, (pending) => {
       composerStore.setState(({ instructionRequests }) => {
         const next = new Set(instructionRequests);
