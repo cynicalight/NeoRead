@@ -1199,6 +1199,8 @@ export function PaperLibrary({
                         memoryKey={memoryKey}
                         order={order}
                         childRowCount={childRows.count}
+                        showAuthors={showAuthors}
+                        showBilingualTitles={showBilingualTitles}
                         table
                         selectedId={selectedId}
                       >
@@ -1242,6 +1244,8 @@ export function PaperLibrary({
                     list={listRef}
                     memoryKey={memoryKey}
                     order={order}
+                    showAuthors={showAuthors}
+                    showBilingualTitles={showBilingualTitles}
                     selectedId={selectedId}
                   >
                     {(doc, index, menu) =>

@@ -3089,13 +3089,16 @@ it("keeps a taller row's space while scrolling and leaves the focused paper moun
         0,
         0,
         500,
-        this.getAttribute("data-paper-index") === "6" ? 80 : 40,
+        this.getAttribute("data-paper-index") === "6" &&
+          this.querySelector(".paper-row-byline")
+          ? 80
+          : 40,
       );
     });
   try {
     const documents = Array.from({ length: 250 }, (_, index) => {
       const id = String(index).padStart(3, "0");
-      return paper({ id, title: id });
+      return paper({ id, title: id, author: index === 6 ? "Bench" : "" });
     });
     await act(async () => useReaderStore.setState({ documents }));
     await act(async () => row("002").focus());
@@ -3113,6 +3116,20 @@ it("keeps a taller row's space while scrolling and leaves the focused paper moun
     expect(gap?.getAttribute("style")).toContain(
       `height: ${(next - 4) * 40 + 40}px`,
     );
+    const { libraryPreferences } = useReaderStore.getState();
+    await act(async () =>
+      useReaderStore.setState({
+        libraryPreferences: {
+          ...libraryPreferences,
+          papers: { ...libraryPreferences.papers, showAuthors: false },
+        },
+      }),
+    );
+    expect(row("006")).toBeNull();
+    expect(row("003").nextElementSibling?.getAttribute("style")).toContain(
+      `height: ${(next - 4) * 40}px`,
+    );
+    expect(document.activeElement).toBe(row("002"));
   } finally {
     bounds.mockRestore();
   }

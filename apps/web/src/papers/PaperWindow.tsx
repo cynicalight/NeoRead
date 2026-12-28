@@ -87,6 +87,8 @@ export function PaperWindow({
   memoryKey,
   order,
   childRowCount,
+  showAuthors,
+  showBilingualTitles,
   children,
 }: {
   documents: Document[];
@@ -95,8 +97,10 @@ export function PaperWindow({
   selectedId: string | null;
   memoryKey: string;
   order: string;
-  // Invalidate offscreen heights when batch selection hides attachment rows.
+  // Offscreen rows cannot report size changes through ResizeObserver.
   childRowCount?: number;
+  showAuthors: boolean;
+  showBilingualTitles: boolean;
   children: RenderPaper;
 }) {
   const [focus, setFocus] = useState<string | null>(null);
@@ -281,7 +285,17 @@ export function PaperWindow({
       pane.removeEventListener("scroll", onScroll);
       detach();
     };
-  }, [documents, list, table, windowed, memoryKey, order, childRowCount]);
+  }, [
+    documents,
+    list,
+    table,
+    windowed,
+    memoryKey,
+    order,
+    childRowCount,
+    showAuthors,
+    showBilingualTitles,
+  ]);
 
   // Keep keyboard neighbors even when the user scrolls away from focus.
   const pinned = useMemo(() => {
