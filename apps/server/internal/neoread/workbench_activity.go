@@ -50,11 +50,10 @@ func (s *Server) listWorkbenchActivity(w http.ResponseWriter, r *http.Request) {
 		       COALESCE(g.is_default,0),a.started_at,a.completed
 		FROM workbench_activity a JOIN chat_runs x ON x.id=a.run_id
 		JOIN chat_sessions c ON c.id=x.session_id
-		LEFT JOIN chat_session_sidebar b ON b.session_id=c.id
 		LEFT JOIN chat_workspaces w ON w.session_id=c.id
 		LEFT JOIN chat_workspace_registry g ON g.directory=w.directory
 		LEFT JOIN chat_workspace_names n ON n.workspace_id=g.id
-		WHERE COALESCE(b.archived,0)=0 ORDER BY a.rowid DESC`)
+		ORDER BY a.rowid DESC`)
 	if err != nil {
 		fail(w, 500, "无法读取工作台任务")
 		return

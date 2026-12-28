@@ -1314,7 +1314,6 @@ export interface DocumentChatSession {
   createdAt: string;
   updatedAt: string;
   pinned?: boolean;
-  archived?: boolean;
   automation?: boolean;
   hasMessages?: boolean;
   latestRun?: ChatRun;

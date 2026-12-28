@@ -1,6 +1,4 @@
 import {
-  Archive,
-  ArchiveRestore,
   Copy,
   Folder,
   FolderInput,
@@ -50,7 +48,6 @@ export type WorkbenchSessionActions = {
   onFork: (session: DocumentChatSession) => void;
   onDelete: (session: DocumentChatSession) => void;
   onPin: (session: DocumentChatSession) => void;
-  onArchive: (session: DocumentChatSession) => void;
   onMove: (session: DocumentChatSession, workspaceId: string) => void;
 };
 
@@ -118,10 +115,6 @@ export function WorkbenchSessionMenuItems({
         </K.Sub>
       )}
       <K.Separator />
-      <K.Item disabled={busy} onClick={() => actions.onArchive(session)}>
-        {session.archived ? <ArchiveRestore /> : <Archive />}
-        {session.archived ? t("取消归档") : t("归档")}
-      </K.Item>
       <K.Item disabled={busy} variant="destructive" onClick={() => actions.onDelete(session)}>
         <Trash2 />
         {t("删除")}
