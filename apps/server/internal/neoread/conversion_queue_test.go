@@ -284,6 +284,9 @@ func TestConversionStageSaveKeepsLaneProgress(t *testing.T) {
 // it meant "off", now runs one conversion at a time.
 func TestConversionConcurrencyNeverZero(t *testing.T) {
 	s, _, _ := formulaFixture(t)
+	if n := s.conversionConcurrency(); n != 2 {
+		t.Fatalf("default conversion concurrency = %d, want 2", n)
+	}
 	for _, body := range []string{`{"formulaConcurrency":0}`, `{"formulaConcurrency":6}`} {
 		if w := request(t, s, "PUT", "/api/settings", strings.NewReader(body)); w.Code != 400 {
 			t.Fatalf("accepted %s: %d", body, w.Code)

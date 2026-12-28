@@ -18,7 +18,7 @@ export function ConcurrencySettings({ theme, setTheme }: ThemeSettingProps) {
       key: "formulaConcurrency",
       label: t("同时识别公式与表格数"),
       // Older releases stored 0 for disabled. The server now treats it as 1.
-      value: Math.max(1, theme.formulaConcurrency ?? 4),
+      value: Math.max(1, theme.formulaConcurrency ?? 2),
       describe: (count: number) =>
         t("同时识别 {{count}} 个公式或表格", { count }),
     },
