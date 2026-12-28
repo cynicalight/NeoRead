@@ -1194,7 +1194,7 @@ export function LiveWorkbench({
                   sessionRuns={sessionRuns}
                   onOpenArtifact={openArtifact}
                   onOpenRun={openAutomationRun}
-                  onSelectAnswer={(answerQuote) =>
+                  onSelectAnswer={(answerQuote, focus) => {
                     composerStore.setState((state) => {
                       const next = answerQuote ?? undefined;
                       const latest = state.drafts[draftKey];
@@ -1210,8 +1210,17 @@ export function LiveWorkbench({
                           },
                         },
                       };
-                    })
-                  }
+                    });
+                    if (focus) {
+                      requestAnimationFrame(() =>
+                        threadHost.current
+                          ?.querySelector<HTMLTextAreaElement>(
+                            ".workbench-compose-dock textarea",
+                          )
+                          ?.focus(),
+                      );
+                    }
+                  }}
                   regenerateDisabled={!provider || busy || aiModelSaving || scheduledRun}
                   onRegenerate={() =>
                     void session
