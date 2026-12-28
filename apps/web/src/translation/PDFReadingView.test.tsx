@@ -24,6 +24,9 @@ import {
   type TranslationBlock,
 } from "@neoread/core";
 import type { ReadingMode } from "./reading-mode";
+import { translatedAnnotationRanges } from "./annotations";
+import { pdfSourceMarkRanges } from "./pdf-source-marks";
+import type { Annotation } from "@neoread/core";
 const fixture = vi.hoisted(() => ({
   events: undefined as ReaderEvents | undefined,
   mounts: 0,
@@ -1710,19 +1713,15 @@ it.each(["translation", "parallel", "reflow"] as const)(
         parts: [part(1, 6), part(2)],
       },
     ];
+    const data = group.members.map((blockId, i) => ({
+      blockId,
+      group,
+      sourceHash: "hash",
+      status: "complete" as const,
+      sentences: i ? [] : sentences,
+    }));
     await renderView(defaultTheme, blocks, [], undefined, undefined, mode);
-    await act(async () =>
-      fixture.push!({
-        event: "snapshot",
-        data: group.members.map((blockId, i) => ({
-          blockId,
-          group,
-          sourceHash: "hash",
-          status: "complete" as const,
-          sentences: i ? [] : sentences,
-        })),
-      }),
-    );
+    await act(async () => fixture.push!({ event: "snapshot", data }));
     const check = (open: boolean) => {
       const row = host.querySelector(
         mode === "reflow"
@@ -1731,7 +1730,7 @@ it.each(["translation", "parallel", "reflow"] as const)(
       )!;
       expect(
         Array.from(
-          row.querySelectorAll("[data-sentence]"),
+          row.querySelectorAll("[data-sentence]:not([hidden] *)"),
           (el) => el.textContent,
         ),
       ).toEqual(
@@ -1744,14 +1743,71 @@ it.each(["translation", "parallel", "reflow"] as const)(
       );
       if (mode === "reflow")
         expect(
-          Array.from(row.querySelectorAll("[data-source-sentence]"), (el) =>
-            el.textContent.trim(),
+          Array.from(
+            row.querySelectorAll("[data-source-sentence]:not([hidden] *)"),
+            (el) => el.textContent.trim(),
           ),
         ).toEqual(
           open
             ? ["Body.", "Note.", "Shared ending."]
             : ["Body.", "Shared ending."],
         );
+      for (const index of [1, 2]) {
+        const quote = sentences[index]!.target;
+        const start = sentences
+          .slice(0, index)
+          .map((s) => s.target)
+          .join("").length;
+        const mark: Annotation = {
+          id: "a",
+          documentId: "doc",
+          kind: "highlight",
+          color: "#ff0",
+          note: "",
+          createdAt: "",
+          quote,
+          location: {
+            type: "pdf",
+            page: 2,
+            translation: {
+              blockId: "block-0",
+              sourceHash: "hash",
+              start,
+              end: start + quote.length,
+              sentenceIndexes: [index],
+            },
+          },
+        };
+        const [target] = translatedAnnotationRanges(host, [mark], data);
+        expect(target?.range.toString()).toBe(quote);
+        expect(
+          !!target?.range.startContainer.parentElement?.closest("[hidden]"),
+        ).toBe(!open && index === 1);
+        if (mode === "reflow") {
+          const b = blocks[index]!;
+          const source = index === 1 ? "Note." : "ending.";
+          const ranges = pdfSourceMarkRanges(
+            host,
+            {
+              ...mark,
+              location: {
+                type: "pdf",
+                page: b.page,
+                sourceAnchors: [
+                  { blockId: b.id, page: b.page, bounds: b.bounds, source },
+                ],
+              },
+            },
+            blocks,
+            adapter,
+            data,
+          );
+          expect(ranges.map((r) => r.toString()).join("")).toBe(source);
+          expect(
+            !!ranges[0]?.startContainer.parentElement?.closest("[hidden]"),
+          ).toBe(!open && index === 1);
+        }
+      }
     };
     const toggle = () =>
       host.querySelector<HTMLButtonElement>(

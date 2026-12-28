@@ -529,9 +529,16 @@ export function PDFReadingView({
           setNotesOpen([note.id], !expanded);
         }}
       >
-        {!expanded && (
-          <span className="truncate">{footnotePreview(note, first)}</span>
-        )}
+        {!expanded &&
+          (notes.ranges.has(owners.get(note.id) ?? note.id) ? (
+            // Generated preview text must not shift saved paragraph offsets.
+            <span
+              className="truncate"
+              data-note-preview={footnotePreview(note, first)}
+            />
+          ) : (
+            <span className="truncate">{footnotePreview(note, first)}</span>
+          ))}
         {expanded ? <ChevronDown /> : <ChevronRight />}
       </Button>
     );

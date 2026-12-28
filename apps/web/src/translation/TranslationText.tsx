@@ -231,16 +231,21 @@ function foldSentences(
     const button = !seen.has(note.id) && notes.control(note, start, side);
     seen.add(note.id);
     const expanded = notes.open.has(note.id);
-    if (!expanded && !button) continue;
+    // Both source and target annotations use paragraph-relative offsets.
+    // Keep every original sentence in the text stream while it is hidden.
     const Tag = side === "source" ? "span" : "div";
     result.push(
       <Tag
         key={"note-" + start}
-        className="pdf-footnote block"
+        className="pdf-footnote"
+        hidden={!expanded && !button}
+        style={expanded || button ? { display: "block" } : undefined}
         data-footnote={button ? note.id : undefined}
       >
         {button}
-        {expanded && <Tag className="block me-7">{nodes.slice(start, i)}</Tag>}
+        <Tag hidden={!expanded} className={expanded ? "block me-7" : undefined}>
+          {nodes.slice(start, i)}
+        </Tag>
       </Tag>,
     );
   }

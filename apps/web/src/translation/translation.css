@@ -258,6 +258,9 @@
   justify-content: center;
   padding: 0;
 }
+.pdf-footnote-toggle > [data-note-preview]::before {
+  content: attr(data-note-preview);
+}
 .pdf-footnote-toggle > svg {
   color: var(--muted-foreground);
 }
