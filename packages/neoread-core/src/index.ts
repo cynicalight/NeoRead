@@ -445,6 +445,10 @@ export interface ReaderTheme {
   workbenchSidebarWidth?: number;
   /** Remembered library quick chat panel width, in CSS pixels. */
   quickChatWidth?: number;
+  /** Remembered reader chat composer textarea height, in CSS pixels. */
+  readerComposerHeight?: number;
+  /** Remembered workbench chat composer textarea height, in CSS pixels. */
+  workbenchComposerHeight?: number;
   /** The language the reader reads natively: matching documents skip translation. */
   primaryLanguage?: "zh" | "en";
   autoTranslatePDF?: boolean;

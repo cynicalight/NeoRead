@@ -1,8 +1,9 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { ArrowUp, AtSign, Square } from "lucide-react";
 import type { Document, DocumentChatSession, WorkPermission } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { t } from "../i18n";
+import { useReaderStore } from "../store";
 import { ModelSelector } from "../ModelSelector";
 import { AddChatFiles, ChatFileList } from "./ChatFiles";
 import { chatFileInput } from "./chat-files";
@@ -12,11 +13,11 @@ import type { ChatDraft } from "./chat-draft";
 import {
   COMPOSER_RESIZE_STEP,
   MIN_COMPOSER_HEIGHT,
+  availableComposerMaxHeight,
   clampComposerHeight,
   dragVertically,
   maxComposerHeight,
-  readComposerHeight,
-  writeComposerHeight,
+  normalizeSavedComposerHeight,
 } from "./composer-height";
 
 export type WorkbenchSuggestion = { title: string };
@@ -55,29 +56,54 @@ export function ChatComposer({
   const composeRef = useRef<HTMLDivElement>(null);
   const resizerRef = useRef<HTMLButtonElement>(null);
   const endDrag = useRef<(() => void) | undefined>(undefined);
-  const storageKey = reader
-    ? "neoread:reader-composer-height"
-    : "neoread:workbench-composer-height";
-  const [composerHeight, setComposerHeight] = useState<number | undefined>(() =>
-    readComposerHeight(
-      storageKey,
+  const settingKey = reader ? "readerComposerHeight" : "workbenchComposerHeight";
+  const savedHeight = useReaderStore((state) => state.theme[settingKey]);
+  const textareaRef = reader?.inputRef ?? inputRef;
+  const fallbackHeight = reader ? 36 : 48;
+  const [maxHeight, setMaxHeight] = useState<number>(() =>
+    maxComposerHeight(
       typeof window !== "undefined" ? window.innerHeight : undefined,
     ),
   );
-  useLayoutEffect(() => () => endDrag.current?.(), []);
-  const textareaRef = reader?.inputRef ?? inputRef;
-  const fallbackHeight = reader ? 36 : 48;
-  const maxHeight = maxComposerHeight(
-    typeof window !== "undefined" ? window.innerHeight : undefined,
+  const computeMaxHeight = useCallback(
+    () =>
+      availableComposerMaxHeight(
+        composeRef.current,
+        textareaRef.current,
+        typeof window !== "undefined" ? window.innerHeight : undefined,
+      ),
+    [textareaRef],
   );
+  useLayoutEffect(() => {
+    const syncMax = () => setMaxHeight(computeMaxHeight());
+    syncMax();
+    const panel = composeRef.current?.closest<HTMLElement>(
+      ".workbench-quick-chat, .workbench-island, .ai-panel, .chat-panel",
+    );
+    const observer =
+      panel && typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(syncMax)
+        : undefined;
+    if (panel) observer?.observe(panel);
+    window.addEventListener("resize", syncMax);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", syncMax);
+    };
+  }, [computeMaxHeight]);
+  useLayoutEffect(() => () => endDrag.current?.(), []);
+  const composerHeight = normalizeSavedComposerHeight(savedHeight, maxHeight);
   const measureHeight = () => {
     const el = textareaRef.current;
     const measured = el?.getBoundingClientRect().height || el?.offsetHeight || 0;
     return measured > 0 ? measured : (composerHeight ?? fallbackHeight);
   };
-  const applyHeight = (next: number | undefined) => {
+  const applyHeight = (next: number | undefined, limit?: number) => {
     const compose = composeRef.current;
     if (compose) {
+      if (limit !== undefined) {
+        compose.style.setProperty("--compose-textarea-max-height", `${limit}px`);
+      }
       if (next === undefined) {
         delete compose.dataset.resized;
         compose.style.removeProperty("--compose-textarea-height");
@@ -92,8 +118,7 @@ export function ChatComposer({
     );
   };
   const commitHeight = (next: number | undefined) => {
-    setComposerHeight(next);
-    writeComposerHeight(storageKey, next);
+    useReaderStore.getState().setTheme({ [settingKey]: next });
   };
   const [focused, setFocused] = useState(false);
   const [workspaceSaving, setWorkspaceSaving] = useState(false);
@@ -115,8 +140,11 @@ export function ChatComposer({
         composerHeight !== undefined
           ? ({
               "--compose-textarea-height": `${composerHeight}px`,
+              "--compose-textarea-max-height": `${maxHeight}px`,
             } as CSSProperties)
-          : undefined
+          : ({
+              "--compose-textarea-max-height": `${maxHeight}px`,
+            } as CSSProperties)
       }
       onPaste={fileInput.onPaste}
     >
@@ -134,9 +162,9 @@ export function ChatComposer({
         className="chat-compose-resizer"
         onPointerDown={(event) => {
           endDrag.current?.();
-          const viewportHeight =
-            typeof window !== "undefined" ? window.innerHeight : undefined;
-          const start = clampComposerHeight(measureHeight(), viewportHeight);
+          const limit = computeMaxHeight();
+          setMaxHeight(limit);
+          const start = clampComposerHeight(measureHeight(), undefined, limit);
           let latest = start;
           let moved = false;
           endDrag.current = dragVertically(
@@ -144,8 +172,8 @@ export function ChatComposer({
             (dy) => {
               if (!moved && Math.abs(dy) < 2) return;
               moved = true;
-              latest = clampComposerHeight(start - dy, viewportHeight);
-              applyHeight(latest);
+              latest = clampComposerHeight(start - dy, undefined, limit);
+              applyHeight(latest, limit);
             },
             () => {
               endDrag.current = undefined;
@@ -159,21 +187,28 @@ export function ChatComposer({
           commitHeight(undefined);
         }}
         onKeyDown={(event) => {
-          const viewportHeight =
-            typeof window !== "undefined" ? window.innerHeight : undefined;
           if (event.key === "Escape") {
             event.preventDefault();
             applyHeight(undefined);
             commitHeight(undefined);
             return;
           }
-          const current = clampComposerHeight(measureHeight(), viewportHeight);
-          const limit = maxComposerHeight(viewportHeight);
+          const limit = computeMaxHeight();
+          setMaxHeight(limit);
+          const current = clampComposerHeight(measureHeight(), undefined, limit);
           const next =
             event.key === "ArrowUp"
-              ? clampComposerHeight(current + COMPOSER_RESIZE_STEP, viewportHeight)
+              ? clampComposerHeight(
+                  current + COMPOSER_RESIZE_STEP,
+                  undefined,
+                  limit,
+                )
               : event.key === "ArrowDown"
-                ? clampComposerHeight(current - COMPOSER_RESIZE_STEP, viewportHeight)
+                ? clampComposerHeight(
+                    current - COMPOSER_RESIZE_STEP,
+                    undefined,
+                    limit,
+                  )
                 : event.key === "Home"
                   ? MIN_COMPOSER_HEIGHT
                   : event.key === "End"
@@ -181,7 +216,7 @@ export function ChatComposer({
                     : undefined;
           if (next === undefined) return;
           event.preventDefault();
-          applyHeight(next);
+          applyHeight(next, limit);
           commitHeight(next);
         }}
       />

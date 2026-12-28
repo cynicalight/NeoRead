@@ -4,6 +4,12 @@ export const MIN_COMPOSER_HEIGHT = 36;
 export const DEFAULT_MAX_COMPOSER_HEIGHT = 520;
 export const COMPOSER_RESIZE_STEP = 24;
 
+const QUICK_CHAT_MAX_HEIGHT = 240;
+const QUICK_CHAT_FALLBACK_RESERVE = 250;
+const MIN_QUICK_CHAT_MESSAGES = 140;
+const MIN_PANEL_MESSAGES = 160;
+const DEFAULT_COMPOSER_CHROME = 76;
+
 export function maxComposerHeight(viewportHeight?: number): number {
   const height =
     typeof viewportHeight === "number" &&
@@ -17,67 +23,106 @@ export function maxComposerHeight(viewportHeight?: number): number {
   );
 }
 
-export function clampComposerHeight(
-  height: number,
+/**
+ * Computes the maximum textarea height allowed inside the composer's current
+ * container so the message list and send/stop footer stay visible (especially
+ * inside the compact library quick-chat panel).
+ */
+export function availableComposerMaxHeight(
+  compose: HTMLElement | null,
+  textarea: HTMLElement | null,
   viewportHeight?: number,
 ): number {
-  if (!Number.isFinite(height)) return MIN_COMPOSER_HEIGHT;
-  return Math.round(
-    Math.max(
+  const viewportCap = maxComposerHeight(viewportHeight);
+  if (!compose) return viewportCap;
+  const quickChat = compose.closest<HTMLElement>(".workbench-quick-chat");
+  const panel =
+    quickChat ??
+    compose.closest<HTMLElement>(".workbench-island, .ai-panel, .chat-panel");
+  if (!panel) return viewportCap;
+
+  const panelHeight = panel.getBoundingClientRect().height || panel.clientHeight;
+  const composeHeight =
+    compose.getBoundingClientRect().height || compose.offsetHeight;
+  const textareaHeight =
+    textarea?.getBoundingClientRect().height || textarea?.offsetHeight || 0;
+  const composerChrome =
+    composeHeight > 0 && textareaHeight > 0 && composeHeight >= textareaHeight
+      ? composeHeight - textareaHeight + 16
+      : DEFAULT_COMPOSER_CHROME;
+
+  if (quickChat) {
+    const viewport =
+      typeof viewportHeight === "number" &&
+      Number.isFinite(viewportHeight) &&
+      viewportHeight > 0
+        ? viewportHeight
+        : 900;
+    const conversationCap = Math.round(
+      Math.min(Math.max(420, viewport * 0.5), 720),
+    );
+    if (panelHeight > 0) {
+      const header = quickChat.querySelector<HTMLElement>(
+        ".workbench-quick-chat-header",
+      );
+      const headerHeight =
+        header?.getBoundingClientRect().height || header?.offsetHeight || 34;
+      const effectivePanel = Math.min(panelHeight, conversationCap);
+      const available =
+        effectivePanel - headerHeight - composerChrome - MIN_QUICK_CHAT_MESSAGES;
+      return Math.max(
+        MIN_COMPOSER_HEIGHT,
+        Math.min(viewportCap, QUICK_CHAT_MAX_HEIGHT, Math.floor(available)),
+      );
+    }
+    return Math.max(
       MIN_COMPOSER_HEIGHT,
-      Math.min(maxComposerHeight(viewportHeight), height),
-    ),
-  );
-}
-
-function getStorage(): Storage | undefined {
-  try {
-    if (
-      typeof localStorage !== "undefined" &&
-      typeof localStorage.getItem === "function" &&
-      typeof localStorage.setItem === "function" &&
-      typeof localStorage.removeItem === "function"
-    ) {
-      return localStorage;
-    }
-  } catch {
-    return undefined;
+      Math.min(
+        viewportCap,
+        QUICK_CHAT_MAX_HEIGHT,
+        conversationCap - QUICK_CHAT_FALLBACK_RESERVE,
+      ),
+    );
   }
-  return undefined;
+
+  if (panelHeight > 0) {
+    const header = panel.querySelector<HTMLElement>(
+      ".ai-header, .workbench-thread-header",
+    );
+    const headerHeight =
+      header?.getBoundingClientRect().height || header?.offsetHeight || 0;
+    const available =
+      panelHeight - headerHeight - composerChrome - MIN_PANEL_MESSAGES;
+    return Math.max(
+      MIN_COMPOSER_HEIGHT,
+      Math.min(viewportCap, Math.floor(available)),
+    );
+  }
+
+  return viewportCap;
 }
 
-export function readComposerHeight(
-  key: string,
-  viewportHeight?: number,
+export function clampComposerHeight(
+  height: number,
+  maxHeightOrViewport?: number,
+  explicitMax?: number,
+): number {
+  if (!Number.isFinite(height)) return MIN_COMPOSER_HEIGHT;
+  const limit =
+    typeof explicitMax === "number" && Number.isFinite(explicitMax)
+      ? Math.max(MIN_COMPOSER_HEIGHT, Math.round(explicitMax))
+      : maxComposerHeight(maxHeightOrViewport);
+  return Math.round(Math.max(MIN_COMPOSER_HEIGHT, Math.min(limit, height)));
+}
+
+export function normalizeSavedComposerHeight(
+  saved: number | undefined,
+  maxHeight: number,
 ): number | undefined {
-  const storage = getStorage();
-  if (!storage) return undefined;
-  try {
-    const raw = storage.getItem(key);
-    if (!raw) return undefined;
-    const parsed = Number(raw);
-    if (!Number.isFinite(parsed) || parsed <= 0) return undefined;
-    return clampComposerHeight(parsed, viewportHeight);
-  } catch {
+  if (typeof saved !== "number" || !Number.isFinite(saved) || saved <= 0) {
     return undefined;
   }
-}
-
-export function writeComposerHeight(
-  key: string,
-  height: number | undefined,
-): void {
-  const storage = getStorage();
-  if (!storage) return;
-  try {
-    if (height === undefined || !Number.isFinite(height)) {
-      storage.removeItem(key);
-    } else {
-      storage.setItem(key, String(Math.round(height)));
-    }
-  } catch {
-    // Ignore storage quota or privacy-mode errors.
-  }
+  return clampComposerHeight(saved, undefined, maxHeight);
 }
 
 /**

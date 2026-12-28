@@ -1981,7 +1981,11 @@ body[data-resizing-vertical] * {
 }
 .chat-compose[data-resized] textarea {
   field-sizing: fixed;
-  height: clamp(36px, var(--compose-textarea-height), 50vh);
+  height: clamp(
+    36px,
+    var(--compose-textarea-height),
+    var(--compose-textarea-max-height, min(50vh, 520px))
+  );
   min-height: 36px;
   max-height: none;
 }
