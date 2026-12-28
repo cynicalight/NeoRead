@@ -105,7 +105,7 @@ func generateConversion(ctx context.Context, service *GenerationService, input A
 
 // Failed formulas wait for an explicit retry instead of repeating automatically.
 const (
-	defaultFormulaConcurrency = 4
+	defaultFormulaConcurrency = 2
 	minFormulaConcurrency     = 1
 	maxFormulaConcurrency     = 5
 )
