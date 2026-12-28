@@ -38,6 +38,9 @@ jobs:
         run: pnpm typecheck
       - name: Fetch the pinned PDFium library for the rendering tests
         run: node apps/processor/prepare-pdfium.mjs
+      - name: Build the worker used by the protocol tests
+        if: matrix.suite == 'shared'
+        run: pnpm build:agent
       - name: Test shared and macOS code
         if: matrix.suite == 'shared'
         run: pnpm exec vitest run --exclude "apps/desktop/main/windows-proxy*.test.ts" --exclude "apps/web/src/workbench/LiveWorkbench.test.tsx"
