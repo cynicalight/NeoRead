@@ -1,6 +1,8 @@
 import {
   lazy,
   Suspense,
+  useLayoutEffect,
+  useRef,
   useState,
   type ComponentProps,
   type ReactNode,
@@ -179,11 +181,24 @@ function reasoningPreview(text: string): string {
 function TimelineReasoning({
   text,
   active,
+  open,
+  onOpenChange,
+  initialScrollTop = 0,
+  onScrollTop,
 }: {
   text: string;
   active: boolean;
+  open: boolean;
+  onOpenChange: (next: boolean) => void;
+  initialScrollTop?: number;
+  onScrollTop?: (scrollTop: number) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const contentRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (open && initialScrollTop > 0 && contentRef.current) {
+      contentRef.current.scrollTop = initialScrollTop;
+    }
+  }, []);
   const preview = reasoningPreview(text);
   const title = active
     ? t("正在思考…")
@@ -192,7 +207,7 @@ function TimelineReasoning({
       : t("思考过程");
   return (
     <div data-work-kind="reasoning" className="min-w-0">
-      <TraceCollapsible open={open} onOpenChange={setOpen}>
+      <TraceCollapsible open={open} onOpenChange={onOpenChange}>
         <TraceCollapsibleTrigger title={title}>
           <TraceLine status={active ? "running" : undefined}>
             <TraceIcon>
@@ -203,15 +218,21 @@ function TimelineReasoning({
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent
           keepMounted
-          className="max-h-80 overflow-y-auto text-sm italic text-muted-foreground [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className="text-sm italic text-muted-foreground"
         >
-          <Suspense
-            fallback={
-              <div className="whitespace-pre-wrap wrap-anywhere">{text}</div>
-            }
+          <div
+            ref={contentRef}
+            onScroll={(event) => onScrollTop?.(event.currentTarget.scrollTop)}
+            className="max-h-80 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           >
-            <TimelineMarkdown content={text} />
-          </Suspense>
+            <Suspense
+              fallback={
+                <div className="whitespace-pre-wrap wrap-anywhere">{text}</div>
+              }
+            >
+              <TimelineMarkdown content={text} />
+            </Suspense>
+          </div>
         </TraceCollapsibleContent>
       </TraceCollapsible>
     </div>
@@ -232,6 +253,10 @@ export function ToolActivities({
   generating?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [reasoningOpen, setReasoningOpen] = useState<Record<number, boolean>>(
+    {},
+  );
+  const reasoningScroll = useRef<Record<number, number>>({});
   const counts = new Map<string, number>();
   const finished = new Map<ToolActivity["status"], number>();
   let current: ToolActivity | undefined;
@@ -267,16 +292,17 @@ export function ToolActivities({
     const blocks: ReactNode[] = [];
     let consecutive: ToolActivity[] = [];
     let lastReasoningIndex = -1;
-    let reasoningCount = 0;
+    const reasoningIndices: number[] = [];
     let commentaryCount = 0;
     timeline?.forEach((part, index) => {
       if (part.kind === "reasoning" && part.text.trim()) {
         lastReasoningIndex = index;
-        reasoningCount++;
+        reasoningIndices.push(index);
       } else if (part.kind === "commentary" && part.text.trim()) {
         commentaryCount++;
       }
     });
+    const reasoningCount = reasoningIndices.length;
     const hasThinking = !!thinking?.text.trim() && !timeline;
     const hasReasoning = reasoningCount > 0 || hasThinking;
     const reasoningOnly =
@@ -294,40 +320,27 @@ export function ToolActivities({
             : [],
         )
         .join("\n\n");
-      const preview = reasoningPreview(merged);
-      const summary = active
-        ? t("正在思考…")
-        : preview
-          ? `${t("思考过程")} · ${preview}`
-          : t("思考过程");
+      const primaryReasoningIndex = reasoningIndices[0] ?? 0;
       return (
         <Trace className="mb-2">
-          <div data-work-kind="reasoning" className="min-w-0">
-            <TraceCollapsible open={open} onOpenChange={setOpen}>
-              <TraceCollapsibleTrigger title={summary}>
-                <TraceLine status={active ? "running" : undefined}>
-                  <TraceIcon>
-                    <Brain />
-                  </TraceIcon>
-                  <TraceTitle>{summary}</TraceTitle>
-                </TraceLine>
-              </TraceCollapsibleTrigger>
-              <TraceCollapsibleContent
-                keepMounted
-                className="max-h-80 overflow-y-auto text-sm italic text-muted-foreground [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-              >
-                <Suspense
-                  fallback={
-                    <div className="whitespace-pre-wrap wrap-anywhere">
-                      {merged}
-                    </div>
-                  }
-                >
-                  <TimelineMarkdown content={merged} />
-                </Suspense>
-              </TraceCollapsibleContent>
-            </TraceCollapsible>
-          </div>
+          <TimelineReasoning
+            key={`reasoning-${primaryReasoningIndex}`}
+            text={merged}
+            active={active}
+            open={open}
+            onOpenChange={(next) => {
+              setOpen(next);
+              setReasoningOpen((previous) => {
+                const updated = { ...previous };
+                for (const idx of reasoningIndices) updated[idx] = next;
+                return updated;
+              });
+            }}
+            initialScrollTop={reasoningScroll.current[primaryReasoningIndex] ?? 0}
+            onScrollTop={(top) => {
+              reasoningScroll.current[primaryReasoningIndex] = top;
+            }}
+          />
         </Trace>
       );
     }
@@ -348,6 +361,14 @@ export function ToolActivities({
             key={`reasoning-${index}`}
             text={part.text}
             active={generating && !current && index === lastReasoningIndex}
+            open={reasoningOpen[index] ?? false}
+            onOpenChange={(next) =>
+              setReasoningOpen((previous) => ({ ...previous, [index]: next }))
+            }
+            initialScrollTop={reasoningScroll.current[index] ?? 0}
+            onScrollTop={(top) => {
+              reasoningScroll.current[index] = top;
+            }}
           />,
         );
       } else {

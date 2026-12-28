@@ -489,3 +489,75 @@ it("collapses reasoning-only timeline and standalone thinking without double nes
     vi.unstubAllGlobals();
   }
 });
+
+it("keeps manually expanded reasoning open and preserves its scroll position when the first tool arrives", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <ToolActivities
+          generating
+          timeline={[{ kind: "reasoning", text: "先检查文档结构，再决定检索关键词。" }]}
+        />,
+      ),
+    );
+    const initialTrigger = host.querySelector("button")!;
+    expect(initialTrigger.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => initialTrigger.click());
+    expect(initialTrigger.getAttribute("aria-expanded")).toBe("true");
+
+    const scrollBox = host.querySelector<HTMLElement>(
+      "[data-work-kind=reasoning] .overflow-y-auto",
+    )!;
+    scrollBox.scrollTop = 72;
+    scrollBox.dispatchEvent(new Event("scroll"));
+
+    // First tool arrives, transitioning out of reasoningOnly into full timeline mode.
+    await act(async () =>
+      root.render(
+        <ToolActivities
+          generating
+          tools={[
+            {
+              id: "t1",
+              kind: "tool",
+              tool: "read",
+              title: "读取文件",
+              status: "running",
+              startedAt: "2026-12-28T00:00:00Z",
+              work: { request: "notes.md", output: "" },
+            },
+          ]}
+          timeline={[
+            { kind: "reasoning", text: "先检查文档结构，再决定检索关键词。" },
+            { kind: "tool", toolId: "t1" },
+            { kind: "reasoning", text: "后续补充推理默认保持折叠。" },
+          ]}
+        />,
+      ),
+    );
+
+    const outer = host.querySelector("button")!;
+    expect(outer.getAttribute("aria-expanded")).toBe("true");
+    const reasoningBlocks = host.querySelectorAll("[data-work-kind=reasoning]");
+    expect(reasoningBlocks).toHaveLength(2);
+    expect(
+      reasoningBlocks[0]!.querySelector("button")!.getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(
+      reasoningBlocks[0]!.querySelector<HTMLElement>(".overflow-y-auto")!
+        .scrollTop,
+    ).toBe(72);
+    // Later reasoning blocks still default to collapsed.
+    expect(
+      reasoningBlocks[1]!.querySelector("button")!.getAttribute("aria-expanded"),
+    ).toBe("false");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
