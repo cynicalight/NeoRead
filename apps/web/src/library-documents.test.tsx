@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { api } from "@neoread/api";
 import { toast } from "sonner";
 import type { Document } from "@neoread/core";
@@ -115,6 +115,124 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   withDetail = false;
 });
+async function windowedBooks() {
+  const books = Array.from({ length: 3000 }, (_, i) => ({
+    ...docs[0]!,
+    id: String(i),
+    title: `Book ${i}`,
+  }));
+  host.className = "book-list-pane";
+  Object.defineProperty(host, "clientHeight", { value: 600 });
+  const rect = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      return new DOMRect(0, this === host ? 0 : -host.scrollTop, 800, 180);
+    });
+  onTestFinished(() => {
+    rect.mockRestore();
+  });
+  const grid = host.querySelector<HTMLElement>(".book-grid")!;
+  grid.style.gridTemplateColumns = "800px";
+  grid.style.rowGap = "20px";
+  await act(async () => useReaderStore.setState({ documents: books }));
+  const cards = () => host.querySelectorAll("article");
+  const card = (i: number) =>
+    host.querySelector<HTMLElement>(`article[aria-label="Book ${i}"]`)!;
+  return { books, card, cards };
+}
+
+it("bounds card mounts while scrolling and selects across unmounted rows", async () => {
+  const { card, cards } = await windowedBooks();
+  expect(cards().length).toBeLessThan(20);
+  expect(card(2)).toBeTruthy();
+  await act(async () => button("批量").click());
+  expect(host.querySelectorAll("article [role=checkbox]").length).toBe(
+    cards().length,
+  );
+  await act(async () => card(1).click());
+  await act(async () => card(2).focus());
+  await act(async () => {
+    host.scrollTop = 400000;
+    host.dispatchEvent(new Event("scroll"));
+  });
+  expect(cards().length).toBeLessThan(20);
+  expect(document.activeElement).toBe(card(2));
+  expect(card(3)).toBeTruthy();
+  expect(card(500)).toBeNull();
+  expect(card(2000).getAttribute("aria-posinset")).toBe("2001");
+  expect(card(2000).getAttribute("aria-setsize")).toBe("3000");
+  await act(async () => {
+    card(2000).dispatchEvent(
+      new MouseEvent("click", { bubbles: true, shiftKey: true }),
+    );
+  });
+  expect(host.textContent).toContain("已选 2000 份");
+  await act(async () => {
+    card(2000).dispatchEvent(
+      new KeyboardEvent("keydown", {
+        bubbles: true,
+        key: "a",
+        ctrlKey: true,
+      }),
+    );
+  });
+  expect(host.textContent).toContain("已选 3000 份");
+  expect(cards().length).toBeLessThan(20);
+  expect(card(2999).dataset.selected).toBe("true");
+});
+
+async function openOffscreenMenu() {
+  const { books, card } = await windowedBooks();
+  const cover = card(2).querySelector<HTMLButtonElement>(".book-cover")!;
+  await act(async () => {
+    cover.focus();
+    cover.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+    );
+  });
+  const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+  await act(async () => {
+    menu.focus();
+    host.scrollTop = 400000;
+    host.dispatchEvent(new Event("scroll"));
+  });
+  expect(cover.isConnected).toBe(true);
+  return { books, card, cover, menu };
+}
+
+it("returns focus to the offscreen cover, then releases its row on blur", async () => {
+  const { card, cover, menu } = await openOffscreenMenu();
+  await act(async () => {
+    menu.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+  });
+  await act(
+    async () =>
+      new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+  );
+  expect(document.activeElement).toBe(cover);
+  const title = card(2).querySelector<HTMLButtonElement>(".book-title")!;
+  await act(async () => title.focus());
+  expect(document.activeElement).toBe(title);
+  await act(async () => button("批量").focus());
+  expect(document.activeElement).toBe(button("批量"));
+  expect(card(2)).toBeNull();
+});
+
+it("drops the menu pin when its book disappears and later returns", async () => {
+  const { books, card, menu } = await openOffscreenMenu();
+  await act(async () => useReaderStore.setState({ documents: books.slice(3) }));
+  expect(menu.isConnected).toBe(false);
+  await act(
+    async () =>
+      new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+  );
+  await act(async () => useReaderStore.setState({ documents: books }));
+  expect(card(2)).toBeNull();
+  expect(card(2000)).toBeTruthy();
+});
+
 it("applies the existing author preference to books immediately", async () => {
   await act(async () => {
     useReaderStore.setState({
