@@ -116,7 +116,7 @@ async function render(
   for (
     let i = 0;
     i < 80 &&
-    host.querySelector(".translation-formula") == null &&
+    host.querySelector(".translation-formula-content .katex") == null &&
     translation?.formulaMarkdown;
     i++
   ) {
@@ -197,6 +197,44 @@ it("renders a block matrix with its rules and sized empty blocks", async () => {
   expect(host.querySelectorAll(".katex-hline")).toHaveLength(2);
   expect(host.querySelectorAll(".katex-rule").length).toBeGreaterThanOrEqual(2);
 });
+it("renders the entire equation when the opening fence shares its first line", async () => {
+  await render(
+    { ...base, label: "display_formula" },
+    {
+      blockId: base.id,
+      sourceHash: "formula",
+      status: "complete",
+      sentences: [],
+      formulaMarkdown: "$$x=1\n\\tag*{(14)}\n$$\n",
+    },
+    "(14)",
+  );
+  expect(host.querySelector(".katex-display .katex-html")?.textContent).toBe(
+    "x=1",
+  );
+  const numbers = host.querySelectorAll(".translation-formula-number");
+  expect([...numbers].map((n) => n.textContent)).toEqual(["(14)"]);
+});
+
+it("preserves multiline equations and text between adjacent display blocks", async () => {
+  await render(
+    { ...base, label: "display_formula" },
+    {
+      blockId: base.id,
+      sourceHash: "formula",
+      status: "complete",
+      sentences: [],
+      formulaMarkdown: "$$\nx=1$$ where $$y=2\n+3$$",
+    },
+  );
+  const formulas = host.querySelectorAll(".katex-display .katex-html");
+  expect([...formulas].map((node) => node.textContent)).toEqual([
+    "x=1",
+    "y=2+3",
+  ]);
+  expect(host.textContent).toContain("where");
+});
+
 it("retains the original formula image for invalid LaTeX", async () => {
   await render(
     { ...base, label: "display_formula" },
@@ -210,7 +248,7 @@ it("retains the original formula image for invalid LaTeX", async () => {
   );
   expect(host.querySelector("img")).not.toBeNull();
   expect(host.querySelector(".katex-error")).toBeNull();
-  expect(host.querySelector(".translation-formula")).toBeNull();
+  expect(host.querySelector(".katex")).toBeNull();
 });
 
 it.each(["$$\n x=1\n$$", "$$\n\\unknowncommand{x}\n$$", ""])(
