@@ -114,9 +114,9 @@ import { t } from "../i18n";
 /** Scroll settling after a pinned jump or click does not move the chapter. */
 const pinHold = 800;
 const noTranslations: TranslationBlock[] = [];
-function footnotePreview(note: PDFBlock, translation?: TranslationBlock) {
+function footnotePreview(note: PDFBlock, first?: string) {
   const text = note.text.trimStart();
-  const first = translation?.sentences[0]?.target.trim();
+  first = first?.trim();
   if (!first) return text || note.caption;
   const math = first.search(/\$[^$]+\$|\\\(|\\\[/);
   const target =
@@ -516,6 +516,26 @@ export function PDFReadingView({
     return open;
   }, [notes.ids, noteChoices]);
   const allOpen = openNotes.size === notes.ids.size;
+  const noteButton = (note: PDFBlock, first?: string) => {
+    const expanded = openNotes.has(note.id);
+    return (
+      <Button
+        variant="ghost"
+        className="pdf-footnote-toggle"
+        aria-expanded={expanded}
+        aria-label={expanded ? t("收起脚注") : t("展开脚注")}
+        onClick={(event) => {
+          event.stopPropagation();
+          setNotesOpen([note.id], !expanded);
+        }}
+      >
+        {!expanded && (
+          <span className="truncate">{footnotePreview(note, first)}</span>
+        )}
+        {expanded ? <ChevronDown /> : <ChevronRight />}
+      </Button>
+    );
+  };
   const showNotes = mode !== "source" || reflow;
   const noteAction = allOpen ? t("收起全部脚注") : t("展开全部脚注");
   useEffect(() => {
@@ -805,9 +825,19 @@ export function PDFReadingView({
     input(mode === "translation" || reflow ? "translation" : "source");
   };
   // Explicit navigation reveals only the owning block, even under a shared marker.
-  const revealNote = (blockId: string) => {
-    const id = owners.get(blockId) ?? blockId;
-    if (!showNotes || !notes.ids.has(id) || openNotes.has(id)) return;
+  const noteAt = (blockId: string, location: DocumentLocation) => {
+    const owner = owners.get(blockId) ?? blockId;
+    const ranges = notes.ranges.get(owner);
+    if (!ranges) return owner;
+    const index =
+      location.type === "pdf"
+        ? location.translation?.sentenceIndexes[0]
+        : undefined;
+    return index === undefined ? blockId : ranges.get(index)?.id;
+  };
+  const revealNote = (blockId: string, location: DocumentLocation) => {
+    const id = noteAt(blockId, location);
+    if (!showNotes || !id || !notes.ids.has(id) || openNotes.has(id)) return;
     setNotesOpen([id], true);
     return layoutSettled();
   };
@@ -818,7 +848,7 @@ export function PDFReadingView({
     if (location.type !== "pdf") return;
     const block = locationBlock(location);
     if (block) {
-      const mounting = revealNote(block.id);
+      const mounting = revealNote(block.id, location);
       if (mounting) {
         await mounting;
         if (operation !== explicitFocus.current.operation) return;
@@ -877,7 +907,7 @@ export function PDFReadingView({
   const focus = async (location: DocumentLocation) => {
     const block = locationBlock(location);
     const request = ++focusRequest.current;
-    const id = block && (owners.get(block.id) ?? block.id);
+    const id = block && noteAt(block.id, location);
     if (
       block &&
       ((id && notes.ids.has(id) && !openNotes.has(id)) ||
@@ -2070,20 +2100,34 @@ export function PDFReadingView({
               )}
               {visibleBlocks.map((block) => {
                 const groups = notes.rows.get(block.id);
-                if (!showNotes || !notes.ids.has(block.id))
+                const ranges = showNotes && notes.ranges.get(block.id);
+                if (!showNotes || ranges || !notes.ids.has(block.id))
                   return (
                     <PDFTranslationRow
                       key={block.id}
                       footnotes={
-                        groups && {
-                          groups,
-                          open: openNotes,
-                          toggle: (members, expanded) =>
-                            setNotesOpen(
-                              members.map((note) => note.id),
-                              expanded,
-                            ),
-                        }
+                        groups || ranges
+                          ? {
+                              groups: groups ?? [],
+                              ranges: ranges || undefined,
+                              control: (note, i, side) =>
+                                (reflow ? side === "source" : side === "target")
+                                  ? noteButton(
+                                      note,
+                                      reflow
+                                        ? undefined
+                                        : byId.get(block.id)?.sentences[i]
+                                            ?.target,
+                                    )
+                                  : null,
+                              open: openNotes,
+                              toggle: (members, expanded) =>
+                                setNotesOpen(
+                                  members.map((note) => note.id),
+                                  expanded,
+                                ),
+                            }
+                          : undefined
                       }
                       block={block}
                       translation={byId.get(block.id)}
@@ -2130,26 +2174,12 @@ export function PDFReadingView({
                     key={note.id}
                     data-footnote={note.id}
                   >
-                    <Button
-                      variant="ghost"
-                      className="pdf-footnote-toggle"
-                      aria-expanded={expanded}
-                      aria-label={expanded ? t("收起脚注") : t("展开脚注")}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setNotesOpen([note.id], !expanded);
-                      }}
-                    >
-                      {!expanded && (
-                        <span className="truncate">
-                          {footnotePreview(
-                            note,
-                            !reflow && showTranslated ? translation : undefined,
-                          )}
-                        </span>
-                      )}
-                      {expanded ? <ChevronDown /> : <ChevronRight />}
-                    </Button>
+                    {noteButton(
+                      note,
+                      !reflow && showTranslated
+                        ? translation?.sentences[0]?.target
+                        : undefined,
+                    )}
                     {expanded && (
                       <ScrollArea
                         className="pdf-footnote-panel"

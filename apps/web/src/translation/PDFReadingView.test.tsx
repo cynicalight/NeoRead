@@ -1676,6 +1676,113 @@ it.each(["translation", "reflow"] as const)(
     }
   },
 );
+it.each(["translation", "parallel", "reflow"] as const)(
+  "keeps cross-page prose and shared sentences visible while folding only note sentences in %s",
+  async (mode) => {
+    Element.prototype.getAnimations = () => [];
+    const blocks = ["Body.", "Note. Shared", "ending.", "Other."].map(
+      (text, i) => ({
+        id: "block-" + i,
+        page: i + 1,
+        text,
+        label: i % 2 ? "vision_footnote" : "text",
+        bounds: { x: 0.1, y: 0.6, width: 0.8, height: 0.1 },
+      }),
+    );
+    const group = {
+      generation: "saved",
+      members: blocks.slice(0, 3).map((b) => b.id),
+    };
+    const part = (i: number, start = 0, end = blocks[i]!.text.length) => ({
+      blockId: blocks[i]!.id,
+      sourceHash: "hash",
+      page: i + 1,
+      start,
+      end,
+      text: blocks[i]!.text.slice(start, end),
+    });
+    const sentences = [
+      { source: "Body.", target: "正文开头。", parts: [part(0)] },
+      { source: "Note.", target: "独立脚注。", parts: [part(1, 0, 5)] },
+      {
+        source: "Shared ending.",
+        target: "跨页共享句。",
+        parts: [part(1, 6), part(2)],
+      },
+    ];
+    await renderView(defaultTheme, blocks, [], undefined, undefined, mode);
+    await act(async () =>
+      fixture.push!({
+        event: "snapshot",
+        data: group.members.map((blockId, i) => ({
+          blockId,
+          group,
+          sourceHash: "hash",
+          status: "complete" as const,
+          sentences: i ? [] : sentences,
+        })),
+      }),
+    );
+    const check = (open: boolean) => {
+      const row = host.querySelector(
+        mode === "reflow"
+          ? '[data-reflow-block="block-0"]'
+          : '[data-translation-block="block-0"]',
+      )!;
+      expect(
+        Array.from(
+          row.querySelectorAll("[data-sentence]"),
+          (el) => el.textContent,
+        ),
+      ).toEqual(
+        open
+          ? ["正文开头。", "独立脚注。", "跨页共享句。"]
+          : ["正文开头。", "跨页共享句。"],
+      );
+      expect(row.querySelector('[data-sentence="2"]')?.textContent).toBe(
+        "跨页共享句。",
+      );
+      if (mode === "reflow")
+        expect(
+          Array.from(row.querySelectorAll("[data-source-sentence]"), (el) =>
+            el.textContent.trim(),
+          ),
+        ).toEqual(
+          open
+            ? ["Body.", "Note.", "Shared ending."]
+            : ["Body.", "Shared ending."],
+        );
+    };
+    const toggle = () =>
+      host.querySelector<HTMLButtonElement>(
+        '[data-footnote="block-1"] .pdf-footnote-toggle',
+      )!;
+    check(true);
+    await act(async () => toggle().click());
+    check(false);
+    await act(async () => toggle().click());
+    check(true);
+    await click("收起全部脚注");
+    check(false);
+    const [hit] = await fixture.ready!.search("独立脚注");
+    await act(async () => fixture.ready!.focusLocation!(hit!.location));
+    check(true);
+    expect(
+      host.querySelector('[data-footnote="block-3"] .pdf-footnote-panel'),
+    ).toBeNull();
+    await act(async () => toggle().click());
+    await act(async () => fixture.ready!.jumpToAnnotation!(hit!.location));
+    check(true);
+    await act(async () => toggle().click());
+    const [sourceHit] = await fixture.ready!.search("Note.");
+    await act(async () => fixture.ready!.focusLocation!(sourceHit!.location));
+    check(true);
+    await act(async () => toggle().click());
+    await click("展开全部脚注");
+    check(true);
+  },
+);
+
 it("keeps unmatched notes in order and reveals only the requested block", async () => {
   Element.prototype.getAnimations = () => [];
   const bounds = { x: 0.1, y: 0.7, width: 0.8, height: 0.05 };

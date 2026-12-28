@@ -38,7 +38,7 @@ it.each([
   },
 );
 
-it("folds each saved translation unit once even when its first block is prose", () => {
+it("keeps prose visible and folds only notes-only units without sentence boundaries", () => {
   const blocks = [
     block("body", "First."),
     block("a", "† Note", "vision_footnote"),
@@ -47,7 +47,21 @@ it("folds each saved translation unit once even when its first block is prose", 
   ];
   const result = pdfFootnotes(
     blocks,
-    new Map(),
+    new Map(
+      [
+        ["body", "a"],
+        ["b", "c"],
+      ].map((members) => [
+        members[0]!,
+        {
+          blockId: members[0]!,
+          sourceHash: "hash",
+          status: "complete" as const,
+          group: { generation: "g", members },
+          sentences: [{ source: "Combined", target: "合并" }],
+        },
+      ]),
+    ),
     new Map(),
     false,
     true,
@@ -56,10 +70,92 @@ it("folds each saved translation unit once even when its first block is prose", 
       ["c", "b"],
     ]),
   );
-  expect([...result.ids]).toEqual(["body", "b"]);
+  expect([...result.ids]).toEqual(["b"]);
   expect(result.ordered.map((b) => b.id)).toEqual(["body", "b"]);
   expect(result.rows.size).toBe(0);
 });
+it("does not offer a toggle for a note inseparable from prose, including a note-first owner", () => {
+  for (const blocks of [
+    [block("a", "Prose"), block("b", "Note", "footnote")],
+    [block("a", "Note", "footnote"), block("b", "Prose")],
+  ]) {
+    const group = { generation: "g", members: ["a", "b"] };
+    const parts = blocks.map((b) => ({
+      blockId: b.id,
+      page: b.page,
+      sourceHash: "hash",
+      text: b.text,
+      start: 0,
+      end: b.text.length,
+    }));
+    const result = pdfFootnotes(
+      blocks,
+      new Map([
+        [
+          "a",
+          {
+            blockId: "a",
+            sourceHash: "hash",
+            group,
+            status: "complete",
+            sentences: [{ source: "Combined", target: "合并", parts }],
+          },
+        ],
+      ]),
+      new Map(),
+      true,
+      true,
+      new Map([["b", "a"]]),
+    );
+    expect(result.ids.size).toBe(0);
+    expect(result.ordered).toEqual([blocks[0]]);
+  }
+});
+
+it("keeps two notes independently addressable when every translated sentence belongs to a single note", () => {
+  const blocks = [
+    block("a", "First", "footnote"),
+    block("b", "Second", "vision_footnote"),
+  ];
+  const group = { generation: "g", members: ["a", "b"] };
+  const sentences = blocks.map((b) => ({
+    source: b.text,
+    target: b.text,
+    parts: [
+      {
+        blockId: b.id,
+        page: 1,
+        sourceHash: "hash",
+        text: b.text,
+        start: 0,
+        end: b.text.length,
+      },
+    ],
+  }));
+  const result = pdfFootnotes(
+    blocks,
+    new Map([
+      [
+        "a",
+        {
+          blockId: "a",
+          sourceHash: "hash",
+          group,
+          status: "complete",
+          sentences,
+        },
+      ],
+    ]),
+    new Map(),
+    true,
+    true,
+    new Map([["b", "a"]]),
+  );
+  expect([...result.ids]).toEqual(["a", "b"]);
+  expect(result.ranges.get("a")?.get(1)?.id).toBe("b");
+  expect(result.ordered).toEqual([blocks[0]]);
+});
+
 it("requires a unique note on the same page and preserves an incomplete group", () => {
   const body = { ...block("body", "Data 5,6."), mathText: "Data^{5},^{6}." };
   const five = block("five", "5 Explanation", "footnote");

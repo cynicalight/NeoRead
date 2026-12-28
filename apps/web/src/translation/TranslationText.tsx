@@ -201,9 +201,51 @@ function sourceText(
 }
 type Footnotes = {
   groups: FootnoteGroup[];
+  ranges?: ReadonlyMap<number, PDFBlock>;
+  control: (
+    note: PDFBlock,
+    index: number,
+    side: "source" | "target",
+  ) => ReactNode;
   open: ReadonlySet<string>;
   toggle: (notes: PDFBlock[], expanded: boolean) => void;
 };
+
+// Keep the original sentence indices for search, selection and annotations.
+function foldSentences(
+  nodes: ReactNode[],
+  side: "source" | "target",
+  notes?: Footnotes,
+) {
+  if (!notes?.ranges) return nodes;
+  const seen = new Set<string>();
+  const result: ReactNode[] = [];
+  for (let i = 0; i < nodes.length;) {
+    const note = notes.ranges.get(i);
+    if (!note) {
+      result.push(nodes[i++]);
+      continue;
+    }
+    const start = i++;
+    while (notes.ranges.get(i) === note) i++;
+    const button = !seen.has(note.id) && notes.control(note, start, side);
+    seen.add(note.id);
+    const expanded = notes.open.has(note.id);
+    if (!expanded && !button) continue;
+    const Tag = side === "source" ? "span" : "div";
+    result.push(
+      <Tag
+        key={"note-" + start}
+        className="pdf-footnote block"
+        data-footnote={button ? note.id : undefined}
+      >
+        {button}
+        {expanded && <Tag className="block me-7">{nodes.slice(start, i)}</Tag>}
+      </Tag>,
+    );
+  }
+  return result;
+}
 
 function renderSentence(
   text: string,
@@ -273,22 +315,26 @@ export function ReflowSource({
   if (!text.trim()) return null;
   return (
     <div className="reflow-source" data-reflow-source={block.id}>
-      {reflowSourceParts(text, translation).map(
-        ({ text: part, display }, i) => (
-          <span
-            key={i}
-            className="reflow-sentence"
-            data-source-sentence={i}
-            data-paragraph-start={
-              translation?.sentences[i]?.paragraphStart || undefined
-            }
-            data-anchor={display ? part : undefined}
-          >
-            {renderSentence(display ?? part, i, "source", footnotes, (text) =>
-              sourceText(text, block.id, onCitation),
-            )}
-          </span>
+      {foldSentences(
+        reflowSourceParts(text, translation).map(
+          ({ text: part, display }, i) => (
+            <span
+              key={i}
+              className="reflow-sentence"
+              data-source-sentence={i}
+              data-paragraph-start={
+                translation?.sentences[i]?.paragraphStart || undefined
+              }
+              data-anchor={display ? part : undefined}
+            >
+              {renderSentence(display ?? part, i, "source", footnotes, (text) =>
+                sourceText(text, block.id, onCitation),
+              )}
+            </span>
+          ),
         ),
+        "source",
+        footnotes,
       )}
     </div>
   );
@@ -489,29 +535,33 @@ function TranslationContent({
             className="translation-sentences"
             data-translation-block={markTranslation ? block.id : undefined}
           >
-            {sentences.map((sentence, i) => (
-              <div
-                key={i}
-                className="translation-sentence"
-                data-sentence={preview ? undefined : i}
-                data-paragraph-start={sentence.paragraphStart || undefined}
-                data-linked={(!preview && linked.includes(i)) || undefined}
-              >
-                {renderSentence(
-                  sentence.target,
-                  i,
-                  "target",
-                  footnotes,
-                  (content) => (
-                    <MessageMarkdown
-                      content={content}
-                      blockId={block.id}
-                      onCitation={onCitation}
-                    />
-                  ),
-                )}
-              </div>
-            ))}
+            {foldSentences(
+              sentences.map((sentence, i) => (
+                <div
+                  key={i}
+                  className="translation-sentence"
+                  data-sentence={preview ? undefined : i}
+                  data-paragraph-start={sentence.paragraphStart || undefined}
+                  data-linked={(!preview && linked.includes(i)) || undefined}
+                >
+                  {renderSentence(
+                    sentence.target,
+                    i,
+                    "target",
+                    footnotes,
+                    (content) => (
+                      <MessageMarkdown
+                        content={content}
+                        blockId={block.id}
+                        onCitation={onCitation}
+                      />
+                    ),
+                  )}
+                </div>
+              )),
+              "target",
+              footnotes,
+            )}
           </div>
           {!preview && preservedFailure}
         </div>

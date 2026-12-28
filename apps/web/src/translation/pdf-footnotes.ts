@@ -72,11 +72,13 @@ export function pdfFootnotes(
   const rows = new Map<string, FootnoteGroup[]>();
   const parents = new Map<string, string>();
   const ids = new Set<string>();
+  const ranges = new Map<string, Map<number, PDFBlock>>();
+  const grouped = new Set(owners?.values());
+  const noteBlocks = new Map<string, PDFBlock>();
   for (const b of blocks) {
     if (b.label !== "footnote" && b.label !== "vision_footnote") continue;
-    // A saved translation may combine a note with other blocks. Its owner
-    // renders the complete unit once, even when the owner is ordinary text.
-    ids.add(owners?.get(b.id) ?? b.id);
+    if (owners?.has(b.id) || grouped.has(b.id)) noteBlocks.set(b.id, b);
+    else ids.add(b.id);
     const number = /^(?:\^\{(\d+)\}|([⁰¹²³⁴⁵⁶⁷⁸⁹]+)|(\d+)(?=\s|[.、]))/u.exec(
       (b.mathText ?? b.text).trimStart(),
     );
@@ -92,6 +94,44 @@ export function pdfFootnotes(
         ? null
         : b,
     );
+  }
+  // Parts identify whole sentence boundaries only. A target shared with
+  // prose cannot be split at a source offset, so it must stay in the row.
+  for (const owner of grouped) {
+    const row = translations.get(owner);
+    if (!row?.group || previews.has(owner)) continue;
+    const members = row.group.members;
+    if (!members.some((id) => noteBlocks.has(id))) continue;
+    const pure = members.every((id) => noteBlocks.has(id));
+    const bySentence = new Map<number, PDFBlock>();
+    for (const [i, sentence] of row.sentences.entries()) {
+      const parts = sentence.parts;
+      if (!parts?.[0]) continue;
+      const id = parts[0].blockId;
+      const note = noteBlocks.get(id);
+      if (
+        note &&
+        (owners?.get(note.id) ?? note.id) === owner &&
+        parts.every((part) => part.blockId === id) &&
+        sentence.target.trim()
+      )
+        bySentence.set(i, note);
+    }
+    // A shared sentence in a notes-only group has one indivisible translation.
+    if (
+      pure &&
+      (bySentence.size !== row.sentences.length ||
+        new Set(bySentence.values()).size !== members.length)
+    ) {
+      ids.add(owner);
+    } else if (
+      bySentence.size &&
+      row.status === "complete" &&
+      (translated || reflow)
+    ) {
+      ranges.set(owner, bySentence);
+      for (const note of bySentence.values()) ids.add(note.id);
+    }
   }
   if (notes.size && (reflow || translated)) {
     const refs: { block: PDFBlock; numbers: string; keys: string[] }[] = [];
@@ -158,7 +198,7 @@ export function pdfFootnotes(
   }
   // A marker changes placement only. Keep unmatched units in reading order.
   if (!parents.size && !owners?.size)
-    return { rows, parents, ids, ordered: blocks };
+    return { rows, parents, ids, ranges, ordered: blocks };
   const ordered: PDFBlock[] = [];
   for (const block of blocks) {
     if (owners?.has(block.id) || parents.has(block.id)) continue;
@@ -166,5 +206,5 @@ export function pdfFootnotes(
     const groups = rows.get(block.id);
     if (groups) for (const group of groups) ordered.push(...group.notes);
   }
-  return { rows, parents, ids, ordered };
+  return { rows, parents, ids, ranges, ordered };
 }
