@@ -254,4 +254,31 @@ it("decodes ephemeral sources SSE events with sourceId or blockId and rejects ma
       () => {},
     ),
   ).rejects.toThrow("原文来源事件字段无效");
+
+  // validateEphemeralSource posts revision, hash, and text to /api/documents/{id}/sources/validate.
+  configureAPI("test-local-token");
+  const validateFetch = vi.fn().mockResolvedValue(
+    Response.json({ valid: true, location: { type: "pdf", page: 3 } }),
+  );
+  vi.stubGlobal("fetch", validateFetch);
+  const res = await api.validateEphemeralSource("a/b", {
+    sourceId: "S1",
+    blockId: "p3-b1",
+    corpusRevision: "rev-1",
+    contentHash: "hash-1",
+    text: "Original excerpt",
+    location: { type: "pdf", page: 3 },
+    kind: "section",
+  });
+  expect(res).toEqual({ valid: true, location: { type: "pdf", page: 3 } });
+  const [validatePath, validateInit] = validateFetch.mock.calls[0]!;
+  expect(validatePath).toBe("/api/documents/a%2Fb/sources/validate");
+  expect(validateInit.method).toBe("POST");
+  expect(JSON.parse(validateInit.body)).toMatchObject({
+    sourceId: "S1",
+    blockId: "p3-b1",
+    corpusRevision: "rev-1",
+    contentHash: "hash-1",
+    text: "Original excerpt",
+  });
 });

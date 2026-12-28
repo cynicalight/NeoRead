@@ -130,3 +130,72 @@ func (s *Server) validateChatEvidence(w http.ResponseWriter, r *http.Request) {
 	}
 	respond(w, 200, map[string]bool{"valid": true})
 }
+
+func (s *Server) validateEphemeralSource(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PageImage *documentPageImage `json:"pageImage,omitempty"`
+		SourceID  string             `json:"sourceId,omitempty"`
+		BlockID   string             `json:"blockId,omitempty"`
+		Revision  string             `json:"corpusRevision"`
+		Hash      string             `json:"contentHash"`
+		Text      string             `json:"text"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	d, e := s.Store.Document(r.PathValue("id"))
+	if e != nil || d.DeletedAt != "" {
+		fail(w, 404, "文档已不可用")
+		return
+	}
+	fingerprint, e := s.corpusFingerprint(d)
+	if e != nil {
+		fail(w, 409, "原文已更新")
+		return
+	}
+	var revision, current, corpusBody string
+	e = s.Store.DB.QueryRowContext(r.Context(), "SELECT revision,fingerprint,body FROM document_corpora WHERE document_id=?", d.ID).Scan(&revision, &current, &corpusBody)
+	if e != nil || current != fingerprint {
+		fail(w, 409, "原文版本已更新，历史引用位置需要重新确认")
+		return
+	}
+	if req.Revision == "" || req.Revision != revision || req.Hash == "" {
+		fail(w, 409, "引用不存在或来源版本已失效")
+		return
+	}
+	var corpus documentCorpus
+	if json.Unmarshal([]byte(corpusBody), &corpus) != nil {
+		fail(w, 409, "引用来源版本已失效")
+		return
+	}
+	valid := false
+	var location json.RawMessage
+	if req.PageImage != nil {
+		_, image, err := s.cachedPageImage(d.ID, revision, req.PageImage.Page)
+		if err == nil && image.Hash == req.Hash && req.PageImage.Revision == revision && req.PageImage.Page > 0 {
+			valid = true
+			location = pageEvidence(image).Location
+		}
+	} else if req.BlockID != "" {
+		for _, passage := range corpus.Passages {
+			if passage.ID == req.BlockID {
+				if passage.Text == req.Text && sourceKey(passage.Text) == req.Hash {
+					valid = true
+					location = passage.Location
+				}
+				break
+			}
+		}
+	} else if req.SourceID != "" {
+		valid = req.Hash == sourceKey(req.Text)
+	}
+	if !valid {
+		fail(w, 409, "引用不存在或来源版本已失效")
+		return
+	}
+	resp := map[string]any{"valid": true}
+	if len(location) > 2 {
+		resp["location"] = location
+	}
+	respond(w, 200, resp)
+}

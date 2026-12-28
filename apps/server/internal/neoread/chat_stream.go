@@ -129,6 +129,9 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 					if ev.BlockID != "" {
 						ref["blockId"] = ev.BlockID
 					}
+					if ev.PageImage != nil {
+						ref["pageImage"] = ev.PageImage
+					}
 					refs = append(refs, ref)
 				}
 				if len(refs) == 0 {

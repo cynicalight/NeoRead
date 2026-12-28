@@ -123,9 +123,13 @@ func (a *documentAgent) beginConversation(ctx context.Context, in AIInput, key s
 			}
 		}
 		if start == 0 {
-			return nil, generationError(ErrorProtocol, "会话记录与本地聊天不一致，未丢弃历史")
-		}
-		if last := history[start-1]; last.DocumentID != a.corpus.DocumentID || last.focusDeleted {
+			if in.Chat.Ephemeral {
+				// Concurrent main turns may have advanced LastMessageID past a pinned side-chat fork point.
+				c = documentConversation{ID: id(), ConnectionKey: key}
+			} else {
+				return nil, generationError(ErrorProtocol, "会话记录与本地聊天不一致，未丢弃历史")
+			}
+		} else if last := history[start-1]; last.DocumentID != a.corpus.DocumentID || last.focusDeleted {
 			c = documentConversation{ID: id(), ConnectionKey: key}
 			start = 0
 		}

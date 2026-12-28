@@ -1235,6 +1235,26 @@ export const api = {
     request<{ valid: boolean }>(
       `/api/documents/${encodeURIComponent(id)}/messages/${encodeURIComponent(message)}/sources/${encodeURIComponent(source)}`,
     ),
+  validateEphemeralSource: (
+    id: string,
+    source: SourceReference,
+    signal?: AbortSignal,
+  ) =>
+    request<{ valid: boolean; location?: DocumentLocation }>(
+      `/api/documents/${encodeURIComponent(id)}/sources/validate`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          pageImage: source.pageImage,
+          sourceId: source.sourceId,
+          blockId: source.blockId,
+          corpusRevision: source.corpusRevision ?? "",
+          contentHash: source.contentHash ?? "",
+          text: source.text,
+        }),
+        signal,
+      },
+    ),
   providers: () => request<Provider[]>("/api/providers"),
   disconnectPiProvider: (provider: string) =>
     request<void>(`/api/ai/auth/${encodeURIComponent(provider)}`, {
@@ -1544,6 +1564,7 @@ export interface SideChatInput {
   provider: string;
   prompt: string;
   context?: string;
+  baseMessageId?: string;
   focusedDocumentId?: string;
   readingLocation?: DocumentLocation;
   webSearch?: boolean;

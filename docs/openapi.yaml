@@ -5839,6 +5839,71 @@
                 },
             },
         },
+      "/api/documents/{id}/sources/validate":
+        {
+          "post":
+            {
+              "summary": "Validate an ephemeral original-text citation against the current document corpus before navigation",
+              "parameters":
+                [
+                  {
+                    "in": "path",
+                    "name": "id",
+                    "required": true,
+                    "schema": { "type": "string" },
+                  },
+                ],
+              "requestBody":
+                {
+                  "required": true,
+                  "content":
+                    {
+                      "application/json":
+                        {
+                          "schema":
+                            {
+                              "type": "object",
+                              "required": ["corpusRevision", "contentHash", "text"],
+                              "properties":
+                                {
+                                  "sourceId": { "type": "string" },
+                                  "blockId": { "type": "string" },
+                                  "corpusRevision": { "type": "string" },
+                                  "contentHash": { "type": "string" },
+                                  "text": { "type": "string" },
+                                  "pageImage": { "type": "object" },
+                                },
+                            },
+                        },
+                    },
+                },
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "Source citation matches current document corpus",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                {
+                                  "type": "object",
+                                  "required": ["valid"],
+                                  "properties":
+                                    {
+                                      "valid": { "type": "boolean" },
+                                      "location": { "type": "object" },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                  "404": { "description": "Document is missing or deleted" },
+                  "409": { "description": "Document corpus revision or passage content is stale" },
+                },
+            },
+        },
       "/api/documents/{id}/messages/{message}/sources/{source}":
         {
           "get":
@@ -7625,6 +7690,7 @@
                     "provider": { "type": "string" },
                     "prompt": { "type": "string" },
                     "context": { "type": "string" },
+                    "baseMessageId": { "type": "string" },
                     "focusedDocumentId": { "type": "string" },
                     "readingLocation": { "$ref": "#/components/schemas/DocumentLocation" },
                     "webSearch": { "type": "boolean" },

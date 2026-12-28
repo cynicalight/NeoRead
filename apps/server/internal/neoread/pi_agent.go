@@ -685,7 +685,12 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 				}
 			}
 			if !found {
-				return GenerateResult{}, generationError(ErrorProtocol, "会话记录不一致，历史已保留")
+				if in.Chat.Ephemeral {
+					// Concurrent main turns may have advanced LastMessageID past a pinned side-chat fork point.
+					state = documentConversation{ID: id(), ConnectionKey: key}
+				} else {
+					return GenerateResult{}, generationError(ErrorProtocol, "会话记录不一致，历史已保留")
+				}
 			}
 		}
 		current := *in.Chat

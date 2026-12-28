@@ -2054,6 +2054,7 @@ export function Workspace({
           setSideChatQuote(undefined);
         }}
         sessionId={currentSession?.id ?? ""}
+        parentMessages={chat.messages}
         documentId={doc.id}
         reader={{ documentId: doc.id, adapter, toc, onNavigate: visitReference }}
         provider={provider}

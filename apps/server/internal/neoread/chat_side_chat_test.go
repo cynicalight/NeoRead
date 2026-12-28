@@ -540,3 +540,131 @@ onRPC(lines, (f) => {
 		t.Fatal("ephemeral side-chat must not attach resident worker history cache")
 	}
 }
+
+func TestSideChatPinsForkBaseMessageAndValidatesEphemeralSources(t *testing.T) {
+	piTestRuntime(t)
+	s, _ := prepareConversationFixture(t)
+	docs, err := s.Store.Documents()
+	if err != nil || len(docs) == 0 {
+		t.Fatalf("expected fixture document: %v", err)
+	}
+	doc := docs[0]
+	workspace := registerWorkspaceTest(t, s, t.TempDir())
+	session := createWorkspaceSessionTest(t, s, workspaceGlobalChatsPath, workspace.ID)
+
+	r1 := LibraryResource{ID: "R1", Kind: "document", DocumentID: doc.ID, Title: doc.Title}
+	mainR2 := LibraryResource{ID: "R2", Kind: "document", DocumentID: "doc-main-later", Title: "Main Later Paper"}
+	sideR2 := LibraryResource{ID: "R2", Kind: "document", DocumentID: "doc-side-later", Title: "Side Later Paper"}
+
+	// Parent history BEFORE fork has m-u1 / m-a1 with R1.
+	// A concurrent main turn later commits m-u2 / m-a2 with its own R2.
+	for _, m := range []Message{
+		{ID: "m-u1", SessionID: session.ID, Role: "user", Content: "第一轮主线"},
+		{ID: "m-a1", SessionID: session.ID, Role: "assistant", Content: "读了 [R1]", Tools: []ToolActivity{{ID: "t1", Resources: []LibraryResource{r1}}}},
+		{ID: "m-u2", SessionID: session.ID, Role: "user", Content: "并发主线新问题"},
+		{ID: "m-a2", SessionID: session.ID, Role: "assistant", Content: "主线并发读了 [R2] MAIN_CONCURRENT_MARKER", Tools: []ToolActivity{{ID: "t2", Resources: []LibraryResource{mainR2}}}},
+	} {
+		if err := s.Store.saveMessage(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var mu sync.Mutex
+	var captured string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			respond(w, http.StatusOK, map[string]any{"data": []any{map[string]string{"id": "test"}}})
+			return
+		}
+		var payload struct {
+			Messages []json.RawMessage `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Error(err)
+			return
+		}
+		mu.Lock()
+		captured = jsonText(payload.Messages)
+		mu.Unlock()
+		writeConversationReply(w, "基于 [R1] 和 [R2] 作答。", "")
+	}))
+	defer upstream.Close()
+	configureDocumentAPI(t, s, upstream.URL)
+
+	// Side-chat pins baseMessageId to m-a1 while carrying side-chat's own R2.
+	rec := request(t, s, http.MethodPost, "/api/chat-sessions/"+session.ID+"/side-chat", strings.NewReader(jsonText(map[string]any{
+		"provider":      "api",
+		"prompt":        "继续对比 [R2]",
+		"baseMessageId": "m-a1",
+		"history": []map[string]any{
+			{"role": "user", "content": "支线第一轮"},
+			{"role": "assistant", "content": "支线读了 [R2]", "resources": []LibraryResource{sideR2}},
+		},
+	})))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "event: done") {
+		t.Fatalf("pinned side-chat failed: %d %s", rec.Code, rec.Body.String())
+	}
+	mu.Lock()
+	gotPayload := captured
+	mu.Unlock()
+	if !strings.Contains(gotPayload, "第一轮主线") {
+		t.Fatalf("pinned side-chat missed pre-fork parent context: %s", gotPayload)
+	}
+	if strings.Contains(gotPayload, "MAIN_CONCURRENT_MARKER") {
+		t.Fatalf("pinned side-chat leaked post-fork concurrent main turn: %s", gotPayload)
+	}
+
+	// Stateless ephemeral source validation: valid corpus passage returns 200 + location,
+	// stale revision or mismatched hash returns 409, and deleted doc returns 404.
+	corpus, err := s.documentCorpus(t.Context(), doc.ID, nil)
+	if err != nil || len(corpus.Passages) == 0 {
+		t.Fatalf("expected corpus passages: %v", err)
+	}
+	p := corpus.Passages[0]
+	okRec := request(t, s, http.MethodPost, "/api/documents/"+doc.ID+"/sources/validate", strings.NewReader(jsonText(map[string]any{
+		"sourceId":       "S1",
+		"blockId":        p.ID,
+		"corpusRevision": corpus.Revision,
+		"contentHash":    sourceKey(p.Text),
+		"text":           p.Text,
+	})))
+	if okRec.Code != http.StatusOK || !strings.Contains(okRec.Body.String(), `"valid":true`) || !strings.Contains(okRec.Body.String(), `"location":`) {
+		t.Fatalf("expected valid ephemeral source 200, got %d %s", okRec.Code, okRec.Body.String())
+	}
+
+	staleRev := request(t, s, http.MethodPost, "/api/documents/"+doc.ID+"/sources/validate", strings.NewReader(jsonText(map[string]any{
+		"sourceId":       "S1",
+		"blockId":        p.ID,
+		"corpusRevision": "old-rev",
+		"contentHash":    sourceKey(p.Text),
+		"text":           p.Text,
+	})))
+	if staleRev.Code != http.StatusConflict {
+		t.Fatalf("stale revision status=%d, want 409: %s", staleRev.Code, staleRev.Body.String())
+	}
+
+	staleHash := request(t, s, http.MethodPost, "/api/documents/"+doc.ID+"/sources/validate", strings.NewReader(jsonText(map[string]any{
+		"sourceId":       "S1",
+		"blockId":        p.ID,
+		"corpusRevision": corpus.Revision,
+		"contentHash":    "wrong-hash",
+		"text":           p.Text,
+	})))
+	if staleHash.Code != http.StatusConflict {
+		t.Fatalf("stale hash status=%d, want 409: %s", staleHash.Code, staleHash.Body.String())
+	}
+
+	if _, err := s.Store.DB.Exec(`UPDATE documents SET deleted_at='2026-12-28T00:00:00Z' WHERE id=?`, doc.ID); err != nil {
+		t.Fatal(err)
+	}
+	deletedDoc := request(t, s, http.MethodPost, "/api/documents/"+doc.ID+"/sources/validate", strings.NewReader(jsonText(map[string]any{
+		"sourceId":       "S1",
+		"blockId":        p.ID,
+		"corpusRevision": corpus.Revision,
+		"contentHash":    sourceKey(p.Text),
+		"text":           p.Text,
+	})))
+	if deletedDoc.Code != http.StatusNotFound {
+		t.Fatalf("deleted document validate status=%d, want 404: %s", deletedDoc.Code, deletedDoc.Body.String())
+	}
+}

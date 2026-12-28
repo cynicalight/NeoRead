@@ -1232,6 +1232,7 @@ export function LiveWorkbench({
                     setSideChatQuote(undefined);
                   }}
                   sessionId={current.id}
+                  parentMessages={chat.messages}
                   originDocumentId={current.documentId || undefined}
                   provider={provider}
                   webSearch={aiConfig?.webSearch}

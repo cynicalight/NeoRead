@@ -19,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  api,
   randomUUID,
   sideChat,
   type ChatStreamEvent,
@@ -27,6 +28,7 @@ import {
 import type {
   DocumentLocation,
   LibraryResourceRef,
+  Message,
   ReaderAdapter,
   SourceReference,
   TOCItem,
@@ -190,6 +192,53 @@ function collectCompletedSources(
   return collected ?? [];
 }
 
+type ParentForkSnapshot = {
+  baseMessageId: string;
+  resourceTools: ToolActivity[];
+};
+
+function snapshotParentFork(
+  parentMessages: readonly Message[] | undefined,
+): ParentForkSnapshot {
+  if (!parentMessages?.length) {
+    return { baseMessageId: "", resourceTools: [] };
+  }
+  let lastAssistant = -1;
+  for (let i = parentMessages.length - 1; i >= 0; i--) {
+    if (parentMessages[i]?.role === "assistant") {
+      lastAssistant = i;
+      break;
+    }
+  }
+  if (lastAssistant < 0) {
+    return { baseMessageId: "", resourceTools: [] };
+  }
+  const resourceTools: ToolActivity[] = [];
+  for (let i = 0; i <= lastAssistant; i++) {
+    const msg = parentMessages[i];
+    if (!msg) continue;
+    for (const tool of msg.tools ?? []) {
+      if (tool.resources?.length) resourceTools.push(tool);
+    }
+    const draftResources = msg.workbenchReportDraft?.resources;
+    if (draftResources?.length) {
+      resourceTools.push({
+        id: `parent-draft-${msg.id}`,
+        kind: "tool",
+        tool: "workbench_report",
+        title: "",
+        startedAt: msg.createdAt,
+        status: "completed",
+        resources: draftResources,
+      });
+    }
+  }
+  return {
+    baseMessageId: parentMessages[lastAssistant]!.id,
+    resourceTools,
+  };
+}
+
 type SideChatReaderNavigation = {
   documentId: string;
   toc: TOCItem[];
@@ -211,14 +260,19 @@ function SideChatCitationScope({
   children: ReactNode;
 }) {
   const [error, setError] = useState("");
-  const requestRef = useRef(0);
+  const requestRef = useRef<{ serial: number; abort?: AbortController }>({
+    serial: 0,
+  });
   const latestRef = useRef({ reader, sessionId, targetDocumentId });
   latestRef.current = { reader, sessionId, targetDocumentId };
 
   useEffect(() => {
     setError("");
+    const current = requestRef.current;
     return () => {
-      requestRef.current++;
+      current.serial++;
+      current.abort?.abort();
+      current.abort = undefined;
     };
   }, [sessionId, targetDocumentId, reader?.documentId, reader?.adapter]);
 
@@ -250,38 +304,48 @@ function SideChatCitationScope({
         const {
           reader: currentReader,
           sessionId: currentSessionId,
-          targetDocumentId: docId,
+          targetDocumentId: targetDocId,
         } = latestRef.current;
-        const serial = ++requestRef.current;
+        const current = requestRef.current;
+        current.abort?.abort();
+        const controller = new AbortController();
+        const serial = ++current.serial;
+        current.abort = controller;
+        const live = () =>
+          serial === current.serial && !controller.signal.aborted;
         setError("");
         void (async () => {
           try {
-            if (
-              currentReader &&
-              (!docId || currentReader.documentId === docId)
-            ) {
-              if (!currentReader.adapter) {
-                throw new Error(t("阅读器尚未就绪，暂时无法跳转。"));
-              }
-              await currentReader.onNavigate(ref.location, ref.text);
-              if (serial === requestRef.current) {
-                currentReader.adapter.flashReference?.(ref.location, ref.text);
-              }
-              return;
-            }
+            const docId = targetDocId || currentReader?.documentId;
             if (!docId) {
               throw new Error(t("阅读器尚未就绪，暂时无法跳转。"));
             }
-            await openChatDocument(
+            const inReader =
+              !!currentReader && currentReader.documentId === docId;
+            if (inReader && !currentReader.adapter) {
+              throw new Error(t("阅读器尚未就绪，暂时无法跳转。"));
+            }
+            const verified = await api.validateEphemeralSource(
               docId,
-              currentSessionId,
-              ref.location,
-              ref.text,
+              ref,
+              controller.signal,
             );
+            if (!live()) return;
+            const target = verified.location ?? ref.location;
+            if (inReader) {
+              await currentReader.onNavigate(target, ref.text);
+              if (live()) {
+                currentReader.adapter?.flashReference?.(target, ref.text);
+              }
+              return;
+            }
+            await openChatDocument(docId, currentSessionId, target, ref.text);
           } catch (e) {
-            if (serial === requestRef.current) {
+            if (live()) {
               setError(e instanceof Error ? e.message : String(e));
             }
+          } finally {
+            if (current.abort === controller) current.abort = undefined;
           }
         })();
       },
@@ -424,6 +488,7 @@ type SideChatDrawerProps = {
   open: boolean;
   onClose: () => void;
   sessionId: string;
+  parentMessages?: readonly Message[];
   documentId?: string;
   originDocumentId?: string;
   reader?: SideChatReaderNavigation;
@@ -441,6 +506,7 @@ export function SideChatDrawer(props: SideChatDrawerProps) {
 function SideChatDrawerBody({
   onClose,
   sessionId,
+  parentMessages,
   documentId,
   originDocumentId,
   reader,
@@ -450,6 +516,9 @@ function SideChatDrawerBody({
   getReadingLocation,
 }: SideChatDrawerProps) {
   const [messages, setMessages] = useState<SideChatMessage[]>([]);
+  const [fork, setFork] = useState<ParentForkSnapshot>(() =>
+    snapshotParentFork(parentMessages),
+  );
   const [draft, setDraft] = useState("");
   const [quote, setQuote] = useState(() => initialQuote?.trim() ?? "");
   const [busy, setBusy] = useState(false);
@@ -527,6 +596,11 @@ function SideChatDrawerBody({
     );
     const history = buildSideChatHistory(messages);
     const inheritedSources = collectCompletedSources(messages);
+    const activeFork =
+      messages.length === 0 ? snapshotParentFork(parentMessages) : fork;
+    if (messages.length === 0) {
+      setFork(activeFork);
+    }
     const serial = ++runSerialRef.current;
     abortRef.current?.abort();
     const controller = new AbortController();
@@ -656,6 +730,8 @@ function SideChatDrawerBody({
         {
           provider,
           prompt,
+          baseMessageId:
+            parentMessages !== undefined ? activeFork.baseMessageId : undefined,
           focusedDocumentId: documentId || undefined,
           readingLocation: getReadingLocation?.(),
           webSearch: webSearchEnabled(provider, webSearch),
@@ -722,7 +798,7 @@ function SideChatDrawerBody({
       viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 48;
   };
 
-  let resourceTools: ToolActivity[] = [];
+  let resourceTools: ToolActivity[] = fork.resourceTools;
 
   return (
     <section
@@ -762,6 +838,7 @@ function SideChatDrawerBody({
             title={t("清空临时支线")}
             onClick={() => {
               setMessages([]);
+              setFork(snapshotParentFork(parentMessages));
               followingRef.current = true;
               requestAnimationFrame(() => inputRef.current?.focus());
             }}

@@ -34,6 +34,7 @@ type sideChatRequest struct {
 	Provider          string          `json:"provider"`
 	Prompt            string          `json:"prompt"`
 	Context           string          `json:"context,omitempty"`
+	BaseMessageID     *string         `json:"baseMessageId,omitempty"`
 	FocusedDocumentID *string         `json:"focusedDocumentId,omitempty"`
 	ReadingLocation   json.RawMessage `json:"readingLocation,omitempty"`
 	WebSearch         *bool           `json:"webSearch,omitempty"`
@@ -151,6 +152,30 @@ func (s *Server) sideChat(w http.ResponseWriter, r *http.Request) {
 	// Trim any trailing unanswered user turn so side-chat inherits only completed main turns.
 	for len(mainHistory) > 0 && mainHistory[len(mainHistory)-1].Role != "assistant" {
 		mainHistory = mainHistory[:len(mainHistory)-1]
+	}
+	// Pin parent history to the fork point when specified so concurrent main turns
+	// cannot shift or collide with side-chat's R-citation numbering.
+	if req.BaseMessageID != nil {
+		baseID := strings.TrimSpace(*req.BaseMessageID)
+		if baseID == "" {
+			mainHistory = nil
+		} else {
+			cut := -1
+			for i := range mainHistory {
+				if mainHistory[i].ID == baseID {
+					cut = i + 1
+					break
+				}
+			}
+			if cut >= 0 {
+				mainHistory = mainHistory[:cut]
+				for len(mainHistory) > 0 && mainHistory[len(mainHistory)-1].Role != "assistant" {
+					mainHistory = mainHistory[:len(mainHistory)-1]
+				}
+			} else {
+				mainHistory = nil
+			}
+		}
 	}
 	appliedInstructions, err := s.Store.appliedChatInstructions(ctx, sessionID, mainHistory)
 	if err != nil {

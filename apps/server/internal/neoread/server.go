@@ -258,6 +258,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/skills/draft", s.draftSkill)
 	mux.HandleFunc("GET /api/documents/{id}/messages", s.messages)
 	mux.HandleFunc("GET /api/documents/{id}/messages/{message}/sources/{source}", s.validateChatEvidence)
+	mux.HandleFunc("POST /api/documents/{id}/sources/validate", s.validateEphemeralSource)
 	mux.HandleFunc("POST /api/documents/{id}/chat", s.chat)
 	mux.HandleFunc("GET /api/chat-workspaces", s.listChatWorkspaces)
 	mux.HandleFunc("POST /api/chat-workspaces", s.registerChatWorkspace)

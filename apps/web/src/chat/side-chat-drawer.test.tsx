@@ -10,6 +10,7 @@ import { buildSideChatHistory, SideChatDrawer } from "./SideChatDrawer";
 
 const mocks = vi.hoisted(() => ({
   sideChat: vi.fn(),
+  validateEphemeralSource: vi.fn(),
   openChatDocument: vi.fn(),
 }));
 
@@ -17,6 +18,10 @@ vi.mock("@neoread/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@neoread/api")>();
   return {
     ...actual,
+    api: {
+      ...actual.api,
+      validateEphemeralSource: mocks.validateEphemeralSource,
+    },
     sideChat: mocks.sideChat,
   };
 });
@@ -477,6 +482,8 @@ it("wires ephemeral document sources to ChatCitationNavigation in reader and wor
   const source1 = {
     sourceId: "S1",
     blockId: "p3-b1",
+    corpusRevision: "rev-1",
+    contentHash: "hash-1",
     text: "Attention scales quadratically with sequence length.",
     location: { type: "pdf" as const, page: 3 },
     kind: "section" as const,
@@ -484,10 +491,16 @@ it("wires ephemeral document sources to ChatCitationNavigation in reader and wor
   const source2 = {
     sourceId: "S2",
     blockId: "p4-b2",
+    corpusRevision: "rev-1",
+    contentHash: "hash-2",
     text: "FlashAttention tiles QKV in SRAM.",
     location: { type: "pdf" as const, page: 4 },
     kind: "section" as const,
   };
+  mocks.validateEphemeralSource.mockResolvedValue({
+    valid: true,
+    location: source1.location,
+  });
   let releaseTurn1: (() => void) | undefined;
   mocks.sideChat
     .mockImplementationOnce(
@@ -630,10 +643,164 @@ it("wires ephemeral document sources to ChatCitationNavigation in reader and wor
   await act(async () => {
     wbCite.click();
   });
+  expect(mocks.validateEphemeralSource).toHaveBeenCalledWith(
+    "doc-origin",
+    source1,
+    expect.any(AbortSignal),
+  );
   expect(mocks.openChatDocument).toHaveBeenCalledWith(
     "doc-origin",
     "session-wb",
     source1.location,
     source1.text,
   );
+
+  // Stale corpus revision / validation failure blocks navigation and surfaces error
+  mocks.openChatDocument.mockClear();
+  mocks.validateEphemeralSource.mockRejectedValueOnce(
+    new Error("原文版本已更新，历史引用位置需要重新确认"),
+  );
+  await act(async () => {
+    wbCite.click();
+  });
+  expect(mocks.openChatDocument).not.toHaveBeenCalled();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    "原文版本已更新",
+  );
+});
+
+it("pins parent fork baseMessageId and inherits parent R-citations without colliding with concurrent main turns", async () => {
+  const parentR1 = {
+    id: "R1",
+    kind: "document" as const,
+    documentId: "doc-parent",
+    title: "Parent Paper",
+  };
+  const concurrentMainR2 = {
+    id: "R2",
+    kind: "document" as const,
+    documentId: "doc-main-concurrent",
+    title: "Concurrent Main Paper",
+  };
+  const initialParentMessages = [
+    { id: "m-u1", documentId: "", role: "user" as const, content: "先看第一篇", createdAt: "" },
+    {
+      id: "m-a1",
+      documentId: "",
+      role: "assistant" as const,
+      content: "结论见 [R1]",
+      createdAt: "",
+      tools: [
+        {
+          id: "t-parent",
+          kind: "tool" as const,
+          tool: "library_read",
+          title: "读取",
+          startedAt: "",
+          status: "completed" as const,
+          resources: [parentR1],
+        },
+      ],
+    },
+  ];
+  mocks.sideChat
+    .mockImplementationOnce(
+      async (
+        _sessionId: string,
+        _input: unknown,
+        _signal: AbortSignal,
+        emit: (event: ChatStreamEvent) => void,
+      ) => {
+        emit({ event: "delta", data: { text: "主线已经提到 [R1]。" } });
+        emit({ event: "done", data: { ok: true } });
+      },
+    )
+    .mockImplementationOnce(
+      async (
+        _sessionId: string,
+        _input: unknown,
+        _signal: AbortSignal,
+        emit: (event: ChatStreamEvent) => void,
+      ) => {
+        emit({ event: "delta", data: { text: "继续参考 [R1]。" } });
+        emit({ event: "done", data: { ok: true } });
+      },
+    );
+
+  await act(async () => {
+    root.render(
+      <SideChatDrawer
+        open
+        onClose={() => {}}
+        sessionId="session-fork"
+        parentMessages={initialParentMessages}
+        provider="api"
+      />,
+    );
+  });
+
+  const input = host.querySelector<HTMLTextAreaElement>(
+    'textarea[aria-label="临时支线提问"]',
+  )!;
+  await act(async () => {
+    setTextareaValue(input, "解释 [R1]");
+  });
+  await act(async () => {
+    host
+      .querySelector<HTMLButtonElement>('button[aria-label="发送问题"]')!
+      .click();
+  });
+
+  // Inherited parent [R1] is immediately available as a citation in SideChatDrawer
+  expect(mocks.sideChat.mock.calls[0]?.[1].baseMessageId).toBe("m-a1");
+  const r1Cite = host.querySelector<HTMLButtonElement>('button[data-citation="R1"]');
+  expect(r1Cite).not.toBeNull();
+  expect(r1Cite?.dataset.preview).toBe("Parent Paper");
+
+  // Concurrent main turn completes and adds m-a2 with its own R2; side-chat stays pinned to m-a1
+  const updatedParentMessages = [
+    ...initialParentMessages,
+    { id: "m-u2", documentId: "", role: "user" as const, content: "主线并发", createdAt: "" },
+    {
+      id: "m-a2",
+      documentId: "",
+      role: "assistant" as const,
+      content: "主线读了 [R2]",
+      createdAt: "",
+      tools: [
+        {
+          id: "t-main-r2",
+          kind: "tool" as const,
+          tool: "library_read",
+          title: "读取",
+          startedAt: "",
+          status: "completed" as const,
+          resources: [concurrentMainR2],
+        },
+      ],
+    },
+  ];
+  await act(async () => {
+    root.render(
+      <SideChatDrawer
+        open
+        onClose={() => {}}
+        sessionId="session-fork"
+        parentMessages={updatedParentMessages}
+        provider="api"
+      />,
+    );
+  });
+
+  await act(async () => {
+    setTextareaValue(input, "再问一句");
+  });
+  await act(async () => {
+    host
+      .querySelector<HTMLButtonElement>('button[aria-label="发送问题"]')!
+      .click();
+  });
+  expect(mocks.sideChat.mock.calls[1]?.[1].baseMessageId).toBe("m-a1");
+  // Concurrent main turn's R2 was not injected into the pinned side-chat scope
+  expect(host.querySelector('button[data-citation="R2"]')).toBeNull();
 });
