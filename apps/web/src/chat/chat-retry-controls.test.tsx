@@ -1296,3 +1296,115 @@ it("shows old and new questions' and answers' times in one format", async () => 
   expect(questionTime("new")).toBe("3:29 PM");
   expect(host.textContent).not.toMatch(/Δ|2026-12-0/);
 });
+
+it("keeps pre-steering expanded reasoning open and collapses post-steering reasoning on run_instruction split", async () => {
+  let emit!: Parameters<ChatTransport["stream"]>[3];
+  let finish!: () => void;
+  session = new ChatSession(
+    {
+      messages: async () => [],
+      stream: async (_id, input, _signal, onEvent, accepted) => {
+        accepted?.({
+          id: "run-steer-trace",
+          sessionId: "session-steer-trace",
+          documentId: "",
+          userMessageId: input.userMessageId!,
+          provider: "api",
+          status: "running",
+          startedAt: "2026-12-28T00:00:00Z",
+        });
+        emit = onEvent;
+        await new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+      },
+      steer: async (_run, input) => ({
+        ...input,
+        status: "queued",
+        createdAt: "2026-12-28T00:00:05Z",
+      }),
+    },
+    "session-steer-trace",
+  );
+  await session.load();
+  await act(async () => {
+    root.render(
+      <AssistantPanel
+        session={session}
+        empty={null}
+        extras={() => null}
+        references={() => null}
+        onRegenerate={() => {}}
+      />,
+    );
+  });
+
+  let pendingSend!: Promise<void>;
+  await act(async () => {
+    pendingSend = session.send({
+      ...question,
+      focusedDocumentId: undefined,
+      prompt: "帮我检查论文结构",
+    });
+    await Promise.resolve();
+  });
+
+  await act(async () => {
+    emit({ event: "status", data: { status: "reading", workTimeline: [] } });
+    emit({ event: "reasoning", data: { text: "插话前的第一段推理。" } });
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  });
+
+  const beforeBtn = host.querySelector<HTMLButtonElement>(
+    "[data-work-kind=reasoning] button",
+  )!;
+  expect(beforeBtn.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => beforeBtn.click());
+  expect(beforeBtn.getAttribute("aria-expanded")).toBe("true");
+  const beforeScroll = host.querySelector<HTMLElement>(
+    "[data-work-kind=reasoning] .overflow-y-auto",
+  )!;
+  beforeScroll.scrollTop = 58;
+  beforeScroll.dispatchEvent(new Event("scroll"));
+
+  // Apply a steering instruction and stream new reasoning after the split.
+  await act(async () => {
+    const inst = {
+      id: "inst-1",
+      text: "顺便核对附录公式",
+      status: "queued" as const,
+      createdAt: "2026-12-28T00:00:05Z",
+    };
+    emit({ event: "run_instruction", data: inst });
+    emit({
+      event: "run_instruction",
+      data: { ...inst, status: "applied" },
+    });
+    emit({ event: "reasoning", data: { text: "插话后的第二段新推理。" } });
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  });
+
+  const reasoningBlocks = host.querySelectorAll("[data-work-kind=reasoning]");
+  expect(reasoningBlocks).toHaveLength(2);
+  // Pre-steering reasoning moved into pieces[0] and keeps both expanded state and scrollTop.
+  expect(
+    reasoningBlocks[0]!.querySelector("button")!.getAttribute("aria-expanded"),
+  ).toBe("true");
+  expect(
+    reasoningBlocks[0]!.querySelector<HTMLElement>(".overflow-y-auto")!
+      .scrollTop,
+  ).toBe(58);
+  // Post-steering reasoning in the tail starts cleanly collapsed at scrollTop 0.
+  expect(
+    reasoningBlocks[1]!.querySelector("button")!.getAttribute("aria-expanded"),
+  ).toBe("false");
+  expect(
+    reasoningBlocks[1]!.querySelector<HTMLElement>(".overflow-y-auto")!
+      .scrollTop,
+  ).toBe(0);
+
+  await act(async () => {
+    finish();
+    await pendingSend;
+  });
+});

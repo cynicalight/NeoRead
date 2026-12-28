@@ -239,24 +239,74 @@ function TimelineReasoning({
   );
 }
 
+export type TraceUiState = {
+  open: boolean;
+  thinkingOpen: boolean;
+  thinkingScroll: number;
+  reasoningOpen: Record<number, boolean>;
+  reasoningScroll: Record<number, number>;
+};
+
+export type TraceStateStore = Map<string, TraceUiState>;
+
+function createTraceUiState(): TraceUiState {
+  return {
+    open: false,
+    thinkingOpen: false,
+    thinkingScroll: 0,
+    reasoningOpen: {},
+    reasoningScroll: {},
+  };
+}
+
 export function ToolActivities({
   tools = [],
   sources = [],
   thinking,
   timeline,
   generating = false,
+  stateStore,
+  stateKey,
 }: {
   tools?: ToolActivity[];
   sources?: WebSource[];
   thinking?: ComponentProps<typeof Thinking>;
   timeline?: readonly WorkTimelinePart[];
   generating?: boolean;
+  stateStore?: TraceStateStore;
+  stateKey?: string;
 }) {
-  const [open, setOpen] = useState(false);
-  const [reasoningOpen, setReasoningOpen] = useState<Record<number, boolean>>(
-    {},
-  );
-  const reasoningScroll = useRef<Record<number, number>>({});
+  const localState = useRef<TraceUiState>(createTraceUiState());
+  const [, bump] = useState(0);
+  const currentState =
+    stateStore && stateKey
+      ? (stateStore.get(stateKey) ?? createTraceUiState())
+      : localState.current;
+  const updateState = (updater: (previous: TraceUiState) => TraceUiState) => {
+    if (stateStore && stateKey) {
+      const prev = stateStore.get(stateKey) ?? createTraceUiState();
+      stateStore.set(stateKey, updater(prev));
+    } else {
+      localState.current = updater(localState.current);
+    }
+    bump((n) => n + 1);
+  };
+  const writeScroll = (mutator: (state: TraceUiState) => void) => {
+    if (stateStore && stateKey) {
+      let existing = stateStore.get(stateKey);
+      if (!existing) {
+        existing = createTraceUiState();
+        stateStore.set(stateKey, existing);
+      }
+      mutator(existing);
+    } else {
+      mutator(localState.current);
+    }
+  };
+  const open = currentState.open;
+  const setOpen = (next: boolean) =>
+    updateState((previous) => ({ ...previous, open: next }));
+  const keyPrefix = stateKey ?? "local";
   const counts = new Map<string, number>();
   const finished = new Map<ToolActivity["status"], number>();
   let current: ToolActivity | undefined;
@@ -324,21 +374,24 @@ export function ToolActivities({
       return (
         <Trace className="mb-2">
           <TimelineReasoning
-            key={`reasoning-${primaryReasoningIndex}`}
+            key={`${keyPrefix}-reasoning-${primaryReasoningIndex}`}
             text={merged}
             active={active}
             open={open}
             onOpenChange={(next) => {
-              setOpen(next);
-              setReasoningOpen((previous) => {
-                const updated = { ...previous };
+              updateState((previous) => {
+                const updated = { ...previous.reasoningOpen };
                 for (const idx of reasoningIndices) updated[idx] = next;
-                return updated;
+                return { ...previous, open: next, reasoningOpen: updated };
               });
             }}
-            initialScrollTop={reasoningScroll.current[primaryReasoningIndex] ?? 0}
+            initialScrollTop={
+              currentState.reasoningScroll[primaryReasoningIndex] ?? 0
+            }
             onScrollTop={(top) => {
-              reasoningScroll.current[primaryReasoningIndex] = top;
+              writeScroll((state) => {
+                state.reasoningScroll[primaryReasoningIndex] = top;
+              });
             }}
           />
         </Trace>
@@ -358,16 +411,21 @@ export function ToolActivities({
       if (part.kind === "reasoning") {
         blocks.push(
           <TimelineReasoning
-            key={`reasoning-${index}`}
+            key={`${keyPrefix}-reasoning-${index}`}
             text={part.text}
             active={generating && !current && index === lastReasoningIndex}
-            open={reasoningOpen[index] ?? false}
+            open={currentState.reasoningOpen[index] ?? false}
             onOpenChange={(next) =>
-              setReasoningOpen((previous) => ({ ...previous, [index]: next }))
+              updateState((previous) => ({
+                ...previous,
+                reasoningOpen: { ...previous.reasoningOpen, [index]: next },
+              }))
             }
-            initialScrollTop={reasoningScroll.current[index] ?? 0}
+            initialScrollTop={currentState.reasoningScroll[index] ?? 0}
             onScrollTop={(top) => {
-              reasoningScroll.current[index] = top;
+              writeScroll((state) => {
+                state.reasoningScroll[index] = top;
+              });
             }}
           />,
         );
@@ -442,7 +500,26 @@ export function ToolActivities({
             className="max-h-96 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           >
             <Trace>
-              {hasThinking && thinking && <Thinking {...thinking} nested />}
+              {hasThinking && thinking && (
+                <Thinking
+                  key={`${keyPrefix}-thinking`}
+                  {...thinking}
+                  nested
+                  open={currentState.thinkingOpen}
+                  onOpenChange={(next) =>
+                    updateState((previous) => ({
+                      ...previous,
+                      thinkingOpen: next,
+                    }))
+                  }
+                  initialScrollTop={currentState.thinkingScroll}
+                  onScrollTop={(top) =>
+                    writeScroll((state) => {
+                      state.thinkingScroll = top;
+                    })
+                  }
+                />
+              )}
               {blocks}
               {sources.map((source) => (
                 <WebLink
@@ -461,7 +538,26 @@ export function ToolActivities({
   const hasThinking = !!thinking?.text.trim();
   if (!tools.length && !sources.length && !hasThinking) return null;
   if (!tools.length && !sources.length && thinking) {
-    return <Thinking {...thinking} />;
+    return (
+      <Thinking
+        key={`${keyPrefix}-thinking`}
+        {...thinking}
+        open={open}
+        onOpenChange={(next) =>
+          updateState((previous) => ({
+            ...previous,
+            open: next,
+            thinkingOpen: next,
+          }))
+        }
+        initialScrollTop={currentState.thinkingScroll}
+        onScrollTop={(top) =>
+          writeScroll((state) => {
+            state.thinkingScroll = top;
+          })
+        }
+      />
+    );
   }
   const active = !!current || (hasThinking && !!thinking?.active);
   const summary = current
@@ -501,7 +597,26 @@ export function ToolActivities({
           className="max-h-80 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           <Trace>
-            {thinking && <Thinking {...thinking} nested />}
+            {thinking && (
+              <Thinking
+                key={`${keyPrefix}-thinking`}
+                {...thinking}
+                nested
+                open={currentState.thinkingOpen}
+                onOpenChange={(next) =>
+                  updateState((previous) => ({
+                    ...previous,
+                    thinkingOpen: next,
+                  }))
+                }
+                initialScrollTop={currentState.thinkingScroll}
+                onScrollTop={(top) =>
+                  writeScroll((state) => {
+                    state.thinkingScroll = top;
+                  })
+                }
+              />
+            )}
             {renderSteps(tools)}
             {sources.map((source) => (
               <div key={source.id} className="min-w-0">

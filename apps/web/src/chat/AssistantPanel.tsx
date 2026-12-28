@@ -1,11 +1,12 @@
 import { LibraryResourceScope } from "./LibraryResourceLinks";
 import { withEarlierResources } from "./citations";
-import { ToolActivities } from "./ToolActivities";
+import { ToolActivities, type TraceStateStore } from "./ToolActivities";
 import { ToolApprovalCard } from "./ToolApprovalCard";
 import {
   Fragment,
   lazy,
   Suspense,
+  useRef,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
@@ -216,6 +217,12 @@ export function AssistantPanel({
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const showUsage = useReaderStore((s) => s.theme.showAgentTokenUsage === true);
   const scroll = useChatScroll(state.pending?.key, session);
+  const traceStates = useRef<TraceStateStore>(new Map());
+  const traceSessionRef = useRef(session.sessionId);
+  if (traceSessionRef.current !== session.sessionId) {
+    traceSessionRef.current = session.sessionId;
+    traceStates.current.clear();
+  }
   const rows = chatRows(state);
   const pending = state.pending;
   const retryAction = chatRetryAction(state);
@@ -374,6 +381,8 @@ export function AssistantPanel({
                 className={`chat-message ${assistant ? "assistant" : "user"}`}
               >
                 <ToolActivities
+                  stateStore={traceStates.current}
+                  stateKey={`${key}:seg:${sections?.pieces.length ?? 0}`}
                   tools={tools}
                   sources={message?.webSources}
                   timeline={timeline}
@@ -497,7 +506,7 @@ export function AssistantPanel({
             );
             return (
               <Fragment key={key}>
-                {sections?.pieces.map((piece) => {
+                {sections?.pieces.map((piece, pieceIndex) => {
                   const { instruction } = piece;
                   const text = piece.content + piece.draft;
                   const reasoning = piece.reasoning.trim();
@@ -509,6 +518,8 @@ export function AssistantPanel({
                       piece.tools?.length ? (
                         <div className="chat-message assistant">
                           <ToolActivities
+                            stateStore={traceStates.current}
+                            stateKey={`${key}:seg:${pieceIndex}`}
                             tools={piece.tools}
                             timeline={piece.timeline}
                             thinking={

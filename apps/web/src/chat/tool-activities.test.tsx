@@ -561,3 +561,58 @@ it("keeps manually expanded reasoning open and preserves its scroll position whe
     vi.unstubAllGlobals();
   }
 });
+
+it("keeps plain-chat thinking open and preserves scroll position when the first tool arrives", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <ToolActivities
+          thinking={{ text: "普通对话模式下的首段思考内容。", active: true }}
+        />,
+      ),
+    );
+    const initialTrigger = host.querySelector("button")!;
+    expect(initialTrigger.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => initialTrigger.click());
+    expect(initialTrigger.getAttribute("aria-expanded")).toBe("true");
+
+    const scrollBox = host.querySelector<HTMLElement>(".overflow-y-auto")!;
+    scrollBox.scrollTop = 64;
+    scrollBox.dispatchEvent(new Event("scroll"));
+
+    await act(async () =>
+      root.render(
+        <ToolActivities
+          thinking={{ text: "普通对话模式下的首段思考内容。", active: false }}
+          tools={[
+            {
+              id: "t-doc",
+              kind: "tool",
+              tool: "read_passage",
+              title: "读取原文",
+              status: "completed",
+              startedAt: "2026-12-28T00:00:00Z",
+            },
+          ]}
+        />,
+      ),
+    );
+
+    const buttons = host.querySelectorAll("button");
+    // Outer trace stays open, and the nested Thinking keeps its expanded state and scrollTop.
+    expect(buttons[0]!.getAttribute("aria-expanded")).toBe("true");
+    expect(buttons[1]!.getAttribute("aria-expanded")).toBe("true");
+    const nestedScroll = host.querySelector<HTMLElement>(
+      '[data-slot="trace-collapsible-content"] [data-slot="trace-collapsible-content"] .overflow-y-auto',
+    )!;
+    expect(nestedScroll.scrollTop).toBe(64);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
