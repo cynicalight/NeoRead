@@ -77,25 +77,37 @@ export function ChatComposer({
   useLayoutEffect(() => {
     const syncMax = () => setMaxHeight(computeMaxHeight());
     syncMax();
-    const panel = composeRef.current?.closest<HTMLElement>(
+    const compose = composeRef.current;
+    const panel = compose?.closest<HTMLElement>(
       ".workbench-quick-chat, .workbench-island, .ai-panel, .chat-panel",
     );
     const observer =
-      panel && typeof ResizeObserver !== "undefined"
+      typeof ResizeObserver !== "undefined"
         ? new ResizeObserver(syncMax)
         : undefined;
     if (panel) observer?.observe(panel);
+    if (compose) observer?.observe(compose);
     window.addEventListener("resize", syncMax);
     return () => {
       observer?.disconnect();
       window.removeEventListener("resize", syncMax);
     };
-  }, [computeMaxHeight]);
+  }, [
+    computeMaxHeight,
+    draft.files?.length,
+    draft.skill,
+    reader?.figureCount,
+    Boolean(reader?.selections),
+  ]);
   useLayoutEffect(() => () => endDrag.current?.(), []);
   const composerHeight = normalizeSavedComposerHeight(savedHeight, maxHeight);
   const measureHeight = () => {
     const el = textareaRef.current;
-    const measured = el?.getBoundingClientRect().height || el?.offsetHeight || 0;
+    const measured =
+      el?.offsetHeight ||
+      el?.clientHeight ||
+      el?.getBoundingClientRect().height ||
+      0;
     return measured > 0 ? measured : (composerHeight ?? fallbackHeight);
   };
   const applyHeight = (next: number | undefined, limit?: number) => {

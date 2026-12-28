@@ -7,8 +7,19 @@ export const COMPOSER_RESIZE_STEP = 24;
 const QUICK_CHAT_MAX_HEIGHT = 240;
 const QUICK_CHAT_FALLBACK_RESERVE = 250;
 const MIN_QUICK_CHAT_MESSAGES = 140;
+const MIN_QUICK_CHAT_HOME_OVERHEAD = 110;
 const MIN_PANEL_MESSAGES = 160;
 const DEFAULT_COMPOSER_CHROME = 76;
+
+/**
+ * Reads unscaled CSS layout height (`offsetHeight`/`clientHeight`) so active
+ * transform animations such as Framer Motion `scale: 0.1 -> 1` never distort
+ * height limits.
+ */
+function layoutHeight(el: HTMLElement | null): number {
+  if (!el) return 0;
+  return el.offsetHeight || el.clientHeight || 0;
+}
 
 export function maxComposerHeight(viewportHeight?: number): number {
   const height =
@@ -41,11 +52,9 @@ export function availableComposerMaxHeight(
     compose.closest<HTMLElement>(".workbench-island, .ai-panel, .chat-panel");
   if (!panel) return viewportCap;
 
-  const panelHeight = panel.getBoundingClientRect().height || panel.clientHeight;
-  const composeHeight =
-    compose.getBoundingClientRect().height || compose.offsetHeight;
-  const textareaHeight =
-    textarea?.getBoundingClientRect().height || textarea?.offsetHeight || 0;
+  const panelHeight = layoutHeight(panel);
+  const composeHeight = layoutHeight(compose);
+  const textareaHeight = layoutHeight(textarea);
   const composerChrome =
     composeHeight > 0 && textareaHeight > 0 && composeHeight >= textareaHeight
       ? composeHeight - textareaHeight + 16
@@ -58,16 +67,22 @@ export function availableComposerMaxHeight(
       viewportHeight > 0
         ? viewportHeight
         : 900;
-    const conversationCap = Math.round(
-      Math.min(Math.max(420, viewport * 0.5), 720),
+    const viewportMaxPanel = Math.max(240, viewport - 32);
+    const conversationCap = Math.min(
+      viewportMaxPanel,
+      Math.round(Math.min(Math.max(420, viewport * 0.5), 720)),
     );
-    if (panelHeight > 0) {
-      const header = quickChat.querySelector<HTMLElement>(
-        ".workbench-quick-chat-header",
-      );
-      const headerHeight =
-        header?.getBoundingClientRect().height || header?.offsetHeight || 34;
-      const effectivePanel = Math.min(panelHeight, conversationCap);
+    const header = quickChat.querySelector<HTMLElement>(
+      ".workbench-quick-chat-header",
+    );
+    const headerHeight = layoutHeight(header) || 34;
+    const inConversation = Boolean(
+      quickChat.querySelector(".workbench-thread-island, .chat-messages"),
+    );
+
+    if (inConversation) {
+      const effectivePanel =
+        panelHeight > 0 ? Math.min(panelHeight, conversationCap) : conversationCap;
       const available =
         effectivePanel - headerHeight - composerChrome - MIN_QUICK_CHAT_MESSAGES;
       return Math.max(
@@ -75,12 +90,20 @@ export function availableComposerMaxHeight(
         Math.min(viewportCap, QUICK_CHAT_MAX_HEIGHT, Math.floor(available)),
       );
     }
+
+    // Blank quick-chat starts with height: "auto" and grows up to the panel cap
+    // as the composer expands; never subtract message-list reserve from its
+    // current wrapped height.
+    const growableAvailable =
+      conversationCap - headerHeight - composerChrome - MIN_QUICK_CHAT_HOME_OVERHEAD;
     return Math.max(
       MIN_COMPOSER_HEIGHT,
       Math.min(
         viewportCap,
         QUICK_CHAT_MAX_HEIGHT,
-        conversationCap - QUICK_CHAT_FALLBACK_RESERVE,
+        composeHeight > 0
+          ? Math.floor(growableAvailable)
+          : conversationCap - QUICK_CHAT_FALLBACK_RESERVE,
       ),
     );
   }
@@ -89,8 +112,7 @@ export function availableComposerMaxHeight(
     const header = panel.querySelector<HTMLElement>(
       ".ai-header, .workbench-thread-header",
     );
-    const headerHeight =
-      header?.getBoundingClientRect().height || header?.offsetHeight || 0;
+    const headerHeight = layoutHeight(header);
     const available =
       panelHeight - headerHeight - composerChrome - MIN_PANEL_MESSAGES;
     return Math.max(

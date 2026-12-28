@@ -93,7 +93,18 @@ describe("composer-height helpers", () => {
     expect(normalizeSavedComposerHeight(900, 200)).toBe(200);
   });
 
-  it("caps quick-chat composer height to leave space for messages and footer controls", () => {
+  it("caps quick-chat composer height using unscaled layout sizes and keeps blank quick-chat growable", () => {
+    const setLayoutHeight = (el: HTMLElement, height: number) => {
+      Object.defineProperty(el, "offsetHeight", {
+        configurable: true,
+        value: height,
+      });
+      Object.defineProperty(el, "clientHeight", {
+        configurable: true,
+        value: height,
+      });
+    };
+
     const quickChat = document.createElement("div");
     quickChat.className = "workbench-quick-chat";
     const header = document.createElement("header");
@@ -105,55 +116,37 @@ describe("composer-height helpers", () => {
     quickChat.append(header, compose);
     host.append(quickChat);
 
-    vi.spyOn(quickChat, "getBoundingClientRect").mockReturnValue({
-      height: 450,
-      width: 400,
-      top: 0,
-      left: 0,
-      bottom: 450,
-      right: 400,
-      x: 0,
-      y: 0,
-      toJSON: () => {},
-    });
-    vi.spyOn(header, "getBoundingClientRect").mockReturnValue({
-      height: 34,
-      width: 400,
-      top: 0,
-      left: 0,
-      bottom: 34,
-      right: 400,
-      x: 0,
-      y: 0,
-      toJSON: () => {},
-    });
-    vi.spyOn(compose, "getBoundingClientRect").mockReturnValue({
-      height: 112,
-      width: 380,
-      top: 330,
-      left: 10,
-      bottom: 442,
-      right: 390,
-      x: 10,
-      y: 330,
-      toJSON: () => {},
-    });
-    vi.spyOn(textarea, "getBoundingClientRect").mockReturnValue({
-      height: 48,
-      width: 360,
-      top: 340,
-      left: 20,
-      bottom: 388,
-      right: 380,
-      x: 20,
-      y: 340,
-      toJSON: () => {},
-    });
+    // 1. Blank quick-chat (height: auto, no thread island yet): current height is ~180px,
+    //    yet the composer must stay growable up to the panel's allowed cap (not collapsed to 36px).
+    setLayoutHeight(quickChat, 180);
+    setLayoutHeight(header, 34);
+    setLayoutHeight(compose, 112);
+    setLayoutHeight(textarea, 48);
+    expect(availableComposerMaxHeight(compose, textarea, 900)).toBe(226);
 
-    // 450 panel - 34 header - (64 chrome + 16 margin) - 140 messages = 196px (<< 450px 50vh)
-    const cap = availableComposerMaxHeight(compose, textarea, 900);
-    expect(cap).toBe(196);
-    expect(cap).toBeLessThan(240);
+    // 2. Active conversation quick-chat during scale:0.1 open animation:
+    //    getBoundingClientRect() returns 45px, while layout offsetHeight is 450px.
+    const thread = document.createElement("div");
+    thread.className = "workbench-thread-island";
+    quickChat.append(thread);
+    setLayoutHeight(quickChat, 450);
+    vi.spyOn(quickChat, "getBoundingClientRect").mockReturnValue({
+      height: 45,
+      width: 40,
+      top: 0,
+      left: 0,
+      bottom: 45,
+      right: 40,
+      x: 0,
+      y: 0,
+      toJSON: () => {},
+    });
+    // 450 panel - 34 header - (64 chrome + 16 margin) - 140 messages = 196px (ignores 45px scaled rect)
+    expect(availableComposerMaxHeight(compose, textarea, 900)).toBe(196);
+
+    // 3. Adding wrapped attachments increases composer chrome from 64px to 144px, lowering cap to 116px.
+    setLayoutHeight(compose, 192);
+    expect(availableComposerMaxHeight(compose, textarea, 900)).toBe(116);
   });
 });
 
