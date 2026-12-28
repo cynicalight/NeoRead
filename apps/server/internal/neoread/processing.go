@@ -304,7 +304,7 @@ func (s *Server) retryProcessing(w http.ResponseWriter, r *http.Request) {
 	p.Status = "queued"
 	p.Detail = "等待继续处理"
 	p.resetStages = true
-	if e = s.retryFailedTranslations(d.ID); e != nil {
+	if e = s.retryFailedTranslations(d, p); e != nil {
 		fail(w, 500, "无法恢复翻译任务")
 		return
 	}
