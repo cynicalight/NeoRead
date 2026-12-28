@@ -109,6 +109,37 @@ function collectTurnResources(
   return resources;
 }
 
+function parseResourceNumber(id: string | undefined): number {
+  if (!id || !id.startsWith("R")) return 0;
+  const n = Number(id.slice(1));
+  return Number.isSafeInteger(n) && n > 0 ? n : 0;
+}
+
+/**
+ * Tracks the highest R-citation number already issued across inherited parent
+ * resources and all drawer messages (even beyond per-turn history caps or
+ * incomplete turns), preventing the server from ever reissuing an existing ID.
+ */
+export function maxSideChatResourceNumber(
+  parentResourceTools: readonly ToolActivity[],
+  messages: readonly Pick<SideChatMessage, "tools">[],
+): number {
+  let maxNumber = 0;
+  const scanTools = (tools: readonly ToolActivity[] | undefined) => {
+    for (const tool of tools ?? []) {
+      for (const resource of tool.resources ?? []) {
+        const n = parseResourceNumber(resource.id);
+        if (n > maxNumber) maxNumber = n;
+      }
+    }
+  };
+  scanTools(parentResourceTools);
+  for (const message of messages) {
+    scanTools(message.tools);
+  }
+  return maxNumber;
+}
+
 type SideChatMessage = {
   id: string;
   role: "user" | "assistant";
@@ -489,6 +520,7 @@ type SideChatDrawerProps = {
   onClose: () => void;
   sessionId: string;
   parentMessages?: readonly Message[];
+  parentLoaded?: boolean;
   documentId?: string;
   originDocumentId?: string;
   reader?: SideChatReaderNavigation;
@@ -507,6 +539,7 @@ function SideChatDrawerBody({
   onClose,
   sessionId,
   parentMessages,
+  parentLoaded,
   documentId,
   originDocumentId,
   reader,
@@ -515,9 +548,10 @@ function SideChatDrawerBody({
   initialQuote,
   getReadingLocation,
 }: SideChatDrawerProps) {
+  const parentReady = parentLoaded !== false;
   const [messages, setMessages] = useState<SideChatMessage[]>([]);
   const [fork, setFork] = useState<ParentForkSnapshot>(() =>
-    snapshotParentFork(parentMessages),
+    parentReady ? snapshotParentFork(parentMessages) : { baseMessageId: "", resourceTools: [] },
   );
   const [draft, setDraft] = useState("");
   const [quote, setQuote] = useState(() => initialQuote?.trim() ?? "");
@@ -582,12 +616,12 @@ function SideChatDrawerBody({
     );
   };
 
-  const canSend = !busy && !!provider && (!!draft.trim() || !!quote);
+  const canSend = !busy && parentReady && !!provider && (!!draft.trim() || !!quote);
 
   const send = async () => {
     const typed = draft.trim();
     const attachedQuote = quote.trim();
-    if ((!typed && !attachedQuote) || busy || !provider) return;
+    if ((!typed && !attachedQuote) || busy || !provider || !parentReady) return;
     const question =
       typed || t("请结合当前上下文，简明解释这段内容。");
     const prompt = formatPromptWithAnswerQuote(
@@ -601,6 +635,10 @@ function SideChatDrawerBody({
     if (messages.length === 0) {
       setFork(activeFork);
     }
+    const maxResourceNumber = maxSideChatResourceNumber(
+      activeFork.resourceTools,
+      messages,
+    );
     const serial = ++runSerialRef.current;
     abortRef.current?.abort();
     const controller = new AbortController();
@@ -736,6 +774,8 @@ function SideChatDrawerBody({
           readingLocation: getReadingLocation?.(),
           webSearch: webSearchEnabled(provider, webSearch),
           history,
+          maxResourceNumber:
+            maxResourceNumber > 0 ? maxResourceNumber : undefined,
         },
         controller.signal,
         handleEvent,
@@ -838,7 +878,11 @@ function SideChatDrawerBody({
             title={t("清空临时支线")}
             onClick={() => {
               setMessages([]);
-              setFork(snapshotParentFork(parentMessages));
+              setFork(
+                parentReady
+                  ? snapshotParentFork(parentMessages)
+                  : { baseMessageId: "", resourceTools: [] },
+              );
               followingRef.current = true;
               requestAnimationFrame(() => inputRef.current?.focus());
             }}
@@ -1024,9 +1068,11 @@ function SideChatDrawerBody({
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={
-              quote
-                ? t("按 Enter 直接解释，或输入你想追问的问题…")
-                : t("临时问一个名词或细节，不影响主线…")
+              !parentReady
+                ? t("正在阅读上下文…")
+                : quote
+                  ? t("按 Enter 直接解释，或输入你想追问的问题…")
+                  : t("临时问一个名词或细节，不影响主线…")
             }
             aria-label={t("临时支线提问")}
           />

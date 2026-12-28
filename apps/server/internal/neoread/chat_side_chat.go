@@ -11,8 +11,9 @@ import (
 )
 
 const (
-	maxSideChatHistoryTurns  = 40
-	maxSideChatTurnResources = 200
+	maxSideChatHistoryTurns   = 40
+	maxSideChatTurnResources  = 200
+	maxSideChatResourceNumber = 1_000_000
 )
 
 type sideChatTurn struct {
@@ -39,6 +40,7 @@ type sideChatRequest struct {
 	ReadingLocation   json.RawMessage `json:"readingLocation,omitempty"`
 	WebSearch         *bool           `json:"webSearch,omitempty"`
 	History           []sideChatTurn  `json:"history,omitempty"`
+	MaxResourceNumber int             `json:"maxResourceNumber,omitempty"`
 }
 
 // sideChat streams an ephemeral side-thread reply that inherits the parent
@@ -62,6 +64,10 @@ func (s *Server) sideChat(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(req.History) > maxSideChatHistoryTurns {
 		fail(w, http.StatusBadRequest, "临时支线历史轮数超过上限")
+		return
+	}
+	if req.MaxResourceNumber < 0 || req.MaxResourceNumber > maxSideChatResourceNumber {
+		fail(w, http.StatusBadRequest, "临时支线历史引用无效")
 		return
 	}
 	historyBytes := 0
@@ -214,6 +220,7 @@ func (s *Server) sideChat(w http.ResponseWriter, r *http.Request) {
 		History:             combined,
 		appliedInstructions: appliedInstructions,
 		ReadingLocation:     req.ReadingLocation,
+		libraryResourceIDs:  libraryResourceIDs{max: req.MaxResourceNumber},
 	}
 
 	s.diagnosticEvent(slog.LevelInfo, "chat.side_chat.start",

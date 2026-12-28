@@ -1233,6 +1233,7 @@ export function LiveWorkbench({
                   }}
                   sessionId={current.id}
                   parentMessages={chat.messages}
+                  parentLoaded={chat.loaded && session?.sessionId === current.id}
                   originDocumentId={current.documentId || undefined}
                   provider={provider}
                   webSearch={aiConfig?.webSearch}

@@ -667,4 +667,33 @@ func TestSideChatPinsForkBaseMessageAndValidatesEphemeralSources(t *testing.T) {
 	if deletedDoc.Code != http.StatusNotFound {
 		t.Fatalf("deleted document validate status=%d, want 404: %s", deletedDoc.Code, deletedDoc.Body.String())
 	}
+
+	// Resource ID floor: when prior turn truncated >200 resources, maxResourceNumber reserves
+	// the upper bound so new resources allocate R251 instead of colliding with R201.
+	floored := &chatInput{
+		SessionID:          session.ID,
+		Ephemeral:          true,
+		libraryResourceIDs: libraryResourceIDs{max: 250},
+		History: []Message{
+			{ID: "side-1", Role: "user", Content: "q1"},
+			{ID: "side-2", Role: "assistant", Content: "a1", Tools: []ToolActivity{{Resources: []LibraryResource{r1}}}},
+		},
+	}
+	assigned := floored.registerLibraryResources([]LibraryResource{
+		{Kind: "document", DocumentID: doc.ID, Title: doc.Title},
+		{Kind: "document", DocumentID: "doc-new-after-truncation", Title: "New After Truncation"},
+	})
+	if len(assigned) != 2 || assigned[0].ID != "R1" || assigned[1].ID != "R251" {
+		t.Fatalf("expected [R1, R251] with floor=250, got %+v", assigned)
+	}
+
+	// Invalid negative maxResourceNumber must be rejected with 400.
+	badMax := request(t, s, http.MethodPost, "/api/chat-sessions/"+session.ID+"/side-chat", strings.NewReader(jsonText(map[string]any{
+		"provider":          "api",
+		"prompt":            "hi",
+		"maxResourceNumber": -1,
+	})))
+	if badMax.Code != http.StatusBadRequest {
+		t.Fatalf("negative maxResourceNumber status=%d, want 400", badMax.Code)
+	}
 }

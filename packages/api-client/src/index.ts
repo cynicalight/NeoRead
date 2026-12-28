@@ -1569,6 +1569,7 @@ export interface SideChatInput {
   readingLocation?: DocumentLocation;
   webSearch?: boolean;
   history?: SideChatTurn[];
+  maxResourceNumber?: number;
 }
 
 /** Streams an ephemeral side-thread turn inheriting the parent session's context without persisting. */

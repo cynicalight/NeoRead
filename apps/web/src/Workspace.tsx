@@ -2055,6 +2055,7 @@ export function Workspace({
         }}
         sessionId={currentSession?.id ?? ""}
         parentMessages={chat.messages}
+        parentLoaded={chat.loaded && session.sessionId === currentSession?.id}
         documentId={doc.id}
         reader={{ documentId: doc.id, adapter, toc, onNavigate: visitReference }}
         provider={provider}

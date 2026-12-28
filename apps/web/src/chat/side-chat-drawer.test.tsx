@@ -6,7 +6,11 @@ import type { ChatStreamEvent } from "@neoread/api";
 import { AssistantPanel } from "./AssistantPanel";
 import { ChatSession } from "./chat-session";
 import { useConversationCitations } from "./citations";
-import { buildSideChatHistory, SideChatDrawer } from "./SideChatDrawer";
+import {
+  buildSideChatHistory,
+  maxSideChatResourceNumber,
+  SideChatDrawer,
+} from "./SideChatDrawer";
 
 const mocks = vi.hoisted(() => ({
   sideChat: vi.fn(),
@@ -803,4 +807,130 @@ it("pins parent fork baseMessageId and inherits parent R-citations without colli
   expect(mocks.sideChat.mock.calls[1]?.[1].baseMessageId).toBe("m-a1");
   // Concurrent main turn's R2 was not injected into the pinned side-chat scope
   expect(host.querySelector('button[data-citation="R2"]')).toBeNull();
+});
+
+it("waits for parentLoaded before pinning baseMessageId and sends maxResourceNumber beyond 200-item history caps", async () => {
+  const manyResources = Array.from({ length: 205 }, (_, i) => ({
+    id: `R${i + 1}`,
+    kind: "document" as const,
+    documentId: `doc-${i + 1}`,
+    title: `Paper ${i + 1}`,
+  }));
+  expect(
+    maxSideChatResourceNumber([], [
+      {
+        tools: [
+          {
+            id: "t-many",
+            kind: "tool",
+            tool: "library_read",
+            title: "读取",
+            startedAt: "",
+            status: "completed",
+            resources: manyResources,
+          },
+        ],
+      },
+    ]),
+  ).toBe(205);
+
+  mocks.sideChat
+    .mockImplementationOnce(
+      async (
+        _sessionId: string,
+        _input: unknown,
+        _signal: AbortSignal,
+        emit: (event: ChatStreamEvent) => void,
+      ) => {
+        emit({
+          event: "tool",
+          data: {
+            id: "t-many",
+            kind: "tool",
+            tool: "library_read",
+            title: "读取",
+            startedAt: "",
+            status: "completed",
+            resources: manyResources,
+          },
+        });
+        emit({ event: "delta", data: { text: "已读取 [R205]。" } });
+        emit({ event: "done", data: { ok: true } });
+      },
+    )
+    .mockImplementationOnce(
+      async (
+        _sessionId: string,
+        _input: unknown,
+        _signal: AbortSignal,
+        emit: (event: ChatStreamEvent) => void,
+      ) => {
+        emit({ event: "delta", data: { text: "下一轮不重号。" } });
+        emit({ event: "done", data: { ok: true } });
+      },
+    );
+
+  // While parentLoaded is false, sending is blocked so empty [] never pins baseMessageId="".
+  await act(async () => {
+    root.render(
+      <SideChatDrawer
+        open
+        onClose={() => {}}
+        sessionId="session-load-gate"
+        parentMessages={[]}
+        parentLoaded={false}
+        provider="api"
+      />,
+    );
+  });
+
+  const input = host.querySelector<HTMLTextAreaElement>(
+    'textarea[aria-label="临时支线提问"]',
+  )!;
+  const sendBtn = () =>
+    host.querySelector<HTMLButtonElement>('button[aria-label="发送问题"]')!;
+  await act(async () => {
+    setTextareaValue(input, "等加载完再问");
+  });
+  expect(sendBtn().disabled).toBe(true);
+  await act(async () => {
+    sendBtn().click();
+  });
+  expect(mocks.sideChat).not.toHaveBeenCalled();
+
+  // Once parent history finishes loading, send unlocks and pins the loaded baseMessageId.
+  const loadedParent = [
+    { id: "m-u1", documentId: "", role: "user" as const, content: "历史问题", createdAt: "" },
+    { id: "m-a1", documentId: "", role: "assistant" as const, content: "历史回答", createdAt: "" },
+  ];
+  await act(async () => {
+    root.render(
+      <SideChatDrawer
+        open
+        onClose={() => {}}
+        sessionId="session-load-gate"
+        parentMessages={loadedParent}
+        parentLoaded={true}
+        provider="api"
+      />,
+    );
+  });
+  expect(sendBtn().disabled).toBe(false);
+  await act(async () => {
+    sendBtn().click();
+  });
+  expect(mocks.sideChat).toHaveBeenCalledTimes(1);
+  expect(mocks.sideChat.mock.calls[0]?.[1].baseMessageId).toBe("m-a1");
+
+  // Turn 2: history[1].resources is capped at 200, while maxResourceNumber=205 preserves the upper bound.
+  await act(async () => {
+    setTextareaValue(input, "再读一篇新论文");
+  });
+  await act(async () => {
+    sendBtn().click();
+  });
+  expect(mocks.sideChat).toHaveBeenCalledTimes(2);
+  const turn2Input = mocks.sideChat.mock.calls[1]?.[1];
+  expect(turn2Input.history[1].resources).toHaveLength(200);
+  expect(turn2Input.maxResourceNumber).toBe(205);
 });
