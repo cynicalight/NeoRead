@@ -2,8 +2,83 @@
 import { expect, it } from "vitest";
 import type { Annotation, PDFBlock, TranslationBlock } from "@neoread/core";
 import { translatedSelection } from "./selection";
+import { reflowSourceSelection } from "./reflow-selection";
 import { translatedAnnotationRanges } from "./annotations";
 
+it("saves only the visible parts of a selection across a folded footnote", () => {
+  const host = document.createElement("div");
+  const blocks: PDFBlock[] = ["First.", "Note.", "Last."].map((text, i) => ({
+    id: String(i),
+    page: i + 1,
+    text,
+    label: i === 1 ? "footnote" : "text",
+    bounds: { x: 0, y: 0, width: 1, height: 1 },
+  }));
+  const row: TranslationBlock = {
+    blockId: "0",
+    status: "complete",
+    sourceHash: "h",
+    group: { members: ["0", "1", "2"], generation: "g" },
+    sentences: blocks.map((block, i) => ({
+      source: block.text,
+      target: ["开头。", "脚注。", "结尾。"][i]!,
+      parts: [
+        {
+          blockId: block.id,
+          page: block.page,
+          text: block.text,
+          start: 0,
+          end: block.text.length,
+          sourceHash: "h",
+        },
+      ],
+    })),
+  };
+  const select = (side: "source" | "target") => {
+    const block = side === "source" ? "reflow-source" : "translation-block";
+    const attr = side === "source" ? "source-sentence" : "sentence";
+    const nodes = row.sentences.map(
+      (s, i) => `<span data-${attr}="${i}">${s[side]}</span>`,
+    );
+    host.innerHTML = `<section data-${block}="0">${nodes[0]}<span class="pdf-footnote"><button></button><span hidden>${nodes[1]}</span></span>${nodes[2]}</section>`;
+    const spans = host.querySelectorAll(`[data-${attr}]`);
+    const range = document.createRange();
+    range.setStart(spans[0]!.firstChild!, 1);
+    range.setEnd(spans[2]!.firstChild!, 2);
+    return Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
+  };
+  const value = translatedSelection(host, select("target"), blocks, [row])!;
+  expect(value.selection.text).toBe("头。结尾");
+  expect(value.passages.map((p) => p.blockId)).toEqual(["0", "2"]);
+  expect(value.selection.location.translation?.ranges).toMatchObject([
+    { sentenceIndexes: [0], start: 1, end: 3, quote: "头。" },
+    { sentenceIndexes: [2], start: 6, end: 8, quote: "结尾" },
+  ]);
+  host.querySelector("[hidden]")!.removeAttribute("hidden");
+  const mark = {
+    location: value.selection.location,
+    quote: value.selection.text,
+  } as Annotation;
+  expect(
+    translatedAnnotationRanges(host, [mark], [row]).map((m) =>
+      m.range.toString(),
+    ),
+  ).toEqual(["头。", "结尾"]);
+  const source = reflowSourceSelection(
+    host,
+    select("source"),
+    blocks,
+    new Map([["0", row]]),
+  )!;
+  expect(source.text).toBe("irst.La");
+  expect(source.location).toMatchObject({
+    quote: "irst. La",
+    sourceAnchors: [
+      { blockId: "0", source: "irst." },
+      { blockId: "2", source: "La" },
+    ],
+  });
+});
 it("does not include a sentence merely touched at its start boundary", () => {
   const host = document.createElement("div");
   host.innerHTML =

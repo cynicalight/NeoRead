@@ -34,7 +34,8 @@ export function reflowSourceSelection(
     const row = translations?.get(block.id);
     if (row?.group) {
       for (const sentence of sentenceNodes(node)) {
-        if (!range.intersectsNode(sentence)) continue;
+        if (!range.intersectsNode(sentence) || sentence.closest("[hidden]"))
+          continue;
         const parts =
           row.sentences[Number(sentence.dataset.sourceSentence)]?.parts;
         if (!parts) continue;

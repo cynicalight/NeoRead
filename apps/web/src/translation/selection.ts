@@ -32,6 +32,25 @@ export function selectedSideText(
     .join("\n\n");
 }
 
+// Hidden sentences still occupy their original UTF-16 offsets. Split around
+// them so a saved range never spans text that was folded at selection time.
+function* selectedRanges(node: HTMLElement, range: Range) {
+  const rest = clipRange(node, range);
+  for (const note of node.querySelectorAll(
+    ".pdf-footnote[hidden], .pdf-footnote > [hidden]",
+  )) {
+    if (!rest.intersectsNode(note)) continue;
+    if (!note.contains(rest.startContainer)) {
+      const before = rest.cloneRange();
+      before.setEndBefore(note);
+      yield before;
+    }
+    if (note.contains(rest.endContainer)) return;
+    rest.setStartAfter(note);
+  }
+  yield rest;
+}
+
 export function translatedSelection(
   host: HTMLElement,
   range: Range,
@@ -52,73 +71,74 @@ export function translatedSelection(
         (t) => t.blockId === block?.id && t.status === "complete",
       );
     if (!block || !translation) continue;
-    const clipped = clipRange(node, range);
-    const quote = clipped.toString().trim();
-    if (!quote) continue;
-    const sentenceIndexes = Array.from(
-      node.querySelectorAll<HTMLElement>("[data-sentence]"),
-    )
-      .filter(
-        (n) =>
-          clipped.intersectsNode(n) &&
-          !!clipRange(n, clipped).toString().trim(),
+    for (const clipped of selectedRanges(node, range)) {
+      const quote = clipped.toString().trim();
+      if (!quote) continue;
+      const sentenceIndexes = Array.from(
+        node.querySelectorAll<HTMLElement>("[data-sentence]"),
       )
-      .map((n) => Number(n.dataset.sentence));
-    if (!sentenceIndexes.length) continue;
-    if ("location" in block) targetQuotes.push(texText(clipped).trim());
-    const start = textOffset(node, clipped);
-    ranges.push({
-      blockId: block.id,
-      sourceHash: translation.sourceHash,
-      sentenceIndexes,
-      wholeSentence:
-        quote ===
-        sentenceIndexes
-          .map(
-            (i) =>
-              node.querySelector(`[data-sentence="${i}"]`)?.textContent ?? "",
-          )
-          .join("")
-          .trim(),
-      sourceText: sentenceIndexes
-        .map((i) => sentenceAnchor(translation.sentences[i]))
-        .join(""),
-      // Offsets are paragraph-relative: an earlier sentence can move this mark.
-      targetText: translation.sentences
-        .map((sentence) => sentence.target)
-        .join(""),
-      renderedText: node.textContent ?? "",
-      start,
-      end: start + clipped.toString().length,
-      quote,
-      ...("location" in block
-        ? {
-            location: epubSentenceLocation(
-              block,
-              translation.sentences,
-              sentenceIndexes,
-            ),
-          }
-        : {}),
-    });
-    if (translation.group)
-      passages.push(
-        ...sentenceIndexes.flatMap((i) => sentencePassages(translation, i)),
-      );
-    else
-      passages.push({
+        .filter(
+          (n) =>
+            clipped.intersectsNode(n) &&
+            !!clipRange(n, clipped).toString().trim(),
+        )
+        .map((n) => Number(n.dataset.sentence));
+      if (!sentenceIndexes.length) continue;
+      if ("location" in block) targetQuotes.push(texText(clipped).trim());
+      const start = textOffset(node, clipped);
+      ranges.push({
         blockId: block.id,
-        sources: sentenceIndexes.map((i) =>
-          sentenceAnchor(translation.sentences[i]),
-        ),
-        sourceOffset: translation.sentences
-          .slice(0, sentenceIndexes[0])
-          .map(sentenceAnchor)
-          .join("")
-          .toLowerCase()
-          .replace(/[\s\u00ad]/g, "").length,
+        sourceHash: translation.sourceHash,
+        sentenceIndexes,
+        wholeSentence:
+          quote ===
+          sentenceIndexes
+            .map(
+              (i) =>
+                node.querySelector(`[data-sentence="${i}"]`)?.textContent ?? "",
+            )
+            .join("")
+            .trim(),
+        sourceText: sentenceIndexes
+          .map((i) => sentenceAnchor(translation.sentences[i]))
+          .join(""),
+        // Offsets are paragraph-relative: an earlier sentence can move this mark.
+        targetText: translation.sentences
+          .map((sentence) => sentence.target)
+          .join(""),
+        renderedText: node.textContent ?? "",
+        start,
+        end: start + clipped.toString().length,
+        quote,
+        ...("location" in block
+          ? {
+              location: epubSentenceLocation(
+                block,
+                translation.sentences,
+                sentenceIndexes,
+              ),
+            }
+          : {}),
       });
-    links.push({ blockId: block.id, sentenceIndexes });
+      if (translation.group)
+        passages.push(
+          ...sentenceIndexes.flatMap((i) => sentencePassages(translation, i)),
+        );
+      else
+        passages.push({
+          blockId: block.id,
+          sources: sentenceIndexes.map((i) =>
+            sentenceAnchor(translation.sentences[i]),
+          ),
+          sourceOffset: translation.sentences
+            .slice(0, sentenceIndexes[0])
+            .map(sentenceAnchor)
+            .join("")
+            .toLowerCase()
+            .replace(/[\s\u00ad]/g, "").length,
+        });
+      links.push({ blockId: block.id, sentenceIndexes });
+    }
   }
   if (!ranges.length) return;
   const first = ranges[0],
