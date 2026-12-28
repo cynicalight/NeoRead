@@ -7,6 +7,7 @@ import { TooltipProvider } from "@neoread/ui/components/tooltip";
 import {
   extractAssistantSelection,
   formatDiagramQuote,
+  formatInstructionWithQuotes,
   formatPromptWithAnswerQuote,
   mergeLiveReaderQuote,
   parseDiagramQuote,
@@ -350,4 +351,16 @@ it("clears sent answerQuote independently when the user edits prompt while an in
     prompt: "",
     answerQuote: "新引用",
   });
+});
+
+it("formats steering instructions with active reader selection and optional answer quote", () => {
+  expect(formatInstructionWithQuotes("解释这句话", undefined, undefined)).toBe(
+    "解释这句话",
+  );
+  expect(
+    formatInstructionWithQuotes("解释这句话", "Scaled Dot-Product\nAttention"),
+  ).toBe("> Scaled Dot-Product\n> Attention\n\n解释这句话");
+  expect(
+    formatInstructionWithQuotes("对比两者", "原文段落", "回答摘录"),
+  ).toBe("> 原文段落\n\n> 回答摘录\n\n对比两者");
 });

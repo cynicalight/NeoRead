@@ -8,7 +8,7 @@ import {
   startChatTurn,
 } from "./chat/send-turn";
 import {
-  formatPromptWithAnswerQuote,
+  formatInstructionWithQuotes,
   mergeLiveReaderQuote,
   sameReaderQuote,
 } from "./chat/answer-selection";
@@ -1506,13 +1506,24 @@ export function Workspace({
     const requests = instructionRequests.current;
     if (!canSteer || requests.has(composerKey)) return;
     const sentDraft = { prompt, answerQuote: draft.answerQuote };
-    const instruction = formatPromptWithAnswerQuote(prompt, draft.answerQuote);
+    const sentLiveQuote =
+      liveQuote && !quotes.some((item) => sameReaderQuote(item, liveQuote))
+        ? liveQuote
+        : null;
+    const instruction = formatInstructionWithQuotes(
+      prompt,
+      sentLiveQuote?.text,
+      draft.answerQuote,
+    );
     const sent = await sendChatInstruction(session, instruction, (pending) => {
       if (pending) requests.add(composerKey);
       else requests.delete(composerKey);
       setPendingInstructions(new Set(requests));
     });
     if (!sent) return;
+    if (sentLiveQuote) {
+      setLiveQuote((current) => (current === sentLiveQuote ? null : current));
+    }
     setDrafts((previous) => {
       const value = previous[composerKey];
       if (!value) return previous;

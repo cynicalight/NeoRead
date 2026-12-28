@@ -329,6 +329,28 @@ export function formatPromptWithAnswerQuote(
   return question ? `${block}\n\n${question}` : block;
 }
 
+/** Prepends any active reader selection and/or assistant quote before a steering instruction. */
+export function formatInstructionWithQuotes(
+  prompt: string,
+  readerQuote?: string,
+  answerQuote?: string,
+): string {
+  const quotes = [readerQuote?.trim(), answerQuote?.trim()].filter(
+    (item): item is string => !!item,
+  );
+  if (!quotes.length) return prompt;
+  const blocks = quotes.map((quote) =>
+    quote
+      .split(/\r?\n/)
+      .map((line) => (line.trim() ? `> ${line}` : ">"))
+      .join("\n"),
+  );
+  const question = prompt.trim();
+  return question
+    ? `${blocks.join("\n\n")}\n\n${question}`
+    : blocks.join("\n\n");
+}
+
 export function sameReaderQuote(
   a: ReaderSelection,
   b: ReaderSelection,
