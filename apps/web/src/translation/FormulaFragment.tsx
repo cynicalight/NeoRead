@@ -1,4 +1,5 @@
 import { FormulaRow } from "./FormulaRow";
+import { formulaExpressions } from "./formulaNumbers";
 import katex from "katex";
 import { MessageMarkdown } from "../chat/MessageMarkdown";
 import type { ReactNode } from "react";
@@ -12,12 +13,12 @@ export default function FormulaFragment({
   fallback: ReactNode;
   number?: string;
 }) {
-  const expressions = [...content.matchAll(/\$\$([\s\S]*?)\$\$/g)];
+  const expressions = formulaExpressions(content);
   try {
     if (!expressions.length)
       return <FormulaRow number={number}>{fallback}</FormulaRow>;
     for (const expression of expressions) {
-      katex.renderToString(expression[1], {
+      katex.renderToString(expression, {
         throwOnError: true,
         trust: false,
         strict: "ignore",

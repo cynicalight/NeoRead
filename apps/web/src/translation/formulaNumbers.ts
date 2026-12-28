@@ -1,4 +1,17 @@
 import type { PDFBlock } from "@neoread/core";
+import { create } from "zustand";
+
+// PDF.js and the reading panes mount their toolbars in separate React roots.
+export const useFormulaSource = create<{
+  lookup?: (id: string) => string | undefined;
+}>(() => ({}));
+
+export function formulaExpressions(markdown: string) {
+  return Array.from(
+    markdown.matchAll(/\$\$([\s\S]*?)\$\$/g),
+    (match) => match[1] ?? "",
+  );
+}
 
 /** Pair neighboring equation numbers without changing the extracted source blocks. */
 export function formulaNumbers(blocks: PDFBlock[]) {
