@@ -33,9 +33,14 @@ export function reflowSourceSelection(
     if (!block) continue;
     const row = translations?.get(block.id);
     if (row?.group) {
+      let previous: (typeof anchors)[number] | undefined;
       for (const sentence of sentenceNodes(node)) {
-        if (!range.intersectsNode(sentence) || sentence.closest("[hidden]"))
+        if (!range.intersectsNode(sentence)) continue;
+        if (sentence.closest("[hidden]")) {
+          // The next visible sentence may resume the same physical block.
+          previous = undefined;
           continue;
+        }
         const parts =
           row.sentences[Number(sentence.dataset.sourceSentence)]?.parts;
         if (!parts) continue;
@@ -64,12 +69,11 @@ export function reflowSourceSelection(
           const a = part.start + first,
             b = part.start + last + 1;
           const text = member.text.trim();
-          const prev = anchors.at(-1);
-          if (prev?.blockId === member.id && prev.start !== undefined) {
-            prev.end = b;
-            prev.source = text.slice(prev.start, b);
-          } else
-            anchors.push({
+          if (previous?.blockId === member.id && previous.start !== undefined) {
+            previous.end = b;
+            previous.source = text.slice(previous.start, b);
+          } else {
+            previous = {
               blockId: member.id,
               page: member.page,
               bounds: member.bounds,
@@ -77,7 +81,9 @@ export function reflowSourceSelection(
               end: b,
               text,
               source: text.slice(a, b),
-            });
+            };
+            anchors.push(previous);
+          }
         }
       }
       continue;

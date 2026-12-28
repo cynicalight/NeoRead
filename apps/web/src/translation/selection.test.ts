@@ -79,6 +79,69 @@ it("saves only the visible parts of a selection across a folded footnote", () =>
     ],
   });
 });
+it("keeps distinct source anchors when a folded sentence interrupts the same block", () => {
+  const host = document.createElement("div");
+  host.innerHTML =
+    '<div data-reflow-source="a"><span data-source-sentence="0">Body.Head.</span><span class="pdf-footnote"><span hidden><span data-source-sentence="1">Middle.</span></span></span><span data-source-sentence="2">Tail.End.</span></div>';
+  const blocks: PDFBlock[] = ["Body.", "Head.Middle.Tail.", "End."].map(
+    (text, i) => ({
+      id: ["a", "b", "c"][i]!,
+      page: 1,
+      label: i === 1 ? "footnote" : "text",
+      text,
+      bounds: { x: 0, y: 0, width: 1, height: 1 },
+    }),
+  );
+  const part = (i: number, start = 0, end = blocks[i]!.text.length) => ({
+    blockId: blocks[i]!.id,
+    page: 1,
+    start,
+    end,
+    text: blocks[i]!.text.slice(start, end),
+    sourceHash: "h",
+  });
+  const row: TranslationBlock = {
+    blockId: "a",
+    sourceHash: "h",
+    status: "complete",
+    group: { members: ["a", "b", "c"], generation: "g" },
+    sentences: [
+      [part(0), part(1, 0, 5)],
+      [part(1, 5, 12)],
+      [part(1, 12), part(2)],
+    ].map((parts) => ({
+      source: parts.map((p) => p.text).join(""),
+      target: "译文",
+      parts,
+    })),
+  };
+  const range = document.createRange();
+  range.setStart(
+    host.querySelector('[data-source-sentence="0"]')!.firstChild!,
+    5,
+  );
+  range.setEnd(
+    host.querySelector('[data-source-sentence="2"]')!.firstChild!,
+    5,
+  );
+  Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
+  const capture = () =>
+    reflowSourceSelection(host, range, blocks, new Map([["a", row]]))!.location;
+  expect(capture()).toMatchObject({
+    quote: "Head. Tail.",
+    sourceAnchors: [
+      { blockId: "b", start: 0, end: 5, source: "Head." },
+      { blockId: "b", start: 12, end: 17, source: "Tail." },
+    ],
+  });
+  host.querySelector("[hidden]")!.removeAttribute("hidden");
+  expect(capture()).toMatchObject({
+    quote: "Head.Middle.Tail.",
+    sourceAnchors: [
+      { blockId: "b", start: 0, end: 17, source: "Head.Middle.Tail." },
+    ],
+  });
+});
 it("does not include a sentence merely touched at its start boundary", () => {
   const host = document.createElement("div");
   host.innerHTML =
