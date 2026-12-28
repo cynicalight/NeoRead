@@ -557,7 +557,21 @@ export function Workspace({
     };
   }, [active, refreshSessions]);
   const composerKey = currentSession?.id ?? "";
+  const composerKeyRef = useRef(composerKey);
+  composerKeyRef.current = composerKey;
+  const migratedLocalSession = useRef<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, ReaderDraft>>({});
+  const draftsRef = useRef(drafts);
+  draftsRef.current = drafts;
+  useEffect(() => {
+    if (
+      migratedLocalSession.current &&
+      sessionCatalog &&
+      !sessionCatalog.some((item) => item.id === migratedLocalSession.current)
+    ) {
+      migratedLocalSession.current = null;
+    }
+  }, [sessionCatalog]);
   const draft = drafts[composerKey] ?? initialDraft;
   const { prompt, quotes, images } = draft;
   const files = draft.files ?? [];
@@ -628,6 +642,7 @@ export function Workspace({
     if (creating.current) return creating.current;
     creating.current = api.createChatSession(doc.id, provider || "api").then((created) => {
       ++sessionListSerial.current;
+      migratedLocalSession.current = created.id;
       setSessionCatalog((previous) => [created, ...(previous ?? []).filter((item) => item.id !== created.id)]);
       // A draft created before the first send belongs to this new session,
       // including any text added while creation was in flight.
@@ -1530,19 +1545,31 @@ export function Workspace({
     );
     if (existing) void removeAnnotation(existing.id);
   };
-  const attachFigure = (image: ImageAttachment) => {
+  const attachFigure = (
+    image: ImageAttachment,
+    originKey = composerKeyRef.current,
+  ) => {
+    if (currentDocument.current !== doc.id) return;
+    const targetKey =
+      originKey === ""
+        ? (migratedLocalSession.current ?? composerKeyRef.current)
+        : originKey;
     setRight(true);
     setRightTab("ai");
-    if (images.some((item) => item.id === image.id)) {
+    const live =
+      draftsRef.current[targetKey] ??
+      (originKey === "" ? draftsRef.current[""] : undefined) ??
+      initialDraft;
+    if (live.images.some((item) => item.id === image.id)) {
       composeInput.current?.focus();
       return;
     }
-    if (images.length + files.length >= 4) {
+    if (live.images.length + (live.files?.length ?? 0) >= 4) {
       toast.info(t("每次最多添加 4 个附件。"));
       return;
     }
     setDrafts((previous) => {
-      const current = previous[composerKey] ?? initialDraft;
+      const current = previous[targetKey] ?? initialDraft;
       if (
         current.images.some((item) => item.id === image.id) ||
         current.images.length + (current.files?.length ?? 0) >= 4
@@ -1551,7 +1578,7 @@ export function Workspace({
       }
       return {
         ...previous,
-        [composerKey]: { ...current, images: [...current.images, image] },
+        [targetKey]: { ...current, images: [...current.images, image] },
       };
     });
     requestAnimationFrame(() => composeInput.current?.focus());
@@ -1659,8 +1686,9 @@ export function Workspace({
     }
     // The note editor's anchor is gone once the SVG has been converted.
     const anchor = action === "note" ? takeBlockActionAnchor() : undefined;
+    const originKey = composerKeyRef.current;
     void prepareEPUBImage(doc.id, block).then(
-      () => epubImageAction(block, action, anchor),
+      () => epubImageAction(block, action, anchor, originKey),
       () => toast.error(t("无法转换这张矢量图")),
     );
   };
@@ -1668,6 +1696,7 @@ export function Workspace({
     block: EPUBReadingBlock,
     action: PDFBlockAction,
     anchor?: SelectionAnchor,
+    originKey?: string,
   ) => {
     if (action === "note") {
       noteFigure(block, anchor);
@@ -1684,7 +1713,7 @@ export function Workspace({
       return;
     }
     if (action === "attach") {
-      attachFigure(image);
+      attachFigure(image, originKey);
       return;
     }
     if (action !== "explain") return;

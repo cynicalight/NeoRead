@@ -31,6 +31,7 @@ import type { ResizablePanelGroup } from "@neoread/ui/components/resizable";
 import type { PDFReadingView } from "./translation/PDFReadingView";
 import { scheduleProgress } from "./progress";
 import type { ChatCommandInput } from "./chat/ChatCommandInput";
+import * as epubImageRaster from "./readers/epub-image-raster";
 type GroupProps = ComponentProps<typeof ResizablePanelGroup>;
 
 const panels = vi.hoisted(() => ({
@@ -1252,4 +1253,110 @@ it("attaches an EPUB figure to the chat composer without sending immediately", a
     await Promise.resolve();
   });
   expect(host.querySelectorAll(".image-attachments img")).toHaveLength(1);
+});
+
+it("routes a pending async EPUB SVG figure attach to the newly created initial session", async () => {
+  const epubDoc = {
+    ...paper({ id: "epub-svg-migrate-doc" }),
+    type: "epub" as const,
+  };
+  const sessions: DocumentChatSession[] = [];
+  const created: DocumentChatSession = {
+    id: "sess-created-1",
+    documentId: epubDoc.id,
+    title: "新对话",
+    provider: "api",
+    createdAt: "2026-12-28T00:00:00Z",
+    updatedAt: "2026-12-28T00:00:00Z",
+  };
+  const originalConfig = await api.aiConfig();
+  vi.mocked(api.aiConfig).mockResolvedValue({
+    ...originalConfig,
+    primary: "api",
+  });
+  vi.mocked(api.chatSessions).mockImplementation(async () => [...sessions]);
+  vi.mocked(api.createChatSession).mockImplementationOnce(async () => {
+    sessions.push(created);
+    return created;
+  });
+  vi.mocked(api.startChatRun).mockResolvedValueOnce({
+    id: "run-1",
+    documentId: epubDoc.id,
+    sessionId: created.id,
+    status: "running",
+    provider: "api",
+    startedAt: "",
+  } as never);
+  vi.mocked(watchChatRun).mockImplementationOnce(
+    async (_doc, _session, _run, _signal, emit) => {
+      emit({ event: "done", data: { ok: true } });
+    },
+  );
+
+  let resolveRaster!: () => void;
+  const rasterSpy = vi
+    .spyOn(epubImageRaster, "prepareEPUBImage")
+    .mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveRaster = resolve;
+        }),
+    );
+  onTestFinished(() => {
+    rasterSpy.mockRestore();
+    vi.mocked(api.aiConfig).mockResolvedValue(originalConfig);
+    vi.mocked(api.chatSessions).mockResolvedValue([]);
+  });
+
+  await act(async () => render(0, defaultTheme, epubDoc));
+  await act(async () =>
+    panels.reader!.onReady(
+      {
+        getLocation: () => undefined,
+        clearSelection: () => {},
+      } as unknown as ReaderAdapter,
+      [],
+    ),
+  );
+  // Wait for initial empty session catalog and aiConfig to settle.
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  // Type a draft before any session exists, then click attach on an SVG figure.
+  await act(async () => {
+    panels.composer!.onChange("先问一个问题");
+  });
+  const svgFigure = {
+    id: "ch1-svg1",
+    chapterHref: "ch1.xhtml",
+    label: "image",
+    image: "images/chart.svg",
+    text: "Vector chart",
+    location: { type: "epub", href: "ch1.xhtml", blockId: "ch1-svg1" },
+  };
+  await act(async () => {
+    panels.reader!.events.epubBlockAction?.(svgFigure as never, "attach");
+  });
+
+  // Send the first message before SVG rasterization resolves, migrating drafts[""] -> sess-created-1.
+  await act(async () => {
+    panels.composer!.onSend();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  await vi.waitFor(() =>
+    expect(api.createChatSession).toHaveBeenCalledTimes(1),
+  );
+
+  // Now complete SVG conversion; the figure must appear on the newly created session's composer.
+  await act(async () => {
+    resolveRaster();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  await vi.waitFor(() =>
+    expect(host.querySelectorAll(".image-attachments img")).toHaveLength(1),
+  );
 });
