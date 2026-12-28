@@ -3012,6 +3012,110 @@ it("opens picked papers together in document tabs and exits batch mode", async (
   expect(usePaperUI.getState().picking).toBe(false);
 });
 
+it.each(["table", "card"] as const)(
+  "keeps %s keyboard neighbors and selection across unmounted papers",
+  async (layout) => {
+    const documents = Array.from({ length: 250 }, (_, i) => {
+      const id = String(i).padStart(3, "0");
+      return paper({ id, title: id });
+    });
+    await act(async () => {
+      useReaderStore.setState({
+        documents,
+        libraryPreferences: {
+          mode: "papers",
+          papers: { layout, sort: "title" },
+        },
+      });
+    });
+    expect(row("125")).toBeNull();
+    expect(
+      row("249").getAttribute(
+        layout === "table" ? "aria-rowindex" : "aria-posinset",
+      ),
+    ).toBe(layout === "table" ? "251" : "250");
+    await act(async () => row("249").focus());
+    await act(async () => {
+      row("249").dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }),
+      );
+    });
+    expect(document.activeElement).toBe(row("248"));
+    expect(usePaperUI.getState().selectedId).toBe("248");
+    for (const [id, shiftKey] of [
+      ["000", false],
+      ["249", true],
+    ] as const) {
+      await act(async () => {
+        row(id).dispatchEvent(
+          new MouseEvent("click", { bubbles: true, ctrlKey: true, shiftKey }),
+        );
+      });
+    }
+    expect(usePaperUI.getState().picked.size).toBe(250);
+    await act(async () =>
+      host
+        .querySelector<HTMLElement>('.paper-batch-bar [role="checkbox"]')!
+        .click(),
+    );
+    expect(usePaperUI.getState().picked.size).toBe(0);
+    await act(async () => {
+      row("000").dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "a",
+          ctrlKey: true,
+          bubbles: true,
+        }),
+      );
+    });
+    expect(usePaperUI.getState().picked.has("125")).toBe(true);
+    await act(async () => usePaperUI.getState().setQuery("125"));
+    expect(row("125").dataset.picked).toBe("true");
+    expect(row("249")).toBeNull();
+  },
+);
+
+it("keeps a taller row's space while scrolling and leaves the focused paper mounted", async () => {
+  const pane = host.querySelector<HTMLElement>(".paper-list-pane")!;
+  Object.defineProperty(pane, "clientHeight", { value: 200 });
+  const bounds = vi
+    .spyOn(Element.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: Element) {
+      if (this.matches("tbody"))
+        return new DOMRect(0, -pane.scrollTop, 500, 10040);
+      return new DOMRect(
+        0,
+        0,
+        500,
+        this.getAttribute("data-paper-index") === "6" ? 80 : 40,
+      );
+    });
+  try {
+    const documents = Array.from({ length: 250 }, (_, index) => {
+      const id = String(index).padStart(3, "0");
+      return paper({ id, title: id });
+    });
+    await act(async () => useReaderStore.setState({ documents }));
+    await act(async () => row("002").focus());
+    await act(async () => {
+      pane.scrollTop = 5040;
+      pane.dispatchEvent(new Event("scroll"));
+    });
+    expect(document.activeElement).toBe(row("002"));
+    expect(row("006")).toBeNull();
+    expect(row("125")).not.toBeNull();
+    const gap = row("003").nextElementSibling;
+    const next = Number(
+      gap?.nextElementSibling?.getAttribute("data-paper-index"),
+    );
+    expect(gap?.getAttribute("style")).toContain(
+      `height: ${(next - 4) * 40 + 40}px`,
+    );
+  } finally {
+    bounds.mockRestore();
+  }
+});
+
 it("defaults to the table when no layout is saved", () => {
   expect(host.querySelectorAll(".paper-table-row")).toHaveLength(2);
   expect(button("表格").getAttribute("aria-selected")).toBe("true");

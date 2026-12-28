@@ -1,4 +1,5 @@
 import { usePaperColumns } from "./PaperColumns";
+import { PaperWindow } from "./PaperWindow";
 import { setPaperDragImage } from "./paper-drag-image";
 import { showColumn, tableColumnLabel, type TableColumn } from "./columns";
 import { PaperTagFilterButton } from "./PaperTagFilter";
@@ -329,7 +330,7 @@ export function PaperLibrary({
       .map((group) => group.filter((d) => shown.has(d.id)))
       .filter((group) => group.length > 0);
   }, [view, visible, documents, prefs.notDuplicates]);
-  const visibleIds = visible.map((d) => d.id);
+  const visibleIds = useMemo(() => visible.map((d) => d.id), [visible]);
   const selected = documents.find((d) => d.id === selectedId);
   const pickedDocs = documents.filter((d) => picked.has(d.id));
   const pickedById = new Map(pickedDocs.map((doc) => [doc.id, doc]));
@@ -729,10 +730,15 @@ export function PaperLibrary({
     doc: Document,
     tableColumns?: TableColumn[],
     card = false,
+    index?: number,
+    onMenuChange?: (open: boolean) => void,
   ) => (
     <Fragment key={doc.id}>
       <PaperRow
         columns={tableColumns}
+        index={index}
+        count={visible.length}
+        onMenuChange={onMenuChange}
         card={card}
         showAuthors={showAuthors}
         showBilingualTitles={showBilingualTitles}
@@ -1033,7 +1039,17 @@ export function PaperLibrary({
                 </div>
               ) : table ? (
                 <div className="paper-list paper-table" ref={setTableRef}>
-                  <Table {...columnControls.target()} style={{ width: "100%" }}>
+                  <Table
+                    {...columnControls.target()}
+                    aria-rowcount={
+                      visible.length > 100
+                        ? expandedAttachments.size && !picking
+                          ? -1
+                          : visible.length + 1
+                        : undefined
+                    }
+                    style={{ width: "100%" }}
+                  >
                     <caption className="sr-only">{t("论文库")}</caption>
                     <PaperTableHeader
                       order={columnControls.order}
@@ -1137,9 +1153,22 @@ export function PaperLibrary({
                       </TableRow>
                     </PaperTableHeader>
                     <TableBody>
-                      {visible.map((doc) =>
-                        renderRow(doc, columnControls.visible),
-                      )}
+                      <PaperWindow
+                        documents={visible}
+                        list={listRef}
+                        table
+                        selectedId={selectedId}
+                      >
+                        {(doc, index, menu) =>
+                          renderRow(
+                            doc,
+                            columnControls.visible,
+                            false,
+                            index,
+                            menu,
+                          )
+                        }
+                      </PaperWindow>
                       {!visible.length && (
                         <TableRow>
                           <TableCell
@@ -1164,7 +1193,15 @@ export function PaperLibrary({
                   ref={listRef}
                   role="list"
                 >
-                  {visible.map((doc) => renderRow(doc, undefined, true))}
+                  <PaperWindow
+                    documents={visible}
+                    list={listRef}
+                    selectedId={selectedId}
+                  >
+                    {(doc, index, menu) =>
+                      renderRow(doc, undefined, true, index, menu)
+                    }
+                  </PaperWindow>
                 </div>
               )
             ) : (
@@ -1177,13 +1214,12 @@ export function PaperLibrary({
               className="paper-batch-bar"
               docs={pickedDocs}
               allChecked={allPicked}
-              onToggleAll={() =>
-                allPicked
-                  ? ui.setPicked(
-                      [...picked].filter((id) => !visibleIds.includes(id)),
-                    )
-                  : ui.setPicked([...picked, ...visibleIds])
-              }
+              onToggleAll={() => {
+                if (!allPicked) return ui.setPicked([...picked, ...visibleIds]);
+                const remaining = new Set(picked);
+                for (const id of visibleIds) remaining.delete(id);
+                ui.setPicked(remaining);
+              }}
               countLabel={t("已选 {{count}} 篇", { count: picked.size })}
               categories={categories}
               tags={tags}
@@ -1478,6 +1514,9 @@ const coverTone = (id: string) =>
 
 function PaperRow({
   doc,
+  index,
+  count,
+  onMenuChange,
   job,
   selected,
   picking,
@@ -1502,6 +1541,9 @@ function PaperRow({
   doc: Document;
   job?: Processing;
   selected: boolean;
+  index?: number;
+  count: number;
+  onMenuChange?: (open: boolean) => void;
   picking: boolean;
   picked: boolean;
   colors: { name: string; color: string }[];
@@ -1644,7 +1686,7 @@ function PaperRow({
   );
   const more = (
     <span data-row-action>
-      <DropdownMenu>
+      <DropdownMenu onOpenChange={onMenuChange}>
         <DropdownMenuTrigger
           render={
             <Button
@@ -1723,9 +1765,13 @@ function PaperRow({
     }
   };
   return (
-    <ContextMenu>
+    <ContextMenu onOpenChange={onMenuChange}>
       <ContextMenuTrigger
         render={columns ? <tr /> : <article />}
+        data-paper-index={index}
+        aria-rowindex={columns && index !== undefined ? index + 2 : undefined}
+        aria-posinset={card && index !== undefined ? index + 1 : undefined}
+        aria-setsize={card && index !== undefined ? count : undefined}
         role={columns ? undefined : "listitem"}
         className={
           columns ? "paper-table-row" : card ? "paper-card" : "paper-row"
