@@ -29,9 +29,14 @@ export default function FormulaFragment({
   } catch {
     return <FormulaRow number={number}>{fallback}</FormulaRow>;
   }
+  // remark-math treats text on the opening fence as metadata, not TeX.
+  const markdown = content.replace(
+    /\$\$([\s\S]*?)\$\$/g,
+    (_, tex: string) => `\n$$\n${tex.trim()}\n$$\n`,
+  );
   return (
     <FormulaRow number={number}>
-      <MessageMarkdown content={content} />
+      <MessageMarkdown content={markdown} />
     </FormulaRow>
   );
 }
