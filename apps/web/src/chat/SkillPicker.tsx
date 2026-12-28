@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { Check, ChevronDown, Plus, Sparkles, X } from "lucide-react";
 import { api, type SkillSummary } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
@@ -29,14 +29,17 @@ export function SkillPicker({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [skills, setSkills] = useState<SkillSummary[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const [creating, setCreating] = useState(false);
   const search = useRef<HTMLInputElement>(null);
+  const pendingFocus = useRef(false);
   const compositionEndedAt = useRef(-Infinity);
   const requestSerial = useRef(0);
 
   const isOpen = open && !disabled;
+  const showSearch = !loaded || skills.length > 0 || !!query;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -59,11 +62,33 @@ export function SkillPicker({
         },
       )
       .finally(() => {
-        if (!controller.signal.aborted && serial === requestSerial.current)
+        if (!controller.signal.aborted && serial === requestSerial.current) {
+          setLoaded(true);
           setLoading(false);
+        }
       });
     return () => controller.abort();
   }, [isOpen]);
+
+  const attachSearch = useCallback((node: HTMLInputElement | null) => {
+    search.current = node;
+    if (node && pendingFocus.current) {
+      pendingFocus.current = false;
+      node.focus();
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) {
+      pendingFocus.current = false;
+      return;
+    }
+    if (!pendingFocus.current || !showSearch) return;
+    const input = search.current;
+    if (!input) return;
+    pendingFocus.current = false;
+    input.focus();
+  }, [isOpen, showSearch, skills.length]);
 
   const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const visible = terms.length
@@ -98,6 +123,7 @@ export function SkillPicker({
         open={isOpen}
         onOpenChange={(next) => {
           if (disabled) return;
+          if (next) pendingFocus.current = true;
           setOpen(next);
           if (!next) setQuery("");
         }}
@@ -171,7 +197,7 @@ export function SkillPicker({
           side="top"
           align="start"
           sideOffset={8}
-          initialFocus={skills.length > 0 ? search : undefined}
+          initialFocus={showSearch ? search : undefined}
           className="w-[22rem] max-w-[calc(100vw-1.5rem)] gap-1.5 p-1.5"
         >
           <div className="flex items-center justify-between gap-2 px-2 pt-1">
@@ -203,9 +229,9 @@ export function SkillPicker({
               )}
             </div>
           </div>
-          {(skills.length > 0 || query) && (
+          {showSearch && (
             <SearchInput
-              ref={search}
+              ref={attachSearch}
               icon
               aria-label={t("搜索技能")}
               placeholder={t("搜索技能名称或简介")}

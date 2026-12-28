@@ -195,3 +195,37 @@ it("shows empty and error states cleanly and allows creating a skill", async () 
   await act(async () => createBtn.click());
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain("创建技能");
 });
+
+it("focuses the search input immediately on first open while skills are still loading", async () => {
+  let resolveSkills!: (items: SkillSummary[]) => void;
+  vi.mocked(api.skills).mockImplementationOnce(
+    () =>
+      new Promise<SkillSummary[]>((resolve) => {
+        resolveSkills = resolve;
+      }),
+  );
+
+  await act(async () => root.render(<Harness />));
+  const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="选择技能"]')!;
+  await act(async () => trigger.click());
+
+  const search = document.querySelector<HTMLInputElement>('input[aria-label="搜索技能"]')!;
+  expect(search).not.toBeNull();
+  expect(document.activeElement).toBe(search);
+
+  await act(async () => {
+    resolveSkills(sampleSkills);
+    await Promise.resolve();
+  });
+
+  expect(document.activeElement).toBe(search);
+  await act(async () => {
+    search.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+  });
+  expect(
+    host.querySelector('button[aria-label="切换技能，当前为 paper-polish"]'),
+  ).not.toBeNull();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
