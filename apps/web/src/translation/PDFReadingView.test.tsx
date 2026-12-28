@@ -1604,80 +1604,78 @@ it.each([true, false])(
     }
   },
 );
-it("keeps a search hit at the end of a collapsed long footnote visible after focus", async () => {
-  Element.prototype.getAnimations = () => [];
-  const block = {
-    id: "p1-b5",
-    page: 1,
-    label: "footnote",
-    text: "Start. End.",
-    bounds: { x: 0.1, y: 0.7, width: 0.8, height: 0.1 },
-  };
-  await renderView(
-    defaultTheme,
-    [block],
-    [],
-    undefined,
-    undefined,
-    "translation",
-  );
-  await act(async () =>
-    fixture.push!({
-      event: "snapshot",
-      data: [
-        {
-          blockId: block.id,
-          sourceHash: "hash",
-          status: "complete",
-          sentences: [
-            { source: "Start.", target: "开头。" },
-            { source: "End.", target: "末句。" },
-          ],
-        },
-      ],
-    }),
-  );
-  await act(async () =>
-    host.querySelector<HTMLButtonElement>(".pdf-footnote-toggle")!.click(),
-  );
-  const [hit] = await fixture.ready!.search("末句");
-  const original = HTMLElement.prototype.getBoundingClientRect;
-  const rect = vi
-    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
-    .mockImplementation(function (this: HTMLElement) {
-      if (this.matches(".translation-document"))
-        return new DOMRect(0, 0, 600, 800);
-      const viewport = this.closest<HTMLElement>(
-        '.pdf-footnote-panel > [data-slot="scroll-area-viewport"]',
-      );
-      if (!viewport) return original.call(this);
-      if (viewport === this) return new DOMRect(0, 280, 600, 240);
-      const last = this.matches('[data-sentence="1"]');
-      return new DOMRect(
-        0,
-        280 + (last ? 1960 : 0) - viewport.scrollTop,
-        600,
-        last ? 40 : 2000,
-      );
-    });
-  try {
-    // Let React mount the note before the navigation measures its sentences.
-    let focus: Promise<void> | void;
-    act(() => {
-      focus = fixture.ready!.focusLocation!(hit!.location);
-    });
-    await act(async () => focus);
-    const note = host.querySelector<HTMLElement>(".pdf-footnote-text")!;
-    const viewport = note.parentElement!.getBoundingClientRect();
-    const last = note
-      .querySelector('[data-sentence="1"]')!
-      .getBoundingClientRect();
-    expect(last.top).toBeGreaterThanOrEqual(viewport.top);
-    expect(last.bottom).toBeLessThanOrEqual(viewport.bottom);
-  } finally {
-    rect.mockRestore();
-  }
-});
+it.each(["translation", "reflow"] as const)(
+  "keeps the translated search hit at the end of a collapsed long footnote visible in %s",
+  async (mode) => {
+    Element.prototype.getAnimations = () => [];
+    const block = {
+      id: "p1-b5",
+      page: 1,
+      label: "footnote",
+      text: "Start. End.",
+      bounds: { x: 0.1, y: 0.7, width: 0.8, height: 0.1 },
+    };
+    await renderView(defaultTheme, [block], [], undefined, undefined, mode);
+    await act(async () =>
+      fixture.push!({
+        event: "snapshot",
+        data: [
+          {
+            blockId: block.id,
+            sourceHash: "hash",
+            status: "complete",
+            sentences: [
+              { source: "Start.", target: "开头。" },
+              { source: "End.", target: "末句。" },
+            ],
+          },
+        ],
+      }),
+    );
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>(".pdf-footnote-toggle")!.click(),
+    );
+    const [hit] = await fixture.ready!.search("末句");
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    const rect = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.matches(".translation-document"))
+          return new DOMRect(0, 0, 600, 800);
+        const viewport = this.closest<HTMLElement>(
+          '.pdf-footnote-panel > [data-slot="scroll-area-viewport"]',
+        );
+        if (!viewport) return original.call(this);
+        if (viewport === this) return new DOMRect(0, 280, 600, 240);
+        const last = this.matches('[data-sentence="1"]');
+        return new DOMRect(
+          0,
+          280 + (last ? 1960 : 0) - viewport.scrollTop,
+          600,
+          last ? 40 : 2000,
+        );
+      });
+    try {
+      // Let React mount the note before the navigation measures its sentences.
+      let focus: Promise<void> | void;
+      act(() => {
+        focus = fixture.ready!.focusLocation!(hit!.location);
+      });
+      await act(async () => focus);
+      const note = host.querySelector<HTMLElement>(".pdf-footnote-text")!;
+      if (mode === "reflow")
+        expect(note.querySelector('[data-source-sentence="1"]')).not.toBeNull();
+      const viewport = note.parentElement!.getBoundingClientRect();
+      const last = note
+        .querySelector('[data-sentence="1"]')!
+        .getBoundingClientRect();
+      expect(last.top).toBeGreaterThanOrEqual(viewport.top);
+      expect(last.bottom).toBeLessThanOrEqual(viewport.bottom);
+    } finally {
+      rect.mockRestore();
+    }
+  },
+);
 it("keeps unmatched notes in order and reveals only the requested block", async () => {
   Element.prototype.getAnimations = () => [];
   const bounds = { x: 0.1, y: 0.7, width: 0.8, height: 0.05 };

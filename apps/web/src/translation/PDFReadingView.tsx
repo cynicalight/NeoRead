@@ -623,13 +623,21 @@ export function PDFReadingView({
     control.current.following("translation");
     const position =
       sentenceIndex === undefined ? joinedPosition(node, anchor) : undefined;
-    const index = sentenceIndex ?? position?.index;
+    // In bilingual reflow the source precedes its translation in DOM order.
     const target =
-      index === undefined
-        ? node
-        : (node.querySelector<HTMLElement>(
-            `[data-sentence="${index}"], [data-source-sentence="${index}"]`,
-          ) ?? node);
+      sentenceIndex !== undefined
+        ? (node.querySelector<HTMLElement>(
+            `[data-sentence="${sentenceIndex}"]`,
+          ) ??
+          node.querySelector<HTMLElement>(
+            `[data-source-sentence="${sentenceIndex}"]`,
+          ) ??
+          node)
+        : position
+          ? (node.querySelector<HTMLElement>(
+              `[data-sentence="${position.index}"], [data-source-sentence="${position.index}"]`,
+            ) ?? node)
+          : node;
     const fraction =
       target === node ? anchor.fraction : (position?.fraction ?? 0);
     const viewport = target.closest<HTMLElement>(
