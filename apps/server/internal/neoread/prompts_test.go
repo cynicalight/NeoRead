@@ -11,13 +11,42 @@ import (
 
 func TestDiagramInstructions(t *testing.T) {
 	reader := AIInput{Chat: &chatInput{Agent: &documentAgent{}}}
-	for _, system := range []string{readerSystemPrompt, reader.chatSystemPrompt(chatTools{documents: true}), reader.chatSystemPrompt(chatTools{documents: true, pages: true})} {
-		if strings.Count(system, "Mermaid can't draw it (layout, mockup, geometry)? You SHOULD draw it in a svg block; it renders inline as an image.") != 1 {
-			t.Error("missing or duplicated SVG guidance")
+	for _, tools := range []chatTools{{}, {documents: true}, {documents: true, pages: true}} {
+		system := reader.chatSystemPrompt(tools)
+		for _, marker := range []string{"mermaid", "viewBox", "foreignObject", "KaTeX"} {
+			if strings.Count(system, marker) != 1 {
+				t.Errorf("missing or conflicting %s guidance for %+v", marker, tools)
+			}
+		}
+		if strings.Contains(system, "read_pdf_pages") != tools.pages {
+			t.Error("drawing a diagram must not imply the ability to inspect PDF pages")
 		}
 	}
-	if strings.Contains(translationSystemPrompt, "svg block") {
-		t.Error("diagram instructions leaked into translation")
+	if !strings.Contains(readerSystemPrompt, "svg block") || strings.Contains(translationSystemPrompt, "svg block") {
+		t.Error("unexpected diagram guidance outside chat")
+	}
+}
+
+func TestChatPromptScopeAndTaskIsolation(t *testing.T) {
+	tools := chatTools{library: true, documents: true, proposals: true}
+	chat := &chatInput{SessionID: "shared", Libraries: []string{"papers"}, Question: "PRIVATE-QUESTION", CurrentText: "PRIVATE-EXCERPT"}
+	in := AIInput{Chat: chat}
+	workbench := in.chatSystemPrompt(tools)
+	if !strings.Contains(workbench, paperInstructions) || !strings.Contains(workbench, "publish=true") ||
+		strings.Contains(workbench, "相对路径 path") || strings.Contains(workbench, "[S1]") ||
+		!strings.Contains(workbench, "[R1]") || strings.Contains(workbench, "PRIVATE-") {
+		t.Fatal("workbench confused focus, file delivery or user data with system policy")
+	}
+	// A book can live in the paper library. Switching focus must not inherit the scope's genre.
+	doc := Document{Category: "book", Library: "papers", Type: "pdf"}
+	chat.DocumentID, chat.Agent, chat.readingKind = "book-id", &documentAgent{}, doc.readingKind()
+	book := in.chatSystemPrompt(tools)
+	if !strings.Contains(book, "剧透") || !strings.Contains(book, "[S1]") || strings.Contains(book, paperInstructions) {
+		t.Fatal("focused book lost spoiler or citation rules, or inherited paper review guidance")
+	}
+	venue := AIInput{SystemPrompt: venueLookupInstructions, Chat: &chatInput{}}
+	if got := venue.chatSystemPrompt(chatTools{web: true}); !strings.HasPrefix(got, venueLookupInstructions) || strings.Contains(got, chatInstructions) || strings.Contains(got, "mermaid") {
+		t.Fatal("venue JSON task inherited conversational guidance")
 	}
 }
 

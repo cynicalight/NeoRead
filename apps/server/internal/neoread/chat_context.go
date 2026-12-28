@@ -63,6 +63,7 @@ type chatInput struct {
 	WorkExtensions         bool
 	server                 *Server
 	ReadingLocation        json.RawMessage
+	readingKind            string
 	Skill                  *chatSkill
 	History                []Message
 	appliedInstructions    map[string][]string

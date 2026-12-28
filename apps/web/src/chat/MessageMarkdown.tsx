@@ -290,22 +290,21 @@ const components: Components = {
     );
     const language = className?.replace("language-", "") || "text";
     const diagram = language.toLowerCase();
-    if (
-      block &&
-      (diagram === "mermaid" || diagram === "svg") &&
-      node?.properties.dataDiagramClosed
-    )
+    if (block && (diagram === "mermaid" || diagram === "svg")) {
+      if (!node?.properties.dataDiagramClosed)
+        return (
+          <pre className="diagram-source">
+            <code>{value}</code>
+          </pre>
+        );
       return (
         <Suspense
-          fallback={
-            <pre>
-              <code>{value}</code>
-            </pre>
-          }
+          fallback={<div className="diagram-pending" aria-busy="true" />}
         >
           <DiagramBlock content={value} language={diagram} />
         </Suspense>
       );
+    }
     return block ? (
       <Suspense
         fallback={
@@ -469,7 +468,11 @@ export const MessageMarkdown = memo(function MessageMarkdown({
     content.length <= 32_768 &&
     !globalDefinitions;
   return (
-    <div className="message-markdown" data-animated={animate}>
+    <div
+      className="message-markdown"
+      data-animated={animate}
+      data-generating={generating}
+    >
       <NoteImages.Provider value={noteImages}>
         <ResizableTables.Provider value={resizableTables}>
           {/* A Markdown failure falls back to the raw text of this message only. */}
