@@ -231,13 +231,8 @@ export function LibraryDocuments({
         view={libraryView}
         bilingual={showBilingualTitles}
       >
-        {(doc, i, windowed, setMenu) => (
-          <ContextMenu
-            key={doc.id}
-            onOpenChange={
-              windowed ? (open) => setMenu(open ? doc.id : null) : undefined
-            }
-          >
+        {(doc, i, windowed, menuRef) => (
+          <ContextMenu key={doc.id}>
             <ContextMenuTrigger
               render={<article />}
               className="book-card"
@@ -448,7 +443,7 @@ export function LibraryDocuments({
                 <span>{(doc.size / 1024 / 1024).toFixed(1)} MB</span>
               </p>
             </ContextMenuTrigger>
-            <ContextMenuContent>
+            <ContextMenuContent ref={menuRef}>
               <BookMenuItems
                 kind="context"
                 doc={doc}

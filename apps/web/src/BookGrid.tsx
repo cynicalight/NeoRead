@@ -1,11 +1,11 @@
-import { memo, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { Document } from "@neoread/core";
 
 type RenderBook = (
   doc: Document,
   index: number,
   windowed: boolean,
-  setMenu: (id: string | null) => void,
+  menuRef: React.RefCallback<HTMLDivElement> | undefined,
 ) => React.ReactNode;
 
 // Scrolling changes the range, not the props of cards in overlapping rows.
@@ -19,10 +19,25 @@ const BookCell = memo(function BookCell({
   doc: Document;
   index: number;
   windowed: boolean;
-  setMenu: (id: string | null) => void;
+  setMenu: React.Dispatch<React.SetStateAction<{ id: string } | null>>;
   children: RenderBook;
 }) {
-  return children(doc, index, windowed, setMenu);
+  const menuRef = useCallback(
+    (popup: HTMLDivElement | null) => {
+      if (!popup) return;
+      const source = { id: doc.id };
+      setMenu(source);
+      return () => {
+        // Base UI restores focus in a microtask after the popup unmounts.
+        // A newer menu (even on this book) owns a different source.
+        requestAnimationFrame(() => {
+          setMenu((current) => (current === source ? null : current));
+        });
+      };
+    },
+    [doc.id, setMenu],
+  );
+  return children(doc, index, windowed, windowed ? menuRef : undefined);
 });
 
 export function BookGrid({
@@ -39,7 +54,7 @@ export function BookGrid({
   const grid = useRef<HTMLDivElement>(null);
   const [focus, setFocus] = useState<string | null>(null);
   const [drag, setDrag] = useState<string | null>(null);
-  const [menu, setMenu] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{ id: string } | null>(null);
   const [range, setRange] = useState({
     columns: 1,
     height: 0,
@@ -104,7 +119,7 @@ export function BookGrid({
   const rows = new Set([0, last]);
   if (windowed) {
     for (let row = start; row < end && row <= last; row++) rows.add(row);
-    for (const id of [focus, drag, menu]) {
+    for (const id of [focus, drag, menu?.id]) {
       if (!id) continue;
       const index = documents.findIndex((doc) => doc.id === id);
       if (index < 0) continue;
@@ -161,6 +176,15 @@ export function BookGrid({
                 event.target.closest<HTMLElement>(".book-card")?.dataset
                   .bookId ?? null,
               )
+          : undefined
+      }
+      onBlurCapture={
+        windowed
+          ? (event) => {
+              // Tab blurs the cover before the offscreen title receives focus.
+              if (!event.currentTarget.contains(event.relatedTarget))
+                setFocus(null);
+            }
           : undefined
       }
       onDragStartCapture={
