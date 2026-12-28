@@ -1199,6 +1199,7 @@ export function PaperLibrary({
                         memoryKey={memoryKey}
                         order={order}
                         childRowCount={childRows.count}
+                        visibleColumns={columnControls.visible.join(",")}
                         showAuthors={showAuthors}
                         showBilingualTitles={showBilingualTitles}
                         table

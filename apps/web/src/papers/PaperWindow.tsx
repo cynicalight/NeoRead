@@ -87,6 +87,7 @@ export function PaperWindow({
   memoryKey,
   order,
   childRowCount,
+  visibleColumns,
   showAuthors,
   showBilingualTitles,
   children,
@@ -99,6 +100,7 @@ export function PaperWindow({
   order: string;
   // Offscreen rows cannot report size changes through ResizeObserver.
   childRowCount?: number;
+  visibleColumns?: string;
   showAuthors: boolean;
   showBilingualTitles: boolean;
   children: RenderPaper;
@@ -293,6 +295,7 @@ export function PaperWindow({
     memoryKey,
     order,
     childRowCount,
+    visibleColumns,
     showAuthors,
     showBilingualTitles,
   ]);

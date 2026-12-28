@@ -3077,7 +3077,8 @@ it.each(["table", "card"] as const)(
   },
 );
 
-it("keeps a taller row's space while scrolling and leaves the focused paper mounted", async () => {
+const rowOptions = ["showAuthors", "showTitle"] as const;
+it.each(rowOptions)("remeasures rows when disabling %s", async (option) => {
   const pane = host.querySelector<HTMLElement>(".paper-list-pane")!;
   Object.defineProperty(pane, "clientHeight", { value: 200 });
   const bounds = vi
@@ -3121,7 +3122,7 @@ it("keeps a taller row's space while scrolling and leaves the focused paper moun
       useReaderStore.setState({
         libraryPreferences: {
           ...libraryPreferences,
-          papers: { ...libraryPreferences.papers, showAuthors: false },
+          papers: { ...libraryPreferences.papers, [option]: false },
         },
       }),
     );
