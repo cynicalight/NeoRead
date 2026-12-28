@@ -559,19 +559,11 @@ export function Workspace({
   const composerKey = currentSession?.id ?? "";
   const composerKeyRef = useRef(composerKey);
   composerKeyRef.current = composerKey;
-  const migratedLocalSession = useRef<string | null>(null);
+  const localDraftGen = useRef(0);
+  const migratedLocalSessions = useRef(new Map<number, string>());
   const [drafts, setDrafts] = useState<Record<string, ReaderDraft>>({});
   const draftsRef = useRef(drafts);
   draftsRef.current = drafts;
-  useEffect(() => {
-    if (
-      migratedLocalSession.current &&
-      sessionCatalog &&
-      !sessionCatalog.some((item) => item.id === migratedLocalSession.current)
-    ) {
-      migratedLocalSession.current = null;
-    }
-  }, [sessionCatalog]);
   const draft = drafts[composerKey] ?? initialDraft;
   const { prompt, quotes, images } = draft;
   const files = draft.files ?? [];
@@ -640,9 +632,13 @@ export function Workspace({
     if (currentSession) return currentSession;
     if (!sessionCatalog || selectedId || sessionError) throw new Error(t("对话还没加载好，请重试。"));
     if (creating.current) return creating.current;
+    const migratingGen = localDraftGen.current;
     creating.current = api.createChatSession(doc.id, provider || "api").then((created) => {
       ++sessionListSerial.current;
-      migratedLocalSession.current = created.id;
+      migratedLocalSessions.current.set(migratingGen, created.id);
+      if (localDraftGen.current === migratingGen) {
+        localDraftGen.current++;
+      }
       setSessionCatalog((previous) => [created, ...(previous ?? []).filter((item) => item.id !== created.id)]);
       // A draft created before the first send belongs to this new session,
       // including any text added while creation was in flight.
@@ -1548,17 +1544,20 @@ export function Workspace({
   const attachFigure = (
     image: ImageAttachment,
     originKey = composerKeyRef.current,
+    originGen = localDraftGen.current,
   ) => {
     if (currentDocument.current !== doc.id) return;
-    const targetKey =
+    const migratedTarget =
       originKey === ""
-        ? (migratedLocalSession.current ?? composerKeyRef.current)
-        : originKey;
+        ? migratedLocalSessions.current.get(originGen)
+        : undefined;
+    const targetKey =
+      originKey === "" ? (migratedTarget ?? composerKeyRef.current) : originKey;
     setRight(true);
     setRightTab("ai");
     const live =
       draftsRef.current[targetKey] ??
-      (originKey === "" ? draftsRef.current[""] : undefined) ??
+      (originKey === "" && migratedTarget ? draftsRef.current[""] : undefined) ??
       initialDraft;
     if (live.images.some((item) => item.id === image.id)) {
       composeInput.current?.focus();
@@ -1687,8 +1686,9 @@ export function Workspace({
     // The note editor's anchor is gone once the SVG has been converted.
     const anchor = action === "note" ? takeBlockActionAnchor() : undefined;
     const originKey = composerKeyRef.current;
+    const originGen = localDraftGen.current;
     void prepareEPUBImage(doc.id, block).then(
-      () => epubImageAction(block, action, anchor, originKey),
+      () => epubImageAction(block, action, anchor, originKey, originGen),
       () => toast.error(t("无法转换这张矢量图")),
     );
   };
@@ -1697,6 +1697,7 @@ export function Workspace({
     action: PDFBlockAction,
     anchor?: SelectionAnchor,
     originKey?: string,
+    originGen?: number,
   ) => {
     if (action === "note") {
       noteFigure(block, anchor);
@@ -1713,7 +1714,7 @@ export function Workspace({
       return;
     }
     if (action === "attach") {
-      attachFigure(image, originKey);
+      attachFigure(image, originKey, originGen);
       return;
     }
     if (action !== "explain") return;

@@ -24,7 +24,7 @@ import { TooltipProvider } from "@neoread/ui/components/tooltip";
 import { api, watchChatRun } from "@neoread/api";
 import { Workspace } from "./Workspace";
 import { paper } from "./papers/fixtures";
-import { getChatSession } from "./chat/session-registry";
+import { getChatSession, notifyChatSessionsChanged } from "./chat/session-registry";
 import { useReaderStore } from "./store";
 import { useAnnotationTool } from "./annotation-tool";
 import type { ResizablePanelGroup } from "@neoread/ui/components/resizable";
@@ -1359,4 +1359,55 @@ it("routes a pending async EPUB SVG figure attach to the newly created initial s
   await vi.waitFor(() =>
     expect(host.querySelectorAll(".image-attachments img")).toHaveLength(1),
   );
+
+  // If that first session is archived and a subsequent active session is removed so
+  // composerKey returns to "" while the first session stays in sessionCatalog,
+  // a new figure quote must stay in the fresh local draft (""), not redirect to the old session.
+  const secondSession: DocumentChatSession = {
+    id: "sess-created-2",
+    documentId: epubDoc.id,
+    title: "第二个对话",
+    provider: "api",
+    createdAt: "2026-12-28T00:01:00Z",
+    updatedAt: "2026-12-28T00:01:00Z",
+  };
+  vi.mocked(api.createChatSession).mockImplementationOnce(async () => {
+    sessions.push(secondSession);
+    return secondSession;
+  });
+  await act(async () => {
+    panels.composer!.onNew();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  await vi.waitFor(() =>
+    expect(host.querySelectorAll(".image-attachments img")).toHaveLength(0),
+  );
+
+  // Archive session 1 and remove session 2 so refreshSessions falls back to selectedId = ""
+  // while session 1 remains in sessionCatalog.
+  sessions.splice(0, sessions.length, { ...created, archived: true });
+  await act(async () => {
+    notifyChatSessionsChanged();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  const secondFigure = {
+    id: "ch1-img2",
+    chapterHref: "ch1.xhtml",
+    label: "image",
+    image: "images/second.png",
+    text: "Second figure",
+    location: { type: "epub", href: "ch1.xhtml", blockId: "ch1-img2" },
+  };
+  await act(async () => {
+    panels.reader!.events.epubBlockAction?.(secondFigure as never, "attach");
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  await vi.waitFor(() =>
+    expect(host.querySelectorAll(".image-attachments img")).toHaveLength(1),
+  );
+  expect(api.startChatRun).toHaveBeenCalledTimes(1);
 });
