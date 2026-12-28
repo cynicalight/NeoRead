@@ -18,6 +18,17 @@ function block(
     bounds: { x, y, width, height },
   };
 }
+it.each([0.1155, 0.6834])(
+  "pairs a same-row number at x=%s on either side",
+  (x) => {
+    const result = formulaNumbers([
+      block("n", "formula_number", x, 0.1805, 0.0363, 0.0149),
+      block("f", "display_formula", 0.2965, 0.1783, 0.2421, 0.0223),
+    ]);
+    expect(result.byFormula.get("f")).toBe("(9)");
+    expect(result.pairedIds.has("n")).toBe(true);
+  },
+);
 it("pairs numbers with the adjacent formula in the same column", () => {
   const result = formulaNumbers([
     block("left", "display_formula", 0.2, 0.72),

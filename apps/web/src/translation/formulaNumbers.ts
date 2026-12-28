@@ -28,7 +28,7 @@ export function formulaNumbers(blocks: PDFBlock[]) {
         const f = formula.bounds;
         const overlap =
           Math.min(f.y + f.height, n.y + n.height) - Math.max(f.y, n.y);
-        const gap = n.x - (f.x + f.width);
+        const gap = Math.max(n.x - (f.x + f.width), f.x - (n.x + n.width));
         if (
           Math.min(f.height, n.height) <= 0 ||
           overlap / Math.min(f.height, n.height) < 0.4 ||
