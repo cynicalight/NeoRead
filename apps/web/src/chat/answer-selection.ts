@@ -1,5 +1,4 @@
 import type { ReaderSelection, SelectionAnchor } from "@neoread/core";
-import { texText } from "./tex-text";
 
 const maxAnswerQuoteChars = 4000;
 const interactiveSelector = 'button, input, textarea, [role="toolbar"]';
@@ -37,14 +36,160 @@ function clampRangeToBody(range: Range, body: Element): Range | null {
   return clipped.collapsed ? null : clipped;
 }
 
-function touchesMath(range: Range): boolean {
-  const ancestor = elementOf(range.commonAncestorContainer);
-  if (!ancestor) return false;
-  if (ancestor.closest("[data-tex]")) return true;
-  for (const math of ancestor.querySelectorAll("[data-tex]")) {
-    if (range.intersectsNode(math)) return true;
+const blockContainerTags = new Set([
+  "ADDRESS",
+  "ARTICLE",
+  "ASIDE",
+  "BLOCKQUOTE",
+  "DD",
+  "DIV",
+  "DL",
+  "DT",
+  "FIGCAPTION",
+  "FIGURE",
+  "FOOTER",
+  "H1",
+  "H2",
+  "H3",
+  "H4",
+  "H5",
+  "H6",
+  "HEADER",
+  "HR",
+  "LI",
+  "OL",
+  "P",
+  "PRE",
+  "SECTION",
+  "TABLE",
+  "TR",
+  "UL",
+]);
+
+const tableStructureTags = new Set([
+  "TABLE",
+  "THEAD",
+  "TBODY",
+  "TFOOT",
+  "TR",
+]);
+
+const tableElementTags = new Set([
+  ...tableStructureTags,
+  "TD",
+  "TH",
+]);
+
+function isInterTableWhitespace(node: Node, value: string): boolean {
+  if (value.trim()) return false;
+  if (node.parentElement) {
+    return tableStructureTags.has(node.parentElement.tagName);
   }
-  return false;
+  const prev = node.previousSibling;
+  const next = node.nextSibling;
+  return (
+    (prev?.nodeType === Node.ELEMENT_NODE &&
+      tableElementTags.has((prev as Element).tagName)) ||
+    (next?.nodeType === Node.ELEMENT_NODE &&
+      tableElementTags.has((next as Element).tagName))
+  );
+}
+
+function extractFragmentTextWithLayout(fragment: DocumentFragment): string {
+  const parts: string[] = [];
+  const walk = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const value = node.textContent ?? "";
+      if (isInterTableWhitespace(node, value)) {
+        return;
+      }
+      parts.push(value);
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const el = node as Element;
+    const tag = el.tagName;
+    if (tag === "BR") {
+      parts.push("\n");
+      return;
+    }
+    for (const child of Array.from(el.childNodes)) {
+      walk(child);
+    }
+    const next = el.nextElementSibling;
+    if (!next) return;
+    if ((tag === "TD" || tag === "TH") && (next.tagName === "TD" || next.tagName === "TH")) {
+      parts.push("\t");
+    } else if (blockContainerTags.has(tag) || blockContainerTags.has(next.tagName)) {
+      parts.push("\n");
+    }
+  };
+  for (const child of Array.from(fragment.childNodes)) {
+    walk(child);
+  }
+  return parts.join("");
+}
+
+function wrapTableFragment(fragment: DocumentFragment): Node {
+  const firstEl = fragment.firstElementChild;
+  if (!firstEl) return fragment;
+  const tag = firstEl.tagName;
+  if (tag === "TD" || tag === "TH") {
+    const table = document.createElement("table");
+    const tbody = document.createElement("tbody");
+    const tr = document.createElement("tr");
+    tr.append(fragment);
+    tbody.append(tr);
+    table.append(tbody);
+    return table;
+  }
+  if (tag === "TR") {
+    const table = document.createElement("table");
+    const tbody = document.createElement("tbody");
+    tbody.append(fragment);
+    table.append(tbody);
+    return table;
+  }
+  if (tag === "THEAD" || tag === "TBODY" || tag === "TFOOT") {
+    const table = document.createElement("table");
+    table.append(fragment);
+    return table;
+  }
+  return fragment;
+}
+
+/**
+ * Extracts visible text from `range`, rewriting any touched KaTeX formulas back
+ * to TeX and preserving table cell (`\t`) and row/block (`\n`) separators even
+ * for plain-text selections without formulas.
+ */
+function extractRangeText(range: Range): string {
+  const whole = range.cloneRange();
+  const startMath = elementOf(range.startContainer)?.closest("[data-tex]");
+  const endMath = elementOf(range.endContainer)?.closest("[data-tex]");
+  if (startMath) whole.setStartBefore(startMath);
+  if (endMath) whole.setEndAfter(endMath);
+
+  const copy = whole.cloneContents();
+  for (const math of copy.querySelectorAll<HTMLElement>("[data-tex]")) {
+    math.replaceWith(
+      math.classList.contains("display")
+        ? `$$${math.dataset.tex}$$`
+        : `$${math.dataset.tex}$`,
+    );
+  }
+
+  const box = document.createElement("div");
+  if (typeof box.innerText === "string") {
+    box.style.cssText = "position:fixed;left:-99999px;top:0";
+    box.append(wrapTableFragment(copy));
+    const root = elementOf(whole.commonAncestorContainer) ?? document.body;
+    root.append(box);
+    const text = box.innerText;
+    box.remove();
+    return text;
+  }
+  return extractFragmentTextWithLayout(copy);
 }
 
 function anchorOf(range: Range): SelectionAnchor {
@@ -85,7 +230,17 @@ export function extractAssistantSelectionWithAnchor(
   for (const body of root.querySelectorAll(".chat-answer-body")) {
     const clipped = clampRangeToBody(range, body);
     if (!clipped) continue;
-    if (!clipped.toString().trim() && !touchesMath(clipped)) continue;
+    if (
+      !clipped.toString().trim() &&
+      !elementOf(clipped.commonAncestorContainer)?.closest("[data-tex]") &&
+      ![
+        ...(elementOf(clipped.commonAncestorContainer)?.querySelectorAll(
+          "[data-tex]",
+        ) ?? []),
+      ].some((math) => clipped.intersectsNode(math))
+    ) {
+      continue;
+    }
     if (matched) return null;
     matched = clipped;
   }
@@ -103,7 +258,7 @@ export function extractAssistantSelectionWithAnchor(
   ) {
     return null;
   }
-  const raw = touchesMath(matched) ? texText(matched) : matched.toString();
+  const raw = extractRangeText(matched);
   const normalized = raw
     .replace(/\r\n?/g, "\n")
     .replace(/\n{3,}/g, "\n\n")

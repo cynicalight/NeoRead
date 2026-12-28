@@ -14,6 +14,7 @@ import {
 import { AssistantPanel } from "./AssistantPanel";
 import { ChatComposer } from "./ChatComposer";
 import type { ChatDraft } from "./chat-draft";
+import { clearSentInstruction } from "./send-turn";
 import { ChatSession } from "./chat-session";
 
 vi.mock("./MessageMarkdown", () => ({
@@ -294,4 +295,59 @@ it("formats and renders quoted Mermaid and SVG diagrams cleanly in ChatComposer"
     host.querySelector<HTMLButtonElement>('[aria-label="移除回答引用"]')!.click();
   });
   expect(onChange).toHaveBeenCalledWith({ prompt: "", answerQuote: undefined });
+});
+
+it("preserves table cell and row separators for plain-text answer selections", () => {
+  const thread = document.createElement("div");
+  thread.innerHTML = `
+    <div class="chat-message assistant">
+      <div class="chat-answer-body">
+        <table>
+          <thead><tr><th>Metric</th><th>Score</th></tr></thead>
+          <tbody>
+            <tr><td>10</td><td>20</td></tr>
+            <tr><td>30</td><td>40</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+  host.append(thread);
+
+  const cells = thread.querySelectorAll("tbody td");
+  const rowRange = document.createRange();
+  rowRange.setStart(cells[0]!.firstChild!, 0);
+  rowRange.setEnd(cells[1]!.firstChild!, 2);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(rowRange);
+  expect(extractAssistantSelection(thread, selection)).toBe("10\t20");
+
+  const tableRange = document.createRange();
+  tableRange.selectNodeContents(thread.querySelector("tbody")!);
+  selection.removeAllRanges();
+  selection.addRange(tableRange);
+  expect(extractAssistantSelection(thread, selection)).toBe("10\t20\n30\t40");
+});
+
+it("clears sent answerQuote independently when the user edits prompt while an instruction is in flight", () => {
+  const sent = { prompt: "展开说明", answerQuote: "已有引用" };
+  const edited = clearSentInstruction(
+    { prompt: "展开说明并举例", skill: "paper-polish", answerQuote: "已有引用" },
+    sent,
+  );
+  expect(edited).toEqual({
+    prompt: "展开说明并举例",
+    skill: "paper-polish",
+    answerQuote: undefined,
+  });
+
+  const replacedQuote = clearSentInstruction(
+    { prompt: "展开说明", answerQuote: "新引用" },
+    sent,
+  );
+  expect(replacedQuote).toEqual({
+    prompt: "",
+    answerQuote: "新引用",
+  });
 });

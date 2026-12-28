@@ -76,6 +76,22 @@ export function clearSentText<T extends ChatDraft>(current: T, sent: ChatDraft):
   };
 }
 
+// Steering instructions send prompt + answerQuote without touching skill/files;
+// clear each field independently in case the user edited the text while in flight.
+export function clearSentInstruction<T extends ChatDraft>(
+  current: T,
+  sent: Pick<ChatDraft, "prompt" | "answerQuote">,
+): T {
+  const clearPrompt = current.prompt === sent.prompt;
+  const clearAnswerQuote = current.answerQuote === sent.answerQuote;
+  if (!clearPrompt && !clearAnswerQuote) return current;
+  return {
+    ...current,
+    prompt: clearPrompt ? "" : current.prompt,
+    answerQuote: clearAnswerQuote ? undefined : current.answerQuote,
+  };
+}
+
 export async function sendChatInstruction(
   session: ChatSession,
   prompt: string,

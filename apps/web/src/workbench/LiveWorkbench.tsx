@@ -70,7 +70,12 @@ import { chatFileInput } from "../chat/chat-files";
 import { ChatContext } from "../chat/ChatContext";
 import type { ChatSnapshot } from "../chat/chat-session";
 import { getChatSession, notifyChatSessionsChanged, subscribeChatSessions } from "../chat/session-registry";
-import { clearSentText, sendChatInstruction, startChatTurn } from "../chat/send-turn";
+import {
+  clearSentInstruction,
+  clearSentText,
+  sendChatInstruction,
+  startChatTurn,
+} from "../chat/send-turn";
 import { formatPromptWithAnswerQuote } from "../chat/answer-selection";
 import { WorkspaceTrustDialog } from "../chat/WorkspacePermissionPicker";
 import { SidebarAppActions } from "../SidebarAppActions";
@@ -633,6 +638,7 @@ export function LiveWorkbench({
   };
   const sendInstruction = async () => {
     if (!session || composerStore.getState().instructionRequests.has(draftKey)) return;
+    const sentDraft = { prompt: draft.prompt, answerQuote: draft.answerQuote };
     const instruction = formatPromptWithAnswerQuote(draft.prompt, draft.answerQuote);
     const sent = await sendChatInstruction(session, instruction, (pending) => {
       composerStore.setState(({ instructionRequests }) => {
@@ -645,21 +651,11 @@ export function LiveWorkbench({
     if (!sent) return;
     composerStore.setState((state) => {
       const latest = state.drafts[draftKey];
-      return latest?.prompt === draft.prompt
-        ? {
-            drafts: {
-              ...state.drafts,
-              [draftKey]: {
-                ...latest,
-                prompt: "",
-                answerQuote:
-                  latest.answerQuote === draft.answerQuote
-                    ? undefined
-                    : latest.answerQuote,
-              },
-            },
-          }
-        : state;
+      if (!latest) return state;
+      const next = clearSentInstruction(latest, sentDraft);
+      return next === latest
+        ? state
+        : { drafts: { ...state.drafts, [draftKey]: next } };
     });
   };
   const saveRename = async () => {

@@ -1,7 +1,12 @@
 import { CustomPrompts } from "./chat/CustomPrompts";
 import { useAnnotationUpdates } from "./useAnnotationUpdates";
 import { prepareEPUBImage } from "./readers/epub-image-raster";
-import { clearSentText, sendChatInstruction, startChatTurn } from "./chat/send-turn";
+import {
+  clearSentInstruction,
+  clearSentText,
+  sendChatInstruction,
+  startChatTurn,
+} from "./chat/send-turn";
 import {
   formatPromptWithAnswerQuote,
   mergeLiveReaderQuote,
@@ -1500,6 +1505,7 @@ export function Workspace({
   const sendInstruction = async () => {
     const requests = instructionRequests.current;
     if (!canSteer || requests.has(composerKey)) return;
+    const sentDraft = { prompt, answerQuote: draft.answerQuote };
     const instruction = formatPromptWithAnswerQuote(prompt, draft.answerQuote);
     const sent = await sendChatInstruction(session, instruction, (pending) => {
       if (pending) requests.add(composerKey);
@@ -1509,19 +1515,9 @@ export function Workspace({
     if (!sent) return;
     setDrafts((previous) => {
       const value = previous[composerKey];
-      return value?.prompt === prompt
-        ? {
-            ...previous,
-            [composerKey]: {
-              ...value,
-              prompt: "",
-              answerQuote:
-                value.answerQuote === draft.answerQuote
-                  ? undefined
-                  : value.answerQuote,
-            },
-          }
-        : previous;
+      if (!value) return previous;
+      const next = clearSentInstruction(value, sentDraft);
+      return next === value ? previous : { ...previous, [composerKey]: next };
     });
   };
   const regenerate = async () => {
@@ -1778,6 +1774,7 @@ export function Workspace({
   closeState.current = {
     busy: chat.busy || sending,
     draft: Object.values(drafts).some((value) => !!value.prompt.trim() || !!value.skill ||
+      !!value.answerQuote?.trim() ||
       value.quotes.length > 0 || value.images.length > 0 || !!value.files?.length) ||
       (noteOpen && !!note.trim()),
     saving: noteSaving || annotationSaving.current,
