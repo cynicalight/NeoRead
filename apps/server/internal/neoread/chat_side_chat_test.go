@@ -3,11 +3,15 @@ package neoread
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestSideChatInheritsMainContextAndSupportsMultiTurnWithoutPersisting(t *testing.T) {
@@ -303,5 +307,236 @@ func TestSideChatBlocksLibraryImportAndPreservesResourceNumbers(t *testing.T) {
 	})))
 	if explicitTrashed.Code != http.StatusNotFound {
 		t.Fatalf("explicit trashed focusedDocumentId status=%d, want 404", explicitTrashed.Code)
+	}
+}
+
+func TestSideChatStreamsFocusedDocumentSourcesWithoutPersisting(t *testing.T) {
+	piTestRuntime(t)
+	s, _ := prepareConversationFixture(t)
+	docs, err := s.Store.Documents()
+	if err != nil || len(docs) == 0 {
+		t.Fatalf("expected fixture document: %v", err)
+	}
+	doc := docs[0]
+	docSessRec := request(t, s, http.MethodPost, "/api/documents/"+doc.ID+"/chat-sessions", strings.NewReader(`{"provider":"api"}`))
+	if docSessRec.Code != http.StatusCreated {
+		t.Fatalf("create doc session status=%d: %s", docSessRec.Code, docSessRec.Body.String())
+	}
+	session := decodeBody[ChatSession](t, docSessRec.Body.Bytes())
+
+	var calls int
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			respond(w, http.StatusOK, map[string]any{"data": []any{map[string]string{"id": "test"}}})
+			return
+		}
+		calls++
+		if calls == 1 {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"read-1","type":"function","function":{"name":"read_passage","arguments":"{\"full\":true}"}}]},"finish_reason":"tool_calls"}]}`+"\n\ndata: [DONE]\n\n")
+			return
+		}
+		writeConversationReply(w, "根据原文 [S1] 得出结论。", "")
+	}))
+	defer upstream.Close()
+	const model = "test"
+	cfg := AIConfig{
+		Primary:   "api",
+		API:       APIConnection{URL: upstream.URL + "/v1", Key: "sk-test"},
+		Models:    map[string]string{"api": model},
+		APIModels: []string{model},
+	}
+	passModels(&cfg, map[string]bool{model: false})
+	capKey := apiCapabilityKey(model)
+	cap := cfg.Capabilities[capKey]
+	cap.Tools, cap.ToolSchemaVersion = "passed", documentToolSchemaVersion
+	cfg.Capabilities[capKey] = cap
+	if err := s.writeAIConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := request(t, s, http.MethodPost, "/api/chat-sessions/"+session.ID+"/side-chat", strings.NewReader(jsonText(map[string]any{
+		"provider":          "api",
+		"prompt":            "请结合原文回答并给出引用",
+		"focusedDocumentId": doc.ID,
+	})))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d: %s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "event: sources\n") || !strings.Contains(body, `"sourceId":"S1"`) || !strings.Contains(body, `"location":`) {
+		t.Fatalf("focused side-chat did not stream navigable sources: %s", body)
+	}
+	if !strings.Contains(body, "event: done\n") {
+		t.Fatalf("expected done frame: %s", body)
+	}
+
+	savedMsgs, err := s.Store.chatHistory("", session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var runCount, agentRunCount, usageCovCount, convCount int
+	if err := s.Store.DB.QueryRow(`SELECT
+		(SELECT count(*) FROM chat_runs WHERE session_id=?1),
+		(SELECT count(*) FROM chat_agent_runs WHERE document_id=?2),
+		(SELECT count(*) FROM chat_usage_coverage WHERE document_id=?2),
+		(SELECT count(*) FROM chat_session_conversations WHERE session_id=?1)`,
+		session.ID, doc.ID,
+	).Scan(&runCount, &agentRunCount, &usageCovCount, &convCount); err != nil {
+		t.Fatal(err)
+	}
+	if len(savedMsgs) != 0 || runCount != 0 || agentRunCount != 0 || usageCovCount != 0 || convCount != 0 {
+		t.Fatalf("ephemeral focused side-chat mutated DB: messages=%d runs=%d agentRuns=%d usageCov=%d conv=%d",
+			len(savedMsgs), runCount, agentRunCount, usageCovCount, convCount)
+	}
+}
+
+func TestSideChatIsolatesResidentPiThreadFromActiveMainTurn(t *testing.T) {
+	s, _ := prepareConversationFixture(t)
+	workspace := registerWorkspaceTest(t, s, t.TempDir())
+	session := createWorkspaceSessionTest(t, s, workspaceGlobalChatsPath, workspace.ID)
+
+	root := s.Store.Root
+	if err := os.MkdirAll(filepath.Join(root, "ai-work"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	worker := filepath.Join(root, "resident-sidechat.mjs")
+	logPath := filepath.Join(root, "turns.jsonl")
+	// Mirror apps/agent/src/main.ts: reject duplicate active threadId as "busy".
+	if err := os.WriteFile(worker, []byte(piFixture+`
+import { createInterface } from 'node:readline';
+import { appendFileSync } from 'node:fs';
+const logPath = `+jsonText(logPath)+`;
+const lines = createInterface({ input: process.stdin });
+const active = new Map();
+let mainRoute = null;
+
+function finish(targetRoute, text, seq) {
+  const payload = { ...targetRoute, text, entries: [], seq, itemId: 'end-' + targetRoute.attemptId };
+  process.stdout.write(JSON.stringify({ id: targetRoute.attemptId, result: payload }) + '\n');
+}
+
+onRPC(lines, (f) => {
+  const { threadId, turnId, input, history } = f.params;
+  const r = { threadId, turnId, attemptId: f.id, runId: input.runId };
+  appendFileSync(logPath, JSON.stringify({ prompt: input.prompt, threadId, hasHistory: !!history }) + '\n');
+  if (active.has(threadId)) {
+    const errPayload = { ...r, code: 'busy', message: 'thread busy', seq: 1, itemId: 'err-' + r.attemptId };
+    process.stdout.write(JSON.stringify({ id: r.attemptId, error: { code: 'failed', ...errPayload } }) + '\n');
+    return;
+  }
+  active.set(threadId, r);
+  if (input.prompt.includes('MAIN_SLOW')) {
+    mainRoute = r;
+    process.stdout.write(JSON.stringify({
+      method: 'item/text/delta',
+      params: { ...r, text: 'MAIN_RUNNING', seq: 1, itemId: 'act-' + r.attemptId },
+    }) + '\n');
+    return;
+  }
+  // Ephemeral side-chat completes while MAIN_SLOW is still active, then releases MAIN_SLOW.
+  active.delete(threadId);
+  finish(r, 'SIDE_OK', 1);
+  if (mainRoute) {
+    active.delete(mainRoute.threadId);
+    finish(mainRoute, 'MAIN_OK', 2);
+    mainRoute = null;
+  }
+});
+`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NEOREAD_AGENT", worker)
+	s.StartPiWorker(t.Context())
+	t.Cleanup(s.piWorker.close)
+	awaitResidentPi(t, &s.piWorker, nil)
+
+	const model = "test"
+	cfg := AIConfig{
+		Primary:   "api",
+		API:       APIConnection{URL: "http://127.0.0.1:1/v1", Key: "sk-test"},
+		Models:    map[string]string{"api": model},
+		APIModels: []string{model},
+	}
+	passModels(&cfg, map[string]bool{model: false})
+	if err := s.writeAIConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	mainStarted := make(chan struct{}, 1)
+	mainDone := make(chan error, 1)
+	go func() {
+		_, err := streamPiChat(t.Context(), cfg.API, completionRequest{Model: model}, AIInput{
+			Prompt: "MAIN_SLOW",
+			Chat:   &chatInput{server: s, SessionID: session.ID, Question: "MAIN_SLOW"},
+		}, func(e ProviderEvent) error {
+			if e.Draft != "" {
+				select {
+				case mainStarted <- struct{}{}:
+				default:
+				}
+			}
+			return nil
+		})
+		mainDone <- err
+	}()
+
+	select {
+	case <-mainStarted:
+	case err := <-mainDone:
+		t.Fatalf("main turn ended before starting: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for main turn on resident worker")
+	}
+
+	sideRec := request(t, s, http.MethodPost, "/api/chat-sessions/"+session.ID+"/side-chat", strings.NewReader(jsonText(map[string]any{
+		"provider": "api",
+		"prompt":   "SIDE_FAST",
+	})))
+	if sideRec.Code != http.StatusOK || !strings.Contains(sideRec.Body.String(), "SIDE_OK") || !strings.Contains(sideRec.Body.String(), "event: done") {
+		t.Fatalf("concurrent side-chat failed against active main turn: status=%d body=%s", sideRec.Code, sideRec.Body.String())
+	}
+
+	select {
+	case err := <-mainDone:
+		if err != nil {
+			t.Fatalf("main turn failed after concurrent side-chat: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for main turn to finish")
+	}
+
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mainEntry, sideEntry struct {
+		Prompt     string `json:"prompt"`
+		ThreadID   string `json:"threadId"`
+		HasHistory bool   `json:"hasHistory"`
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		var entry struct {
+			Prompt     string `json:"prompt"`
+			ThreadID   string `json:"threadId"`
+			HasHistory bool   `json:"hasHistory"`
+		}
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(entry.Prompt, "MAIN_SLOW") {
+			mainEntry = entry
+		} else {
+			sideEntry = entry
+		}
+	}
+	if mainEntry.ThreadID != session.ID {
+		t.Fatalf("main turn threadId=%q, want %q", mainEntry.ThreadID, session.ID)
+	}
+	if sideEntry.ThreadID == "" || sideEntry.ThreadID == session.ID {
+		t.Fatalf("side-chat reused parent session threadId=%q (parent=%q)", sideEntry.ThreadID, session.ID)
+	}
+	if sideEntry.HasHistory {
+		t.Fatal("ephemeral side-chat must not attach resident worker history cache")
 	}
 }

@@ -2,9 +2,11 @@ import {
   lazy,
   Suspense,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import {
   ArrowUp,
@@ -25,6 +27,9 @@ import {
 import type {
   DocumentLocation,
   LibraryResourceRef,
+  ReaderAdapter,
+  SourceReference,
+  TOCItem,
   ToolActivity,
   WebSearchConfig,
 } from "@neoread/core";
@@ -39,9 +44,15 @@ import {
 } from "@neoread/ui/components/trace";
 import { ProviderGlyph } from "../ProviderIdentity";
 import { t } from "../i18n";
+import { referenceLabel } from "../references";
+import { openChatDocument } from "../store";
 import { AnswerActions } from "./AnswerActions";
 import { formatPromptWithAnswerQuote } from "./answer-selection";
-import { withEarlierResources } from "./citations";
+import {
+  ChatCitationNavigation,
+  LibraryResourceSession,
+  withEarlierResources,
+} from "./citations";
 import { LibraryResourceScope } from "./LibraryResourceLinks";
 import { ToolActivities } from "./ToolActivities";
 import { webSearchEnabled } from "./web-search";
@@ -105,6 +116,7 @@ type SideChatMessage = {
   draft?: string;
   reasoning?: string;
   tools?: ToolActivity[];
+  sources?: SourceReference[];
   activity?: string;
   fallback?: string;
   status?: "generating" | "completed" | "incomplete" | "cancelled";
@@ -132,6 +144,160 @@ function failRunningTools(
   if (!tools?.some((item) => item.status === "running")) return tools;
   return tools.map((item) =>
     item.status === "running" ? { ...item, status } : item,
+  );
+}
+
+function sourceKeyOf(ref: SourceReference): string {
+  return ref.sourceId ? `s:${ref.sourceId}` : `b:${ref.blockId ?? ""}`;
+}
+
+function mergeSources(
+  previous: SourceReference[] | undefined,
+  next: readonly SourceReference[],
+): SourceReference[] {
+  if (!next.length) return previous ?? [];
+  const merged = previous ? previous.slice() : [];
+  const indexByKey = new Map<string, number>();
+  for (let i = 0; i < merged.length; i++) {
+    indexByKey.set(sourceKeyOf(merged[i]!), i);
+  }
+  for (const ref of next) {
+    const key = sourceKeyOf(ref);
+    const existing = indexByKey.get(key);
+    if (existing !== undefined) {
+      merged[existing] = ref;
+    } else {
+      indexByKey.set(key, merged.length);
+      merged.push(ref);
+    }
+  }
+  return merged;
+}
+
+function collectCompletedSources(
+  messages: readonly SideChatMessage[],
+): SourceReference[] {
+  let collected: SourceReference[] | undefined;
+  for (const message of messages) {
+    if (
+      message.role === "assistant" &&
+      message.status === "completed" &&
+      message.sources?.length
+    ) {
+      collected = mergeSources(collected, message.sources);
+    }
+  }
+  return collected ?? [];
+}
+
+type SideChatReaderNavigation = {
+  documentId: string;
+  toc: TOCItem[];
+  adapter?: ReaderAdapter;
+  onNavigate: (location: DocumentLocation, text: string) => Promise<void>;
+};
+
+function SideChatCitationScope({
+  sources,
+  sessionId,
+  targetDocumentId,
+  reader,
+  children,
+}: {
+  sources?: SourceReference[];
+  sessionId: string;
+  targetDocumentId?: string;
+  reader?: SideChatReaderNavigation;
+  children: ReactNode;
+}) {
+  const [error, setError] = useState("");
+  const requestRef = useRef(0);
+  const latestRef = useRef({ reader, sessionId, targetDocumentId });
+  latestRef.current = { reader, sessionId, targetDocumentId };
+
+  useEffect(() => {
+    setError("");
+    return () => {
+      requestRef.current++;
+    };
+  }, [sessionId, targetDocumentId, reader?.documentId, reader?.adapter]);
+
+  const canNavigate = !!(reader || targetDocumentId);
+  const value = useMemo(() => {
+    if (!sources?.length || !canNavigate) return undefined;
+    const byKey = new Map<string, SourceReference>();
+    const sourceIds: string[] = [];
+    const previews: Record<string, { text: string; label: string }> = {};
+    const toc = reader?.toc ?? [];
+    const add = (key: string, ref: SourceReference) => {
+      if (!key) return;
+      const label = `${ref.sourceId ? `[${ref.sourceId}] · ` : ""}${referenceLabel(ref.location, toc)}`;
+      if (!byKey.has(key)) sourceIds.push(key);
+      byKey.set(key, ref);
+      previews[key] = { text: ref.text, label };
+    };
+    for (const ref of sources) {
+      if (ref.sourceId) add(ref.sourceId, ref);
+      if (ref.blockId) add(ref.blockId, ref);
+    }
+    if (!sourceIds.length) return undefined;
+    return {
+      sourceIds,
+      previews,
+      navigate: (key: string) => {
+        const ref = byKey.get(key);
+        if (!ref) return;
+        const {
+          reader: currentReader,
+          sessionId: currentSessionId,
+          targetDocumentId: docId,
+        } = latestRef.current;
+        const serial = ++requestRef.current;
+        setError("");
+        void (async () => {
+          try {
+            if (
+              currentReader &&
+              (!docId || currentReader.documentId === docId)
+            ) {
+              if (!currentReader.adapter) {
+                throw new Error(t("阅读器尚未就绪，暂时无法跳转。"));
+              }
+              await currentReader.onNavigate(ref.location, ref.text);
+              if (serial === requestRef.current) {
+                currentReader.adapter.flashReference?.(ref.location, ref.text);
+              }
+              return;
+            }
+            if (!docId) {
+              throw new Error(t("阅读器尚未就绪，暂时无法跳转。"));
+            }
+            await openChatDocument(
+              docId,
+              currentSessionId,
+              ref.location,
+              ref.text,
+            );
+          } catch (e) {
+            if (serial === requestRef.current) {
+              setError(e instanceof Error ? e.message : String(e));
+            }
+          }
+        })();
+      },
+    };
+  }, [sources, reader?.toc, canNavigate]);
+
+  if (!value) return <>{children}</>;
+  return (
+    <ChatCitationNavigation.Provider value={value}>
+      {children}
+      {error && (
+        <p role="alert" className="reference-error">
+          {error}
+        </p>
+      )}
+    </ChatCitationNavigation.Provider>
   );
 }
 
@@ -259,6 +425,8 @@ type SideChatDrawerProps = {
   onClose: () => void;
   sessionId: string;
   documentId?: string;
+  originDocumentId?: string;
+  reader?: SideChatReaderNavigation;
   provider: string;
   webSearch?: WebSearchConfig;
   initialQuote?: string;
@@ -274,6 +442,8 @@ function SideChatDrawerBody({
   onClose,
   sessionId,
   documentId,
+  originDocumentId,
+  reader,
   provider,
   webSearch,
   initialQuote,
@@ -356,6 +526,7 @@ function SideChatDrawerBody({
       attachedQuote || undefined,
     );
     const history = buildSideChatHistory(messages);
+    const inheritedSources = collectCompletedSources(messages);
     const serial = ++runSerialRef.current;
     abortRef.current?.abort();
     const controller = new AbortController();
@@ -382,6 +553,7 @@ function SideChatDrawerBody({
         id: assistantId,
         role: "assistant",
         content: "",
+        sources: inheritedSources.length ? inheritedSources : undefined,
         status: "generating",
       },
     ]);
@@ -400,6 +572,13 @@ function SideChatDrawerBody({
         updateAssistant(assistantId, (item) => ({
           ...item,
           tools: mergeTool(item.tools, event.data),
+        }));
+        return;
+      }
+      if (event.event === "sources") {
+        updateAssistant(assistantId, (item) => ({
+          ...item,
+          sources: mergeSources(item.sources, event.data.sources),
         }));
         return;
       }
@@ -440,6 +619,7 @@ function SideChatDrawerBody({
       if (event.event === "fallback") {
         updateAssistant(assistantId, (item) => ({
           ...item,
+          sources: inheritedSources.length ? inheritedSources : undefined,
           activity: undefined,
           fallback: event.data.message,
         }));
@@ -606,6 +786,7 @@ function SideChatDrawerBody({
         viewportRef={viewportRef}
         onScrollCapture={handleViewportScroll}
       >
+        <LibraryResourceSession value={sessionId}>
         <div className="side-chat-messages">
           {!messages.length && (
             <p className="side-chat-empty">
@@ -688,10 +869,17 @@ function SideChatDrawerBody({
                     }
                   >
                     <LibraryResourceScope tools={resourceTools}>
-                      <MessageMarkdown
-                        content={visibleContent}
-                        generating={generating}
-                      />
+                      <SideChatCitationScope
+                        sources={message.sources}
+                        sessionId={sessionId}
+                        targetDocumentId={documentId || originDocumentId}
+                        reader={reader}
+                      >
+                        <MessageMarkdown
+                          content={visibleContent}
+                          generating={generating}
+                        />
+                      </SideChatCitationScope>
                     </LibraryResourceScope>
                   </Suspense>
                 )}
@@ -728,6 +916,7 @@ function SideChatDrawerBody({
             );
           })}
         </div>
+        </LibraryResourceSession>
       </ScrollArea>
 
       <div className="side-chat-compose-wrap">

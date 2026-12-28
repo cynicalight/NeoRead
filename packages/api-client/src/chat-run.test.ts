@@ -174,3 +174,84 @@ it("streams ephemeral side-chat turns to /side-chat with auth and history", asyn
     { event: "done", data: { ok: true } },
   ]);
 });
+
+it("decodes ephemeral sources SSE events with sourceId or blockId and rejects malformed frames", async () => {
+  const encoder = new TextEncoder();
+  const validStream = new ReadableStream<Uint8Array>({
+    start(ctrl) {
+      ctrl.enqueue(
+        encoder.encode(
+          'event: sources\ndata: {"sources":[{"sourceId":"S1","blockId":"p1-b1","text":"Original excerpt","location":{"type":"pdf","page":3},"kind":"section"},{"blockId":"p2-b4","text":"Searched excerpt","location":{"type":"pdf","page":4},"kind":"section"}]}\n\nevent: done\ndata: {"ok":true}\n\n',
+        ),
+      );
+      ctrl.close();
+    },
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      new Response(validStream, {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      }),
+    ),
+  );
+  const events: ChatStreamEvent[] = [];
+  await sideChat(
+    "session-1",
+    { provider: "api", prompt: "解释 [S1]" },
+    new AbortController().signal,
+    (event) => events.push(event),
+  );
+  expect(events).toEqual([
+    {
+      event: "sources",
+      data: {
+        sources: [
+          {
+            sourceId: "S1",
+            blockId: "p1-b1",
+            text: "Original excerpt",
+            location: { type: "pdf", page: 3 },
+            kind: "section",
+          },
+          {
+            blockId: "p2-b4",
+            text: "Searched excerpt",
+            location: { type: "pdf", page: 4 },
+            kind: "section",
+          },
+        ],
+      },
+    },
+    { event: "done", data: { ok: true } },
+  ]);
+
+  const invalidStream = new ReadableStream<Uint8Array>({
+    start(ctrl) {
+      ctrl.enqueue(
+        encoder.encode(
+          'event: sources\ndata: {"sources":[{"text":"missing key","location":{"type":"pdf","page":1}}]}\n\n',
+        ),
+      );
+      ctrl.close();
+    },
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      new Response(invalidStream, {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      }),
+    ),
+  );
+  await expect(
+    sideChat(
+      "session-1",
+      { provider: "api", prompt: "bad" },
+      new AbortController().signal,
+      () => {},
+    ),
+  ).rejects.toThrow("原文来源事件字段无效");
+});

@@ -7654,7 +7654,7 @@
           },
           "responses": {
             "200": {
-              "description": "SSE stream (status, activity, tool, reasoning, draft, delta, fallback, error, done)",
+              "description": "SSE stream (status, activity, tool, sources, reasoning, draft, delta, fallback, error, done)",
               "content": {
                 "text/event-stream": {
                   "schema": { "type": "string" }

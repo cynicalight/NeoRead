@@ -73,6 +73,7 @@ export class InstructionJournal {
       case "error":
       case "fallback":
       case "read_sources":
+      case "sources":
         break;
     }
     return previous !== this.positions;

@@ -178,7 +178,39 @@ func (a *documentAgent) beginConversation(ctx context.Context, in AIInput, key s
 	// including intervening exchanges with another provider. No fixed tail cut.
 	missing := conversationHistory(in.Chat.replayHistory(history[start:]), in.Chat.appliedInstructions)
 	a.restoreHistoricalEvidence(history)
+	a.emitEphemeralInitialSources()
 	return missing, nil
+}
+
+func (a *documentAgent) emitEphemeralInitialSources() {
+	if a.chat == nil || a.chat.sourceEvent == nil || a.libraryTarget != nil {
+		return
+	}
+	seen := make(map[string]bool)
+	initial := make([]documentEvidence, 0, len(a.Evidence)+len(a.Searched)+len(a.historicalEvidence))
+	add := func(ev documentEvidence) {
+		if (ev.SourceID == "" && ev.BlockID == "") || len(ev.Location) <= 2 {
+			return
+		}
+		key := ev.SourceID + "\x00" + ev.BlockID
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		initial = append(initial, ev)
+	}
+	for _, ev := range a.Evidence {
+		add(ev)
+	}
+	for _, ev := range a.Searched {
+		add(ev)
+	}
+	for _, ev := range a.historicalEvidence {
+		add(ev)
+	}
+	if len(initial) > 0 {
+		_ = a.chat.sourceEvent(initial)
+	}
 }
 
 // Citation provenance belongs to the visible chat, not to a model's private

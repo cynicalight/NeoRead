@@ -96,7 +96,7 @@ type documentAgent struct {
 func (a *documentAgent) resetAttempt(provider string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if len(a.Traces) > 0 {
+	if (a.chat == nil || !a.chat.Ephemeral) && len(a.Traces) > 0 {
 		body, _ := json.Marshal(map[string]any{"id": a.ID, "sessionId": a.sessionID, "provider": a.provider, "mode": a.Mode, "status": "failed", "errorCode": "superseded_attempt", "corpusRevision": a.corpus.Revision, "tools": a.Traces, "evidence": a.Evidence})
 		_, _ = a.server.Store.DB.Exec("INSERT OR IGNORE INTO chat_agent_runs VALUES(?,?,?)", a.ID, a.corpus.DocumentID, string(body))
 	}
@@ -218,6 +218,7 @@ func (a *documentAgent) call(ctx context.Context, tool string, args json.RawMess
 	}
 	items := []any{}
 	var read []chatReadSourceProof
+	var ephemeralRead []documentEvidence
 	result := map[string]any{"corpusRevision": a.corpus.Revision, "coverage": a.toolCoverage(), "budget": a.readingBudget(), "items": []any{}, "truncated": false}
 	activity := func(message string) error {
 		if a.activity != nil {
@@ -236,6 +237,13 @@ func (a *documentAgent) call(ctx context.Context, tool string, args json.RawMess
 		}
 		for k, v := range visual {
 			result[k] = v
+		}
+		if a.chat != nil && a.chat.sourceEvent != nil && a.libraryTarget == nil {
+			if images, ok := visual["pageImages"].([]documentPageImage); ok {
+				for _, img := range images {
+					ephemeralRead = append(ephemeralRead, pageEvidence(img))
+				}
+			}
 		}
 	case "get_outline":
 		var q struct {
@@ -335,7 +343,11 @@ func (a *documentAgent) call(ctx context.Context, tool string, args json.RawMess
 			if a.Searched == nil {
 				a.Searched = map[string]documentEvidence{}
 			}
-			a.Searched[p.ID] = documentEvidence{BlockID: p.ID, Text: p.Text, Location: p.Location, Revision: a.corpus.Revision, Hash: sourceKey(p.Text), Precision: p.Precision}
+			ev := documentEvidence{BlockID: p.ID, Text: p.Text, Location: p.Location, Revision: a.corpus.Revision, Hash: sourceKey(p.Text), Precision: p.Precision}
+			a.Searched[p.ID] = ev
+			if a.chat != nil && a.chat.sourceEvent != nil && a.libraryTarget == nil {
+				ephemeralRead = append(ephemeralRead, ev)
+			}
 			items = append(items, map[string]any{"blockId": p.ID, "sectionId": p.Section, "excerpt": p.Text, "location": compactDocumentLocation(p.Location)})
 		}
 	case "read_passage":
@@ -368,6 +380,12 @@ func (a *documentAgent) call(ctx context.Context, tool string, args json.RawMess
 			}
 			if a.run != nil && !a.turnRead[ev.SourceID] {
 				read = append(read, ev.readSourceProof())
+			}
+			if a.chat != nil && a.chat.sourceEvent != nil && a.libraryTarget == nil && !a.turnRead[ev.SourceID] {
+				ephemeralRead = append(ephemeralRead, ev)
+			}
+			if a.turnRead == nil && (a.run != nil || (a.chat != nil && a.chat.sourceEvent != nil)) {
+				a.turnRead = make(map[string]bool)
 			}
 			if a.turnRead != nil {
 				a.turnRead[ev.SourceID] = true
@@ -404,6 +422,9 @@ func (a *documentAgent) call(ctx context.Context, tool string, args json.RawMess
 	a.Traces = append(a.Traces, documentToolTrace{tool, append(json.RawMessage(nil), args...), raw})
 	if len(read) > 0 {
 		a.run.publishReadSources(a.ID, read)
+	}
+	if len(ephemeralRead) > 0 && a.chat != nil && a.chat.sourceEvent != nil {
+		_ = a.chat.sourceEvent(ephemeralRead)
 	}
 	return raw, nil
 }

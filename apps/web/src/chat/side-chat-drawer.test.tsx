@@ -5,10 +5,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ChatStreamEvent } from "@neoread/api";
 import { AssistantPanel } from "./AssistantPanel";
 import { ChatSession } from "./chat-session";
+import { useConversationCitations } from "./citations";
 import { buildSideChatHistory, SideChatDrawer } from "./SideChatDrawer";
 
 const mocks = vi.hoisted(() => ({
   sideChat: vi.fn(),
+  openChatDocument: vi.fn(),
 }));
 
 vi.mock("@neoread/api", async (importOriginal) => {
@@ -19,10 +21,35 @@ vi.mock("@neoread/api", async (importOriginal) => {
   };
 });
 
+vi.mock("../store", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../store")>();
+  return {
+    ...actual,
+    openChatDocument: mocks.openChatDocument,
+  };
+});
+
 vi.mock("./MessageMarkdown", () => ({
-  MessageMarkdown: ({ content }: { content: string }) => (
-    <div data-testid="markdown">{content}</div>
-  ),
+  MessageMarkdown: ({ content }: { content: string }) => {
+    const citations = useConversationCitations();
+    return (
+      <div data-testid="markdown">
+        {content}
+        {citations?.sourceIds.map((id) => (
+          <button
+            key={id}
+            type="button"
+            data-citation={id}
+            data-preview={citations.previews?.[id]?.text ?? ""}
+            data-label={citations.previews?.[id]?.label ?? ""}
+            onClick={() => citations.navigate(id)}
+          >
+            [{id}]
+          </button>
+        ))}
+      </div>
+    );
+  },
 }));
 
 let root: Root;
@@ -444,4 +471,169 @@ it("forwards tool library resources across turns and trims multi-byte history wi
     0,
   );
   expect(singleBytes).toBeLessThanOrEqual(2000);
+});
+
+it("wires ephemeral document sources to ChatCitationNavigation in reader and workbench modes", async () => {
+  const source1 = {
+    sourceId: "S1",
+    blockId: "p3-b1",
+    text: "Attention scales quadratically with sequence length.",
+    location: { type: "pdf" as const, page: 3 },
+    kind: "section" as const,
+  };
+  const source2 = {
+    sourceId: "S2",
+    blockId: "p4-b2",
+    text: "FlashAttention tiles QKV in SRAM.",
+    location: { type: "pdf" as const, page: 4 },
+    kind: "section" as const,
+  };
+  let releaseTurn1: (() => void) | undefined;
+  mocks.sideChat
+    .mockImplementationOnce(
+      async (
+        _sessionId: string,
+        _input: unknown,
+        _signal: AbortSignal,
+        emit: (event: ChatStreamEvent) => void,
+      ) => {
+        emit({ event: "sources", data: { sources: [source1] } });
+        emit({ event: "delta", data: { text: "根据原文 [S1] 可知复杂度为二次。" } });
+        await new Promise<void>((resolve) => {
+          releaseTurn1 = resolve;
+        });
+        emit({ event: "done", data: { ok: true } });
+      },
+    )
+    .mockImplementationOnce(
+      async (
+        _sessionId: string,
+        _input: unknown,
+        _signal: AbortSignal,
+        emit: (event: ChatStreamEvent) => void,
+      ) => {
+        // First attempt emits S2 then falls back; retry finishes without emitting new sources
+        // and still inherits S1 from completed turn 1 while discarding failed-attempt S2.
+        emit({ event: "sources", data: { sources: [source2] } });
+        emit({ event: "fallback", data: { message: "正在切换备用模型重试" } });
+        emit({ event: "delta", data: { text: "仍然可以参考 [S1]。" } });
+        emit({ event: "done", data: { ok: true } });
+      },
+    );
+
+  const onNavigate = vi.fn().mockResolvedValue(undefined);
+  const flashReference = vi.fn();
+  await act(async () => {
+    root.render(
+      <SideChatDrawer
+        open
+        onClose={() => {}}
+        sessionId="session-1"
+        documentId="doc-1"
+        reader={{
+          documentId: "doc-1",
+          toc: [],
+          adapter: { flashReference } as never,
+          onNavigate,
+        }}
+        provider="api"
+      />,
+    );
+  });
+
+  const input = host.querySelector<HTMLTextAreaElement>(
+    'textarea[aria-label="临时支线提问"]',
+  )!;
+  await act(async () => {
+    setTextareaValue(input, "复杂度是多少？");
+  });
+  await act(async () => {
+    host
+      .querySelector<HTMLButtonElement>('button[aria-label="发送问题"]')!
+      .click();
+  });
+
+  // Navigable during streaming before `done` arrives
+  const streamingCite = host.querySelector<HTMLButtonElement>(
+    'button[data-citation="S1"]',
+  );
+  expect(streamingCite).not.toBeNull();
+  expect(streamingCite?.dataset.preview).toBe(source1.text);
+  expect(streamingCite?.dataset.label).toContain("S1");
+  await act(async () => {
+    streamingCite!.click();
+  });
+  expect(onNavigate).toHaveBeenCalledWith(source1.location, source1.text);
+  expect(flashReference).toHaveBeenCalledWith(source1.location, source1.text);
+
+  await act(async () => {
+    releaseTurn1?.();
+  });
+
+  // Turn 2: fallback drops failed attempt's S2 while preserving completed turn 1's S1
+  await act(async () => {
+    setTextareaValue(input, "再确认一下");
+  });
+  await act(async () => {
+    host
+      .querySelector<HTMLButtonElement>('button[aria-label="发送问题"]')!
+      .click();
+  });
+  const markdowns = host.querySelectorAll('[data-testid="markdown"]');
+  expect(markdowns).toHaveLength(2);
+  expect(
+    markdowns[1]!.querySelector('button[data-citation="S1"]'),
+  ).not.toBeNull();
+  expect(markdowns[1]!.querySelector('button[data-citation="S2"]')).toBeNull();
+
+  // Workbench mode (originDocumentId without reader or focusedDocumentId) opens source via openChatDocument
+  mocks.openChatDocument.mockResolvedValue(undefined);
+  mocks.sideChat.mockImplementationOnce(
+    async (
+      _sessionId: string,
+      _input: unknown,
+      _signal: AbortSignal,
+      emit: (event: ChatStreamEvent) => void,
+    ) => {
+      emit({ event: "sources", data: { sources: [source1] } });
+      emit({ event: "delta", data: { text: "见 [S1]。" } });
+      emit({ event: "done", data: { ok: true } });
+    },
+  );
+  await act(async () => {
+    root.render(
+      <SideChatDrawer
+        open
+        onClose={() => {}}
+        sessionId="session-wb"
+        originDocumentId="doc-origin"
+        provider="api"
+      />,
+    );
+  });
+  const wbInput = host.querySelector<HTMLTextAreaElement>(
+    'textarea[aria-label="临时支线提问"]',
+  )!;
+  await act(async () => {
+    setTextareaValue(wbInput, "看下原文");
+  });
+  await act(async () => {
+    host
+      .querySelector<HTMLButtonElement>('button[aria-label="发送问题"]')!
+      .click();
+  });
+  expect(mocks.sideChat.mock.calls.at(-1)?.[1].focusedDocumentId).toBeUndefined();
+  const wbCite = host.querySelector<HTMLButtonElement>(
+    'button[data-citation="S1"]',
+  )!;
+  expect(wbCite).not.toBeNull();
+  await act(async () => {
+    wbCite.click();
+  });
+  expect(mocks.openChatDocument).toHaveBeenCalledWith(
+    "doc-origin",
+    "session-wb",
+    source1.location,
+    source1.text,
+  );
 });
