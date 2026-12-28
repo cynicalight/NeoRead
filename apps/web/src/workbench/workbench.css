@@ -1055,7 +1055,7 @@ body[data-resizing] .workbench-quick-chat-resizer::after {
   height: clamp(
     36px,
     var(--compose-textarea-height),
-    min(var(--compose-textarea-max-height, 240px), clamp(36px, calc(50vh - 250px), 240px))
+    var(--compose-textarea-max-height, 240px)
   );
 }
 .workbench-quick-chat .chat-compose.workbench-compose {
