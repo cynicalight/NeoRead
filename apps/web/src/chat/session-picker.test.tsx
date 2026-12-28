@@ -404,10 +404,7 @@ it("selects an unrelated conversation from all sessions without creating a copy"
   expect(mocks.create).not.toHaveBeenCalled();
 });
 
-it.each([
-  ["置顶", { pinned: true }],
-  ["归档", { archived: true }],
-] as const)("applies %s to the chosen session, not the open conversation", async (label, patch) => {
+it("pins the chosen session, not the open conversation", async () => {
   const first = session("first", "方法问题");
   const second = session("second", "结论问题");
   const refresh = vi.fn().mockResolvedValue(undefined);
@@ -427,8 +424,8 @@ it.each([
   );
   await act(async () => button("选择会话").click());
   await act(async () => button("会话操作：结论问题").click());
-  await act(async () => menuItem(label).click());
-  expect(mocks.update).toHaveBeenCalledExactlyOnceWith("", second.id, patch);
+  await act(async () => menuItem("置顶").click());
+  expect(mocks.update).toHaveBeenCalledExactlyOnceWith("", second.id, { pinned: true });
   expect(refresh).toHaveBeenCalledOnce();
 });
 
@@ -457,9 +454,10 @@ it("opens a fork of the chosen conversation without rebinding it to the reader",
   expect(mocks.update).not.toHaveBeenCalled();
 });
 
-it("deletes the current session after confirmation and switches to another one", async () => {
+it.each(["current", "other", "last"])("confirms deletion of the %s session and preserves the correct selection", async (target) => {
   const first = session("first", "方法问题"),
     second = session("second", "结论问题");
+  const chosen = target === "other" ? second : first;
   const onChange = vi.fn(),
     onRefresh = vi.fn().mockResolvedValue(undefined);
   mocks.remove.mockResolvedValue({ ok: true });
@@ -469,7 +467,7 @@ it("deletes the current session after confirmation and switches to another one",
         documentId="doc"
         showAll={false}
         onShowAllChange={() => {}}
-        sessions={[first, second]}
+        sessions={target === "last" ? [first] : [first, second]}
         current={first}
         provider="api"
         onChange={onChange}
@@ -478,15 +476,18 @@ it("deletes the current session after confirmation and switches to another one",
     ),
   );
   await act(async () => button("选择会话").click());
-  await act(async () => button("会话操作：方法问题").click());
+  await act(async () => button(`会话操作：${chosen.title}`).click());
+  expect(menuItem("归档")).toBeUndefined();
   await act(async () => menuItem("删除").click());
   expect(onChange).not.toHaveBeenCalled();
   expect(mocks.remove).not.toHaveBeenCalled();
-  expect(document.body.textContent).toContain("“方法问题”中的所有对话将被删除");
+  expect(document.body.textContent).toContain(`“${chosen.title}”中的所有对话将被删除，且无法恢复。`);
   await act(async () => buttonWithText("删除").click());
-  expect(mocks.remove).toHaveBeenCalledExactlyOnceWith("", "first");
+  expect(mocks.remove).toHaveBeenCalledExactlyOnceWith("", chosen.id);
+  expect(mocks.update).not.toHaveBeenCalled();
   expect(onRefresh).toHaveBeenCalledOnce();
-  expect(onChange).toHaveBeenCalledExactlyOnceWith("second");
+  if (target === "other") expect(onChange).not.toHaveBeenCalled();
+  else expect(onChange).toHaveBeenCalledExactlyOnceWith(target === "last" ? "" : second.id);
 });
 
 it("does not delete a running session", async () => {

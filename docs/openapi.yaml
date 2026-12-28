@@ -8646,15 +8646,11 @@
               }
             ],
             "unevaluatedProperties": false,
-            "description": "Changing only sidebar flags leaves the session's updatedAt and active runs unchanged.",
+            "description": "Changing only the sidebar pin leaves the session's updatedAt and active runs unchanged.",
             "properties": {
               "pinned": {
                 "type": "boolean",
-                "description": "Set or clear the sidebar pin independently of archive state."
-              },
-              "archived": {
-                "type": "boolean",
-                "description": "Archive or restore the session without deleting its transcript or changing its pin."
+                "description": "Set or clear the sidebar pin."
               }
             }
           },
@@ -11191,10 +11187,6 @@
               "properties":
                 {
                   "pinned": {
-                    "type": "boolean",
-                    "description": "False when omitted."
-                  },
-                  "archived": {
                     "type": "boolean",
                     "description": "False when omitted."
                   },

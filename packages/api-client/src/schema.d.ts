@@ -7946,12 +7946,10 @@ export interface components {
             sessionId?: string;
             lastRun?: components["schemas"]["WorkbenchAutomationRun"];
         } & WithRequired<components["schemas"]["WorkbenchAutomationFields"], "name" | "prompt" | "provider" | "libraries" | "target" | "rule">;
-        /** @description Changing only sidebar flags leaves the session's updatedAt and active runs unchanged. */
+        /** @description Changing only the sidebar pin leaves the session's updatedAt and active runs unchanged. */
         UpdateGlobalChatSession: {
-            /** @description Set or clear the sidebar pin independently of archive state. */
+            /** @description Set or clear the sidebar pin. */
             pinned?: boolean;
-            /** @description Archive or restore the session without deleting its transcript or changing its pin. */
-            archived?: boolean;
         } & components["schemas"]["ChatSessionChanges"];
         CreateDocumentChatSession: {
             title?: string;
@@ -9005,8 +9003,6 @@ export interface components {
         DocumentChatSession: {
             /** @description False when omitted. */
             pinned?: boolean;
-            /** @description False when omitted. */
-            archived?: boolean;
             /** @description This conversation contains automation runs, even after deletion of its task. */
             automation?: boolean;
             id: string;

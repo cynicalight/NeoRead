@@ -24,7 +24,6 @@ type ChatSession struct {
 	WorkPermission     string   `json:"workPermission"`
 	WorkExtensions     bool     `json:"workExtensions"`
 	Pinned             bool     `json:"pinned,omitempty"`
-	Archived           bool     `json:"archived,omitempty"`
 	Automation         bool     `json:"automation,omitempty"`
 	HasMessages        bool     `json:"hasMessages"`
 	LatestRun          *ChatRun `json:"latestRun,omitempty"`
@@ -143,7 +142,7 @@ const chatSessionPermission = `CASE WHEN COALESCE(w.directory,'')='' AND p.permi
 // Unary + removes the TEXT affinity of c.id so SQLite can seek messages_by_session.
 const chatSessionColumns = `SELECT c.id,COALESCE(c.document_id,''),c.title,c.provider,c.created_at,c.updated_at,COALESCE(w.directory,''),` +
 	chatSessionPermission + `,
-	COALESCE(w.directory<>'' AND p.permission='full-access' AND p.work_extensions,0),COALESCE(b.pinned,0),COALESCE(b.archived,0),
+	COALESCE(w.directory<>'' AND p.permission='full-access' AND p.work_extensions,0),COALESCE(b.pinned,0),
 	EXISTS(SELECT 1 FROM workbench_automation_runs r WHERE r.session_id=c.id),
 	EXISTS(SELECT 1 FROM messages m WHERE json_extract(m.body,'$.sessionId')=+c.id),
 	(SELECT json_group_array(d.document_id ORDER BY d.document_id) FROM chat_session_documents d WHERE d.session_id=c.id),`
@@ -161,7 +160,7 @@ const chatSessionView = chatSessionColumns + `(SELECT body FROM chat_runs WHERE 
 
 func (v *ChatSession) scan(row rowScanner) error {
 	var related, latest []byte
-	if err := row.Scan(&v.ID, &v.DocumentID, &v.Title, &v.Provider, &v.CreatedAt, &v.UpdatedAt, &v.WorkDirectory, &v.WorkPermission, &v.WorkExtensions, &v.Pinned, &v.Archived, &v.Automation, &v.HasMessages, &related, &latest); err != nil {
+	if err := row.Scan(&v.ID, &v.DocumentID, &v.Title, &v.Provider, &v.CreatedAt, &v.UpdatedAt, &v.WorkDirectory, &v.WorkPermission, &v.WorkExtensions, &v.Pinned, &v.Automation, &v.HasMessages, &related, &latest); err != nil {
 		return err
 	}
 	if len(related) > 2 { // json_group_array returns [] for no associations.
@@ -414,13 +413,11 @@ func (s *Server) updateChatSession(w http.ResponseWriter, r *http.Request) {
 		WorkExtensions   *bool   `json:"workExtensions"`
 		TrustedDirectory string  `json:"trustedDirectory"`
 		Pinned           *bool   `json:"pinned"`
-		Archived         *bool   `json:"archived"`
 	}
 	if !decode(w, r, &req) {
 		return
 	}
 	documentID := r.PathValue("id")
-	sidebarRequested := req.Pinned != nil || req.Archived != nil
 	s.chatMu.Lock()
 	defer s.chatMu.Unlock()
 	v, err := s.Store.chatSession(documentID, r.PathValue("session"))
@@ -432,15 +429,11 @@ func (s *Server) updateChatSession(w http.ResponseWriter, r *http.Request) {
 	if req.Pinned != nil {
 		v.Pinned = *req.Pinned
 	}
-	if req.Archived != nil {
-		v.Archived = *req.Archived
-	}
-	sidebarChanged := old.Pinned != v.Pinned || old.Archived != v.Archived
 	permissionsRequested := req.WorkPermission != nil || req.WorkExtensions != nil
 	changingWorkspace := req.WorkspaceID != nil || req.WorkDirectory != nil
-	if sidebarRequested && req.Title == nil && req.Provider == nil && !changingWorkspace && !permissionsRequested {
-		if sidebarChanged {
-			if _, err := s.Store.DB.ExecContext(r.Context(), upsertChatSessionSidebar, v.ID, v.Pinned, v.Archived); err != nil {
+	if req.Pinned != nil && req.Title == nil && req.Provider == nil && !changingWorkspace && !permissionsRequested {
+		if old.Pinned != v.Pinned {
+			if _, err := s.Store.DB.ExecContext(r.Context(), upsertChatSessionPin, v.ID, v.Pinned); err != nil {
 				s.diagnosticEvent(slog.LevelError, "chat.session.sidebar_update_failed", "requestId", requestID(r.Context()), "sessionId", v.ID, "errorCode", "storage")
 				fail(w, 500, "无法保存会话")
 				return
@@ -526,7 +519,7 @@ func (s *Server) updateChatSession(w http.ResponseWriter, r *http.Request) {
 	}
 	v.UpdatedAt = now()
 	if err = s.saveChatSession(&old, &v, registerDefault); err != nil {
-		if sidebarChanged {
+		if old.Pinned != v.Pinned {
 			s.diagnosticEvent(slog.LevelError, "chat.session.sidebar_update_failed", "requestId", requestID(r.Context()), "sessionId", v.ID, "errorCode", "storage")
 		}
 		fail(w, 500, "无法保存会话")
@@ -541,8 +534,8 @@ func (s *Server) updateChatSession(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, v)
 }
 
-const upsertChatSessionSidebar = `INSERT INTO chat_session_sidebar(session_id,pinned,archived) VALUES(?,?,?)
-	ON CONFLICT(session_id) DO UPDATE SET pinned=excluded.pinned,archived=excluded.archived`
+const upsertChatSessionPin = `INSERT INTO chat_session_sidebar(session_id,pinned) VALUES(?,?)
+	ON CONFLICT(session_id) DO UPDATE SET pinned=excluded.pinned`
 
 // Callers hold chatMu through both the commit and trust invalidation.
 func (s *Server) saveChatSession(old, v *ChatSession, registerDefault bool) error {
@@ -556,8 +549,8 @@ func (s *Server) saveChatSession(old, v *ChatSession, registerDefault bool) erro
 	if _, err = tx.Exec("UPDATE chat_sessions SET title=?,provider=?,updated_at=? WHERE id=?", v.Title, v.Provider, v.UpdatedAt, v.ID); err != nil {
 		return err
 	}
-	if old.Pinned != v.Pinned || old.Archived != v.Archived {
-		if _, err = tx.Exec(upsertChatSessionSidebar, v.ID, v.Pinned, v.Archived); err != nil {
+	if old.Pinned != v.Pinned {
+		if _, err = tx.Exec(upsertChatSessionPin, v.ID, v.Pinned); err != nil {
 			return err
 		}
 	}

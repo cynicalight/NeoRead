@@ -202,8 +202,8 @@ type automationChatStart struct {
 	directory string
 }
 
-// Called under chatMu by the shared chat start code: session sidebar, directory
-// and permission changes cannot interleave between validation and admission.
+// Called under chatMu so session deletion, directory and permission changes
+// cannot interleave between validation and admission.
 func (job *automationChatStart) session(s *Store) (ChatSession, bool, error) {
 	if job.task.Target == "reuse" && job.task.SessionID != "" {
 		session, err := s.chatSession("", job.task.SessionID)
@@ -221,8 +221,6 @@ func (job *automationChatStart) session(s *Store) (ChatSession, bool, error) {
 			return session, false, errors.New("专用会话已不存在，未改用其他会话")
 		case err != nil:
 			return session, false, errors.New("无法读取专用会话")
-		case session.Archived:
-			return session, false, errors.New("专用会话已归档，请取消归档后重试")
 		case session.WorkPermission != workReadOnly || session.WorkDirectory != job.directory:
 			return session, false, errors.New("专用会话的权限或工作区已改变，未改用其他会话")
 		}
