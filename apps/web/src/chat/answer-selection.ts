@@ -314,7 +314,7 @@ export function parseDiagramQuote(
   return { language, preview: preview || language.toUpperCase() };
 }
 
-const maxSteeringInstructionBytes = 15_500;
+const maxPromptBytes = 15_500;
 const utf8Encoder = new TextEncoder();
 const utf8Bytes = (text: string) => utf8Encoder.encode(text).length;
 
@@ -355,28 +355,29 @@ function trimBlockquoteToUtf8Bytes(quote: string, maxBytes: number): string {
   return trimmed && trimmed !== ">" ? `${trimmed}${suffix}` : "";
 }
 
-/** Prepends a quoted assistant snippet as a Markdown blockquote before the user's question. */
+/**
+ * Prepends a quoted assistant snippet as a Markdown blockquote before the
+ * user's question while keeping the combined UTF-8 payload within the server's
+ * 16,000-byte prompt limit.
+ */
 export function formatPromptWithAnswerQuote(
   prompt: string,
   answerQuote?: string,
+  maxBytes = maxPromptBytes,
 ): string {
-  const quote = answerQuote?.trim();
-  if (!quote) return prompt;
-  const block = toBlockquote(quote);
-  const question = prompt.trim();
-  return question ? `${block}\n\n${question}` : block;
+  return formatInstructionWithQuotes(prompt, undefined, answerQuote, maxBytes);
 }
 
 /**
  * Prepends any active reader selection and/or assistant quote before a steering
  * instruction while keeping the combined UTF-8 payload within the server's
- * 16,000-byte steering instruction limit.
+ * 16,000-byte limit.
  */
 export function formatInstructionWithQuotes(
   prompt: string,
   readerQuote?: string,
   answerQuote?: string,
-  maxBytes = maxSteeringInstructionBytes,
+  maxBytes = maxPromptBytes,
 ): string {
   const quotes = [readerQuote?.trim(), answerQuote?.trim()].filter(
     (item): item is string => !!item,

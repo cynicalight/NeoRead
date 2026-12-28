@@ -63,6 +63,15 @@ it("formats quoted assistant text as a Markdown blockquote before the question",
   expect(formatPromptWithAnswerQuote("展开讲讲", "  第一行\n\n第二行  ")).toBe(
     "> 第一行\n>\n> 第二行\n\n展开讲讲",
   );
+
+  // Normal send with a 3,000-CJK quote + 2,500-CJK question stays under the server's 16,000-byte prompt limit.
+  const longQuestion = "问".repeat(2500);
+  const longQuote = "引".repeat(3000);
+  const normalPrompt = formatPromptWithAnswerQuote(longQuestion, longQuote);
+  expect(new TextEncoder().encode(normalPrompt).length).toBeLessThanOrEqual(
+    15_500,
+  );
+  expect(normalPrompt.endsWith(`\n\n${longQuestion}`)).toBe(true);
 });
 
 it("merges the live reader selection without duplicating an already pinned quote", () => {

@@ -1088,7 +1088,7 @@ export function Workspace({
   useEffect(() => {
     const mark = (event: Event) => {
       const target = event.target instanceof Node ? event.target : null;
-      pointerInChat.current = Boolean(
+      const inChat = Boolean(
         target &&
           (chatHost.current?.contains(target) ||
             (target instanceof Element &&
@@ -1096,6 +1096,27 @@ export function Workspace({
                 '[data-slot="popover-content"], [data-slot="dialog-content"]',
               ))),
       );
+      pointerInChat.current = inChat;
+      // Returning to the reading pane to click blank space may not re-emit
+      // onSelection(null) if the adapter already cleared its selection when
+      // focusing the chat panel (e.g. native PDF). Clear stale liveQuote on
+      // primary clicks inside readingPane outside floating toolbars/controls.
+      const primary =
+        !(event instanceof MouseEvent) || event.button === 0;
+      if (
+        primary &&
+        !inChat &&
+        target &&
+        readingPane.current?.contains(target) &&
+        !(
+          target instanceof Element &&
+          target.closest(
+            '.selection-bar, .annotation-toolbar, .annotation-dock, .note-popover, [role="toolbar"], button',
+          )
+        )
+      ) {
+        setLiveQuote(null);
+      }
     };
     document.addEventListener("pointerdown", mark, true);
     document.addEventListener("mousedown", mark, true);
