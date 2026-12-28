@@ -13,12 +13,52 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  checks:
+  vitest:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [shared, export, workbench]
     env:
       # The Linux tests only need the CPU provider bundled with the package.
       ONNXRUNTIME_NODE_INSTALL: skip
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Run type checking once alongside the shorter suite.
+      - if: matrix.suite == 'workbench'
+        run: pnpm typecheck
+      - name: Fetch the pinned PDFium library for the rendering tests
+        run: node apps/processor/prepare-pdfium.mjs
+      - name: Build the worker used by the protocol tests
+        if: matrix.suite == 'shared'
+        run: pnpm build:agent
+      - name: Test shared and macOS code
+        if: matrix.suite == 'shared'
+        run: pnpm exec vitest run --exclude "apps/desktop/main/windows-proxy*.test.ts" --exclude "apps/web/src/workbench/LiveWorkbench.test.tsx" --exclude "apps/web/src/workspace-export.test.tsx"
+      - name: Test workspace exports in isolation
+        if: matrix.suite == 'export'
+        run: pnpm exec vitest run apps/web/src/workspace-export.test.tsx --maxWorkers=1
+      - name: Test Workbench interactions in isolation
+        if: matrix.suite == 'workbench'
+        run: pnpm exec vitest run apps/web/src/workbench/LiveWorkbench.test.tsx --maxWorkers=1 --testTimeout=45000
+
+  go-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # The complement includes examples, fuzz seeds and new test names.
+        flag: ['-run', '-skip']
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -32,17 +72,24 @@ jobs:
         with:
           go-version-file: apps/server/go.mod
           cache-dependency-path: apps/server/go.sum
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
-      - run: pnpm test:go
+      - name: Install Pi worker dependencies
+        run: |
+          pnpm --filter @neoread/agent... install --frozen-lockfile --ignore-scripts
+          pnpm --filter @neoread/agent... rebuild esbuild
+      - run: pnpm test:go '${{ matrix.flag }}' '^Test[A-L]'
         env:
           NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
-      - name: Fetch the pinned PDFium library for the rendering tests
-        run: node apps/processor/prepare-pdfium.mjs
-      - name: Test shared and macOS code
-        run: pnpm exec vitest run --exclude "apps/desktop/main/windows-proxy*.test.ts" --exclude "apps/web/src/workbench/LiveWorkbench.test.tsx"
-      - name: Test Workbench interactions in isolation
-        run: pnpm exec vitest run apps/web/src/workbench/LiveWorkbench.test.tsx --maxWorkers=1 --testTimeout=45000
+
+  checks:
+    needs: [vitest, go-tests]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require both test matrices to pass
+        run: |
+          test '${{ needs.vitest.result }}' = success
+          test '${{ needs.go-tests.result }}' = success
 
   windows-proxy:
     # Windows proxy conversion tests — pure logic, no real Clash dependency.
@@ -57,7 +104,7 @@ jobs:
         with:
           node-version: "22"
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter neoread install --frozen-lockfile --ignore-scripts
       - name: Test Windows proxy conversion and reading
         run: pnpm exec vitest run apps/desktop/main/windows-proxy.test.ts apps/desktop/main/windows-proxy-neoread.test.ts
 
@@ -75,7 +122,11 @@ jobs:
         with:
           node-version: "22"
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter neoread --filter @neoread/agent... --filter @neoread/desktop... install --frozen-lockfile --ignore-scripts
+      - name: Verify the native esbuild binary without install scripts
+        working-directory: apps/desktop
+        run: >-
+          node -e "require('esbuild').transformSync('let x: number = 1', { loader: 'ts' })"
       - name: Test the Windows PATH installer
         run: pnpm exec vitest run apps/desktop/main/command-line.windows.test.ts
       - name: Test Pi Work with native PowerShell
