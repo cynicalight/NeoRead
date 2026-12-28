@@ -76,7 +76,10 @@ func (s *Store) migrateEPUBLocations() error {
 	// Match the sources below. Even annotations without locators may need quote
 	// repair. Collect owners once (chat_runs has no document index), excluding
 	// global chat rows whose NULL owner would invalidate NOT IN.
-	const pending = `type='epub' AND id NOT IN (SELECT document_id FROM epub_location_migrations WHERE version=1)`
+	// SQLite permits NULL in these TEXT primary keys. A NULL marker matches
+	// no book, and a NULL book ID must reach Scan below so startup reports it.
+	const pending = `type='epub' AND NOT EXISTS (
+		SELECT 1 FROM epub_location_migrations WHERE document_id=documents.id AND version=1)`
 	var needed bool
 	if err := s.DB.QueryRow("SELECT EXISTS(SELECT 1 FROM documents WHERE " + pending + ")").Scan(&needed); err != nil || !needed {
 		return err
@@ -88,6 +91,7 @@ func (s *Store) migrateEPUBLocations() error {
 	defer tx.Rollback()
 	_, err = tx.Exec(`INSERT OR REPLACE INTO epub_location_migrations(document_id,version)
 		SELECT id,1 FROM documents WHERE ` + pending + `
+		AND id IS NOT NULL
 		AND (progress IS NULL OR progress NOT LIKE '%"locator"%')
 		AND id NOT IN (
 			SELECT owner FROM (

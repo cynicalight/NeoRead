@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -416,6 +417,62 @@ func TestEPUBMigrationBatchRollbackAndRestart(t *testing.T) {
 	var ids string
 	if err = reopened.DB.QueryRow(`SELECT group_concat(document_id ORDER BY document_id) FROM epub_location_migrations WHERE version=1`).Scan(&ids); err != nil || ids != "a,b" {
 		t.Fatalf("markers after restart: %q, %v", ids, err)
+	}
+}
+
+func TestEPUBMigrationNullDocumentID(t *testing.T) {
+	s := testServer(t)
+	var doc Document
+	if err := json.Unmarshal(upload(t, s, "the-art-of-reading.epub", sample(t, "the-art-of-reading.epub")).Body.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	blocks, err := s.readEPUBBlocks(doc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := blocks[0]
+	progress := jsonText(map[string]any{"type": "epub", "href": b.Location.Href, "locator": legacyBlockLocator(b), "quote": b.Text})
+	db := s.Store.DB
+	if _, err = db.Exec("UPDATE documents SET progress=? WHERE id=?", progress, doc.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at) VALUES(NULL,'epub','broken','',0,'','')`); err != nil {
+		t.Fatal(err)
+	}
+	if opened, err := OpenStore(s.Store.Root); err == nil {
+		opened.DB.Close()
+		t.Fatal("accepted an EPUB without an ID")
+	} else if !strings.Contains(err.Error(), "NULL") {
+		t.Fatal(err)
+	}
+	var broken, marked int
+	if err = db.QueryRow(`SELECT (SELECT count(*) FROM documents WHERE id IS NULL),
+		(SELECT count(*) FROM epub_location_migrations WHERE document_id IS NULL)`).Scan(&broken, &marked); err != nil || broken != 1 || marked != 0 {
+		t.Fatalf("invalid documents %d, NULL markers %d: %v", broken, marked, err)
+	}
+	// Simulate manual removal of the broken book with a stale NULL marker left behind.
+	if _, err = db.Exec(`DELETE FROM documents WHERE id IS NULL;
+		INSERT INTO epub_location_migrations VALUES(NULL,1);
+		INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at) VALUES('empty','epub','Empty','',0,'','')`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		opened, err := OpenStore(s.Store.Root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var blockID, original string
+		var backups, completed int
+		err = opened.DB.QueryRow(`SELECT json_extract(progress,'$.blockId'),
+			(SELECT body FROM epub_location_backups WHERE source='documents' AND document_id=documents.id),
+			(SELECT count(*) FROM epub_location_backups),
+			(SELECT count(document_id) FROM epub_location_migrations WHERE version=1),
+			(SELECT count(*) FROM epub_location_migrations WHERE document_id IS NULL)
+			FROM documents WHERE id=?`, doc.ID).Scan(&blockID, &original, &backups, &completed, &marked)
+		opened.DB.Close()
+		if err != nil || blockID != b.ID || original != progress || backups != 1 || completed != 2 || marked != 1 {
+			t.Fatalf("block %q, original %q, backups %d, completed %d, NULL markers %d: %v", blockID, original, backups, completed, marked, err)
+		}
 	}
 }
 
