@@ -3186,7 +3186,11 @@ it("counts expanded attachment rows even after the parent scrolls out of the win
   }
 });
 
-it("restores the paper and its inset across layout changes, metadata refresh and removal", async () => {
+it.each([13, 45, 205])("restores a %i px paper inset", async (inset) => {
+  const height = (el: Element) => {
+    const id = el.getAttribute("data-paper-id");
+    return id === "100" ? 240 : id === "006" ? 80 : 40;
+  };
   const pane = host.querySelector<HTMLElement>(".paper-list-pane")!;
   Object.defineProperty(pane, "clientHeight", { value: 200 });
   const bounds = vi
@@ -3204,16 +3208,9 @@ it("restores the paper and its inset across layout changes, metadata refresh and
         top +=
           prev instanceof HTMLElement && prev.matches("[aria-hidden]")
             ? parseFloat(prev.style.height)
-            : prev.getAttribute("data-paper-id") === "006"
-              ? 80
-              : 40;
+            : height(prev);
       }
-      return new DOMRect(
-        0,
-        top,
-        500,
-        this.getAttribute("data-paper-id") === "006" ? 80 : 40,
-      );
+      return new DOMRect(0, top, 500, height(this));
     });
   try {
     const documents = Array.from({ length: 200 }, (_, i) => {
@@ -3225,7 +3222,15 @@ it("restores the paper and its inset across layout changes, metadata refresh and
       pane.scrollTop = 4053;
       pane.dispatchEvent(new Event("scroll"));
     });
-    expect(row("100").getBoundingClientRect().top).toBe(-13);
+    // Re-measure with the tall paper mounted, then scroll inside it.
+    await act(async () =>
+      useReaderStore.setState({ documents: [...documents] }),
+    );
+    await act(async () => {
+      pane.scrollTop += inset - 13;
+      pane.dispatchEvent(new Event("scroll"));
+    });
+    expect(row("100").getBoundingClientRect().top).toBe(-inset);
     for (const layout of ["card", "table"] as const) {
       await act(async () =>
         useReaderStore.setState({
@@ -3236,11 +3241,15 @@ it("restores the paper and its inset across layout changes, metadata refresh and
         }),
       );
     }
-    expect(row("100").getBoundingClientRect().top).toBe(-13);
+    expect(row("100").getBoundingClientRect().top).toBe(-inset);
     await act(async () =>
       useReaderStore.setState({ documents: documents.slice(1) }),
     );
-    expect(row("100").getBoundingClientRect().top).toBe(-13);
+    expect(row("100").getBoundingClientRect().top).toBe(-inset);
+    await act(async () => {
+      pane.scrollTop -= inset - 13;
+      pane.dispatchEvent(new Event("scroll"));
+    });
     await act(async () =>
       useReaderStore.setState({
         documents: documents.slice(1).filter((doc) => doc.id !== "100"),

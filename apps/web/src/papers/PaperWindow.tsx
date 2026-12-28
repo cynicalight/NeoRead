@@ -161,11 +161,16 @@ export function PaperWindow({
       pane.getBoundingClientRect().top - body.getBoundingClientRect().top;
     const update = (top: number, remember = true) => {
       const limit = Math.ceil(documents.length / current.columns) - 1;
-      const row = current.locate(top, limit);
+      // The saved inset can exceed the estimate for an unmounted row. Mount
+      // that row directly and keep its identity until we measure it.
+      const anchor = pending.current;
+      const row = anchor
+        ? Math.floor(anchor.index / current.columns)
+        : current.locate(top, limit);
       const index = row * current.columns;
       const doc = documents[index];
       const previous = positions.get(memoryKey);
-      if (doc && remember) {
+      if (doc && remember && !anchor) {
         // Reflow can put the anchor in the middle of the first visible row.
         const keep =
           previous && Math.floor(previous.index / current.columns) === row;
@@ -187,11 +192,12 @@ export function PaperWindow({
       );
     };
     const onScroll = () => {
-      if (!current.height || !pane.clientHeight || pending.current) return;
+      if (!current.height || !pane.clientHeight) return;
       // Scroll events from our own correction can arrive before the next
       // ResizeObserver delivery. Do not replace the anchor with an estimate.
       if (pane.scrollTop === applied.current) return;
       applied.current = null;
+      pending.current = null;
       update(viewportTop());
     };
     const measure = () => {
@@ -244,7 +250,9 @@ export function PaperWindow({
         if (documents[index]?.id !== saved.id) {
           const found = documents.findIndex((doc) => doc.id === saved.id);
           index = found < 0 ? Math.min(index, documents.length - 1) : found;
-          positions.delete(memoryKey);
+          const replacement = documents[index];
+          if (replacement)
+            positions.set(memoryKey, { ...saved, index, id: replacement.id });
         }
         target = current.offset(Math.floor(index / cols)) + saved.inset;
         pending.current = { pane, index, inset: saved.inset };
