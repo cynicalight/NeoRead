@@ -690,7 +690,11 @@ export function PDFReadingView({
       }
     });
   };
-  const focusBlock = (block: PDFBlock, origin: "source" | "translation") => {
+  const focusBlock = (
+    block: PDFBlock,
+    origin: "source" | "translation",
+    sentenceIndex?: number,
+  ) => {
     settled.cancel();
     input(origin);
     const motion = explicitFocus.current;
@@ -708,7 +712,10 @@ export function PDFReadingView({
         : undefined;
     const translated =
       mode !== "source" || reflow
-        ? followTranslation(anchor, undefined, { smooth: true, center: true })
+        ? followTranslation(anchor, sentenceIndex, {
+            smooth: true,
+            center: true,
+          })
         : undefined;
     const completed = Promise.all([source, translated])
       .catch((e) => toast.error(e.message))
@@ -884,6 +891,9 @@ export function PDFReadingView({
           state.current.mode === "translation" || state.current.reflow
             ? "translation"
             : "source",
+          id && notes.ids.has(id) && location.type === "pdf"
+            ? location.translation?.sentenceIndexes[0]
+            : undefined,
         )
       : go(location);
     const operation = explicitFocus.current.operation;
