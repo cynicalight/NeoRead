@@ -3139,19 +3139,51 @@ it("counts expanded attachment rows even after the parent scrolls out of the win
     const id = String(i).padStart(3, "0");
     return paper({ id, title: id, attachmentCount: i === 1 ? 1 : 0 });
   });
-  await act(async () => useReaderStore.setState({ documents }));
-  await act(async () => button("展开 001 的附件").click());
-  expect(
-    Array.from(host.querySelectorAll("tbody tr"))
-      .slice(0, 5)
-      .map((el) => el.getAttribute("aria-rowindex")),
-  ).toEqual(["2", "3", "4", "5", "6"]);
-  expect(row("149").getAttribute("aria-rowindex")).toBe("153");
-  expect(host.querySelector("table")?.getAttribute("aria-rowcount")).toBe(
-    "153",
-  );
-  await act(async () => usePaperUI.getState().startPicking());
-  expect(row("149").getAttribute("aria-rowindex")).toBe("151");
+  const pane = host.querySelector<HTMLElement>(".paper-list-pane")!;
+  Object.defineProperty(pane, "clientHeight", { value: 200 });
+  const bounds = vi
+    .spyOn(Element.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: Element) {
+      if (this.matches("tbody"))
+        return new DOMRect(0, -pane.scrollTop, 500, 6080);
+      let top = -pane.scrollTop;
+      for (
+        let prev = this.previousElementSibling;
+        prev;
+        prev = prev.previousElementSibling
+      ) {
+        top +=
+          prev instanceof HTMLElement && prev.matches("[aria-hidden]")
+            ? parseFloat(prev.style.height)
+            : 40;
+      }
+      return new DOMRect(0, this.matches("tr") ? top : 0, 500, 40);
+    });
+  try {
+    await act(async () => useReaderStore.setState({ documents }));
+    await act(async () => button("展开 001 的附件").click());
+    expect(
+      Array.from(host.querySelectorAll("tbody tr"))
+        .slice(0, 5)
+        .map((el) => el.getAttribute("aria-rowindex")),
+    ).toEqual(["2", "3", "4", "5", "6"]);
+    await act(async () => {
+      pane.scrollTop = 4080;
+      pane.dispatchEvent(new Event("scroll"));
+    });
+    expect(row("001")).toBeNull();
+    expect(row("100").getBoundingClientRect().top).toBe(0);
+    expect(row("149").getAttribute("aria-rowindex")).toBe("153");
+    expect(host.querySelector("table")?.getAttribute("aria-rowcount")).toBe(
+      "153",
+    );
+    await act(async () => usePaperUI.getState().startPicking());
+    expect(row("149").getAttribute("aria-rowindex")).toBe("151");
+    expect(pane.scrollTop).toBe(4000);
+    expect(row("100").getBoundingClientRect().top).toBe(0);
+  } finally {
+    bounds.mockRestore();
+  }
 });
 
 it("restores the paper and its inset across layout changes, metadata refresh and removal", async () => {

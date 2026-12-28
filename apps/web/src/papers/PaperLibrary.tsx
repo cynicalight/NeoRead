@@ -1198,6 +1198,7 @@ export function PaperLibrary({
                         list={listRef}
                         memoryKey={memoryKey}
                         order={order}
+                        childRowCount={childRows.count}
                         table
                         selectedId={selectedId}
                       >
