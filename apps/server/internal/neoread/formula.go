@@ -105,20 +105,33 @@ func generateConversion(ctx context.Context, service *GenerationService, input A
 
 // Failed formulas wait for an explicit retry instead of repeating automatically.
 const (
-	defaultFormulaConcurrency = 4
+	defaultFormulaConcurrency = 2
 	minFormulaConcurrency     = 1
 	maxFormulaConcurrency     = 5
 )
 
-func (s *Server) formulaConcurrency() int {
+type conversionSettings struct {
+	FormulaOriginal    bool `json:"formulaOriginal"`
+	TableOriginal      bool `json:"tableOriginal"`
+	FormulaConcurrency *int `json:"formulaConcurrency"`
+}
+
+func (s *Server) conversionSettings() conversionSettings {
+	defaults := conversionSettings{FormulaOriginal: true, TableOriginal: true}
+	settings := defaults
 	var body string
-	var settings struct {
-		FormulaConcurrency *int `json:"formulaConcurrency"`
+	if s.Store.DB.QueryRow("SELECT value FROM settings WHERE key='neoread'").Scan(&body) != nil || json.Unmarshal([]byte(body), &settings) != nil {
+		return defaults
 	}
-	if s.Store.DB.QueryRow("SELECT value FROM settings WHERE key='neoread'").Scan(&body) == nil {
-		_ = json.Unmarshal([]byte(body), &settings)
-	}
-	switch v := settings.FormulaConcurrency; {
+	return settings
+}
+
+func (c conversionSettings) original(kind string) bool {
+	return kind == conversionFormula && c.FormulaOriginal || kind == conversionTable && c.TableOriginal
+}
+
+func (s *Server) formulaConcurrency() int {
+	switch v := s.conversionSettings().FormulaConcurrency; {
 	case v == nil || *v > maxFormulaConcurrency:
 		return defaultFormulaConcurrency
 	case *v < minFormulaConcurrency:
@@ -167,9 +180,10 @@ func (s *Server) translateContent(ctx context.Context, p *Processing, input tran
 // why they must wait. Text translation runs regardless. A run over explicitly
 // requested blocks queues them as explicit requests.
 func (s *Server) startConversions(p *Processing, m layoutManifest) error {
+	settings := s.conversionSettings()
 	var blocks []PDFBlock
 	for _, b := range m.Blocks {
-		if _, _, ok := conversionWork(b); ok {
+		if kind, _, ok := conversionWork(b); ok && !settings.original(kind) {
 			blocks = append(blocks, b)
 		}
 	}

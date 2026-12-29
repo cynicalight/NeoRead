@@ -10,7 +10,6 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
-  Archive,
   CalendarClock,
   FileText,
   Filter,
@@ -198,7 +197,6 @@ export function LiveWorkbench({
   const documents = useReaderStore((s) => s.documents);
   const library = useReaderStore((s) => libraryMode(s.libraryPreferences));
   const [documentFilter, setDocumentFilter] = useState<string>();
-  const [archivedOnly, setArchivedOnly] = useState(false);
   const aiConfig = useReaderStore((s) => s.aiConfig);
   const aiModelSaving = useReaderStore((s) => s.aiModelSaving);
   const provider = aiConfig?.primary ?? "";
@@ -382,14 +380,13 @@ export function LiveWorkbench({
     () =>
       sessions
         .filter((s) => {
-          if (archivedOnly && !s.archived) return false;
           if (documentFilter && !s.relatedDocumentIds?.includes(documentFilter) && s.documentId !== documentFilter) return false;
           if (s.hasMessages !== false || s.latestRun?.status === "running" || s.id === activeTurnId) return true;
           const draft = drafts[s.id];
           return draft?.prompt || draft?.files?.length || draft?.skill;
         })
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-    [sessions, documentFilter, archivedOnly, activeTurnId, drafts],
+    [sessions, documentFilter, activeTurnId, drafts],
   );
   const running = recent.filter((s) => s.latestRun?.status === "running");
   const groups = groupWorkbenchSessions(workspaces, defaultWorkspace, recent);
@@ -846,7 +843,6 @@ export function LiveWorkbench({
     onFork: (item) => void forkSession(item),
     onDelete: requestDelete,
     onPin: (item) => void saveSession(item, { pinned: !item.pinned }),
-    onArchive: (item) => void saveSession(item, { archived: !item.archived }),
     onMove: (item, workspaceId) => void saveSession(item, { workspaceId }),
   };
   const openThreadTarget = async (target: WorkbenchThreadTarget) => {
@@ -917,7 +913,7 @@ export function LiveWorkbench({
         onNew={startNew}
         onOpen={openThread}
         onRenameWorkspace={(group) => openWorkspaceAction("rename", group)}
-        onDeleteWorkspaceSessions={documentFilter || archivedOnly
+        onDeleteWorkspaceSessions={documentFilter
           ? undefined
           : (group) => openWorkspaceAction("deleteSessions", group)}
         onRemoveWorkspace={(group) => openWorkspaceAction("remove", group)}
@@ -944,12 +940,6 @@ export function LiveWorkbench({
           </Button>}>
           {documentFilter && <Button size="sm" variant="secondary" onClick={() => setDocumentFilter(undefined)}>{t("全部文档")}</Button>}
         </ChatDocumentPicker>
-        <Button variant="ghost" className={`nav-item paper-nav-item ${archivedOnly ? "active" : ""}`}
-          aria-label={t("只看已归档会话")} aria-pressed={archivedOnly}
-          title={t("只看已归档会话")} onClick={() => setArchivedOnly(!archivedOnly)}>
-          <Archive aria-hidden="true" />
-          <span className="nav-label">{t("已归档")}</span>
-        </Button>
         {navigation().map(({ kind, label, icon: Icon }) => (
           <Button
             key={kind}

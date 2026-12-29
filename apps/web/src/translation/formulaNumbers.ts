@@ -1,12 +1,24 @@
 import type { PDFBlock } from "@neoread/core";
+import { create } from "zustand";
+
+// PDF.js and the reading panes mount their toolbars in separate React roots.
+export const useFormulaSource = create<{
+  lookup?: (id: string) => string | undefined;
+}>(() => ({}));
+
+export function formulaExpressions(markdown: string) {
+  return Array.from(
+    markdown.matchAll(/\$\$([\s\S]*?)\$\$/g),
+    (match) => match[1] ?? "",
+  );
+}
 
 /** Pair neighboring equation numbers without changing the extracted source blocks. */
 export function formulaNumbers(blocks: PDFBlock[]) {
   const byFormula = new Map<string, string>();
   const pairedIds = new Set<string>();
   const formulas = blocks.filter((b) => b.label === "display_formula");
-  for (const number of blocks) {
-    if (number.label !== "formula_number" || !number.text.trim()) continue;
+  function pair(number: PDFBlock, side: "right" | "left") {
     const n = number.bounds;
     const candidates = formulas
       .flatMap((formula) => {
@@ -15,7 +27,8 @@ export function formulaNumbers(blocks: PDFBlock[]) {
         const f = formula.bounds;
         const overlap =
           Math.min(f.y + f.height, n.y + n.height) - Math.max(f.y, n.y);
-        const gap = n.x - (f.x + f.width);
+        const gap =
+          side === "right" ? n.x - (f.x + f.width) : f.x - (n.x + n.width);
         if (
           Math.min(f.height, n.height) <= 0 ||
           overlap / Math.min(f.height, n.height) < 0.4 ||
@@ -37,9 +50,21 @@ export function formulaNumbers(blocks: PDFBlock[]) {
       !candidates.length ||
       (candidates[1] && candidates[1].distance - candidates[0].distance < 0.01)
     )
-      continue;
+      return;
     byFormula.set(candidates[0].formula.id, number.text.trim());
     pairedIds.add(number.id);
+  }
+  // Reserve right-hand numbers before a closer number across the gutter can claim a formula.
+  for (const side of ["right", "left"] as const) {
+    for (const number of blocks) {
+      if (
+        number.label !== "formula_number" ||
+        pairedIds.has(number.id) ||
+        !number.text.trim()
+      )
+        continue;
+      pair(number, side);
+    }
   }
   return { byFormula, pairedIds };
 }

@@ -18,7 +18,7 @@ export function ConcurrencySettings({ theme, setTheme }: ThemeSettingProps) {
       key: "formulaConcurrency",
       label: t("同时识别公式与表格数"),
       // Older releases stored 0 for disabled. The server now treats it as 1.
-      value: Math.max(1, theme.formulaConcurrency ?? 4),
+      value: Math.max(1, theme.formulaConcurrency ?? 2),
       describe: (count: number) =>
         t("同时识别 {{count}} 个公式或表格", { count }),
     },
@@ -66,7 +66,7 @@ export function OriginalImageSettings({ theme, setTheme }: ThemeSettingProps) {
         <span>{t("译文中公式用原图显示")}</span>
         <Switch
           aria-label={t("译文中公式用原图显示")}
-          checked={theme.formulaOriginal === true}
+          checked={theme.formulaOriginal !== false}
           onCheckedChange={(checked) => setTheme({ formulaOriginal: checked })}
         />
       </div>

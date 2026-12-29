@@ -529,7 +529,7 @@ export function Workspace({
         preferred = localStorage.getItem(`neoread.chat-session.${doc.id}`) || "";
       } catch {}
       return items.find((item) => item.id === preferred)?.id ??
-        items.find((item) => !item.archived && related(item))?.id ?? "";
+        items.find(related)?.id ?? "";
     });
     setSessionError("");
   }, [doc.id, loadAll, related]);
@@ -1622,7 +1622,9 @@ export function Workspace({
       if (block.image)
         void copyImage(
           blockImageURL(doc.id, block.id, block.image),
-          (block.caption || block.text).trim(),
+          block.label === "display_formula" || block.label === "inline_formula"
+            ? ""
+            : (block.caption || block.text).trim(),
         );
       else void copyText(block.text.trim());
       return;

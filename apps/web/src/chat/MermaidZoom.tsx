@@ -1,6 +1,7 @@
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type PointerEvent,
@@ -117,11 +118,8 @@ export function FullscreenButton({ onOpen }: { onOpen: () => void }) {
 type Anchor = { x: number; y: number; fx: number; fy: number };
 
 /**
- * A diagram drawn at `zoom` times its natural width. The SVG is resized rather
- * than transformed, so the block's own scrolling covers the zoomed diagram:
- * wide diagrams still scroll sideways, Ctrl/Cmd + wheel zooms around the
- * pointer, a plain wheel scrolls as usual, and dragging pans an overflowing
- * diagram.
+ * 100% fits the reading column. Keep both renderers' SVGs in isolated images:
+ * styles and marker IDs must never affect the rest of a conversation.
  */
 export function ZoomableDiagram({
   svg,
@@ -136,6 +134,15 @@ export function ZoomableDiagram({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const anchor = useRef<Anchor>(undefined);
+  const moved = useRef(false);
+  const image = svg.startsWith("data:");
+  const src = useMemo(
+    () =>
+      image
+        ? svg
+        : `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+    [image, svg],
+  );
   const latest = useRef({ zoom, onZoom });
   useLayoutEffect(() => {
     latest.current = { zoom, onZoom };
@@ -152,23 +159,8 @@ export function ZoomableDiagram({
 
   useLayoutEffect(() => {
     const scroller = ref.current;
-    const element = scroller?.querySelector<SVGSVGElement | HTMLImageElement>(
-      "svg, img",
-    );
-    const width = Number(
-      element
-        ?.getAttribute("viewBox")
-        ?.trim()
-        .split(/[\s,]+/)[2],
-    );
+    const element = scroller?.querySelector("img");
     if (!scroller || !element) return;
-    if (element instanceof HTMLImageElement) {
-      element.style.width = `${zoom * 100}%`;
-    } else if (width) {
-      element.style.maxWidth = "none";
-      element.setAttribute("width", String(Math.ceil(width * zoom)));
-      element.removeAttribute("height");
-    }
     const point = anchor.current;
     anchor.current = undefined;
     if (point) {
@@ -196,7 +188,7 @@ export function ZoomableDiagram({
         ? undefined
         : new ResizeObserver(measure);
     observer?.observe(scroller);
-    const content = scroller.querySelector("svg, img");
+    const content = scroller.querySelector("img");
     if (content) observer?.observe(content);
     const wheel = (event: WheelEvent) => {
       if (!event.ctrlKey && !event.metaKey) return;
@@ -204,7 +196,7 @@ export function ZoomableDiagram({
       const { zoom: current, onZoom: apply } = latest.current;
       const next = wheelZoom(current, event);
       if (next === current) return;
-      const box = scroller.querySelector("svg, img")?.getBoundingClientRect();
+      const box = content?.getBoundingClientRect();
       anchor.current =
         box && box.width && box.height
           ? {
@@ -224,6 +216,7 @@ export function ZoomableDiagram({
   }, [svg]);
 
   const startDrag = (event: PointerEvent<HTMLDivElement>) => {
+    moved.current = false;
     const scroller = ref.current;
     if (!scroller || !pannable) return;
     // The diagram owns gestures on it: keep enclosing cards and panels from
@@ -250,6 +243,8 @@ export function ZoomableDiagram({
     // A release outside the window may never reach us; stop once no button
     // is held.
     if ((event.buttons & 1) === 0) return endDrag();
+    if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4)
+      moved.current = true;
     scroller.scrollLeft = start.left - (event.clientX - start.x);
     scroller.scrollTop = start.top - (event.clientY - start.y);
   };
@@ -264,7 +259,9 @@ export function ZoomableDiagram({
       scroller.releasePointerCapture(start.pointer);
   }
 
-  const image = svg.startsWith("data:");
+  const width = image
+    ? 0
+    : Number(svg.match(/\bviewBox="([^"]*)"/)?.[1]?.trim().split(/[\s,]+/)[2]);
   return (
     <div
       ref={ref}
@@ -273,18 +270,25 @@ export function ZoomableDiagram({
       aria-label={image ? t("SVG 图表") : t("Mermaid 图表")}
       data-pannable={pannable || undefined}
       data-dragging={dragging || undefined}
+      onClickCapture={(event) => {
+        if (moved.current && event.detail) event.stopPropagation();
+      }}
       onPointerDown={startDrag}
       onPointerMove={moveDrag}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
       onLostPointerCapture={endDrag}
     >
-      {image ? (
-        <img alt="" draggable={false} src={svg} />
-      ) : (
-        // Only Mermaid's strict renderer supplies inline markup.
-        <div dangerouslySetInnerHTML={{ __html: svg }} />
-      )}
+      <img
+        alt=""
+        draggable={false}
+        src={src}
+        width={width ? Math.ceil(width * zoom) : undefined}
+        style={{
+          width: width ? undefined : `${zoom * 100}%`,
+          maxWidth: `${zoom * 100}%`,
+        }}
+      />
     </div>
   );
 }

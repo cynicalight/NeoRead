@@ -12,6 +12,11 @@ import { CodeXml, Download, Quote, Workflow } from "lucide-react";
 import { staticSvg, svgPalette } from "./static-svg";
 import { Button } from "@neoread/ui/components/button";
 import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@neoread/ui/components/popover";
+import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -24,6 +29,7 @@ import {
   mermaidKey,
   renderMermaid,
   type MermaidResult,
+  type DiagramStyle,
   type MermaidTheme,
 } from "./mermaid-render";
 import { t } from "../i18n";
@@ -85,51 +91,73 @@ function ViewToggle({
  * an ancestor, so read it from the block and follow ancestor style changes.
  */
 function useDiagramStyle(ref: RefObject<HTMLElement | null>, image: boolean) {
-  const [font, setFont] = useState<string>();
+  const [appearance, setAppearance] = useState<DiagramStyle>();
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
     const read = () => {
       const style = getComputedStyle(element);
-      setFont(image ? svgPalette(style) : style.fontFamily);
+      const next = {
+        font: image ? svgPalette(style) : style.fontFamily,
+        bg: style.getPropertyValue("--background").trim(),
+        fg: style.color,
+        accent: style.getPropertyValue("--picked").trim(),
+        compact: element.clientWidth > 0 && element.clientWidth < 480,
+      };
+      setAppearance((old) =>
+        old?.font === next.font &&
+        old.bg === next.bg &&
+        old.fg === next.fg &&
+        old.accent === next.accent &&
+        old.compact === next.compact
+          ? old
+          : next,
+      );
     };
     read();
     const observer = new MutationObserver(read);
     for (let node = element.parentElement; node; node = node.parentElement)
       observer.observe(node, {
         attributes: true,
-        attributeFilter: ["style", "class", "data-theme"],
+        attributeFilter: ["style", "class", "data-theme", "data-dark-contrast"],
       });
-    return () => observer.disconnect();
+    const resize =
+      !image && typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(read)
+        : undefined;
+    resize?.observe(element);
+    return () => {
+      observer.disconnect();
+      resize?.disconnect();
+    };
   }, [ref, image]);
-  return font;
+  return appearance;
 }
 
-function useMermaid(source: string, font: string | undefined) {
+function useMermaid(source: string, style: DiagramStyle | undefined) {
   const theme = useSyncExternalStore(subscribeTheme, documentTheme);
   const [result, setResult] = useState<{
     key: string;
     value: MermaidResult;
   }>();
-  const key = mermaidKey(source, theme, font ?? "");
+  const key = style && mermaidKey(source, theme, style);
   const current =
-    font === undefined
-      ? undefined
-      : (cachedMermaid(source, theme, font) ??
-        (result?.key === key ? result.value : undefined));
+    style &&
+    (cachedMermaid(source, theme, style) ??
+      (result?.key === key ? result?.value : undefined));
   useEffect(() => {
-    if (font === undefined || cachedMermaid(source, theme, font)) return;
+    if (!style || !key || cachedMermaid(source, theme, style)) return;
     let alive = true;
     const done = (value: MermaidResult) => {
-      if (alive) setResult({ key: mermaidKey(source, theme, font), value });
+      if (alive) setResult({ key, value });
     };
-    void renderMermaid(source, theme, font)
+    void renderMermaid(source, theme, style)
       .then(done)
       .catch(() => done({ ok: false, reason: "invalid" }));
     return () => {
       alive = false;
     };
-  }, [source, theme, font]);
+  }, [source, theme, style, key]);
   return current;
 }
 
@@ -146,16 +174,21 @@ export default memo(function DiagramBlock({
   const style = useDiagramStyle(host, image);
   const mermaid = useMermaid(source, image ? undefined : style);
   const current = useMemo(
-    () => (image && style ? staticSvg(source, style) : mermaid),
+    () => (image && style ? staticSvg(source, style.font) : mermaid),
     [image, source, style, mermaid],
   );
   const [showCode, setShowCode] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [fullscreen, setFullscreen] = useState(false);
+  const [active, setActive] = useState(false);
+  const label = image ? t("SVG 图表") : t("Mermaid 图表");
   const onQuoteAnswer = useAnswerQuote();
   const quoteDiagram =
     onQuoteAnswer && source.trim()
-      ? () => onQuoteAnswer(formatDiagramQuote(language, source))
+      ? () => {
+          setActive(false);
+          onQuoteAnswer(formatDiagramQuote(language, source));
+        }
       : undefined;
   const quoteButton = quoteDiagram ? (
     <IconAction label={t("引用图表")} onClick={quoteDiagram}>
@@ -176,33 +209,52 @@ export default memo(function DiagramBlock({
         }
       />
     );
-  // Until the first render finishes the received source stays visible.
-  else if (!current || showCode)
+  else if (!current) body = <div className="diagram-pending" aria-busy="true" />;
+  else if (showCode)
     body = (
       <CodeBlock
         content={content}
         language={language}
         actions={
-          (current || quoteButton) && (
-            <>
-              {current && (
-                <ViewToggle showCode onToggle={() => setShowCode(false)} />
-              )}
-              {quoteButton}
-            </>
-          )
+          <>
+            <ViewToggle showCode onToggle={() => setShowCode(false)} />
+            {quoteButton}
+          </>
         }
       />
     );
   else
     body = (
-      <div className="markdown-code markdown-mermaid">
-        <div className="code-toolbar">
-          <span>{language}</span>
-          <span className="code-toolbar-actions">
+      <div className="markdown-mermaid">
+        <Popover open={active} onOpenChange={setActive}>
+          <PopoverTrigger
+            nativeButton={false}
+            render={<div className="diagram-trigger" />}
+            aria-label={label}
+          >
+            <ZoomableDiagram svg={current.svg} zoom={zoom} onZoom={setZoom} />
+          </PopoverTrigger>
+          <PopoverContent
+            aria-label={label}
+            side="top"
+            sideOffset={6}
+            className="w-fit max-w-[calc(100vw-1rem)] flex-row flex-wrap items-center gap-0.5 p-1 text-muted-foreground"
+          >
+            <span className="px-1.5 text-xs">{language}</span>
             <ZoomControls zoom={zoom} onZoom={setZoom} />
-            <FullscreenButton onOpen={() => setFullscreen(true)} />
-            <ViewToggle showCode={false} onToggle={() => setShowCode(true)} />
+            <FullscreenButton
+              onOpen={() => {
+                setActive(false);
+                setFullscreen(true);
+              }}
+            />
+            <ViewToggle
+              showCode={false}
+              onToggle={() => {
+                setActive(false);
+                setShowCode(true);
+              }}
+            />
             {image && (
               <IconAction
                 label={t("下载 SVG")}
@@ -218,9 +270,8 @@ export default memo(function DiagramBlock({
             )}
             {quoteButton}
             <CopyButton label={t("复制代码")} onCopy={() => copyText(source)} />
-          </span>
-        </div>
-        <ZoomableDiagram svg={current.svg} zoom={zoom} onZoom={setZoom} />
+          </PopoverContent>
+        </Popover>
         {fullscreen && (
           <MermaidViewer
             svg={current.svg}

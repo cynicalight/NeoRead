@@ -30,7 +30,7 @@ func TestWorkbenchSessionSidebarMetadata(t *testing.T) {
 	doc := createSessionTest(t, s)
 	docPath := document + "/" + doc.ID
 	var count int
-	if err := s.Store.DB.QueryRow("SELECT count(*) FROM chat_session_sidebar").Scan(&count); err != nil || count != 0 || session.Pinned || session.Archived {
+	if err := s.Store.DB.QueryRow("SELECT count(*) FROM chat_session_sidebar").Scan(&count); err != nil || count != 0 || session.Pinned {
 		t.Fatal(session, count, err)
 	}
 	const messageID = "sidebar-test-message"
@@ -46,32 +46,28 @@ func TestWorkbenchSessionSidebarMetadata(t *testing.T) {
 	s.chatRuns = map[string]*chatRun{session.ID: active}
 	defer delete(s.chatRuns, session.ID)
 
-	patch := func(body string, pinned, archived bool) {
+	patch := func(pinned bool) {
 		t.Helper()
-		saved := decodeBody[ChatSession](t, send("PATCH", path, body, 200))
-		if saved.Pinned != pinned || saved.Archived != archived || saved.UpdatedAt != session.UpdatedAt ||
+		saved := decodeBody[ChatSession](t, send("PATCH", path, jsonText(map[string]bool{"pinned": pinned}), 200))
+		if saved.Pinned != pinned || saved.UpdatedAt != session.UpdatedAt ||
 			saved.WorkPermission != session.WorkPermission || saved.WorkDirectory != session.WorkDirectory || saved.Provider != session.Provider {
 			t.Fatalf("unexpected metadata update: %+v (previous %+v)", saved, session)
 		}
 	}
-	patch(`{"pinned":true,"archived":true}`, true, true)
-	send("PATCH", path, `{"archived":false,"workPermission":"full-access"}`, 409)
+	patch(true)
+	send("PATCH", path, `{"archived":true}`, 400)
+	send("PATCH", path, `{"pinned":false,"archived":false}`, 400)
+	send("PATCH", path, `{"pinned":false,"workPermission":"full-access"}`, 409)
 	send("PATCH", path, `{"pinned":false,"workspaceId":"missing"}`, 409)
 	list := decodeBody[[]ChatSession](t, send("GET", global, "", 200))
-	if len(list) == 0 || list[0].ID != session.ID || !list[0].Pinned || !list[0].Archived || list[0].UpdatedAt != session.UpdatedAt ||
+	if len(list) == 0 || list[0].ID != session.ID || !list[0].Pinned || list[0].UpdatedAt != session.UpdatedAt ||
 		list[0].LatestRun == nil || list[0].LatestRun.ID != run.ID || list[0].LatestRun.Status != "running" {
 		t.Fatalf("unexpected listed session: %+v", list)
 	}
-	patch(`{"archived":false}`, true, false)
-	restored, err := s.Store.chatSession("", session.ID)
-	if err != nil || restored.Archived || !restored.Pinned {
-		t.Fatalf("restoring an archived session did not persist: %+v, %v", restored, err)
-	}
-	patch(`{"archived":true}`, true, true)
-	patch(`{"pinned":false}`, false, true)
-	var pinned, archived bool
-	if err := s.Store.DB.QueryRow("SELECT pinned,archived FROM chat_session_sidebar WHERE session_id=?", session.ID).Scan(&pinned, &archived); err != nil || pinned || !archived {
-		t.Fatal(pinned, archived, err)
+	patch(false)
+	unpinned, err := s.Store.chatSession("", session.ID)
+	if err != nil || unpinned.Pinned || unpinned.UpdatedAt != session.UpdatedAt {
+		t.Fatalf("unpinning did not persist independently of recency: %+v, %v", unpinned, err)
 	}
 	if s.chatRuns[session.ID] != active {
 		t.Fatal("metadata update replaced the active run")
@@ -81,10 +77,10 @@ func TestWorkbenchSessionSidebarMetadata(t *testing.T) {
 		t.Fatal(record, err)
 	}
 	if got := decodeBody[[]Message](t, send("GET", path+"/messages", "", 200)); len(got) != 1 || got[0].ID != messageID || got[0].Content != question.Content {
-		t.Fatalf("archiving changed the transcript: %+v", got)
+		t.Fatalf("pinning changed the transcript: %+v", got)
 	}
 
-	send("PATCH", docPath, `{"archived":true}`, 200)
+	send("PATCH", docPath, `{"archived":true}`, 400)
 	send("PATCH", global+"/"+doc.ID, `{"pinned":true}`, 200)
 	send("PATCH", document+"/"+session.ID, `{"title":"文档会话"}`, 404)
 	send("PATCH", docPath, `{"title":"文档会话"}`, 200)
@@ -92,7 +88,7 @@ func TestWorkbenchSessionSidebarMetadata(t *testing.T) {
 		found := false
 		for _, listed := range decodeBody[[]ChatSession](t, send("GET", collection, "", 200)) {
 			if listed.ID == doc.ID {
-				found = listed.Title == "文档会话" && listed.Archived && listed.Pinned
+				found = listed.Title == "文档会话" && listed.Pinned
 			}
 		}
 		if !found {
@@ -102,7 +98,7 @@ func TestWorkbenchSessionSidebarMetadata(t *testing.T) {
 	delete(s.chatRuns, session.ID)
 	send("PATCH", path, `{"title":"重命名","pinned":true}`, 200)
 	saved, err := s.Store.chatSession("", session.ID)
-	if err != nil || saved.Title != "重命名" || !saved.Pinned || !saved.Archived {
+	if err != nil || saved.Title != "重命名" || !saved.Pinned {
 		t.Fatalf("mixed session and metadata update did not persist: %+v, %v", saved, err)
 	}
 	if got := decodeBody[[]Message](t, send("GET", path+"/messages", "", 200)); len(got) != 1 || got[0].ID != messageID || got[0].Content != question.Content {
@@ -230,11 +226,10 @@ func TestWorkbenchChatSessionsShareManagedRuntime(t *testing.T) {
 	if err := s.Store.DB.QueryRow(`SELECT count(*) FROM messages WHERE document_id IS NULL`).Scan(&ownedMessages); err != nil || ownedMessages != 4 {
 		t.Fatal(ownedMessages, err)
 	}
-	read("PATCH", path, `{"archived":true}`, 200, nil)
-	messages = nil
-	read("GET", path+"/messages", "", 200, &messages)
-	if len(messages) != 4 || messages[3].Content != "工作区回答" {
-		t.Fatalf("archiving changed the transcript: %+v", messages)
+	read("DELETE", path, "", 200, nil)
+	read("GET", path+"/messages", "", 404, nil)
+	if err := s.Store.DB.QueryRow(`SELECT count(*) FROM messages WHERE json_extract(body,'$.sessionId')=?`, session.ID).Scan(&ownedMessages); err != nil || ownedMessages != 0 {
+		t.Fatal("deleted session retained its transcript:", ownedMessages, err)
 	}
 }
 

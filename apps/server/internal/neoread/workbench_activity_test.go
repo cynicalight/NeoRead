@@ -50,10 +50,11 @@ func TestWorkbenchActivityLifecycle(t *testing.T) {
 		insert(first.ID, status, "running")
 		settle(status, status)
 	}
-	workspaceRequest(t, s, "PATCH", workspaceGlobalChatsPath+"/"+second.ID, `{"archived":true}`, 200)
+	workspaceRequest(t, s, "DELETE", workspaceGlobalChatsPath+"/"+second.ID, "", 200)
 	if got := list(); len(got) != 1 || got[0].RunID != "c" {
-		t.Fatalf("unexpected archived or unsuccessful task: %+v", got)
+		t.Fatalf("unexpected deleted or unsuccessful task: %+v", got)
 	}
+	assertChatMigrationValue(t, s.Store.DB, `SELECT count(*) FROM workbench_activity WHERE run_id='b'`, "0")
 	workspaceRequest(t, s, "DELETE", path+"/c", "", 204)
 	if got := list(); len(got) != 0 {
 		t.Fatalf("not idle: %+v", got)

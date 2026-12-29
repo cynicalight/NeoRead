@@ -12,7 +12,6 @@ export async function createDocumentChatSession(
 ) {
   if (
     reuse?.current?.title === "新会话" &&
-    !reuse.current.archived &&
     !reuse.current.automation &&
     (reuse.current.relatedDocumentIds?.includes(documentId) ||
       reuse.current.documentId === documentId) &&

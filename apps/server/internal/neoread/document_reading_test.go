@@ -11,10 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
-func writeReadingCalls(w http.ResponseWriter, count int, block, reasoning string) {
+func writeReadingCalls(w http.ResponseWriter, count int, block string) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	calls := []any{}
 	for i := 0; i < count; i++ {
@@ -24,7 +23,7 @@ func writeReadingCalls(w http.ResponseWriter, count int, block, reasoning string
 		}
 		calls = append(calls, map[string]any{"index": i, "id": id(), "type": "function", "function": map[string]string{"name": name, "arguments": args}})
 	}
-	data := jsonText(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": calls, "reasoning_content": reasoning}, "finish_reason": "tool_calls"}}})
+	data := jsonText(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": calls}, "finish_reason": "tool_calls"}}})
 	fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", data)
 }
 
@@ -59,31 +58,18 @@ func TestDocumentReadingBudgetSavesBoundedAnswer(t *testing.T) {
 					return
 				}
 				readingCalls++
-				if mode == "time" && readingCalls == 2 {
-					<-r.Context().Done()
-					return
-				}
-				count, block, reasoning := 1, "", ""
+				count, block := 1, ""
 				if readingCalls == 1 {
 					block = a.corpus.Passages[1].ID
 				}
 				if mode == "calls" {
 					count = 4
 				}
-				if mode == "context" {
-					reasoning = strings.Repeat("r", 230<<10)
-				}
-				writeReadingCalls(w, count, block, reasoning)
+				writeReadingCalls(w, count, block)
 			}))
 			defer upstream.Close()
 			configureDocumentAPI(t, s, upstream.URL)
-			ctx := t.Context()
-			if mode == "time" {
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithTimeout(ctx, 500*time.Millisecond)
-				defer cancel()
-			}
-			r := httptest.NewRequest("POST", "http://127.0.0.1/api/documents/doc/chat", strings.NewReader(`{"provider":"api","prompt":"Read the nonce","context":""}`)).WithContext(ctx)
+			r := httptest.NewRequestWithContext(t.Context(), "POST", "http://127.0.0.1/api/documents/doc/chat", strings.NewReader(`{"provider":"api","prompt":"Read the nonce","context":""}`))
 			r.Header.Set("Authorization", "Bearer test-secret")
 			w := httptest.NewRecorder()
 			s.Handler().ServeHTTP(w, r)
@@ -91,7 +77,9 @@ func TestDocumentReadingBudgetSavesBoundedAnswer(t *testing.T) {
 				t.Fatalf("final calls=%d", finalCalls)
 			}
 			var answers int
-			s.Store.DB.QueryRow("SELECT count(*) FROM messages WHERE json_extract(body,'$.role')='assistant'").Scan(&answers)
+			if err := s.Store.DB.QueryRow("SELECT count(*) FROM messages WHERE json_extract(body,'$.role')='assistant'").Scan(&answers); err != nil {
+				t.Fatal(err)
+			}
 			if mode == "final-failure" {
 				if answers != 0 || strings.Contains(w.Body.String(), "event: done") || strings.Contains(w.Body.String(), "阅读范围") {
 					t.Fatal("failed final generation saved or emitted a bounded answer")
@@ -102,8 +90,12 @@ func TestDocumentReadingBudgetSavesBoundedAnswer(t *testing.T) {
 				t.Fatalf("budget did not finish with evidence: %s", w.Body.String())
 			}
 			var saved, run string
-			s.Store.DB.QueryRow("SELECT json_extract(body,'$.content') FROM messages WHERE json_extract(body,'$.role')='assistant'").Scan(&saved)
-			s.Store.DB.QueryRow("SELECT body FROM chat_agent_runs WHERE json_extract(body,'$.status')='complete'").Scan(&run)
+			if err := s.Store.DB.QueryRow("SELECT json_extract(body,'$.content') FROM messages WHERE json_extract(body,'$.role')='assistant'").Scan(&saved); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Store.DB.QueryRow("SELECT body FROM chat_agent_runs WHERE json_extract(body,'$.status')='complete'").Scan(&run); err != nil {
+				t.Fatal(err)
+			}
 			if !strings.Contains(saved, "COBALT-19") || !strings.Contains(run, "stopReason") {
 				t.Fatal("bounded answer or reading provenance not persisted")
 			}
@@ -115,14 +107,6 @@ func TestDocumentReadingBudgetSavesBoundedAnswer(t *testing.T) {
 			case "calls":
 				if readingCalls != documentToolCalls/4+1 {
 					t.Fatal(readingCalls)
-				}
-			case "context":
-				if readingCalls != 1 {
-					t.Fatal(readingCalls)
-				}
-			case "time":
-				if ctx.Err() != nil || readingCalls != 2 {
-					t.Fatal("reading consumed final reserve", ctx.Err(), readingCalls)
 				}
 			}
 		})
@@ -166,7 +150,7 @@ func TestPartialCorpusDisclosesGapsWithoutBudgetStop(t *testing.T) {
 		}
 		calls++
 		if calls == 1 {
-			writeReadingCalls(w, 1, a.corpus.Passages[1].ID, "")
+			writeReadingCalls(w, 1, a.corpus.Passages[1].ID)
 		} else {
 			writeConversationReply(w, "依据原文回答 [S2]", "")
 		}

@@ -9,10 +9,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
-it("uses the desktop bridge when browser clipboard permission is denied", async () => {
-  const writeText = vi
-    .fn()
-    .mockRejectedValue(new Error("Write permission denied"));
+it("prefers the desktop bridge without requesting browser clipboard access", async () => {
+  const writeText = vi.fn();
   const writeClipboardText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal("navigator", { clipboard: { writeText } });
   vi.stubGlobal("window", { neoreadDesktop: { writeClipboardText } });

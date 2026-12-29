@@ -31,6 +31,7 @@ func TestExplicitInvalidDocumentTargetNeverUsesFocus(t *testing.T) {
 func TestUnifiedChatFocusChangesAndSharedArtifacts(t *testing.T) {
 	piTestRuntime(t)
 	s, _ := prepareConversationFixture(t)
+	t.Cleanup(s.Close)
 	const sample = "the-art-of-reading.epub"
 	other, _, err := s.importFile(t.Context(), agentSample(t, s.Store.Root, sample), sample, "books", false)
 	if err != nil {
@@ -69,12 +70,13 @@ func TestUnifiedChatFocusChangesAndSharedArtifacts(t *testing.T) {
 		call := calls.Add(1)
 		// Verify the final provider payload, including the turn that clears focus.
 		system, _ := body.Messages[0].Content.(string)
-		if body.Messages[0].Role != "system" || !strings.Contains(system, chatInstructions) || strings.Count(all, chatInstructions) != 1 {
+		identity, _, _ := strings.Cut(chatInstructions, "\n")
+		if body.Messages[0].Role != "system" || !strings.Contains(system, chatInstructions) || strings.Count(all, identity) != 1 {
 			t.Errorf("turn %d: assistant rules missing or duplicated in the message history", call)
 		}
 		unfocused := call == 4 || call == 5 || call == 10 || call == 11
 		if strings.Contains(system, "本轮没有聚焦文档") != unfocused || strings.Contains(system, "本轮当前文档 ID：") == unfocused ||
-			strings.Contains(system, documentReadingRules) == unfocused || !strings.Contains(system, "present_artifact") {
+			strings.Contains(system, "[S1]") == unfocused || !strings.Contains(system, "present_artifact") || !strings.Contains(system, "read_passage") {
 			t.Errorf("turn %d: focus displaced common tools or leaked reading instructions", call)
 		}
 		switch call {

@@ -18,6 +18,47 @@ function block(
     bounds: { x, y, width, height },
   };
 }
+it.each([0.1155, 0.6834])(
+  "pairs a same-row number at x=%s on either side",
+  (x) => {
+    const result = formulaNumbers([
+      {
+        ...block("n", "formula_number", x, 0.1805, 0.0363, 0.0149),
+        text: "(1.2)",
+      },
+      block("f", "display_formula", 0.2965, 0.1783, 0.2421, 0.0223),
+    ]);
+    expect(result.byFormula.get("f")).toBe("(1.2)");
+    expect(result.pairedIds.has("n")).toBe(true);
+  },
+);
+it.each([true, false])(
+  "keeps the left column's number when the right column is numbered: %s",
+  (numbered) => {
+    const blocks = [
+      block("left", "display_formula", 0.18, 0.1, 0.12),
+      { ...block("ln", "formula_number", 0.45, 0.1, 0.02), text: "(7)" },
+      block("right", "display_formula", 0.54, 0.1, 0.24),
+    ];
+    if (numbered)
+      blocks.push({
+        ...block("rn", "formula_number", 0.87, 0.1, 0.02),
+        text: "(12)",
+      });
+    const { byFormula, pairedIds } = formulaNumbers(blocks);
+    expect(byFormula.get("left")).toBe("(7)");
+    expect(byFormula.get("right")).toBe(numbered ? "(12)" : undefined);
+    expect([...pairedIds]).toEqual(numbered ? ["ln", "rn"] : ["ln"]);
+  },
+);
+it("reserves a later right-hand number before trying an earlier left-hand number", () => {
+  const { pairedIds } = formulaNumbers([
+    block("ln", "formula_number", 0.45, 0.1, 0.02),
+    block("right", "display_formula", 0.54, 0.1, 0.24),
+    block("rn", "formula_number", 0.87, 0.1, 0.02),
+  ]);
+  expect([...pairedIds]).toEqual(["rn"]);
+});
 it("pairs numbers with the adjacent formula in the same column", () => {
   const result = formulaNumbers([
     block("left", "display_formula", 0.2, 0.72),

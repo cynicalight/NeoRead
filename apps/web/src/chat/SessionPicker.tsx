@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Archive, Check, ChevronDown, LoaderCircle, MoreHorizontal, Pin, Plus } from "lucide-react";
+import { Check, ChevronDown, LoaderCircle, MoreHorizontal, Pin, Plus } from "lucide-react";
 import { api, type ChatWorkspace } from "@neoread/api";
 import type { DocumentChatSession } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
@@ -82,7 +82,6 @@ export function SessionPicker({
   const [workspaces, setWorkspaces] = useState<ChatWorkspace[]>([]);
   const visible = useMemo(() => open
     ? [...sessions].sort((a, b) =>
-        Number(!!a.archived) - Number(!!b.archived) ||
         Number(!!b.pinned) - Number(!!a.pinned) ||
         b.updatedAt.localeCompare(a.updatedAt),
       )
@@ -129,7 +128,7 @@ export function SessionPicker({
     setDeleting(undefined);
     await refresh();
     if (session.id === current?.id)
-      onChange(sessions.find((s) => s.id !== session.id && !s.archived)?.id ?? "");
+      onChange(sessions.find((s) => s.id !== session.id)?.id ?? "");
   });
   const actions: WorkbenchSessionActions = {
     onRename: (session) => {
@@ -150,7 +149,6 @@ export function SessionPicker({
       onChange(fork.id);
     }),
     onPin: (session) => update(session, { pinned: !session.pinned }),
-    onArchive: (session) => update(session, { archived: !session.archived }),
     onMove: (session, workspaceId) => update(session, { workspaceId }),
     onDelete: (session) => {
       setOpen(false);
@@ -230,7 +228,6 @@ export function SessionPicker({
                     }}
                   >
                     <span className="min-w-0 flex-1 truncate text-left">{session.title}</span>
-                    {session.archived && <Archive aria-label={t("已归档")} />}
                     {session.pinned && <Pin aria-label={t("已置顶")} />}
                     {busy(session) ? (
                       <LoaderCircle

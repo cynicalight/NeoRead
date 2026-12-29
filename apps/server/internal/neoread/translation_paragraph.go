@@ -37,7 +37,8 @@ func isPDFContinuationSkippable(from, b PDFBlock) bool {
 	}
 	switch b.Label {
 	case "text":
-		return false
+		// Empty regions left by figure extraction contain no intervening prose.
+		return strings.TrimSpace(b.Text) == ""
 	case "paragraph_title", "doc_title":
 		// Real section headings break a paragraph; short running headers or
 		// mislabeled diagram labels (e.g. "Article", "ChatGPT") do not.
@@ -50,78 +51,106 @@ func isPDFContinuationSkippable(from, b PDFBlock) bool {
 	}
 }
 
+// Float text has its own translation even when prose continues around it.
+func pdfFloatRole(b PDFBlock) string {
+	switch b.Label {
+	case "figure_title", "table_title", "footnote", "vision_footnote":
+		return b.Label
+	case "text":
+		// Some first-page author addresses are classified as body text.
+		if b.Page == 1 && strings.Contains(b.Text, "@") && strings.HasPrefix(b.Text, "Author") && strings.Contains(b.Text, "address") {
+			return "address"
+		}
+	}
+	return ""
+}
+
 func (order pdfOrder) followedBy(id string) bool {
+	next := order.continuationIndex(id)
+	if next < 0 {
+		return false
+	}
+	role := pdfFloatRole(order[0])
+	return role == pdfFloatRole(order[next]) && (role == "" || next == 1 && order[0].Page == order[next].Page)
+}
+
+// Saved groups must still follow the physical source, even if a newer
+// translation policy would put their captions in separate groups.
+func (order pdfOrder) continuationIndex(id string) int {
 	if len(order) < 2 || order[0].OCR || isImageAsset(order[0]) || isPDFPageDecoration(order[0]) {
-		return false
+		return -1
 	}
-	for _, b := range order[1:] {
+	for i, b := range order[1:] {
 		if b.Page > order[0].Page+2 {
-			return false
+			return -1
 		}
-		if b.ID == id {
-			return !b.OCR && !isImageAsset(b) && !isPDFPageDecoration(b) && b.Page >= order[0].Page
-		}
-		if isPDFContinuationSkippable(order[0], b) {
+		if b.ID != id {
 			continue
 		}
-		// Allow skipping intervening blocks on the same page (e.g. formula/diagram
-		// fragments between two halves of a sentence), but never skip unrelated
-		// body paragraphs across pages.
-		if b.Page == order[0].Page {
-			continue
+		if b.OCR || isImageAsset(b) || isPDFPageDecoration(b) || b.Page < order[0].Page {
+			return -1
 		}
-		return false
+		for _, gap := range order[1 : i+1] {
+			if gap.Page == order[0].Page || isPDFContinuationSkippable(order[0], gap) {
+				continue
+			}
+			// A narrow margin note alongside the same wide body column on
+			// both pages is not intervening prose. Equal columns still block.
+			a, side, next := order[0].Bounds, gap.Bounds, b.Bounds
+			if gap.Page != b.Page || gap.Label != "text" || side.Width <= 0 ||
+				side.Width*2 >= min(a.Width, next.Width) ||
+				max(side.Y, next.Y) >= min(side.Y+side.Height, next.Y+next.Height) ||
+				!(side.X+side.Width <= min(a.X, next.X) || side.X >= max(a.X+a.Width, next.X+next.Width)) {
+				return -1
+			}
+		}
+		return i + 1
 	}
-	return false
+	return -1
 }
 
 func (b translationBatch) multiBlockPDF() bool {
 	return len(b.Paragraphs) > 1 && b.Paragraphs[0].order != nil
 }
 
-const pdfParagraphPrompt = `只翻译 batch.paragraphs。按原文语义判断相邻正文块是否属于同一自然段，跨栏、跨页也可接续。标题、图题、列表项和语义独立的段落必须分开。batch 之外的标题、作者、上下文和 frontMatter 只供参考。
-只输出 JSONL，每个自然段一行，blockId 是首块 ID。每块恰好归入一行。若多个自然段共享同一物理块，须在同一行输出这些段，后续自然段首句加 "paragraphStart":true。按原句分割 sentences，跨界续句必须一次译成完整的一句，不分块翻译。例：
-{"blockId":"A","sentences":[{"source":"We study users’ epistemic activity.","target":"我们研究用户的认知活动。","parts":[{"blockId":"A","text":"We study users’"},{"blockId":"B","text":"epistemic activity."}]},{"source":"Next.","target":"下一项。","parts":[{"blockId":"B","text":"Next."}]}]}
-每个自然段必须按原文句子拆分，不能把整段放进一个元素。不沿用已输出行的格式。独立公式由其他任务处理，不要输出 $$ 公式块。相邻公式间保留空格，按 JSON 转义，例如 \ll 写作 \\ll，\$ 写作 \\$。
-parts 按序逐字复制本句涉及的每块原始片段（有 extracted 时从 extracted 复制，否则从 source 复制），完整无遗漏、无重复。source 写完整原句，保留原文、单位、数字和引文，可修复跨块断词。source 和 target 中的行内公式使用完全相同的 $...$ KaTeX，保留上下标，[[cite:…]] 在两侧对应位置原样各写一次。普通美元符写成 \$。保留术语、代码和图题，不补充解释。按 JSON 转义反斜杠、引号和换行，不输出围栏或示例。
+const pdfFloatPrompt = `只翻译 batch.paragraphs 中的图题、表题、脚注和地址。每个块都是必须翻译的独立内容，按输入顺序每个 blockId 单独输出一行 JSONL，禁止合并或遗漏。单字母、编号、引文和无需翻译的内容也要原样输出。保留所有数值、单位和术语。上下文仅供参考，不得翻译。
+每行 blockIds 只含该块的一个 ID，sentences 逐句列出完整原文与译文。不输出说明或围栏。示例：
+{"blockIds":["A"],"sentences":[{"source":"Fig. 1. Results.","target":"图 1. 结果。"}]}
 `
 
-func (d *translationJSONL) pdfLine(raw string, source translationParagraph) error {
+const pdfParagraphPrompt = `只翻译 batch.paragraphs。按原文语义判断相邻正文块是否属于同一自然段，跨栏、跨页也可接续。标题、图题、列表项和语义独立的段落必须分开。batch 之外的标题、作者、上下文和 frontMatter 只供参考。遇到批次边界的半句，仅翻译本批包含的部分，不从 contextBefore 或 contextAfter 补写。独立公式前后的条件和限定语必须完整保留。
+带 role 的图表题、脚注和作者地址单独翻译，不得混入正文。正文可跳过它们接续；同类图题只有在同一个图题被拆开时才合并。
+只输出 JSONL，每个自然段一行。blockIds 按阅读顺序列出本段涉及的原文块 ID，每块恰好归入一行。一个物理块含多个自然段时仍在同一行输出，后续自然段首句加 "paragraphStart":true。按原句分割 sentences，每句只输出一次 source 和 target，跨块续句合为完整一句。例：
+{"blockIds":["A","B"],"sentences":[{"source":"We study users’ epistemic activity.","target":"我们研究用户的认知活动。"},{"source":"Next.","target":"下一项。"}]}
+每个自然段必须按原文句子拆分，不能把整段放进一个元素。不沿用已输出行的格式。保留所有正文、术语、代码、图题、数字和引文，不补充解释。独立公式由其他任务处理，不要输出 $$ 公式块。相邻公式间保留空格，按 JSON 转义，例如 \ll 写作 \\ll，\$ 写作 \\$。不输出围栏或示例。
+`
+
+func (d *translationJSONL) pdfLine(raw string, source translationParagraph, ids []string) error {
 	var row struct {
 		Sentences []TranslationSentence `json:"sentences"`
 	}
-	pending := d.partial
-	d.partial = nil
-	err := json.Unmarshal([]byte(raw), &row)
-	if err != nil || len(row.Sentences) == 0 {
+	if err := json.Unmarshal([]byte(raw), &row); err != nil || len(row.Sentences) == 0 {
 		d.invalid[source.BlockID] = "模型未返回有效的句子列表，请重试此段"
 		return nil
 	}
-	if pending == nil || pending.input[pending.at].BlockID != source.BlockID {
-		// A gap must not prevent later independent paragraphs from succeeding.
-		if d.ordered != nil {
-			pending = &pdfParagraphDecoder{input: d.ordered[source.position:]}
-		} else {
-			pending = &pdfParagraphDecoder{input: []translationParagraph{source}}
+	members := []translationParagraph{source}
+	for _, key := range ids[1:] {
+		p, ok := d.expected[key]
+		prev := members[len(members)-1]
+		if !ok || d.completed[key] || p.position <= prev.position || !prev.order.followedBy(key) {
+			check := pdfValidation{Line: d.lines, Block: source.BlockID, Code: "block_order", Message: "原文块编号或顺序错误"}
+			if d.checks == nil {
+				d.checks = make(map[string]pdfValidation)
+			}
+			d.checks[source.BlockID] = check
+			d.invalid[source.BlockID] = check.description()
+			return nil
 		}
-	} else {
-		row.Sentences[0].ParagraphStart = true
+		members = append(members, p)
 	}
-	records := pending.decode(row.Sentences)
+	records := decodePDFParagraph(members, row.Sentences)
 	if len(records) == 0 {
-		if pending.offset != 0 {
-			d.partial = pending
-		}
-		check := pending.check
-		check.Line = d.lines
-		if d.checks == nil {
-			d.checks = make(map[string]pdfValidation)
-		}
-		d.checks[source.BlockID] = check
-		d.invalid[source.BlockID] = check.description()
-		return nil
-	}
-	if slices.ContainsFunc(records, func(r TranslationBlock) bool { return d.completed[r.BlockID] }) {
+		d.invalid[source.BlockID] = "模型未返回有效译文，请重试此段"
 		return nil
 	}
 	for _, record := range records {
@@ -344,214 +373,159 @@ func pdfSpanEnd(source string, end int, swallowTail bool) string {
 // (e.g. [36], [KS14], [DFHPRR15a; RRST16]), excluding internal [[cite:blockId:n]] markers.
 var plainPDFCitation = regexp.MustCompile(`\[\[cite:([^:\]\n]+)\]\]`)
 
-func (v *pdfValidation) pdfSentenceValid(s *TranslationSentence, anchor string) bool {
-	if strings.TrimSpace(s.Source) == "" && strings.TrimSpace(anchor) != "" {
-		s.Source = anchor
+// Only alignment uses extracted citation numbers. Keep the sentence markers
+// intact for paired source and target restoration after decoding.
+func (p translationParagraph) citationNumbers(text string) string {
+	if len(p.citations) != 0 && strings.Contains(text, "[[cite:") {
+		for _, ref := range p.citations {
+			text = strings.ReplaceAll(text, ref.marker, ref.number)
+		}
 	}
-	if strings.TrimSpace(s.Target) == "" || strings.TrimSpace(s.Source) == "" {
-		return v.reject("empty_sentence", "原文或译文为空")
-	}
-	return true
+	return text
 }
 
-// fallbackPDFSpan allocates a contiguous slice of trimmed when exact/LCS
-// matching cannot align a heavily repaired formula or OCR fragment.
-func fallbackPDFSpan(trimmed, partText string, restParts []string) string {
-	if trimmed == "" || len(restParts) == 0 {
-		return trimmed
+// A single backslash in a model's JSON can decode as a control character
+// instead of a TeX command. Leave prose and ordinary line breaks untouched.
+// TeX subscripts can immediately follow a command. Go treats '_' as a word character.
+var mathControl = regexp.MustCompile(`(?:\x08(?:eta|ar|oldsymbol|egin)|\frac|\n(?:abla|eq|u|otin)|\r(?:ight|ho|angle)|\t(?:au|ext|heta|imes|op|ilde|an))(?:\b|_)`)
+
+func restorePDFMath(text string) string {
+	if !strings.ContainsAny(text, "\b\f\n\r\t") {
+		return text
 	}
-	total := utf8.RuneCountInString(partText)
-	for _, r := range restParts {
-		total += utf8.RuneCountInString(r)
-	}
-	runes := utf8.RuneCountInString(trimmed)
-	if runes <= len(restParts) {
-		_, size := utf8.DecodeRuneInString(trimmed)
-		return trimmed[:size]
-	}
-	want := max(1, runes*max(1, utf8.RuneCountInString(partText))/max(1, total))
-	if want > runes-len(restParts) {
-		want = runes - len(restParts)
-	}
-	end := 0
-	for range want {
-		_, size := utf8.DecodeRuneInString(trimmed[end:])
-		end += size
-	}
-	for end < len(trimmed) && insidePDFWord(trimmed, end) {
-		_, size := utf8.DecodeRuneInString(trimmed[end:])
-		if utf8.RuneCountInString(trimmed[end+size:]) < len(restParts) {
+	var out strings.Builder
+	for {
+		start := strings.IndexByte(text, '$')
+		if start < 0 {
 			break
 		}
-		end += size
+		end := strings.IndexByte(text[start+1:], '$')
+		if end < 0 {
+			break
+		}
+		end += start + 1
+		out.WriteString(text[:start+1])
+		out.WriteString(mathControl.ReplaceAllStringFunc(text[start+1:end], func(command string) string {
+			return `\` + string("bfnrt"[strings.IndexByte("\b\f\n\r\t", command[0])]) + command[1:]
+		}))
+		out.WriteByte('$')
+		text = text[end+1:]
 	}
-	return trimmed[:end]
+	if out.Len() == 0 {
+		return text
+	}
+	out.WriteString(text)
+	return out.String()
 }
 
-// One physical block may span several consecutive output lines. Retain only
-// the open group, with a byte cursor for matching and UTF-16 offsets for marks.
-type pdfParagraphDecoder struct {
-	check             pdfValidation
-	input             []translationParagraph
-	at, offset, units int
-	evidence          translationParagraph
-	members           []string
-	memberParagraphs  []translationParagraph
-	sentences         []TranslationSentence
-}
-
-func (d *pdfParagraphDecoder) decode(sentences []TranslationSentence) []TranslationBlock {
-	input := d.input
-	at, offset, units := d.at, d.offset, d.units
-	d.offset = 0 // Only a valid prefix can be continued by the next line.
-	evidence := &d.evidence
-	members := d.members
-	memberParagraphs := d.memberParagraphs
-	if len(sentences) == 0 || at >= len(input) {
-		d.check.reject("invalid_output", "模型返回的段落为空或超出范围")
-		return nil
+// Ownership has already been checked. Model text can affect highlighting,
+// never the decision to save a nonempty translation.
+func decodePDFParagraph(members []translationParagraph, sentences []TranslationSentence) []TranslationBlock {
+	var evidence translationParagraph
+	var original strings.Builder
+	var group *pdfParagraphGroup
+	if len(members) > 1 {
+		group = &pdfParagraphGroup{Generation: id(), Members: make([]string, len(members))}
 	}
-	lineBlock := input[at].BlockID
-	for i := range sentences {
-		s := &sentences[i]
-		d.check = pdfValidation{Sentence: len(d.sentences) + i + 1}
-		// A one-block sentence's exact source is itself an unambiguous part.
-		if len(s.Parts) == 0 {
-			s.Parts = []pdfSentencePart{{BlockID: lineBlock, Text: s.Source}}
+	rows := make([]TranslationBlock, len(members))
+	for i, p := range members {
+		if i > 0 {
+			original.WriteByte(' ')
 		}
-		// A model can split a hyphenated word or a reference within one block.
-		// Match the joined fragment once so it cannot advance the cursor twice.
-		var anchor string
-		parts := s.Parts[:0]
-		for k := 0; k < len(s.Parts); {
-			j, part := len(parts), s.Parts[k]
-			k++
-			d.check.Part, d.check.Offset = j+1, units
-			if at >= len(input) {
-				d.check.reject("extra_output", "包含超出段落范围的片段")
-				return nil
-			}
-			p := input[at]
-			if offset == 0 && p.BlockID != part.BlockID && len(memberParagraphs) > 0 {
-				// Allow skipping intervening floats (figure captions, mislabeled running headers)
-				// so those blocks remain intact for their own JSONL lines.
-				for next := at + 1; next < len(input); next++ {
-					if input[next].BlockID == part.BlockID {
-						if memberParagraphs[len(memberParagraphs)-1].order.followedBy(part.BlockID) {
-							at = next
-							p = input[at]
-						}
-						break
-					}
-				}
-			}
-			d.check.Block = p.BlockID
-			if p.BlockID != part.BlockID {
-				d.check.reject("block_order", "原文块编号或顺序错误")
-				return nil
-			}
-			if offset == 0 {
-				if len(memberParagraphs) > 0 && !memberParagraphs[len(memberParagraphs)-1].order.followedBy(p.BlockID) {
-					d.check.reject("invalid_merge", "跨越了不能合并的原文块")
-					return nil
-				}
-				members = append(members, p.BlockID)
-				memberParagraphs = append(memberParagraphs, p)
-				evidence.citations = append(evidence.citations, p.citations...)
-				if p.Prompt != "" {
-					evidence.Prompt += p.Prompt + " "
-				} else {
-					evidence.Prompt += p.Source + " "
-				}
-			}
-			rest := p.Source[offset:]
-			trimmed := strings.TrimLeftFunc(rest, unicode.IsSpace)
-			units += utf16Length(rest[:len(rest)-len(trimmed)])
-			d.check.Offset = units
-			if k < len(s.Parts) && s.Parts[k].BlockID == part.BlockID {
-				var joined strings.Builder
-				joined.WriteString(part.Text)
-				for k < len(s.Parts) && s.Parts[k].BlockID == part.BlockID {
-					joined.WriteByte(' ')
-					joined.WriteString(s.Parts[k].Text)
-					k++
-				}
-				part.Text = joined.String()
-			}
-			// Collect any remaining parts in this line that still belong to p.BlockID
-			// so trailing non-alphanumeric symbols (e.g. a trailing "□" checkbox that
-			// the model emitted as its own sentence) are not swallowed early.
-			var restParts []string
-			for _, next := range sentences[i+1:] {
-				nextParts := next.Parts
-				if len(nextParts) == 0 {
-					nextParts = []pdfSentencePart{{BlockID: lineBlock, Text: next.Source}}
-				}
-				for _, np := range nextParts {
-					if np.BlockID == p.BlockID {
-						restParts = append(restParts, np.Text)
-					}
-				}
-			}
-			text, ok := d.check.matchPDFTextTail(trimmed, part.Text, false, len(restParts) == 0)
-			if !ok {
-				text = fallbackPDFSpan(trimmed, part.Text, restParts)
-				d.check.Code, d.check.Message = "", ""
-			}
-			end := units + utf16Length(text)
-			parts = append(parts, pdfSentencePart{BlockID: p.BlockID, Text: text, SourceHash: p.SourceHash, Page: p.Page, Start: units, End: end})
-			if j > 0 {
-				anchor += " "
-			}
-			anchor += text
-			units = end
-			offset = len(p.Source) - len(trimmed) + len(text)
-			if offset == len(p.Source) {
-				at++
-				offset, units = 0, 0
-			}
+		original.WriteString(p.Source)
+		evidence.citations = append(evidence.citations, p.citations...)
+		if group != nil {
+			group.Members[i] = p.BlockID
 		}
-		s.Parts = parts
-		s.Anchor = anchor
-		if !strings.Contains(anchor, "[[cite:") && (strings.Contains(s.Source, "[[cite:") || strings.Contains(s.Target, "[[cite:")) {
+		rows[i] = TranslationBlock{BlockID: p.BlockID, SourceHash: p.SourceHash, Status: "complete", Group: group, Sentences: []TranslationSentence{}}
+	}
+	literalCitation := strings.Contains(original.String(), "[[cite:")
+	valid := sentences[:0]
+	for _, s := range sentences {
+		if strings.TrimSpace(s.Target) == "" {
+			continue
+		}
+		s.Parts = nil
+		s.Anchor = ""
+		s.Source = restorePDFMath(s.Source)
+		s.Target = restorePDFMath(s.Target)
+		if !literalCitation && (strings.Contains(s.Source, "[[cite:") || strings.Contains(s.Target, "[[cite:")) {
 			s.Source = plainPDFCitation.ReplaceAllString(s.Source, `[$1]`)
 			s.Target = plainPDFCitation.ReplaceAllString(s.Target, `[$1]`)
 		}
-		if !d.check.pdfSentenceValid(s, anchor) {
-			return nil
-		}
+		valid = append(valid, s)
 	}
-	if len(d.sentences) > 0 {
-		sentences = append(d.sentences, sentences...)
-	}
-	if offset != 0 {
-		d.at, d.offset, d.units = at, offset, units
-		d.members, d.memberParagraphs, d.sentences = members, memberParagraphs, sentences
-		d.check.Uncovered, d.check.Offset = true, units
-		d.check.reject("incomplete_coverage", "之后仍有未翻译的原文")
+	if len(valid) == 0 {
 		return nil
 	}
-	if len(memberParagraphs) == 0 {
-		d.check = pdfValidation{Block: lineBlock}
-		d.check.reject("invalid_output", "模型返回的段落为空或超出范围")
-		return nil
-	}
-	if !evidence.restoreCitations(sentences) {
-		evidence.restoreCitationsBestEffort(sentences)
-	}
-	for i, s := range sentences {
-		if s.Source == s.Anchor {
-			sentences[i].Anchor = ""
+	aligned := len(valid) == len(sentences) && alignPDFSentences(members, original.String(), evidence, valid)
+	evidence.restoreCitationsBestEffort(valid)
+	if aligned {
+		for i := range valid {
+			if valid[i].Source == valid[i].Anchor {
+				valid[i].Anchor = ""
+			}
 		}
+		rows[0].Sentences = valid
+	} else {
+		// One actual paragraph span, never proportional guesses at sentence cuts.
+		var target strings.Builder
+		for i, s := range valid {
+			if i > 0 {
+				if s.ParagraphStart {
+					target.WriteString("\n\n")
+				} else {
+					target.WriteByte(' ')
+				}
+			}
+			target.WriteString(s.Target)
+		}
+		paragraph := TranslationSentence{Source: original.String(), Target: target.String()}
+		for _, p := range members {
+			paragraph.Parts = append(paragraph.Parts, pdfSentencePart{BlockID: p.BlockID, Text: p.Source, SourceHash: p.SourceHash, Page: p.Page, End: utf16Length(p.Source)})
+		}
+		rows[0].Sentences = []TranslationSentence{paragraph}
 	}
-	var group *pdfParagraphGroup
-	if len(memberParagraphs) > 1 {
-		group = &pdfParagraphGroup{Generation: id(), Members: members}
-	}
-	rows := make([]TranslationBlock, len(memberParagraphs))
-	for i, p := range memberParagraphs {
-		rows[i] = TranslationBlock{BlockID: p.BlockID, SourceHash: p.SourceHash, Status: "complete", Group: group, Sentences: []TranslationSentence{}}
-	}
-	rows[0].Sentences = sentences
 	return rows
+}
+
+// Match the next prefix only. Split a verified span at the original block
+// boundaries, retaining block-local UTF-16 offsets for the PDF text layer.
+func alignPDFSentences(members []translationParagraph, original string, evidence translationParagraph, sentences []TranslationSentence) bool {
+	var check pdfValidation
+	at, base, offset, units := 0, 0, 0, 0
+	for i := range sentences {
+		s := &sentences[i]
+		start := len(original) - len(strings.TrimLeftFunc(original[offset:], unicode.IsSpace))
+		if start == len(original) {
+			return false
+		}
+		last := i == len(sentences)-1
+		span, ok := check.matchPDFTextTail(original[start:], evidence.citationNumbers(s.Source), false, last)
+		if !ok || span == "" {
+			return false
+		}
+		end := start + len(span)
+		s.Anchor = span
+		for start < end {
+			p := members[at]
+			limit := base + len(p.Source)
+			if start >= limit {
+				at++
+				base = limit + 1
+				start = max(start, base)
+				offset = base
+				units = 0
+				continue
+			}
+			units += utf16Length(original[offset:start])
+			offset = min(limit, end)
+			text := original[start:offset]
+			next := units + utf16Length(text)
+			s.Parts = append(s.Parts, pdfSentencePart{BlockID: p.BlockID, Page: p.Page, SourceHash: p.SourceHash, Text: text, Start: units, End: next})
+			units = next
+			start = offset
+		}
+	}
+	return offset == len(original)
 }
