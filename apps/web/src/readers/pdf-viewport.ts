@@ -129,36 +129,43 @@ export class PDFViewport {
     const view = this.host.getBoundingClientRect();
     const x = view.left + this.host.clientLeft + this.host.clientWidth / 2;
     const y = view.top + this.host.clientTop + this.host.clientHeight / 2;
-    let page = this.host.ownerDocument
-      .elementFromPoint?.(x, y)
-      ?.closest<HTMLElement>(".page");
-    if (!page || !this.host.contains(page)) {
-      let distance = Infinity;
-      page = undefined;
-      for (
-        let n = Math.max(0, this.viewer.currentPageNumber - 3);
-        n <= this.viewer.currentPageNumber + 1;
-        n++
-      ) {
-        const node = this.viewer.getPageView(n)?.div;
-        if (!node) continue;
-        const rect = node.getBoundingClientRect();
-        const next =
-          Math.max(rect.left - x, x - rect.right, 0) +
-          Math.max(rect.top - y, y - rect.bottom, 0);
-        if (rect.width > 0 && rect.height > 0 && next < distance) {
-          page = node;
-          distance = next;
-        }
+    let page: HTMLElement | undefined;
+    let pageRect: DOMRect | undefined;
+    let distance = Infinity;
+    for (
+      let n = Math.max(0, this.viewer.currentPageNumber - 3);
+      n <= this.viewer.currentPageNumber + 1;
+      n++
+    ) {
+      const node = this.viewer.getPageView(n)?.div;
+      if (!(node instanceof HTMLElement)) continue;
+      const rect = node.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      const next =
+        Math.max(rect.left - x, x - rect.right, 0) +
+        Math.max(rect.top - y, y - rect.bottom, 0);
+      if (next < distance) {
+        page = node;
+        pageRect = rect;
+        distance = next;
+        if (next === 0) break;
       }
     }
-    const rect = page?.getBoundingClientRect();
+    if (!page || distance > 0) {
+      const hit = this.host.ownerDocument
+        .elementFromPoint?.(x, y)
+        ?.closest<HTMLElement>(".page");
+      if (hit && this.host.contains(hit)) {
+        page = hit;
+        pageRect = hit.getBoundingClientRect();
+      }
+    }
     this.anchor =
-      page && rect?.width && rect.height
+      page && pageRect?.width && pageRect.height
         ? {
             page,
-            x: (x - rect.left) / rect.width,
-            y: (y - rect.top) / rect.height,
+            x: (x - pageRect.left) / pageRect.width,
+            y: (y - pageRect.top) / pageRect.height,
           }
         : undefined;
     this.scroll = { left: this.host.scrollLeft, top: this.host.scrollTop };

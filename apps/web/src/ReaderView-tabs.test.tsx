@@ -7,6 +7,7 @@ import { ReaderView } from "./ReaderView";
 const fixture = vi.hoisted(() => ({
   events: new Map<string, ReaderEvents>(),
   destroyed: [] as string[],
+  setTheme: vi.fn(),
 }));
 vi.mock("./readers/pdf", () => ({
   PDFReaderAdapter: class {
@@ -20,7 +21,9 @@ vi.mock("./readers/pdf", () => ({
       fixture.events.set(doc.id, this.events);
       this.events.location({ type: "pdf", page: 1 }, 0.1);
     }
-    async setTheme() {}
+    async setTheme(theme: typeof defaultTheme) {
+      fixture.setTheme(this.id, theme);
+    }
     async highlight() {}
     async getTOC() {
       return [];
@@ -33,7 +36,7 @@ vi.mock("./readers/pdf", () => ({
 let host: HTMLDivElement, root: Root;
 const location = vi.fn(),
   zoom = vi.fn();
-function readers(active: string, ids = ["a", "b"]) {
+function readers(active: string, ids = ["a", "b"], theme = defaultTheme) {
   return (
     <>
       {ids.map((id) => (
@@ -41,7 +44,7 @@ function readers(active: string, ids = ["a", "b"]) {
           key={id}
           document={{ id, type: "pdf" } as Document}
           active={active === id}
-          theme={defaultTheme}
+          theme={theme}
           annotations={[]}
           onReady={() => {}}
           events={{
@@ -101,4 +104,21 @@ it("does not let hidden reader events change progress or zoom, and reuses its en
   expect(zoom).toHaveBeenLastCalledWith(1.25, "layout", 0.5);
   expect(fixture.events.get("a")).toBe(previous);
   expect(fixture.destroyed).toEqual([]);
+});
+
+it("skips redundant setTheme on tab reactivation when theme is unchanged, but applies background theme changes", async () => {
+  await act(async () => root.render(readers("a", ["a"])));
+  await act(async () => {
+    await vi.waitFor(() => expect(fixture.events.size).toBe(1));
+  });
+  fixture.setTheme.mockClear();
+  await act(async () => root.render(readers("b", ["a"])));
+  await act(async () => root.render(readers("a", ["a"])));
+  expect(fixture.setTheme).not.toHaveBeenCalled();
+
+  const darkTheme = { ...defaultTheme, mode: "dark" as const };
+  await act(async () => root.render(readers("b", ["a"], darkTheme)));
+  expect(fixture.setTheme).not.toHaveBeenCalled();
+  await act(async () => root.render(readers("a", ["a"], darkTheme)));
+  expect(fixture.setTheme).toHaveBeenCalledWith("a", darkTheme);
 });

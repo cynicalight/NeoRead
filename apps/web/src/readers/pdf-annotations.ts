@@ -26,6 +26,7 @@ export class PDFAnnotationLayer {
   /** Noted image blocks; matched when annotations or blocks change, not per page render. */
   private figureBlocks = new Map<string, string[]>();
   private pressed?: { x: number; y: number };
+  private hoveredElements = new Set<HTMLElement>();
   private geometryStyles = new WeakMap<
     HTMLElement,
     { input: string; cssText: string }
@@ -327,9 +328,9 @@ export class PDFAnnotationLayer {
   }
   clear = () => {
     this.pressed = undefined;
-    this.host
-      .querySelectorAll(".neoread-highlight[data-hovered]")
-      .forEach((el) => el.removeAttribute("data-hovered"));
+    if (this.hoveredElements.size === 0) return;
+    for (const el of this.hoveredElements) el.removeAttribute("data-hovered");
+    this.hoveredElements.clear();
   };
   private find(event: MouseEvent) {
     const target = event.target instanceof Element ? event.target : null;
@@ -388,14 +389,27 @@ export class PDFAnnotationLayer {
       !event.buttons && !window.getSelection()?.toString().trim()
         ? this.find(event)
         : undefined;
-    this.host
-      .querySelectorAll<HTMLElement>(".neoread-highlight")
-      .forEach((el) =>
-        el.toggleAttribute(
-          "data-hovered",
-          !!hit?.ids.includes(el.dataset.annotationId!),
-        ),
-      );
+    const hitIds = hit ? new Set(hit.ids) : null;
+    for (const el of this.hoveredElements) {
+      const id = el.dataset.annotationId;
+      if (!el.isConnected || !id || !hitIds?.has(id)) {
+        el.removeAttribute("data-hovered");
+        this.hoveredElements.delete(el);
+      }
+    }
+    if (!hitIds?.size) return;
+    const page =
+      event.target instanceof Element
+        ? event.target.closest<HTMLElement>(".page[data-page-number]")
+        : null;
+    const scope = page && this.host.contains(page) ? page : this.host;
+    for (const el of scope.querySelectorAll<HTMLElement>(".neoread-highlight")) {
+      const id = el.dataset.annotationId;
+      if (id && hitIds.has(id)) {
+        el.setAttribute("data-hovered", "");
+        this.hoveredElements.add(el);
+      }
+    }
   };
   private press = (event: PointerEvent) => {
     this.clear();

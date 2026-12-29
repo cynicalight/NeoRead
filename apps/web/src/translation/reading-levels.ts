@@ -296,12 +296,22 @@ export function localExtract(sentences: string[]) {
 
 const compact = (s: string) => s.replace(/\s+/g, "");
 
+// A failed retry may leave the previous translation intact.
+export function hasReadableTranslation(
+  translation?: TranslationBlock,
+): translation is TranslationBlock {
+  return (
+    (translation?.status === "complete" || translation?.status === "failed") &&
+    translation.sentences.some((sentence) => sentence.target.trim())
+  );
+}
+
 /** Always match the extracted anchor, never a translation model's repaired source. */
 export function quoteTranslation(
   quote: string,
   translation?: TranslationBlock,
 ) {
-  if (translation?.status !== "complete") return;
+  if (!hasReadableTranslation(translation)) return;
   const wanted = compact(quote);
   let source = "",
     target = "";
@@ -361,7 +371,7 @@ export function paragraphInsight(
   };
   if (
     !ai &&
-    translation?.status === "complete" &&
+    hasReadableTranslation(translation) &&
     insight.evidence.some((q) => !translate(q))
   ) {
     const anchors = translation.sentences.map(sentenceAnchor);

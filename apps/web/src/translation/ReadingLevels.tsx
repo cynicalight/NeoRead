@@ -52,6 +52,7 @@ import { markdownSource, sourceText } from "./TranslationText";
 
 import { currentLanguage, t } from "../i18n";
 import {
+  hasReadableTranslation,
   paragraphInsight,
   withoutPreprintStamp,
   type Detail,
@@ -316,11 +317,7 @@ export function PaperLevelsView({
     }
   }, [jump, levels.change]);
   const translated = useMemo(
-    () =>
-      Array.from(translations.values()).some(
-        (tr) =>
-          tr.status === "complete" && tr.sentences.some((s) => s.target.trim()),
-      ),
+    () => Array.from(translations.values()).some(hasReadableTranslation),
     [translations],
   );
   const canSwitch = !nativeLanguage && (translated || levels.saved.size > 0);
@@ -493,9 +490,7 @@ export function PaperLevelsView({
           // A search hit expands the row, hiding the annotated excerpt.
           const rowJump = jump?.blockIds.has(id) ? jump : undefined;
           const hit = !rowJump && matches.has(id);
-          const translatedBlock =
-            tr?.status === "complete" &&
-            tr.sentences.some((s) => s.target.trim());
+          const translatedBlock = hasReadableTranslation(tr);
           const side =
             translatedBlock &&
             (hit ? matches.get(id) === "translation" : target)

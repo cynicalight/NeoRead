@@ -3936,6 +3936,30 @@ it("keeps folded marks on their own text and returns to the annotated layer from
   );
 });
 
+it("keeps physical level anchors when switching from a virtualized translation", async () => {
+  const later = Array.from({ length: 100 }, (_, i) => ({
+    id: `p2-b${i + 1}`,
+    page: 2,
+    label: "text",
+    text: `Paragraph ${i + 1}.`,
+    bounds: { x: 0.1, y: 0.2, width: 0.6, height: 0.2 },
+  }));
+  await renderFoldablePaper([], "reflow", 0, [], levelExample.source, later);
+  expect(
+    host.querySelector(".translation-document[data-virtualized]"),
+  ).toBeTruthy();
+  expect(host.querySelector(".pdf-virtual-spacer")).toBeTruthy();
+  await act(async () => fixture.setReadingMode!("levels"));
+  expect(
+    host.querySelector(".translation-document[data-virtualized]"),
+  ).toBeNull();
+  expect(
+    host.querySelectorAll(".level-paper > [data-reflow-block]"),
+  ).toHaveLength(102);
+  await act(async () => fixture.setReadingMode!("reflow"));
+  expect(host.querySelector(".pdf-virtual-spacer")).toBeTruthy();
+});
+
 function joinedPaper() {
   const later: PDFBlock = {
     id: "p2-b1",
@@ -3944,7 +3968,7 @@ function joinedPaper() {
     text: "Continuation text.",
     bounds: { x: 0.1, y: 0.2, width: 0.6, height: 0.2 },
   };
-  const owner = fixture.translations[0];
+  const owner = structuredClone(fixture.translations[0]);
   owner.group = { generation: "joined", members: [owner.blockId, later.id] };
   owner.sentences.push({
     source: later.text,
@@ -3960,14 +3984,20 @@ function joinedPaper() {
       },
     ],
   });
-  fixture.translations.push({
+  const continuation = {
     ...owner,
     blockId: later.id,
     sourceHash: "hash2",
     sentences: [],
-  });
-  return (hits: SearchResult[] = []) =>
-    renderFoldablePaper(hits, "levels", 0, [], levelExample.source, [later]);
+  };
+  return async (hits: SearchResult[] = []) => {
+    await renderFoldablePaper(hits, "levels", 0, [], levelExample.source, [
+      later,
+    ]);
+    await act(async () =>
+      fixture.push!({ event: "snapshot", data: [owner, continuation] }),
+    );
+  };
 }
 
 it.each(["全文", "展开此段"])(
@@ -3975,9 +4005,6 @@ it.each(["全文", "展开此段"])(
   async (detail) => {
     const render = joinedPaper();
     await render();
-    await act(async () =>
-      fixture.push!({ event: "snapshot", data: [...fixture.translations] }),
-    );
     if (detail === "展开此段") await click("要点");
     await click(detail);
     await click("对照原文");
@@ -4012,6 +4039,37 @@ it.each(["全文", "展开此段"])(
     );
     expect(adapter.hoverBlock).toHaveBeenLastCalledWith("p2-b1");
     expect(row.hasAttribute("data-compared")).toBe(true);
+
+    // Toggling comparison rewraps the translation. Restore its midpoint
+    // even though the physical continuation has a separate row below.
+    const later = pane.querySelector<HTMLElement>(
+      '[data-reflow-block="p2-b1"]',
+    )!;
+    later.getBoundingClientRect = () =>
+      new DOMRect(0, 1000 - pane.scrollTop, 600, 100);
+    sentence.getBoundingClientRect = () =>
+      new DOMRect(0, 600 - pane.scrollTop, 600, 320);
+    const toggle = async (action: string) => {
+      pane.scrollTop = 0;
+      await click(action);
+      await act(async () => {
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+      });
+    };
+    for (const action of ["关闭原文对照", "对照原文"]) {
+      await toggle(action);
+      expect(pane.scrollTop).toBe(460);
+      expect(fixture.ready!.getLocation()).toMatchObject({
+        page: 2,
+        reflowBlockId: "p2-b1",
+      });
+    }
+    expect(row.hasAttribute("data-compared")).toBe(true);
+    expect(adapter.hoverBlock).toHaveBeenLastCalledWith("p2-b1");
+    await click("切换到原文");
+    await toggle("关闭原文对照");
+    expect(pane.scrollTop).toBe(750);
   },
 );
 
@@ -4333,7 +4391,7 @@ const linkedPair = {
   reason: "实验条件限制结论的适用范围。",
 };
 it("opens a link on demand, swaps its focus and reveals the exact source excerpt", async () => {
-  fixture.translations.push({
+  const second: TranslationBlock = {
     blockId: "p1-b2",
     sourceHash: "hash2",
     status: "complete",
@@ -4341,7 +4399,7 @@ it("opens a link on demand, swaps its focus and reveals the exact source excerpt
       { source: "A second paragraph.", target: "第二段。" },
       { source: "Some other text.", target: "其他内容。" },
     ],
-  });
+  };
   vi.mocked(api.readingLevels).mockResolvedValueOnce(allInsights);
   vi.mocked(api.readingMap).mockResolvedValueOnce(linkedBranches);
   vi.mocked(api.readingLinks)
@@ -4349,7 +4407,10 @@ it("opens a link on demand, swaps its focus and reveals the exact source excerpt
     .mockResolvedValueOnce([linkedPair]);
   await renderFoldablePaper();
   await act(async () =>
-    fixture.push!({ event: "snapshot", data: [...fixture.translations] }),
+    fixture.push!({
+      event: "snapshot",
+      data: [...fixture.translations, second],
+    }),
   );
   await click("思维导图");
   expect(api.readingLinks).not.toHaveBeenCalled();
@@ -4994,6 +5055,34 @@ it("closes the map before measuring a repeated search hit", async () => {
   await act(focus);
   expect(measuredUnderMap).toContain(false);
   expect(measuredUnderMap).not.toContain(true);
+});
+
+it("keeps a retained translation readable and searchable after a failed retry", async () => {
+  await renderFoldablePaper();
+  const row = () => host.querySelector('[data-reflow-block="p1-b1"]')!;
+  const failed = {
+    ...fixture.translations[0],
+    status: "failed" as const,
+    error: "retry failed",
+  };
+  await act(async () => fixture.push!({ event: "snapshot", data: [failed] }));
+  await click("全文");
+  expect(row().textContent).toContain("第一句。");
+  expect(row().textContent).toContain("retry failed");
+  await click("切换到原文");
+  expect(row().textContent).toContain("First sentence.");
+  const hits = await fixture.ready!.search("第二句");
+  expect(hits[0]?.side).toBe("translation");
+  await renderFoldablePaper(hits);
+  await act(async () => fixture.ready!.focusLocation!(hits[0].location));
+  expect(row().textContent).toContain("第二句。");
+  await renderFoldablePaper();
+  await click("切换到译文");
+  await act(async () =>
+    fixture.push!({ event: "snapshot", data: [{ ...failed, sentences: [] }] }),
+  );
+  expect(row().textContent).toContain("First sentence.");
+  expect(host.querySelector('[aria-label="切换到原文"]')).toBeNull();
 });
 
 it("follows either bilingual search hit and allows manual language changes", async () => {

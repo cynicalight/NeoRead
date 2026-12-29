@@ -72,6 +72,9 @@ it("only pairs a quote with an exact extracted translation anchor", () => {
   expect(quoteTranslation("4 BLEU.", translation)).toBeUndefined();
   expect(
     quoteTranslation("28.4 BLEU.", { ...translation, status: "failed" }),
+  ).toBe("28.4 分。");
+  expect(
+    quoteTranslation("28.4 BLEU.", { ...translation, status: "running" }),
   ).toBeUndefined();
 });
 it("batches inside sections, skips assets and resumes only matching sources", () => {

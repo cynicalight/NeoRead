@@ -73,6 +73,23 @@ it("marks a touched formula whole and clears it with its highlight", () => {
   expect(formula.hasAttribute("data-formula-highlight")).toBe(false);
 });
 
+it("clears tracked marks without scanning the host DOM via querySelectorAll", () => {
+  const qsa = vi.spyOn(host, "querySelectorAll");
+  markFormulas(host, "selection", []);
+  clearFormulaMarks(host, "selection");
+  expect(qsa).not.toHaveBeenCalled();
+
+  const range = document.createRange();
+  range.setStart(textOf("maps "), 1);
+  range.setEnd(textOf("x"), 1);
+  markFormulas(host, "selection", [range]);
+  qsa.mockClear();
+  markFormulas(host, "selection", []);
+  clearFormulaMarks(host, "selection");
+  expect(qsa).not.toHaveBeenCalled();
+  expect(formula.hasAttribute("data-formula-highlight")).toBe(false);
+});
+
 it("leaves formulas outside the range unmarked", () => {
   markFormulas(host, "selection", [runRange(" to a sequence")]);
   expect(formula.hasAttribute("data-formula-highlight")).toBe(false);

@@ -4,6 +4,22 @@
 
 const attribute = "data-formula-highlight";
 
+// Track marked .katex elements per (root, highlight name) so clearing is
+// O(marked) instead of scanning the entire DOM with querySelectorAll.
+const trackedMarks = new WeakMap<ParentNode, Map<string, Set<HTMLElement>>>();
+
+function clearName(
+  root: ParentNode,
+  byName: Map<string, Set<HTMLElement>>,
+  name: string,
+) {
+  const formulas = byName.get(name);
+  if (!formulas) return;
+  for (const formula of formulas) setToken(formula, name, false);
+  byName.delete(name);
+  if (byName.size === 0) trackedMarks.delete(root);
+}
+
 /** The rendered formula containing `node`, if any. */
 export function formulaOf(node: Node | null): HTMLElement | null {
   const element =
@@ -81,24 +97,32 @@ function textRects(range: Range): DOMRect[] {
  * box; see `formulaHighlightRules`.
  */
 export function markFormulas(root: ParentNode, name: string, ranges: Range[]) {
-  for (const formula of root.querySelectorAll<HTMLElement>(
-    `.katex[${attribute}]`,
-  ))
-    setToken(formula, name, false);
-  for (const range of ranges)
-    for (const formula of rangeFormulas(range)) setToken(formula, name, true);
+  const existing = trackedMarks.get(root);
+  if (existing) clearName(root, existing, name);
+  if (!ranges.length) return;
+  let marked: Set<HTMLElement> | undefined;
+  for (const range of ranges) {
+    for (const formula of rangeFormulas(range)) {
+      setToken(formula, name, true);
+      if (!marked) marked = new Set();
+      marked.add(formula);
+    }
+  }
+  if (!marked) return;
+  let byName = trackedMarks.get(root);
+  if (!byName) {
+    byName = new Map();
+    trackedMarks.set(root, byName);
+  }
+  byName.set(name, marked);
 }
 
 /** Removes every highlight name starting with `prefix` from formulas. */
 export function clearFormulaMarks(root: ParentNode, prefix: string) {
-  for (const formula of root.querySelectorAll<HTMLElement>(
-    `.katex[${attribute}]`,
-  )) {
-    const tokens = formula.getAttribute(attribute)!.split(" ");
-    const kept = tokens.filter((t) => !t.startsWith(prefix));
-    if (kept.length === tokens.length) continue;
-    if (kept.length) formula.setAttribute(attribute, kept.join(" "));
-    else formula.removeAttribute(attribute);
+  const byName = trackedMarks.get(root);
+  if (!byName) return;
+  for (const name of [...byName.keys()]) {
+    if (name.startsWith(prefix)) clearName(root, byName, name);
   }
 }
 

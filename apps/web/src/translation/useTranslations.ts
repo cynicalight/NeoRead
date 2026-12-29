@@ -5,6 +5,113 @@ type Previews = ReadonlyMap<string, TranslationBlock["sentences"]>;
 const empty: Previews = new Map();
 const noTranslations: TranslationBlock[] = [];
 
+function sameSentencePart(
+  a: NonNullable<TranslationBlock["sentences"][number]["parts"]>[number],
+  b: NonNullable<TranslationBlock["sentences"][number]["parts"]>[number],
+) {
+  return (
+    a.blockId === b.blockId &&
+    a.sourceHash === b.sourceHash &&
+    a.page === b.page &&
+    a.text === b.text &&
+    a.start === b.start &&
+    a.end === b.end
+  );
+}
+
+function sameSentences(
+  a: TranslationBlock["sentences"],
+  b: TranslationBlock["sentences"],
+) {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const sa = a[i],
+      sb = b[i];
+    if (!sa || !sb) return false;
+    if (
+      sa.source !== sb.source ||
+      sa.target !== sb.target ||
+      sa.anchor !== sb.anchor ||
+      Boolean(sa.paragraphStart) !== Boolean(sb.paragraphStart)
+    )
+      return false;
+    const pa = sa.parts,
+      pb = sb.parts;
+    if (pa !== pb) {
+      if (!pa || !pb || pa.length !== pb.length) return false;
+      for (let j = 0; j < pa.length; j++) {
+        const partA = pa[j],
+          partB = pb[j];
+        if (!partA || !partB || !sameSentencePart(partA, partB)) return false;
+      }
+    }
+  }
+  return true;
+}
+
+function sameGroup(
+  a: TranslationBlock["group"],
+  b: TranslationBlock["group"],
+) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.generation !== b.generation || a.members.length !== b.members.length)
+    return false;
+  for (let i = 0; i < a.members.length; i++) {
+    if (a.members[i] !== b.members[i]) return false;
+  }
+  return true;
+}
+
+function sameTable(
+  a: TranslationBlock["table"],
+  b: TranslationBlock["table"],
+) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.source === b.source &&
+    a.status === b.status &&
+    a.markdown === b.markdown &&
+    a.error === b.error
+  );
+}
+
+function sameTranslationBlock(a: TranslationBlock, b: TranslationBlock) {
+  if (a === b) return true;
+  return (
+    a.blockId === b.blockId &&
+    a.sourceHash === b.sourceHash &&
+    a.status === b.status &&
+    a.error === b.error &&
+    a.formulaMarkdown === b.formulaMarkdown &&
+    sameTable(a.table, b.table) &&
+    sameGroup(a.group, b.group) &&
+    sameSentences(a.sentences, b.sentences)
+  );
+}
+
+function reconcileSnapshot(
+  previous: TranslationBlock[],
+  incoming: TranslationBlock[],
+): TranslationBlock[] {
+  if (!previous.length) return incoming;
+  const byId = new Map<string, TranslationBlock>();
+  for (const row of previous) byId.set(row.blockId, row);
+  let allSame = previous.length === incoming.length;
+  const next = incoming.map((row, index) => {
+    const old = byId.get(row.blockId);
+    if (old && sameTranslationBlock(old, row)) {
+      if (allSame && previous[index] !== old) allSame = false;
+      return old;
+    }
+    allSame = false;
+    return row;
+  });
+  return allSame ? previous : next;
+}
+
 /**
  * A new `layoutRevision` replaces the source, and block IDs may be reused for
  * other text, so its old translations are dropped before the new snapshot.
@@ -25,15 +132,25 @@ export function useTranslations(
     previews: empty,
   });
   useEffect(() => {
-    setView((current) => ({
-      source,
-      scope,
-      previews: empty,
-      translations:
+    setView((current) => {
+      const nextTranslations =
         current.source === source && scope !== ""
           ? current.translations
-          : noTranslations,
-    }));
+          : noTranslations;
+      if (
+        current.source === source &&
+        current.scope === scope &&
+        current.previews === empty &&
+        current.translations === nextTranslations
+      )
+        return current;
+      return {
+        source,
+        scope,
+        previews: empty,
+        translations: nextTranslations,
+      };
+    });
     setError("");
     if (!active || scope === "") return;
     const controller = new AbortController();
@@ -79,11 +196,25 @@ export function useTranslations(
             }
             if (event.event === "snapshot") {
               latest.clear();
-              setView({
-                source,
-                scope,
-                translations: event.data,
-                previews: empty,
+              setView((current) => {
+                const previous =
+                  current.source === source && current.scope === scope
+                    ? current.translations
+                    : noTranslations;
+                const translations = reconcileSnapshot(previous, event.data);
+                if (
+                  current.source === source &&
+                  current.scope === scope &&
+                  current.previews === empty &&
+                  translations === current.translations
+                )
+                  return current;
+                return {
+                  source,
+                  scope,
+                  translations,
+                  previews: empty,
+                };
               });
             } else {
               const { blockId, sourceHash, sequence } = event.data;
