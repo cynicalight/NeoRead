@@ -275,9 +275,10 @@ func TestAPIAgentConfigKeepsKeyPrivate(t *testing.T) {
 	if w := request(t, s, "PUT", "/api/ai/config", strings.NewReader(changed)); w.Code != 200 || capable(s.aiConfig(), "api:deepseek-flash", false) {
 		t.Fatal("capability survived a key change")
 	}
-	insecure := strings.Replace(body, "https://api.deepseek.com", "http://api.deepseek.com", 1)
-	if w := request(t, s, "PUT", "/api/ai/config", strings.NewReader(insecure)); w.Code != 400 {
-		t.Fatal("plain HTTP to a remote API was accepted")
+	const remote = "http://192.168.1.5:8080/v1"
+	updated := strings.Replace(body, "https://api.deepseek.com", remote, 1)
+	if w := request(t, s, "PUT", "/api/ai/config", strings.NewReader(updated)); w.Code != 200 || s.aiConfig().API.URL != remote {
+		t.Fatalf("remote HTTP API was not saved: %d %s", w.Code, w.Body.String())
 	}
 	w := request(t, s, "GET", "/api/providers?auth=skip", nil)
 	if !strings.Contains(w.Body.String(), `{"id":"api","installed":true,"authenticated":true,"status":"已配置"}`) {

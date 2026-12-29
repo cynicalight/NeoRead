@@ -368,6 +368,11 @@ export class PDFReaderAdapter implements ReaderAdapter {
     this.task = pdfjs.getDocument(
       pdfCanvasDocument({
         url: publicationURL(doc.id, "original.pdf"),
+        // Fetch via HTTP Range requests on demand rather than downloading
+        // multi-megabyte PDFs up front before the first page can render.
+        disableStream: true,
+        disableAutoFetch: true,
+        rangeChunkSize: 262144,
         // Glyph names identify renumbered math-font codes; processor text
         // uses the same option, so both restore identical text.
         fontExtraProperties: true,

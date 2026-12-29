@@ -75,6 +75,8 @@ const controlTarget =
 // Pointer observation leaves the PDF text and links as the event targets.
 export class PDFBlockOverlay {
   private blocks: PDFBlock[] = [];
+  private blocksByPage = new Map<number, PDFBlock[]>();
+  private blocksById = new Map<string, PDFBlock>();
   private fades = new Map<HTMLElement, Animation>();
   private overlay: HTMLDivElement;
   private root: Root;
@@ -111,9 +113,7 @@ export class PDFBlockOverlay {
       pointerEvents: "none",
     });
     this.tourTarget.onclick = () => {
-      const block = this.blocks.find(
-        (b) => b.id === this.tourTarget.dataset.blockId,
-      );
+      const block = this.blocksById.get(this.tourTarget.dataset.blockId ?? "");
       if (block && this.onFocus(block))
         this.tourTarget.dataset.demonstrated = "true";
     };
@@ -140,13 +140,48 @@ export class PDFBlockOverlay {
   }
   setBlocks(blocks: PDFBlock[]) {
     this.blocks = blocks.filter((b) => !isPDFPageDecoration(b));
+    const byPage = new Map<number, PDFBlock[]>();
+    const byId = new Map<string, PDFBlock>();
+    for (const b of this.blocks) {
+      byId.set(b.id, b);
+      if (!b.image && !b.text.trim()) continue;
+      let list = byPage.get(b.page);
+      if (!list) {
+        list = [];
+        byPage.set(b.page, list);
+      }
+      list.push(b);
+    }
+    for (const list of byPage.values()) {
+      list.sort(
+        (a, b) =>
+          a.bounds.width * a.bounds.height - b.bounds.width * b.bounds.height,
+      );
+    }
+    this.blocksByPage = byPage;
+    this.blocksById = byId;
     // Refreshing the same parsed blocks must not dismiss a stationary hover.
     if (this.active) {
-      const updated = this.blocks.find((b) => b.id === this.active?.id);
+      const updated = this.blocksById.get(this.active.id);
       if (!updated || JSON.stringify(updated) !== JSON.stringify(this.active))
         this.clear();
     }
     this.repaint();
+  }
+  private hitPageBlock(page: number, x: number, y: number): PDFBlock | undefined {
+    const list = this.blocksByPage.get(page);
+    if (!list) return undefined;
+    for (const b of list) {
+      if (
+        x >= b.bounds.x &&
+        y >= b.bounds.y &&
+        x <= b.bounds.x + b.bounds.width &&
+        y <= b.bounds.y + b.bounds.height
+      ) {
+        return b;
+      }
+    }
+    return undefined;
   }
   setSearchBlocks(blockIds: string[]) {
     const wanted = new Set(blockIds);
@@ -247,7 +282,7 @@ export class PDFBlockOverlay {
     const opened = control
       ? this.imageClicks.cancel()
       : this.imageClicks.click(event, this.imageAt(event, pressed));
-    const image = opened && this.blocks.find((b) => b.id === opened);
+    const image = opened ? this.blocksById.get(opened) : undefined;
     if (image) {
       event.preventDefault();
       event.stopPropagation();
@@ -304,8 +339,7 @@ export class PDFBlockOverlay {
     );
     if (!page || !this.host.contains(page)) return;
     const rect = page.getBoundingClientRect();
-    return hitBlock(
-      this.blocks,
+    return this.hitPageBlock(
       Number(page.dataset.pageNumber),
       (event.clientX - rect.left) / rect.width,
       (event.clientY - rect.top) / rect.height,
@@ -328,8 +362,7 @@ export class PDFBlockOverlay {
     const rect = page?.getBoundingClientRect();
     const block =
       page && rect && this.host.contains(page)
-        ? hitBlock(
-            this.blocks,
+        ? this.hitPageBlock(
             Number(page.dataset.pageNumber),
             (event.clientX - rect.left) / rect.width,
             (event.clientY - rect.top) / rect.height,
@@ -406,7 +439,9 @@ export class PDFBlockOverlay {
     }, 1000);
   }
   private paintReferenceFlash() {
-    const block = this.blocks.find((b) => b.id === this.referenceFlashId);
+    const block = this.referenceFlashId
+      ? this.blocksById.get(this.referenceFlashId)
+      : undefined;
     const page =
       block &&
       this.host.querySelector<HTMLElement>(
@@ -431,7 +466,7 @@ export class PDFBlockOverlay {
     if (!this.focusId) return;
     this.focus.remove();
     if (this.focusId === this.hovered || this.focusId === this.linkedId) return;
-    const block = this.blocks.find((b) => b.id === this.focusId);
+    const block = this.blocksById.get(this.focusId);
     if (!block) return;
     const page = this.host.querySelector<HTMLElement>(
       `.page[data-page-number="${block.page}"]`,
@@ -477,7 +512,7 @@ export class PDFBlockOverlay {
     this.paintTourTarget();
     this.paintReferenceFlash();
     for (const [id, element] of this.searchBlocks) {
-      const match = this.blocks.find((block) => block.id === id);
+      const match = this.blocksById.get(id);
       const page =
         match &&
         this.host.querySelector<HTMLElement>(
@@ -497,7 +532,7 @@ export class PDFBlockOverlay {
       if (element.parentElement !== page) page.append(element);
     }
     this.paintReadingFocus();
-    const block = this.blocks.find((b) => b.id === this.linkedId);
+    const block = this.linkedId ? this.blocksById.get(this.linkedId) : undefined;
     if (!block) {
       this.hide(this.linked);
       return;

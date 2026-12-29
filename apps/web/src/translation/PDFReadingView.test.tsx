@@ -3912,6 +3912,30 @@ it("keeps folded marks on their own text and returns to the annotated layer from
   );
 });
 
+it("keeps physical level anchors when switching from a virtualized translation", async () => {
+  const later = Array.from({ length: 100 }, (_, i) => ({
+    id: `p2-b${i + 1}`,
+    page: 2,
+    label: "text",
+    text: `Paragraph ${i + 1}.`,
+    bounds: { x: 0.1, y: 0.2, width: 0.6, height: 0.2 },
+  }));
+  await renderFoldablePaper([], "reflow", [], levelExample.source, later);
+  expect(
+    host.querySelector(".translation-document[data-virtualized]"),
+  ).toBeTruthy();
+  expect(host.querySelector(".pdf-virtual-spacer")).toBeTruthy();
+  await act(async () => fixture.setReadingMode!("levels"));
+  expect(
+    host.querySelector(".translation-document[data-virtualized]"),
+  ).toBeNull();
+  expect(
+    host.querySelectorAll(".level-paper > [data-reflow-block]"),
+  ).toHaveLength(102);
+  await act(async () => fixture.setReadingMode!("reflow"));
+  expect(host.querySelector(".pdf-virtual-spacer")).toBeTruthy();
+});
+
 function joinedPaper() {
   const later: PDFBlock = {
     id: "p2-b1",
@@ -3920,7 +3944,7 @@ function joinedPaper() {
     text: "Continuation text.",
     bounds: { x: 0.1, y: 0.2, width: 0.6, height: 0.2 },
   };
-  const owner = fixture.translations[0];
+  const owner = structuredClone(fixture.translations[0]);
   owner.group = { generation: "joined", members: [owner.blockId, later.id] };
   owner.sentences.push({
     source: later.text,
@@ -3936,14 +3960,18 @@ function joinedPaper() {
       },
     ],
   });
-  fixture.translations.push({
+  const continuation = {
     ...owner,
     blockId: later.id,
     sourceHash: "hash2",
     sentences: [],
-  });
-  return (hits: SearchResult[] = []) =>
-    renderFoldablePaper(hits, "levels", [], levelExample.source, [later]);
+  };
+  return async (hits: SearchResult[] = []) => {
+    await renderFoldablePaper(hits, "levels", [], levelExample.source, [later]);
+    await act(async () =>
+      fixture.push!({ event: "snapshot", data: [owner, continuation] }),
+    );
+  };
 }
 
 it.each(["全文", "展开此段"])(
@@ -3951,9 +3979,6 @@ it.each(["全文", "展开此段"])(
   async (detail) => {
     const render = joinedPaper();
     await render();
-    await act(async () =>
-      fixture.push!({ event: "snapshot", data: [...fixture.translations] }),
-    );
     if (detail === "展开此段") await click("要点");
     await click(detail);
     await click("对照原文");

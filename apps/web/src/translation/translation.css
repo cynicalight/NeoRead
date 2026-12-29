@@ -130,6 +130,21 @@
 .translation-panes[data-divider-drag] .translation-document section {
   content-visibility: auto;
 }
+.translation-document[data-virtualized] {
+  overflow-anchor: none;
+}
+.translation-document[data-virtualized] .translation-body {
+  content-visibility: visible;
+  contain-intrinsic-block-size: auto;
+}
+.pdf-virtual-row {
+  position: relative;
+  display: flow-root;
+}
+.pdf-virtual-spacer {
+  pointer-events: none;
+  contain: strict;
+}
 /*
  * Paragraphs far off screen skip layout and paint. The rule sits on the body,
  * not the section, because it clips like paint containment: the toolbar above
@@ -196,9 +211,10 @@
   display: inline;
   margin: 0;
 }
-/* Blink can relock a hit-tested paragraph mid-click when inline math loses focus. */
+/* Display math has a floating copy toolbar that overflows .translation-body;
+   inline math has no floating controls and stays content-visibility: auto so
+   it never toggles containment on focus/blur and preserves offscreen skipping. */
 .translation-body:has(.pdf-footnote-ref),
-.translation-body:has(.markdown-math:not(.display)),
 .translation-body:has(.markdown-math.display:is(:hover, :focus-within)) {
   content-visibility: visible;
 }
