@@ -227,6 +227,25 @@ export function useSentenceMarks(
       hover.invalidate();
       const { annotations, translations, blocks, searchQuery, searchResults } =
         latest.current;
+      const hasSearch = !!searchQuery.trim() && searchResults.length > 0;
+      if (!annotations.length && !hasSearch) {
+        if (names.length) {
+          names.forEach((name) => registry.delete(name));
+          names = [];
+        }
+        registry.delete(searchName);
+        if (marks.length) {
+          clearFormulaMarks(host, prefix);
+          marks = [];
+          host
+            .querySelectorAll(".neoread-note-layer")
+            .forEach((layer) => layer.remove());
+          noteAnchorsChanged();
+        }
+        if (pointer.current && activeRanges.length && leaveTimer === undefined)
+          resolveHover(pointer.current);
+        return;
+      }
       names.forEach((name) => registry.delete(name));
       registry.delete(searchName);
       clearFormulaMarks(host, prefix);
@@ -677,6 +696,15 @@ export function useSentenceMarks(
       node instanceof Element &&
       (node.matches(textSelector) || !!node.querySelector(textSelector));
     const observer = new MutationObserver((records) => {
+      const { annotations, searchQuery, searchResults } = latest.current;
+      if (
+        !annotations.length &&
+        !(searchQuery.trim() && searchResults.length) &&
+        !marks.length &&
+        !names.length &&
+        !pointer.current
+      )
+        return;
       // Positioning and action overlays change frequently while scrolling. Only
       // text-layer replacement/content changes invalidate sentence ranges.
       if (
