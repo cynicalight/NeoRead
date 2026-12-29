@@ -1368,9 +1368,10 @@ it("routes a pending async EPUB SVG figure attach to the newly created initial s
     expect(host.querySelectorAll(".image-attachments img")).toHaveLength(1),
   );
 
-  // If that first session is archived and a subsequent active session is removed so
-  // composerKey returns to "" while the first session stays in sessionCatalog,
-  // a new figure quote must stay in the fresh local draft (""), not redirect to the old session.
+  // If that first session is no longer associated with this document and a subsequent
+  // active session is removed so composerKey returns to "" while the first session stays
+  // in sessionCatalog, a new figure quote must stay in the fresh local draft (""), not
+  // redirect to the old session.
   const secondSession: DocumentChatSession = {
     id: "sess-created-2",
     documentId: epubDoc.id,
@@ -1392,9 +1393,9 @@ it("routes a pending async EPUB SVG figure attach to the newly created initial s
     expect(host.querySelectorAll(".image-attachments img")).toHaveLength(0),
   );
 
-  // Archive session 1 and remove session 2 so refreshSessions falls back to selectedId = ""
-  // while session 1 remains in sessionCatalog.
-  sessions.splice(0, sessions.length, { ...created, archived: true });
+  // Detach session 1 from this document and remove session 2 so refreshSessions falls
+  // back to selectedId = "" while session 1 remains in sessionCatalog.
+  sessions.splice(0, sessions.length, { ...created, documentId: "other-doc" });
   await act(async () => {
     notifyChatSessionsChanged();
     await Promise.resolve();
