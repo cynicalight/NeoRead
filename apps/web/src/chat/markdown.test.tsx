@@ -21,9 +21,14 @@ describe("Markdown received source vs display", () => {
     expect(link?.target).toBe("_blank");
     dom.window.close();
   });
-  it("renders incomplete delimiters without throwing", () => {
-    for (const cut of [3, 49, 99, 512, 800])
-      expect(() => render(markdownFixture.slice(0, cut), true)).not.toThrow();
+  it("keeps the heading visible while streaming incomplete Markdown", () => {
+    for (const cut of [3, 49, 99, 512, 800]) {
+      const page = new JSDOM(render(markdownFixture.slice(0, cut), true));
+      expect(page.window.document.body.textContent).toContain(
+        cut === 3 ? "流" : "流式阅读 Streaming",
+      );
+      page.window.close();
+    }
   });
   it("resolves cross-block definitions, omits active HTML and never fetches model images", () => {
     const dom = new JSDOM(render(markdownFixture));

@@ -16,6 +16,8 @@ export function texText(range: Range): string {
   if (start) whole.setStartBefore(start);
   if (end) whole.setEndAfter(end);
   const copy = whole.cloneContents();
+  // The clone may contain hidden footnotes between visible sentences.
+  for (const hidden of copy.querySelectorAll("[hidden]")) hidden.remove();
   // Offscreen content-visibility:auto rows contribute no innerText when
   // selecting across paragraphs. Lay out only the cloned selection.
   for (const row of copy.querySelectorAll<HTMLElement>(".translation-body"))

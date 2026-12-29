@@ -508,6 +508,7 @@ func checkTOC(t *testing.T, got []epubReaderLink, want []tocLine, blocks map[str
 }
 
 func TestEPUBExportProperties(t *testing.T) {
+	s := testServer(t)
 	runs := 120
 	if testing.Short() {
 		runs = 20
@@ -515,14 +516,14 @@ func TestEPUBExportProperties(t *testing.T) {
 	for seed := range runs {
 		t.Run(fmt.Sprint("seed", seed), func(t *testing.T) {
 			g := &genEPUB{r: rand.New(rand.NewPCG(uint64(seed), 0)), escape: seed%2 == 0}
-			checkEPUBExport(t, g)
+			checkEPUBExport(t, s, g)
 		})
 	}
 }
 
-func checkEPUBExport(t *testing.T, g *genEPUB) {
+func checkEPUBExport(t *testing.T, s *Server, g *genEPUB) {
 	original := g.book()
-	s, d := importEPUBForExport(t, original)
+	d := importEPUBForExport(t, s, original)
 	blocks, err := s.readEPUBBlocks(d.ID)
 	if err != nil || len(blocks) == 0 {
 		t.Fatalf("blocks: %v", err)
@@ -575,8 +576,8 @@ func checkEPUBExport(t *testing.T, g *genEPUB) {
 	}
 
 	// Reading the export gives the same blocks, so marks and positions hold.
-	s2, d2 := importEPUBForExport(t, exported)
-	again, err := s2.readEPUBBlocks(d2.ID)
+	d2 := importEPUBForExport(t, s, exported)
+	again, err := s.readEPUBBlocks(d2.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -612,7 +613,8 @@ func FuzzAnchorEPUBElements(f *testing.F) {
 
 func TestEPUBExportRejectsInvalidRequests(t *testing.T) {
 	g := &genEPUB{r: rand.New(rand.NewPCG(1, 0))}
-	s, d := importEPUBForExport(t, g.book())
+	s := testServer(t)
+	d := importEPUBForExport(t, s, g.book())
 	for _, body := range []string{
 		`{"navigation":[{"label":"x","href":"../escape.xhtml","children":[]}]}`,
 		`{"navigation":[{"label":"x","href":"a.xhtml","blockId":"bad","children":[]}]}`,
@@ -668,10 +670,10 @@ func buildEPUB(t *testing.T, files []epubFile) []byte {
 
 // importEPUBForExport stores the archive as a library document through the
 // preparation an import runs, so the cache and block IDs are real.
-func importEPUBForExport(t *testing.T, archive []byte) (*Server, Document) {
+func importEPUBForExport(t *testing.T, s *Server, archive []byte) Document {
 	t.Helper()
-	s := testServer(t)
-	d := Document{ID: "0123456789abcdef0123456789abcdef", Type: "epub"}
+	// The original and the round trip must never share a file or chapter cache.
+	d := Document{ID: id(), Type: "epub"}
 	if _, err := s.Store.DB.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library) VALUES(?,'epub','Book','',?,'2026','','books')", d.ID, len(archive)); err != nil {
 		t.Fatal(err)
 	}
@@ -681,7 +683,7 @@ func importEPUBForExport(t *testing.T, archive []byte) (*Server, Document) {
 	if _, _, err := prepareEPUB(context.Background(), s.Store.File(d), filepath.Join(s.Store.Root, "cache", d.ID)); err != nil {
 		t.Fatal(err)
 	}
-	return s, d
+	return d
 }
 
 // readiumTOC parses an archive with Readium, as importing it would.

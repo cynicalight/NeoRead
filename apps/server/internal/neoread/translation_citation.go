@@ -11,9 +11,9 @@ type pdfCitation struct {
 }
 
 var (
-	citationScript = regexp.MustCompile(`\b([A-Za-z]+[.,;:!?]?)\^\{([1-9][0-9]{0,3}(?:[,–-][1-9][0-9]{0,3})*)\}`)
+	citationScript = regexp.MustCompile(`\b([A-Za-z]+[.,;:!?)]?)\^\{([1-9][0-9]{0,3}(?:[,–-][1-9][0-9]{0,3})*)\}`)
 	proseBefore    = regexp.MustCompile(`[A-Za-z]{2,}\s+$`)
-	proseAfter     = regexp.MustCompile(`^\s+[A-Za-z]{2,}\b`)
+	proseAfter     = regexp.MustCompile(`^\s*[.,;:!?]?\s+[A-Za-z]{2,}\b`)
 )
 
 // Only the model-facing copy has layout information. Keep the extracted text

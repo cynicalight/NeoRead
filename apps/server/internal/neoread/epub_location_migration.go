@@ -73,7 +73,43 @@ func (s *Store) migrateEPUBLocations() error {
 	if _, err := s.DB.Exec(`CREATE TABLE IF NOT EXISTS epub_location_migrations(document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,version INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS epub_location_backups(document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,source TEXT NOT NULL,record_id TEXT NOT NULL,body TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(document_id,source,record_id));`); err != nil {
 		return err
 	}
-	rows, err := s.DB.Query("SELECT id FROM documents WHERE type='epub' AND id NOT IN (SELECT document_id FROM epub_location_migrations WHERE version=1)")
+	// Match the sources below. Even annotations without locators may need quote
+	// repair. Collect owners once (chat_runs has no document index), excluding
+	// global chat rows whose NULL owner would invalidate NOT IN.
+	// SQLite permits NULL in these TEXT primary keys. A NULL marker matches
+	// no book, and a NULL book ID must reach Scan below so startup reports it.
+	const pending = `type='epub' AND NOT EXISTS (
+		SELECT 1 FROM epub_location_migrations WHERE document_id=documents.id AND version=1)`
+	var needed bool
+	if err := s.DB.QueryRow("SELECT EXISTS(SELECT 1 FROM documents WHERE " + pending + ")").Scan(&needed); err != nil || !needed {
+		return err
+	}
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.Exec(`INSERT OR REPLACE INTO epub_location_migrations(document_id,version)
+		SELECT id,1 FROM documents WHERE ` + pending + `
+		AND id IS NOT NULL
+		AND (progress IS NULL OR progress NOT LIKE '%"locator"%')
+		AND id NOT IN (
+			SELECT owner FROM (
+				SELECT document_id AS owner FROM annotations
+				UNION ALL SELECT document_id FROM messages WHERE body LIKE '%"locator"%'
+				UNION ALL SELECT document_id FROM document_navigation WHERE body LIKE '%"locator"%'
+				UNION ALL SELECT document_id FROM chat_agent_runs WHERE body LIKE '%"locator"%'
+				UNION ALL SELECT json_extract(body,'$.documentId') FROM chat_runs WHERE body LIKE '%"locator"%'
+			) WHERE owner IS NOT NULL
+		)`)
+	if err != nil {
+		slog.Error("epub.location_migration.finish", "status", "failed", "reasonCode", "batch_storage")
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	rows, err := s.DB.Query("SELECT id FROM documents WHERE " + pending)
 	if err != nil {
 		return err
 	}

@@ -120,6 +120,15 @@ export function searchPDFBlocks(
             page: physical.page,
             quote: query.trim(),
             quoteContext: { text, start: index },
+            // Several notes may share a page region. Source hits have no
+            // translation locator, so carry the exact paragraph as well.
+            ...(side === "source" &&
+            (physical.label === "footnote" ||
+              physical.label === "vision_footnote")
+              ? {
+                  reflowPosition: { page: physical.page, blockId: physical.id },
+                }
+              : {}),
             ...(side === "translation"
               ? {
                   translation: {

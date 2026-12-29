@@ -345,6 +345,14 @@ func (s *Server) Handler() http.Handler {
 		if !decode(w, r, &v) {
 			return
 		}
+		for _, key := range []string{"formulaOriginal", "tableOriginal"} {
+			if value, exists := v[key]; exists {
+				if _, ok := value.(bool); !ok {
+					fail(w, 400, "原图显示设置必须为布尔值")
+					return
+				}
+			}
+		}
 		if value, exists := v["translationFailureDetails"]; exists {
 			if _, ok := value.(bool); !ok {
 				fail(w, 400, "保存翻译失败详情必须为布尔值")
@@ -406,12 +414,24 @@ func (s *Server) Handler() http.Handler {
 			}
 		}
 		b, _ := json.Marshal(v)
-		_, err := s.Store.DB.Exec("INSERT INTO settings VALUES('neoread',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", string(b))
+		// Unchanged image preferences are omitted by other windows. Preserve
+		// the latest stored booleans in the same statement as the write.
+		var saved string
+		err := s.Store.DB.QueryRow(`INSERT INTO settings VALUES('neoread',?)
+			ON CONFLICT(key) DO UPDATE SET value=json_insert(excluded.value,
+				'$.formulaOriginal', json(coalesce(settings.value -> '$.formulaOriginal','true')),
+				'$.tableOriginal', json(coalesce(settings.value -> '$.tableOriginal','true')))
+			RETURNING value`, string(b)).Scan(&saved)
 		if err != nil {
 			fail(w, 500, "设置保存失败")
 			return
 		}
-		respond(w, 200, v)
+		if v["formulaOriginal"] != nil || v["tableOriginal"] != nil {
+			// Suspended rows stay pending so switching recognition back on can resume them.
+			s.refreshConversionDocuments(`SELECT DISTINCT document_id FROM translations
+				WHERE status='pending' AND json_extract(body,'$.conversion') IN ('formula','table')`, false)
+		}
+		respond(w, 200, json.RawMessage(saved))
 	})
 	mux.HandleFunc("GET /pub/{cap}/{id}/{resource...}", s.resource)
 	if s.Web != "" {
@@ -760,6 +780,7 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 	}
 	success = true
 	s.sealOriginal(dest)
+	s.Store.wakeCorpusWorker()
 	if saved, e := s.Store.Document(d.ID); e == nil {
 		d = saved
 	}

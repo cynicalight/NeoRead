@@ -626,9 +626,10 @@ export class PDFReadingNavigation {
   ): Range[] {
     const page = node.getBoundingClientRect();
     if (!page.width) return [];
-    // Expand Latin ligatures only; keep mathematical letters distinct.
-    const expandLigatures = (value: string) =>
-      value.replace(/[\ufb00-\ufb06]/g, (c) => c.normalize("NFKC"));
+    // Fold the micro sign to Greek mu and expand Latin ligatures only.
+    // Applying NFKC to all text would also collapse distinct math letters.
+    const normalizeGlyphs = (value: string) =>
+      value.replace(/[\u00b5\ufb00-\ufb06]/g, (c) => c.normalize("NFKC"));
     const nodes: Array<{ node: Text; offset: number; group: number }> = [],
       chars: string[] = [];
     const walker = document.createTreeWalker(
@@ -664,7 +665,7 @@ export class PDFReadingNavigation {
       for (let i = 0; i < (text.textContent?.length ?? 0); i++) {
         const c = text.textContent![i];
         if (/[\s\u00ad]/.test(c)) continue;
-        for (const char of expandLigatures(c.toLowerCase())) {
+        for (const char of normalizeGlyphs(c.toLowerCase())) {
           chars.push(char);
           nodes.push({ node: text as Text, offset: i, group });
         }
@@ -673,12 +674,12 @@ export class PDFReadingNavigation {
     const joined = chars.join(""),
       ranges: Range[] = [];
     const normalize = (value: string) =>
-      expandLigatures(value.toLowerCase().replace(/[\s\u00ad]/g, ""));
+      normalizeGlyphs(value.toLowerCase().replace(/[\s\u00ad]/g, ""));
     for (const { start: i, end: cursor } of sentenceTextRanges(
       joined,
       normalize(block.text),
       sources.map(normalize),
-      expandLigatures(
+      normalizeGlyphs(
         block.text
           .toLowerCase()
           .replace(/[\s\u00ad]/g, "")

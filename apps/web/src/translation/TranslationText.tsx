@@ -25,6 +25,11 @@ import { ErrorBoundary } from "../ErrorBoundary";
 import { t } from "../i18n";
 import { translationDetail } from "./failure";
 const FormulaFragment = lazy(() => import("./FormulaFragment"));
+const TableFragment = lazy(() =>
+  import("./FormulaFragment").then(({ TableFragment }) => ({
+    default: TableFragment,
+  })),
+);
 const Markdown = lazy(() =>
   import("../chat/MessageMarkdown").then((module) => ({
     default: module.MessageMarkdown,
@@ -34,12 +39,10 @@ function MessageMarkdown({
   content,
   blockId,
   onCitation,
-  resizableTables,
 }: {
   content: string;
   blockId?: string;
   onCitation?: (blockId: string, label: string) => void;
-  resizableTables?: boolean;
 }) {
   return (
     <Suspense fallback={<span>{content}</span>}>
@@ -47,7 +50,6 @@ function MessageMarkdown({
         <Markdown
           content={content}
           citationBlockId={onCitation ? blockId : undefined}
-          resizableTables={resizableTables}
         />
       </ReadingLinkNavigation.Provider>
     </Suspense>
@@ -201,9 +203,56 @@ function sourceText(
 }
 type Footnotes = {
   groups: FootnoteGroup[];
+  ranges?: ReadonlyMap<number, PDFBlock>;
+  control: (
+    note: PDFBlock,
+    index: number,
+    side: "source" | "target",
+  ) => ReactNode;
   open: ReadonlySet<string>;
-  toggle: (id: string) => void;
+  toggle: (notes: PDFBlock[], expanded: boolean) => void;
 };
+
+// Keep the original sentence indices for search, selection and annotations.
+function foldSentences(
+  nodes: ReactNode[],
+  side: "source" | "target",
+  notes?: Footnotes,
+) {
+  if (!notes?.ranges) return nodes;
+  const seen = new Set<string>();
+  const result: ReactNode[] = [];
+  for (let i = 0; i < nodes.length;) {
+    const note = notes.ranges.get(i);
+    if (!note) {
+      result.push(nodes[i++]);
+      continue;
+    }
+    const start = i++;
+    while (notes.ranges.get(i) === note) i++;
+    const button = !seen.has(note.id) && notes.control(note, start, side);
+    seen.add(note.id);
+    const expanded = notes.open.has(note.id);
+    // Both source and target annotations use paragraph-relative offsets.
+    // Keep every original sentence in the text stream while it is hidden.
+    const Tag = side === "source" ? "span" : "div";
+    result.push(
+      <Tag
+        key={"note-" + start}
+        className="pdf-footnote"
+        hidden={!expanded && !button}
+        style={expanded || button ? { display: "block" } : undefined}
+        data-footnote={button ? note.id : undefined}
+      >
+        {button}
+        <Tag hidden={!expanded} className={expanded ? "block me-7" : undefined}>
+          {nodes.slice(start, i)}
+        </Tag>
+      </Tag>,
+    );
+  }
+  return result;
+}
 
 function renderSentence(
   text: string,
@@ -216,30 +265,33 @@ function renderSentence(
   const markers = footnotes.groups
     .flatMap((group) => {
       const mark = group[side];
-      return mark?.sentence === sentence ? [{ ...mark, id: group.id }] : [];
+      return mark?.sentence === sentence
+        ? [{ ...mark, notes: group.notes }]
+        : [];
     })
     .sort((a, b) => a.start - b.start);
   if (!markers.length) return render(text);
   const content: ReactNode[] = [];
   let offset = 0;
-  for (const { start, end, label, id } of markers) {
+  for (const { start, end, label, notes } of markers) {
+    const expanded = notes.every((note) => footnotes.open.has(note.id));
     content.push(
       <Fragment key={start}>
         {render(text.slice(offset, start))}
         <Button
           variant="ghost"
           className="pdf-footnote-ref"
-          data-footnote={id}
+          data-footnote={notes.find((note) => footnotes.open.has(note.id))?.id}
           data-footnote-marker={text.slice(start, end)}
           aria-label={t("脚注 {{number}}", { number: label })}
-          aria-expanded={footnotes.open.has(id)}
+          aria-expanded={expanded}
           onKeyDown={(event) => {
             if (event.key === "Enter" || event.key === " ")
               event.stopPropagation();
           }}
           onClick={(event) => {
             event.stopPropagation();
-            footnotes.toggle(id);
+            footnotes.toggle(notes, !expanded);
           }}
         >
           {label}
@@ -270,22 +322,26 @@ export function ReflowSource({
   if (!text.trim()) return null;
   return (
     <div className="reflow-source" data-reflow-source={block.id}>
-      {reflowSourceParts(text, translation).map(
-        ({ text: part, display }, i) => (
-          <span
-            key={i}
-            className="reflow-sentence"
-            data-source-sentence={i}
-            data-paragraph-start={
-              translation?.sentences[i]?.paragraphStart || undefined
-            }
-            data-anchor={display ? part : undefined}
-          >
-            {renderSentence(display ?? part, i, "source", footnotes, (text) =>
-              sourceText(text, block.id, onCitation),
-            )}
-          </span>
+      {foldSentences(
+        reflowSourceParts(text, translation).map(
+          ({ text: part, display }, i) => (
+            <span
+              key={i}
+              className="reflow-sentence"
+              data-source-sentence={i}
+              data-paragraph-start={
+                translation?.sentences[i]?.paragraphStart || undefined
+              }
+              data-anchor={display ? part : undefined}
+            >
+              {renderSentence(display ?? part, i, "source", footnotes, (text) =>
+                sourceText(text, block.id, onCitation),
+              )}
+            </span>
+          ),
         ),
+        "source",
+        footnotes,
       )}
     </div>
   );
@@ -374,24 +430,28 @@ function TranslationContent({
       : undefined;
   const captioned = !!block.caption?.trim();
   const tableStatus = captioned ? conversion?.status : translation?.status;
-  const tableError = captioned ? conversion?.error : translation?.error;
-  const table = conversion?.markdown ? (
-    <div className="translation-table">
-      <MessageMarkdown content={conversion.markdown} resizableTables />
-    </div>
-  ) : (
-    image
-  );
+  const table =
+    conversion?.markdown && tableStatus === "complete" ? (
+      <ErrorBoundary resetKey={conversion.markdown} fallback={image}>
+        <Suspense fallback={image}>
+          <TableFragment
+            key={conversion.markdown}
+            content={conversion.markdown}
+            fallback={image}
+          />
+        </Suspense>
+      </ErrorBoundary>
+    ) : (
+      image
+    );
   // Converting, retrying and translating are icon actions in the paragraph
   // capsule; the block shows only what is happening.
   const tableNote =
-    tableStatus === "failed"
-      ? tableError || t("表格识别失败")
-      : tableStatus === "pending" || tableStatus === "running"
-        ? paused && tableStatus === "pending"
-          ? t("翻译已暂停")
-          : t("表格识别中…")
-        : "";
+    tableStatus === "pending" || tableStatus === "running"
+      ? paused && tableStatus === "pending"
+        ? t("翻译已暂停")
+        : t("表格识别中…")
+      : "";
   const tableState =
     conversion && !conversion.markdown && showTranslation && tableNote ? (
       <div className="translation-table-status" role="status">
@@ -401,12 +461,10 @@ function TranslationContent({
   const formulaFallback = image || <MessageMarkdown content={block.text} />;
   const preservedFailure =
     translation?.status === "failed" &&
-    (translation.sentences.length > 0 || translation.formulaMarkdown) ? (
+    !formula &&
+    translation.sentences.length > 0 ? (
       <div className="translation-pending" role="status">
-        <span>
-          {translationDetail(translation.error) ||
-            (formula ? t("公式识别失败") : t("此段翻译失败"))}
-        </span>
+        <span>{translationDetail(translation.error) || t("此段翻译失败")}</span>
       </div>
     ) : null;
   if (formula && formulaOriginal && image) {
@@ -420,13 +478,13 @@ function TranslationContent({
   if (
     formula &&
     translation &&
-    (translation.status === "complete" || preservedFailure) &&
+    translation.status === "complete" &&
     translation.formulaMarkdown
   ) {
     const tagged = splitFormulaTag(translation.formulaMarkdown);
     const number = tagged.number ?? formulaNumber;
     return (
-      <>
+      <ErrorBoundary resetKey={tagged.markdown} fallback={formulaFallback}>
         <Suspense
           fallback={<FormulaRow number={number}>{formulaFallback}</FormulaRow>}
         >
@@ -436,25 +494,21 @@ function TranslationContent({
             number={number}
           />
         </Suspense>
-        {showTranslation && preservedFailure}
-      </>
+      </ErrorBoundary>
     );
   }
   if (formula)
     return (
       <div>
         <FormulaRow number={formulaNumber}>{formulaFallback}</FormulaRow>
-        {showTranslation && block.image && !idle && (
-          <div className="translation-formula-status" role="status">
-            <span>
-              {translation?.status === "failed"
-                ? translation.error || t("公式识别失败")
-                : halted
-                  ? t("图片识别已暂停")
-                  : t("公式识别中…")}
-            </span>
-          </div>
-        )}
+        {showTranslation &&
+          block.image &&
+          !idle &&
+          translation?.status !== "failed" && (
+            <div className="translation-formula-status" role="status">
+              <span>{halted ? t("图片识别已暂停") : t("公式识别中…")}</span>
+            </div>
+          )}
       </div>
     );
   const preserve =
@@ -486,29 +540,33 @@ function TranslationContent({
             className="translation-sentences"
             data-translation-block={markTranslation ? block.id : undefined}
           >
-            {sentences.map((sentence, i) => (
-              <div
-                key={i}
-                className="translation-sentence"
-                data-sentence={preview ? undefined : i}
-                data-paragraph-start={sentence.paragraphStart || undefined}
-                data-linked={(!preview && linked.includes(i)) || undefined}
-              >
-                {renderSentence(
-                  sentence.target,
-                  i,
-                  "target",
-                  footnotes,
-                  (content) => (
-                    <MessageMarkdown
-                      content={content}
-                      blockId={block.id}
-                      onCitation={onCitation}
-                    />
-                  ),
-                )}
-              </div>
-            ))}
+            {foldSentences(
+              sentences.map((sentence, i) => (
+                <div
+                  key={i}
+                  className="translation-sentence"
+                  data-sentence={preview ? undefined : i}
+                  data-paragraph-start={sentence.paragraphStart || undefined}
+                  data-linked={(!preview && linked.includes(i)) || undefined}
+                >
+                  {renderSentence(
+                    sentence.target,
+                    i,
+                    "target",
+                    footnotes,
+                    (content) => (
+                      <MessageMarkdown
+                        content={content}
+                        blockId={block.id}
+                        onCitation={onCitation}
+                      />
+                    ),
+                  )}
+                </div>
+              )),
+              "target",
+              footnotes,
+            )}
           </div>
           {!preview && preservedFailure}
         </div>

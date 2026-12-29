@@ -18,12 +18,10 @@ it("uses crypto.randomUUID when the context provides it", () => {
 it("builds a version 4 UUID outside secure contexts", () => {
   // Plain http on a LAN or tailnet address has no crypto.randomUUID.
   const real = crypto;
-  vi.stubGlobal("crypto", {
-    getRandomValues: <T extends ArrayBufferView>(array: T) =>
-      real.getRandomValues(array),
-  });
-  expect(typeof crypto.randomUUID).toBe("undefined");
+  const getRandomValues = vi.fn((array: Uint8Array) => real.getRandomValues(array));
+  vi.stubGlobal("crypto", { getRandomValues });
   const ids = new Set(Array.from({ length: 200 }, () => randomUUID()));
+  expect(getRandomValues).toHaveBeenCalledWith(expect.any(Uint8Array));
   expect(ids.size).toBe(200);
   for (const id of ids) expect(id).toMatch(v4);
 });
