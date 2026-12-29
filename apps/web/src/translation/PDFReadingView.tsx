@@ -1212,18 +1212,13 @@ export function PDFReadingView({
     };
     progressSeeded.current = true;
   }, [blocks, doc.id]);
+  const typographyKey = `${theme.fontSize}|${theme.translationFontSize ?? ""}|${theme.lineHeight}|${theme.fontFamily}|${theme.translationFontFamily ?? ""}|${theme.formulaOriginal ? 1 : 0}|${theme.tableOriginal ? 1 : 0}`;
   const activeLayout = useRef<{
     readingMode: ReadingMode;
     paneMode: string;
     reflow: boolean;
     docId: string;
-    fontSize: number;
-    translationFontSize?: number;
-    lineHeight: number;
-    fontFamily: string;
-    translationFontFamily?: string;
-    formulaOriginal?: boolean;
-    tableOriginal?: boolean;
+    typographyKey: string;
   } | null>(null);
   useLayoutEffect(() => {
     if (!active) {
@@ -1248,25 +1243,13 @@ export function PDFReadingView({
       previous.paneMode !== paneMode ||
       previous.reflow !== reflow ||
       previous.docId !== doc.id ||
-      previous.fontSize !== theme.fontSize ||
-      previous.translationFontSize !== theme.translationFontSize ||
-      previous.lineHeight !== theme.lineHeight ||
-      previous.fontFamily !== theme.fontFamily ||
-      previous.translationFontFamily !== theme.translationFontFamily ||
-      previous.formulaOriginal !== theme.formulaOriginal ||
-      previous.tableOriginal !== theme.tableOriginal;
+      previous.typographyKey !== typographyKey;
     activeLayout.current = {
       readingMode,
       paneMode,
       reflow,
       docId: doc.id,
-      fontSize: theme.fontSize,
-      translationFontSize: theme.translationFontSize,
-      lineHeight: theme.lineHeight,
-      fontFamily: theme.fontFamily,
-      translationFontFamily: theme.translationFontFamily,
-      formulaOriginal: theme.formulaOriginal,
-      tableOriginal: theme.tableOriginal,
+      typographyKey,
     };
     if (layoutChanged) {
       input(paneMode === "translation" ? "translation" : "source", true);
@@ -1292,20 +1275,7 @@ export function PDFReadingView({
       explicitFocus.current.operation++;
       engine?.cancelBlockFocus?.();
     };
-  }, [
-    readingMode,
-    paneMode,
-    reflow,
-    active,
-    doc.id,
-    theme.fontSize,
-    theme.translationFontSize,
-    theme.lineHeight,
-    theme.fontFamily,
-    theme.translationFontFamily,
-    theme.formulaOriginal,
-    theme.tableOriginal,
-  ]);
+  }, [readingMode, paneMode, reflow, active, doc.id, typographyKey]);
   // A late translation snapshot can move notes after initial restoration.
   // Ignore text-only updates and let active navigation own its scroll.
   const previousParents = useRef(notes.parents);
@@ -1466,7 +1436,16 @@ export function PDFReadingView({
       cancelAnimationFrame(frame);
       engine.hoverBlock?.(null);
     };
-  }, [readingMode, paneMode, engine, active, reflow, blocks, doc.id]);
+  }, [
+    readingMode,
+    paneMode,
+    engine,
+    active,
+    reflow,
+    blocks,
+    doc.id,
+    typographyKey,
+  ]);
   const restoreReflow = () => {
     if (
       !active ||
