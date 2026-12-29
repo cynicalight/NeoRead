@@ -14,6 +14,26 @@ import (
 	"testing"
 )
 
+func TestValidateAPIURL(t *testing.T) {
+	for _, raw := range []string{
+		"http://192.168.1.5:8080/v1", "http://gateway.example/v1", "http://localhost:8080",
+		"https://api.example/v1", "https://api.example/a%3Fb%23c",
+	} {
+		if err := validateAPIURL(raw); err != nil {
+			t.Errorf("rejected %q: %v", raw, err)
+		}
+	}
+	for _, raw := range []string{
+		"ftp://api.example", "javascript:alert(1)", "http:///v1", "http://:8080/v1", "http://bad host",
+		"https://user:pass@api.example", "http://api.example?key=x", "https://api.example#part",
+		"http://api.example?", "https://api.example#",
+	} {
+		if validateAPIURL(raw) == nil {
+			t.Errorf("accepted %q", raw)
+		}
+	}
+}
+
 func TestConnectionSecretsAndFingerprint(t *testing.T) {
 	store, e := OpenStore(t.TempDir())
 	if e != nil {

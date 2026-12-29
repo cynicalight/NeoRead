@@ -61,7 +61,7 @@ func TestSearchSettingsKeepSecretsSeparateAndPreserveOmittedChanges(t *testing.T
 func TestSearchSettingsValidationAndSavedPermissions(t *testing.T) {
 	for _, config := range []WebSearchConfig{
 		{Provider: "unsupported", Key: "key"},
-		{Provider: "deepseek", URL: "http://remote.example", Key: "key"},
+		{Provider: "deepseek", URL: "ftp://remote.example", Key: "key"},
 		{Provider: "deepseek", URL: "https://u:p@search.example", Key: "key"},
 		{Provider: "deepseek", URL: "https://search.example?token=x", Key: "key"},
 		{Provider: "deepseek", Key: "line1\nline2"},
@@ -85,7 +85,7 @@ func TestSearchSettingsValidationAndSavedPermissions(t *testing.T) {
 	if !webSearchEnabled(c, "api") || searchAPIConnection(c).Protocol != "auto" {
 		t.Fatal("an incomplete fallback blocked keyless search")
 	}
-	c.WebSearch = &WebSearchConfig{Provider: "deepseek", URL: "http://127.0.0.1:1234/v1", Key: "search-secret"}
+	c.WebSearch = &WebSearchConfig{Provider: "deepseek", URL: "http://remote.example:1234/v1", Key: "search-secret"}
 	for _, provider := range []string{"api", "codex", "claude", "kimi"} {
 		if !webSearchEnabled(c, provider) {
 			t.Fatal("valid search connection unavailable", provider)
