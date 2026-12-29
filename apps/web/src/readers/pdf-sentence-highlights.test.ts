@@ -276,6 +276,23 @@ it("returns text-node fragments so sentence hover never selects PDF line breaks"
   }
 });
 
+it.each(["µ", "μ"])("matches %s across PDF micro signs and Greek mu without moving the range", (unit) => {
+  const span = page.querySelector("span")!;
+  page.querySelector(".textLayer")!.replaceChildren(span);
+  const raw = `W ${unit}m4/m2 and 1.4388 × 104 ${unit}m K.`;
+  const source = raw.replaceAll(unit, unit === "µ" ? "μ" : "µ");
+  span.textContent = `Before. ${raw} After.`;
+  const match = (text: string) => {
+    currentBlock = { ...block, text: `Before. ${text} After.` };
+    return nav.sentenceRanges([
+      { blockId: block.id, sources: [text], sourceOffset: "Before.".length },
+    ]);
+  };
+  expect(match(source).map((range) => range.toString()).join("")).toBe(raw);
+  expect(match(source.replace("104", "10⁴"))).toEqual([]);
+  expect(match(source.replace("W", "𝑊"))).toEqual([]);
+});
+
 it.each([false, true])("matches PDF ligatures with ligature anchors=%s, preserving sentence boundaries and DOM offsets", (ligatureAnchors) => {
   const sentences = [
     "[KMH + 20] then conducted a much more rigorous study of the scaling behavior of log loss and confirmed smooth scaling trends.",
