@@ -160,21 +160,23 @@ func (c *blockComposer) apply(t TranslationBlock) TranslationBlock {
 // and captionless table entries are conversion rows, a captioned table carries
 // its conversion in Table.
 func conversionCounts(items []TranslationBlock) (done, total int) {
-	done, _, total = conversionProgress(items)
+	done, _, total = conversionProgress(items, conversionSettings{})
 	return done, total
 }
 
 // conversionProgress also counts failed conversions, which wait for a manual
 // retry and so settle the stage like finished ones.
-func conversionProgress(items []TranslationBlock) (done, failed, total int) {
+func conversionProgress(items []TranslationBlock, settings conversionSettings) (done, failed, total int) {
 	for _, item := range items {
-		status := ""
-		switch {
-		case item.Conversion != "":
-			status = item.Status
-		case item.Table != nil:
-			status = item.Table.Status
-		default:
+		kind, status := item.Conversion, item.Status
+		if kind == "" {
+			if item.Table == nil {
+				continue
+			}
+			kind, status = conversionTable, item.Table.Status
+		}
+		// Original mode suspends queued work, but an in-flight request still settles.
+		if status == "pending" && settings.original(kind) {
 			continue
 		}
 		switch status {
@@ -475,7 +477,7 @@ func (s *Server) convertImage(ctx context.Context, documentID string, b PDFBlock
 		// A connection changed meanwhile: retry instead of waiting.
 		return
 	}
-	if blocked {
+	if blocked && !s.conversionSettings().original(row.Conversion) {
 		reason := string(errorKind(callErr))
 		s.setConversionStage(documentID, &ProcessingStage{Status: "waiting", Detail: "公式与表格转换已暂停：" + callErr.Error()}, reason)
 		s.diagnosticEvent(slog.LevelWarn, "translation.agent_blocked", "documentId", documentID, "phase", row.Conversion, "errorCode", reason)
@@ -508,16 +510,17 @@ func (s *Server) setConversionStage(documentID string, stage *ProcessingStage, w
 	_ = s.Store.saveProcessing(p)
 }
 
-// refreshConversions publishes the document's conversion progress. A waiting
-// stage stays waiting unless resume says the wait is over.
+// A waiting stage stays waiting while it has work and the model is unavailable.
 func (s *Server) refreshConversions(documentID string, m layoutManifest, resume bool) {
+	// Serialize the snapshot with publication so a settings change cannot
+	// overwrite a worker's newer completion with an older pending count.
+	s.processingMu.Lock()
+	defer s.processingMu.Unlock()
 	items, err := s.translations(documentID, m)
 	if err != nil {
 		return
 	}
-	done, failed, total := conversionProgress(items)
-	s.processingMu.Lock()
-	defer s.processingMu.Unlock()
+	done, failed, total := conversionProgress(items, s.conversionSettings())
 	p, err := s.Store.processing(documentID)
 	if err != nil {
 		return
@@ -526,11 +529,11 @@ func (s *Server) refreshConversions(documentID string, m layoutManifest, resume 
 		return
 	}
 	switch {
-	case !resume && p.Converting != nil && p.Converting.Status == "waiting":
-	case total > 0 && done+failed < total:
-		p.Converting = &ProcessingStage{Status: "running", Detail: "正在转换公式与表格"}
-	default:
+	case done+failed == total:
 		p.Converting = &ProcessingStage{Status: "complete", Detail: "图片转换已完成"}
+	case !resume && p.Converting != nil && p.Converting.Status == "waiting":
+	default:
+		p.Converting = &ProcessingStage{Status: "running", Detail: "正在转换公式与表格"}
 	}
 	if resume && (p.Translating == nil || p.Translating.Status != "waiting") {
 		p.WaitReason = ""

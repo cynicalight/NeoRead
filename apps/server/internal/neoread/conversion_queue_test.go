@@ -55,6 +55,44 @@ func TestOriginalImagesControlQueueAndRecovery(t *testing.T) {
 	}
 }
 
+func TestOriginalImageSettingsRefreshPendingProgress(t *testing.T) {
+	for _, stage := range []string{"running", "waiting"} {
+		t.Run(stage, func(t *testing.T) {
+			s, _, m := formulaFixture(t)
+			if err := s.queueConversions("doc", m.Blocks, false, 1); err != nil {
+				t.Fatal(err)
+			}
+			s.refreshConversions("doc", m, true)
+			if stage == "waiting" {
+				s.setConversionStage("doc", &ProcessingStage{Status: stage}, "missing_model")
+			}
+			check := func(body, status string, total int) {
+				t.Helper()
+				if w := request(t, s, "PUT", "/api/settings", strings.NewReader(body)); w.Code != 200 {
+					t.Fatalf("save settings: %d %s", w.Code, w.Body.String())
+				}
+				p, err := s.Store.processing("doc")
+				if err != nil || p.Converting == nil || p.Converting.Status != status || p.ConversionsTotal != total || p.ConversionsDone != 0 {
+					t.Fatalf("%s: stage=%+v counts=%d/%d err=%v", body, p.Converting, p.ConversionsDone, p.ConversionsTotal, err)
+				}
+			}
+			check(`{"formulaOriginal":true}`, stage, 1)
+			check(`{"tableOriginal":true}`, "complete", 0)
+			check(`{"tableOriginal":false}`, "running", 1)
+			if _, _, row, ok := s.claimConversion(t.Context()); !ok || row.Conversion != conversionTable {
+				t.Fatalf("expected the queued table to resume, got %+v", row)
+			}
+			check(`{"tableOriginal":true}`, "running", 1)
+			saveCompleteTable(t, s, m.Blocks[1])
+			s.refreshConversions("doc", m, false)
+			p, err := s.Store.processing("doc")
+			if err != nil || p.Converting == nil || p.Converting.Status != "complete" || p.ConversionsDone != 1 || p.ConversionsTotal != 1 {
+				t.Fatalf("finished table and disabled formula: %+v %v", p, err)
+			}
+		})
+	}
+}
+
 func TestOriginalImagesKeepResultsAndTextRetrySkipsFailures(t *testing.T) {
 	s, p, m := formulaFixture(t)
 	saveCompleteTable(t, s, m.Blocks[1])

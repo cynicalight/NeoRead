@@ -426,6 +426,11 @@ func (s *Server) Handler() http.Handler {
 			fail(w, 500, "设置保存失败")
 			return
 		}
+		if v["formulaOriginal"] != nil || v["tableOriginal"] != nil {
+			// Suspended rows stay pending so switching recognition back on can resume them.
+			s.refreshConversionDocuments(`SELECT DISTINCT document_id FROM translations
+				WHERE status='pending' AND json_extract(body,'$.conversion') IN ('formula','table')`, false)
+		}
 		respond(w, 200, json.RawMessage(saved))
 	})
 	mux.HandleFunc("GET /pub/{cap}/{id}/{resource...}", s.resource)
