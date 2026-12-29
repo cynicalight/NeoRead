@@ -4450,6 +4450,34 @@ it("restores every folded annotation range over search hits until search resumes
   ).toContain("第三句。");
 });
 
+it("keeps a retained translation readable and searchable after a failed retry", async () => {
+  await renderFoldablePaper();
+  const row = () => host.querySelector('[data-reflow-block="p1-b1"]')!;
+  const failed = {
+    ...fixture.translations[0],
+    status: "failed" as const,
+    error: "retry failed",
+  };
+  await act(async () => fixture.push!({ event: "snapshot", data: [failed] }));
+  await click("全文");
+  expect(row().textContent).toContain("第一句。");
+  expect(row().textContent).toContain("retry failed");
+  await click("切换到原文");
+  expect(row().textContent).toContain("First sentence.");
+  const hits = await fixture.ready!.search("第二句");
+  expect(hits[0]?.side).toBe("translation");
+  await renderFoldablePaper(hits);
+  await act(async () => fixture.ready!.focusLocation!(hits[0].location));
+  expect(row().textContent).toContain("第二句。");
+  await renderFoldablePaper();
+  await click("切换到译文");
+  await act(async () =>
+    fixture.push!({ event: "snapshot", data: [{ ...failed, sentences: [] }] }),
+  );
+  expect(row().textContent).toContain("First sentence.");
+  expect(host.querySelector('[aria-label="切换到原文"]')).toBeNull();
+});
+
 it("follows either bilingual search hit and allows manual language changes", async () => {
   fixture.translations[0].sentences[0].target = "First 译文";
   await renderFoldablePaper();

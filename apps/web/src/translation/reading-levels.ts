@@ -253,12 +253,22 @@ export function localExtract(sentences: string[]) {
   };
 }
 
+// A failed retry may leave the previous translation intact.
+export function hasReadableTranslation(
+  translation?: TranslationBlock,
+): translation is TranslationBlock {
+  return (
+    (translation?.status === "complete" || translation?.status === "failed") &&
+    translation.sentences.some((sentence) => sentence.target.trim())
+  );
+}
+
 /** Always match the extracted anchor, never a translation model's repaired source. */
 export function quoteTranslation(
   quote: string,
   translation?: TranslationBlock,
 ) {
-  if (translation?.status !== "complete") return;
+  if (!hasReadableTranslation(translation)) return;
   const compact = (s: string) => s.replace(/\s+/g, "");
   const wanted = compact(quote);
   let source = "",
