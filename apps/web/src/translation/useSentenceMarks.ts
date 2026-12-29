@@ -120,6 +120,7 @@ export function useSentenceMarks(
     document.head.append(style);
     let marks: Mark[] = [],
       names: string[] = [],
+      hasSearchMarks = false,
       frame = 0;
     // The EPUB adapter draws its own source marks; read them when hit-testing,
     // since it repaints on its own schedule.
@@ -234,8 +235,11 @@ export function useSentenceMarks(
           names = [];
         }
         registry.delete(searchName);
-        if (marks.length) {
+        if (marks.length || hasSearchMarks) {
           clearFormulaMarks(host, prefix);
+          hasSearchMarks = false;
+        }
+        if (marks.length) {
           marks = [];
           host
             .querySelectorAll(".neoread-note-layer")
@@ -249,6 +253,7 @@ export function useSentenceMarks(
       names.forEach((name) => registry.delete(name));
       registry.delete(searchName);
       clearFormulaMarks(host, prefix);
+      hasSearchMarks = false;
       names = [];
       marks = translatedAnnotationRanges(host, annotations, translations);
       for (const annotation of annotations)
@@ -386,6 +391,7 @@ export function useSentenceMarks(
           highlight.priority = 2;
           registry.set(searchName, highlight);
           markFormulas(host, searchName, ranges);
+          hasSearchMarks = true;
         }
       }
       // Noted highlights get the same small bubble beside their last line as
@@ -697,32 +703,36 @@ export function useSentenceMarks(
       (node.matches(textSelector) || !!node.querySelector(textSelector));
     const observer = new MutationObserver((records) => {
       const { annotations, searchQuery, searchResults } = latest.current;
+      const hasMutation = records.some((record) => {
+        const element =
+          record.target instanceof Element
+            ? record.target
+            : record.target.parentElement;
+        // A footnote owns its bubble layer inside the observed text block.
+        // Painting that layer must not schedule another paint.
+        if (element?.closest(".neoread-note-layer")) return false;
+        if (element?.closest(textSelector)) return true;
+        return [...record.addedNodes, ...record.removedNodes].some(
+          containsText,
+        );
+      });
+      if (!hasMutation) return;
       if (
         !annotations.length &&
         !(searchQuery.trim() && searchResults.length) &&
         !marks.length &&
         !names.length &&
+        !hasSearchMarks &&
         !pointer.current
-      )
+      ) {
+        if (cache.size || targetCache.size) {
+          cache.clear();
+          targetCache.clear();
+          hover.invalidate();
+        }
         return;
-      // Positioning and action overlays change frequently while scrolling. Only
-      // text-layer replacement/content changes invalidate sentence ranges.
-      if (
-        records.some((record) => {
-          const element =
-            record.target instanceof Element
-              ? record.target
-              : record.target.parentElement;
-          // A footnote owns its bubble layer inside the observed text block.
-          // Painting that layer must not schedule another paint.
-          if (element?.closest(".neoread-note-layer")) return false;
-          if (element?.closest(textSelector)) return true;
-          return [...record.addedNodes, ...record.removedNodes].some(
-            containsText,
-          );
-        })
-      )
-        schedule();
+      }
+      schedule();
     });
     observer.observe(host, {
       childList: true,

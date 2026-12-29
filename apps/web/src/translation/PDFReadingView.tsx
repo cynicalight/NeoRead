@@ -349,8 +349,15 @@ export const PDFReadingView = memo(function PDFReadingView({
       const heightChanged = nextHeight !== height;
       width = nextWidth;
       if (widthChanged && virtualizedRef.current) {
+        const id = reading.current?.blockId;
+        const node = id ? targetNode(id) : undefined;
+        const before = node?.getBoundingClientRect().top;
+        if (id && before !== undefined) {
+          pendingAnchorRestore.current = { id, top: before };
+        }
         virtualMetrics.invalidateMeasurements();
         setVirtualRevision((v) => v + 1);
+        syncVirtualWindow(host);
       }
       if (!heightChanged) return;
       const initialized = height !== undefined;
@@ -509,6 +516,7 @@ export const PDFReadingView = memo(function PDFReadingView({
     showTranslated,
     mode,
   ]);
+  const typographyKey = `${theme.fontSize}|${theme.translationFontSize ?? ""}|${theme.lineHeight}|${theme.fontFamily}|${theme.translationFontFamily ?? ""}|${theme.formulaOriginal ? 1 : 0}|${theme.tableOriginal ? 1 : 0}`;
   const virtualized = visibleBlocks.length > PDF_VIRTUALIZE_THRESHOLD;
   const virtualizedRef = useRef(virtualized);
   virtualizedRef.current = virtualized;
@@ -521,7 +529,7 @@ export const PDFReadingView = memo(function PDFReadingView({
     start: number;
     end: number;
   }>({ start: 0, end: 40 });
-  const [, setVirtualRevision] = useState(0);
+  const [virtualRevision, setVirtualRevision] = useState(0);
   const [pinnedJumpBlock, setPinnedJumpBlock] = useState<string>();
   const [selectionSpan, setSelectionSpan] = useState<{
     startId: string;
@@ -529,14 +537,56 @@ export const PDFReadingView = memo(function PDFReadingView({
   } | null>(null);
   const virtualRowNodes = useRef(new Map<string, HTMLElement>());
   const rowResizeObserver = useRef<ResizeObserver | null>(null);
+  const virtualScrollPending = useRef(false);
+  const pendingAnchorRestore = useRef<{ id: string; top: number } | null>(null);
+  const prevVirtualDocId = useRef(doc.id);
+  const prevVirtualTypography = useRef(typographyKey);
+  useEffect(() => {
+    const docChanged = prevVirtualDocId.current !== doc.id;
+    const typoChanged = prevVirtualTypography.current !== typographyKey;
+    prevVirtualDocId.current = doc.id;
+    prevVirtualTypography.current = typographyKey;
+    if (!docChanged && !typoChanged) return;
+    if (typoChanged && !docChanged && virtualizedRef.current) {
+      const id = reading.current?.blockId;
+      const node = id ? targetNode(id) : undefined;
+      const before = node?.getBoundingClientRect().top;
+      if (id && before !== undefined) {
+        pendingAnchorRestore.current = { id, top: before };
+      }
+    }
+    virtualMetrics.invalidateMeasurements();
+    if (docChanged) {
+      pendingAnchorRestore.current = null;
+      setPinnedJumpBlock(undefined);
+      setSelectionSpan(null);
+      setVirtualWindow({ start: 0, end: 40 });
+    }
+    setVirtualRevision((v) => v + 1);
+  }, [doc.id, typographyKey, virtualMetrics]);
+  useLayoutEffect(() => {
+    const restore = pendingAnchorRestore.current;
+    if (!restore || !pane.current || !virtualizedRef.current) return;
+    const node = targetNode(restore.id);
+    if (!node) return;
+    pendingAnchorRestore.current = null;
+    const delta = node.getBoundingClientRect().top - restore.top;
+    if (Math.abs(delta) > 0.5) {
+      pane.current.scrollTop += delta;
+    }
+  }, [virtualRevision, virtualWindow]);
   const syncVirtualWindow = useCallback(
     (host: HTMLElement) => {
-      if (!virtualizedRef.current) return;
+      if (!virtualizedRef.current) return false;
       const listScrollTop = Math.max(0, host.scrollTop - paneInsetTop.current);
       const next = virtualMetrics.visibleRange(listScrollTop, host.clientHeight);
-      setVirtualWindow((prev) =>
-        prev.start === next.start && prev.end === next.end ? prev : next,
-      );
+      let changed = false;
+      setVirtualWindow((prev) => {
+        if (prev.start === next.start && prev.end === next.end) return prev;
+        changed = true;
+        return next;
+      });
+      return changed;
     },
     [virtualMetrics],
   );
@@ -1418,7 +1468,6 @@ export const PDFReadingView = memo(function PDFReadingView({
     };
     progressSeeded.current = true;
   }, [blocks, doc.id]);
-  const typographyKey = `${theme.fontSize}|${theme.translationFontSize ?? ""}|${theme.lineHeight}|${theme.fontFamily}|${theme.translationFontFamily ?? ""}|${theme.formulaOriginal ? 1 : 0}|${theme.tableOriginal ? 1 : 0}`;
   const activeLayout = useRef<{
     readingMode: ReadingMode;
     paneMode: string;
@@ -1892,6 +1941,11 @@ export const PDFReadingView = memo(function PDFReadingView({
       }
     });
   };
+  useLayoutEffect(() => {
+    if (!virtualScrollPending.current || !active || !virtualized) return;
+    virtualScrollPending.current = false;
+    translatedScroll();
+  }, [virtualWindow, active, virtualized]);
   const changeMode = (value: ReadingMode) => {
     if (value === readingMode) return;
     if (
@@ -2479,8 +2533,10 @@ export const PDFReadingView = memo(function PDFReadingView({
               tabIndex={0}
               aria-label={sourceOnly ? t("PDF 原文") : t("论文译文")}
               onScroll={(event) => {
-                if (virtualizedRef.current)
+                if (virtualizedRef.current) {
+                  virtualScrollPending.current = true;
                   syncVirtualWindow(event.currentTarget);
+                }
                 hover("translation");
                 translatedScroll();
               }}
