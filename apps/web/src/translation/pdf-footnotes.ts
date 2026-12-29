@@ -8,7 +8,6 @@ interface Marker {
   label: string;
 }
 export interface FootnoteGroup {
-  id: string;
   notes: PDFBlock[];
   source?: Marker;
   target?: Marker;
@@ -23,7 +22,7 @@ const normalize = (s: string) =>
 const raised =
   /\^\{\d+(?:\s*[,，]\s*\d+)*\}(?:\s*[,，]\s*\^\{\d+\})*|[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:\s*[,，]\s*[⁰¹²³⁴⁵⁶⁷⁸⁹]+)*/gu;
 const marker = new RegExp(
-  `\\$?(?:${raised.source})\\$?|\\d+(?:\\s*[,，]\\s*\\d+)*`,
+  String.raw`\$\^\{\\text\{(\d+(?:\s*[,，]\s*\d+)*)\}\}\$|\$?(?:${raised.source})\$?|\d+(?:\s*[,，]\s*\d+)*`,
   "gu",
 );
 const proseEnd = /(?:[\p{L}]{2,}|[\p{Script=Han}。！？.!?）)])\s*$/u;
@@ -38,7 +37,7 @@ function locate(parts: string[], numbers: string): Marker | undefined {
   let found: Marker | undefined;
   for (const [sentence, text] of parts.entries()) {
     for (const match of text.matchAll(marker)) {
-      const label = match[0].replace(/[$^{}]/g, "");
+      const label = match[1] ?? match[0].replace(/[$^{}]/g, "");
       if (normalize(label) !== numbers) continue;
       const start = match.index,
         end = start + match[0].length;
@@ -67,14 +66,19 @@ export function pdfFootnotes(
   previews: ReadonlyMap<string, unknown>,
   reflow: boolean,
   translated: boolean,
+  owners?: ReadonlyMap<string, string>,
 ) {
   const notes = new Map<string, PDFBlock | null>();
   const rows = new Map<string, FootnoteGroup[]>();
-  const hidden = new Map<string, string>();
   const parents = new Map<string, string>();
-  const ids: string[] = [];
+  const ids = new Set<string>();
+  const ranges = new Map<string, Map<number, PDFBlock>>();
+  const grouped = new Set(owners?.values());
+  const noteBlocks = new Map<string, PDFBlock>();
   for (const b of blocks) {
     if (b.label !== "footnote" && b.label !== "vision_footnote") continue;
+    if (owners?.has(b.id) || grouped.has(b.id)) noteBlocks.set(b.id, b);
+    else ids.add(b.id);
     const number = /^(?:\^\{(\d+)\}|([⁰¹²³⁴⁵⁶⁷⁸⁹]+)|(\d+)(?=\s|[.、]))/u.exec(
       (b.mathText ?? b.text).trimStart(),
     );
@@ -83,6 +87,7 @@ export function pdfFootnotes(
     notes.set(
       key,
       notes.has(key) ||
+        owners?.has(b.id) ||
         b.image ||
         previews.has(b.id) ||
         translations.get(b.id)?.group
@@ -90,11 +95,55 @@ export function pdfFootnotes(
         : b,
     );
   }
+  // Parts identify whole sentence boundaries only. A target shared with
+  // prose cannot be split at a source offset, so it must stay in the row.
+  for (const owner of grouped) {
+    const row = translations.get(owner);
+    if (!row?.group || previews.has(owner)) continue;
+    const members = row.group.members;
+    if (!members.some((id) => noteBlocks.has(id))) continue;
+    const pure = members.every((id) => noteBlocks.has(id));
+    const bySentence = new Map<number, PDFBlock>();
+    for (const [i, sentence] of row.sentences.entries()) {
+      const parts = sentence.parts;
+      if (!parts?.[0]) continue;
+      const id = parts[0].blockId;
+      const note = noteBlocks.get(id);
+      if (
+        note &&
+        (owners?.get(note.id) ?? note.id) === owner &&
+        parts.every((part) => part.blockId === id) &&
+        sentence.target.trim()
+      )
+        bySentence.set(i, note);
+    }
+    // A shared sentence in a notes-only group has one indivisible translation.
+    if (
+      pure &&
+      (bySentence.size !== row.sentences.length ||
+        new Set(bySentence.values()).size !== members.length)
+    ) {
+      ids.add(owner);
+    } else if (
+      bySentence.size &&
+      row.status === "complete" &&
+      (translated || reflow)
+    ) {
+      ranges.set(owner, bySentence);
+      for (const note of bySentence.values()) ids.add(note.id);
+    }
+  }
   if (notes.size && (reflow || translated)) {
     const refs: { block: PDFBlock; numbers: string; keys: string[] }[] = [];
     const seen = new Set<string>();
     for (const block of blocks) {
-      if (block.label !== "text" || block.image) continue;
+      if (
+        block.label !== "text" ||
+        block.image ||
+        ids.has(block.id) ||
+        owners?.has(block.id)
+      )
+        continue;
       const text = block.mathText ?? block.text;
       for (const match of text.matchAll(raised)) {
         const numbers = normalize(match[0].replace(/[^\p{N},，]/gu, ""));
@@ -141,16 +190,21 @@ export function pdfFootnotes(
           : undefined;
       if (target && target.sentence !== source.sentence) continue;
       if (!reflow && !target) continue;
-      const id = group[0].id;
       const row = rows.get(block.id) ?? [];
-      row.push({ id, notes: group, source, target });
+      row.push({ notes: group, source, target });
       rows.set(block.id, row);
-      ids.push(id);
-      for (const note of group) {
-        hidden.set(note.id, id);
-        parents.set(note.id, block.id);
-      }
+      for (const note of group) parents.set(note.id, block.id);
     }
   }
-  return { rows, hidden, parents, ids };
+  // A marker changes placement only. Keep unmatched units in reading order.
+  if (!parents.size && !owners?.size)
+    return { rows, parents, ids, ranges, ordered: blocks };
+  const ordered: PDFBlock[] = [];
+  for (const block of blocks) {
+    if (owners?.has(block.id) || parents.has(block.id)) continue;
+    ordered.push(block);
+    const groups = rows.get(block.id);
+    if (groups) for (const group of groups) ordered.push(...group.notes);
+  }
+  return { rows, parents, ids, ranges, ordered };
 }

@@ -6,6 +6,32 @@ import (
 	"testing"
 )
 
+func TestOtherWindowPreservesOriginalImagePreferences(t *testing.T) {
+	s := testServer(t)
+	for _, invalid := range []string{`{"formulaOriginal":null}`, `{"tableOriginal":0}`} {
+		if w := request(t, s, "PUT", "/api/settings", strings.NewReader(invalid)); w.Code != 400 {
+			t.Fatalf("accepted %s", invalid)
+		}
+	}
+	for _, step := range []struct {
+		body           string
+		formula, table bool
+	}{
+		{`{"zoom":1}`, true, true},
+		{`{"formulaOriginal":false}`, false, true},
+		{`{"zoom":2}`, false, true},
+		{`{"tableOriginal":false}`, false, false},
+		{`{"formulaOriginal":true}`, true, false},
+		{`{"tableOriginal":true}`, true, true},
+	} {
+		w := request(t, s, "PUT", "/api/settings", strings.NewReader(step.body))
+		got := s.conversionSettings()
+		if w.Code != 200 || got.FormulaOriginal != step.formula || got.TableOriginal != step.table {
+			t.Fatalf("%s: %d %s, conversion settings %+v", step.body, w.Code, w.Body.String(), got)
+		}
+	}
+}
+
 func TestReaderLayoutSettingsSurviveReopen(t *testing.T) {
 	s := testServer(t)
 	settings := `{"zoom":1.4,"readerLayout":{"navigationWidth":21,"assistantWidth":32,"navigationOpen":false,"assistantOpen":true,"sourceWidth":63,"swapped":true}}`

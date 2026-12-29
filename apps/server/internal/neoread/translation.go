@@ -242,7 +242,13 @@ func composeRows(blocks []PDFBlock, saved map[string]TranslationBlock, translate
 	return out
 }
 
-func (s *Server) retryFailedTranslations(documentID string) error {
+func (s *Server) retryFailedTranslations(d Document, p Processing) error {
+	// A layout-only retry must leave the published translation errors intact.
+	// Explicit retranslation clears the page limit when the restart is queued.
+	if p.Reparsing && (d.Library == "books" || d.Type == "epub" || (p.AutoTranslateMaxPages != nil && *p.AutoTranslateMaxPages == 0)) {
+		return nil
+	}
+	documentID := d.ID
 	m, err := s.readTranslationSource(documentID)
 	if err != nil {
 		return nil
@@ -252,7 +258,7 @@ func (s *Server) retryFailedTranslations(documentID string) error {
 		return err
 	}
 	for _, t := range items {
-		if t.Status == "failed" {
+		if t.Conversion == "" && t.Status == "failed" {
 			t.Status = "pending"
 			t.Error = ""
 			if err = s.saveTranslation(documentID, t); err != nil {
@@ -427,7 +433,7 @@ func (s *Server) requestTranslation(w http.ResponseWriter, r *http.Request) {
 			fail(w, 500, "无法读取译文")
 			return
 		}
-		if len(items) == 0 {
+		if len(items) == 0 || items[0].Conversion != "" {
 			fail(w, 404, "没有可翻译的段落")
 			return
 		}
@@ -447,7 +453,7 @@ func (s *Server) requestTranslation(w http.ResponseWriter, r *http.Request) {
 	}
 	found := req.BlockID == ""
 	for _, t := range items {
-		if req.BlockID != "" && t.BlockID != req.BlockID {
+		if t.Conversion != "" || (req.BlockID != "" && t.BlockID != req.BlockID) {
 			continue
 		}
 		found = true

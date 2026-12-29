@@ -29,6 +29,9 @@ func TestWorkbenchAutomationCalendar(t *testing.T) {
 		want  string
 	}{
 		{"daily UTC strictly after equality", workbenchAutomationRule{Kind: "daily", TimeZone: "UTC", Time: "09:30"}, "2026-01-01T09:30:00Z", "2026-01-02T09:30:00Z"},
+		{"zero offset", workbenchAutomationRule{Kind: "once", TimeZone: "+00:00", At: "2026-01-02T09:30"}, "2026-01-01T09:30:00Z", "2026-01-02T09:30:00Z"},
+		{"positive offset", workbenchAutomationRule{Kind: "daily", TimeZone: "+05:45", Time: "01:00"}, "2026-01-01T09:30:00Z", "2026-01-01T19:15:00Z"},
+		{"negative offset", workbenchAutomationRule{Kind: "daily", TimeZone: "-03:30", Time: "23:30"}, "2026-01-01T09:30:00Z", "2026-01-02T03:00:00Z"},
 		{"weekly uses the local ISO weekday", workbenchAutomationRule{Kind: "weekly", TimeZone: "Asia/Shanghai", Time: "07:45", Weekdays: []int{1, 7}}, "2026-01-04T23:44:59Z", "2026-01-04T23:45:00Z"},
 		{"month end clamps and restores day", workbenchAutomationRule{Kind: "monthly", TimeZone: "UTC", Time: "09:30", DayOfMonth: 31}, "2026-02-01T00:00:00Z", "2026-02-28T09:30:00Z"},
 		{"month end leap day", workbenchAutomationRule{Kind: "monthly", TimeZone: "UTC", Time: "09:30", DayOfMonth: 31}, "2024-02-01T00:00:00Z", "2024-02-29T09:30:00Z"},
@@ -49,6 +52,11 @@ func TestWorkbenchAutomationCalendar(t *testing.T) {
 			}
 		})
 	}
+	for _, zone := range []string{"+24:00", "-01:60", "+5:30", "+AA:BB"} {
+		if _, err := parseAutomationCalendar(workbenchAutomationRule{Kind: "daily", TimeZone: zone, Time: "09:30"}); err == nil {
+			t.Errorf("accepted invalid offset %q", zone)
+		}
+	}
 	if _, err := parseAutomationCalendar(workbenchAutomationRule{Kind: "once", TimeZone: "America/New_York", At: "2026-03-08T02:30"}); err == nil {
 		t.Fatal("a nonexistent wall-clock minute was accepted for one-time execution")
 	}
@@ -66,6 +74,44 @@ func insertWorkbenchAutomationFixture(t *testing.T, s *Server, taskID string, ru
 	task.setNext(calendar, initial)
 	if _, err := s.Store.DB.Exec(`INSERT INTO workbench_automations(id,body,status,created_at,updated_at,next_at) VALUES(?,?,?,?,?,?)`, task.ID, task.body(), task.Status, task.CreatedAt, task.UpdatedAt, task.nextMillis()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestWorkbenchAutomationClockDuringBusyDispatch(t *testing.T) {
+	s := testServer(t)
+	rule := workbenchAutomationRule{Kind: "daily", TimeZone: "UTC", Time: "09:30"}
+	insertWorkbenchAutomationFixture(t, s, "daily", rule, time.Now(), nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	wake := make(chan struct{})
+	done := make(chan struct{})
+	s.chatMu.Lock()
+	go func() {
+		defer close(done)
+		s.runWorkbenchAutomationScheduler(ctx, wake, time.Now())
+	}()
+	defer func() {
+		cancel()
+		s.chatMu.Unlock()
+		<-done
+	}()
+	wake <- struct{}{}
+	if _, err := s.Store.DB.Exec(`UPDATE workbench_automations SET next_at=? WHERE id='daily'`, time.Now().Add(100*time.Millisecond).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.After(4 * time.Second)
+	for {
+		var queued bool
+		if err := s.Store.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM workbench_automation_runs WHERE automation_id='daily' AND trigger='schedule' AND status='queued')`).Scan(&queued); err != nil {
+			t.Fatal(err)
+		}
+		if queued {
+			return
+		}
+		select {
+		case <-deadline:
+			t.Fatal("busy dispatch blocked the scheduled occurrence")
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
 }
 

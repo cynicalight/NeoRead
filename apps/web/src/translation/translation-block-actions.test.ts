@@ -21,7 +21,7 @@ document.body.append(pane);
 afterEach(() => vi.restoreAllMocks());
 
 // The capsule carries the paragraph's own actions, and follows its state
-// while the pointer stays on it: a failed table offers a retry, which goes
+// while the pointer stays on it: an idle table offers recognition, which goes
 // away once the conversion is queued.
 it("shows and refreshes a paragraph's tools in the hover capsule", async () => {
   const caption: TranslationBlock = {
@@ -29,7 +29,7 @@ it("shows and refreshes a paragraph's tools in the hover capsule", async () => {
     sourceHash: "caption",
     status: "complete",
     sentences: [{ source: "Table 2. Results.", target: "表 2. 结果。" }],
-    table: { source: "image", status: "failed", error: "表格识别失败" },
+    table: { source: "image", status: "idle" },
   };
   let translation = caption;
   const convert = vi.fn();
@@ -48,7 +48,7 @@ it("shows and refreshes a paragraph's tools in the hover capsule", async () => {
     );
   await act(async () => hover.set(pane, table.id, [table], true));
   expect(label()).toEqual([
-    "重试表格",
+    "识别表格",
     "重新翻译此段",
     "批注此图",
     "放大查看原图",
@@ -57,11 +57,11 @@ it("shows and refreshes a paragraph's tools in the hover capsule", async () => {
     "AI 解释此图",
   ]);
   await act(async () =>
-    pane.querySelector<HTMLButtonElement>('[aria-label="重试表格"]')!.click(),
+    pane.querySelector<HTMLButtonElement>('[aria-label="识别表格"]')!.click(),
   );
   expect(convert).toHaveBeenCalledOnce();
   translation = { ...caption, table: { source: "image", status: "pending" } };
   await act(async () => hover.refresh());
-  expect(label()).not.toContain("重试表格");
+  expect(label()).not.toContain("识别表格");
   hover.destroy();
 });

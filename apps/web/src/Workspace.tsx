@@ -517,7 +517,7 @@ export function Workspace({
         preferred = localStorage.getItem(`neoread.chat-session.${doc.id}`) || "";
       } catch {}
       return items.find((item) => item.id === preferred)?.id ??
-        items.find((item) => !item.archived && related(item))?.id ?? "";
+        items.find(related)?.id ?? "";
     });
     setSessionError("");
   }, [doc.id, loadAll, related]);

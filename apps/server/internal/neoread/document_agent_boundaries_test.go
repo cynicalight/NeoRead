@@ -62,41 +62,40 @@ func TestDocumentSessionNeverAnswersWithoutCorpus(t *testing.T) {
 }
 
 func TestDocumentAgentFailureNeverCommitsAnAnswer(t *testing.T) {
-	for _, mode := range []string{"save-failure"} {
-		t.Run(mode, func(t *testing.T) {
-			s, _ := originalDocumentFixture(t)
-			calls := 0
-			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method == "GET" {
-					respond(w, 200, map[string]any{"data": []any{map[string]string{"id": "test"}}})
-					return
-				}
-				calls++
-				writeAPIReply(w, "No evidence available")
-			}))
-			defer upstream.Close()
-			configureDocumentAPI(t, s, upstream.URL)
-			if mode == "save-failure" {
-				if _, err := s.Store.DB.Exec(`CREATE TRIGGER fail_agent_answer BEFORE INSERT ON messages WHEN json_extract(NEW.body,'$.role')='assistant' BEGIN SELECT RAISE(ABORT,'save failed'); END`); err != nil {
-					t.Fatal(err)
-				}
+	t.Run("save-failure", func(t *testing.T) {
+		s, _ := originalDocumentFixture(t)
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == "GET" {
+				respond(w, 200, map[string]any{"data": []any{map[string]string{"id": "test"}}})
+				return
 			}
-			response := request(t, s, "POST", "/api/documents/doc/chat", strings.NewReader(`{"provider":"api","prompt":"Compare chapters","context":""}`))
-			if strings.Contains(response.Body.String(), "event: done") || !strings.Contains(response.Body.String(), "event: error") {
-				t.Fatalf("false success: %s", response.Body.String())
-			}
-			var count int
-			s.Store.DB.QueryRow("SELECT count(*) FROM messages").Scan(&count)
-			if count != 1 {
-				t.Fatalf("partial answer saved: %d", count)
-			}
-			s.Store.DB.QueryRow("SELECT count(*) FROM chat_agent_runs WHERE json_extract(body,'$.status')='complete'").Scan(&count)
-			if count != 0 {
-				t.Fatal("failed run committed as complete")
-			}
-		})
-	}
+			writeAPIReply(w, "No evidence available")
+		}))
+		defer upstream.Close()
+		configureDocumentAPI(t, s, upstream.URL)
+		if _, err := s.Store.DB.Exec(`CREATE TRIGGER fail_agent_answer BEFORE INSERT ON messages WHEN json_extract(NEW.body,'$.role')='assistant' BEGIN SELECT RAISE(ABORT,'save failed'); END`); err != nil {
+			t.Fatal(err)
+		}
+		response := request(t, s, "POST", "/api/documents/doc/chat", strings.NewReader(`{"provider":"api","prompt":"Compare chapters","context":""}`))
+		if strings.Contains(response.Body.String(), "event: done") || !strings.Contains(response.Body.String(), "event: error") {
+			t.Fatalf("false success: %s", response.Body.String())
+		}
+		var count int
+		if err := s.Store.DB.QueryRow("SELECT count(*) FROM messages").Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		if count != 1 {
+			t.Fatalf("partial answer saved: %d", count)
+		}
+		if err := s.Store.DB.QueryRow("SELECT count(*) FROM chat_agent_runs WHERE json_extract(body,'$.status')='complete'").Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		if count != 0 {
+			t.Fatal("failed run committed as complete")
+		}
+	})
 }
+
 func TestDocumentAgentCancelAndDeleteStopAPI(t *testing.T) {
 	for _, mode := range []string{"cancel", "delete", "shutdown"} {
 		t.Run(mode, func(t *testing.T) {

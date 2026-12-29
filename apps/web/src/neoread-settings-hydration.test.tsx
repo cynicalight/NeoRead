@@ -36,14 +36,29 @@ it("saves restored settings once hydration finishes even without another theme c
     expect(api.saveSettings).not.toHaveBeenCalled();
     await act(async () => root.render(<Settings theme={restored} ready />));
     await act(async () => vi.advanceTimersByTimeAsync(350));
-    expect(api.saveSettings).toHaveBeenCalledExactlyOnceWith(restored, {
+    const { formulaOriginal, tableOriginal, ...unchanged } = restored;
+    expect(api.saveSettings).toHaveBeenCalledExactlyOnceWith(unchanged, {
       signal: expect.any(AbortSignal),
     });
-    const updated = { ...restored, zoom: 2 };
+    const changed = { ...restored, formulaOriginal: !formulaOriginal };
+    await act(async () => root.render(<Settings theme={changed} ready />));
+    await act(async () => vi.advanceTimersByTimeAsync(350));
+    expect(api.saveSettings).toHaveBeenLastCalledWith(
+      { ...unchanged, formulaOriginal: !formulaOriginal },
+      { signal: expect.any(AbortSignal) },
+    );
+    const tableChanged = { ...changed, tableOriginal: !tableOriginal };
+    await act(async () => root.render(<Settings theme={tableChanged} ready />));
+    await act(async () => vi.advanceTimersByTimeAsync(350));
+    expect(api.saveSettings).toHaveBeenLastCalledWith(
+      { ...unchanged, tableOriginal: !tableOriginal },
+      { signal: expect.any(AbortSignal) },
+    );
+    const updated = { ...tableChanged, zoom: 2 };
     await act(async () => root.render(<Settings theme={updated} ready />));
     await act(async () => root.unmount());
     await act(async () => vi.advanceTimersByTimeAsync(500));
-    expect(api.saveSettings).toHaveBeenCalledTimes(1);
+    expect(api.saveSettings).toHaveBeenCalledTimes(3);
   } finally {
     await act(async () => root.unmount());
     vi.useRealTimers();

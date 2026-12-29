@@ -37,6 +37,55 @@ afterEach(() => {
   vi.clearAllMocks();
   vi.unstubAllGlobals();
 });
+it("routes raised references without turning footnote marks or math powers into links", async () => {
+  const navigate = vi.fn();
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <ReadingLinkNavigation.Provider value={navigate}>
+          <MessageMarkdown
+            citationBlockId="p2-b4"
+            animated={false}
+            content={String.raw`Moreu et al.$^{\text{6}}$ 结果。$^{\text{8,9}}$ 应变。$^{\text{11–13}}$ Wu$^{1}$ $^{\dagger}$ $^{*}$ $x^{2}$ $10^{20}$ $^{n}$ x$^{2}$`}
+          />
+        </ReadingLinkNavigation.Provider>,
+      ),
+    );
+    const links = [...host.querySelectorAll("sup a")];
+    expect(links.map((a) => a.textContent)).toEqual([
+      "6",
+      "8",
+      "9",
+      "11",
+      "12",
+      "13",
+      "1",
+    ]);
+    expect(host.querySelectorAll("sup:not(:has(a))")).toHaveLength(2);
+    for (const link of links) (link as HTMLAnchorElement).click();
+    expect(navigate.mock.calls.map(([, label]) => label)).toEqual([
+      "6",
+      "8",
+      "9",
+      "11",
+      "12",
+      "13",
+      "1",
+    ]);
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(
+        [...host.querySelectorAll("[data-tex]")].map((el) =>
+          el.getAttribute("data-tex"),
+        ),
+      ).toEqual(["x^{2}", "10^{20}", "^{n}", "^{2}"]);
+    });
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
 it("opens translated links in the system browser and routes citations without touching inline code", async () => {
   const navigate = vi.fn();
   const root = createRoot(host);

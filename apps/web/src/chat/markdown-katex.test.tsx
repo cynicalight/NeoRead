@@ -26,6 +26,36 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+it("copies inline TeX only on activation and keeps display controls", async () => {
+  const writeClipboardText = vi.fn(async () => {});
+  vi.stubGlobal("neoreadDesktop", { writeClipboardText });
+  await act(async () =>
+    root.render(
+      <MessageMarkdown content={"式 $x^{2}$。\n\n$$y=1$$"} animated={false} />,
+    ),
+  );
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(
+      host.querySelector(".display [data-block-action=copy-latex]"),
+    ).toBeTruthy();
+  });
+  const inline = host.querySelector<HTMLElement>('[data-tex="x^{2}"]')!;
+  expect(inline.querySelector(".block-actions")).toBeNull();
+  inline.click();
+  for (const key of ["Enter", " "])
+    inline.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+  const selection = window.getSelection()!;
+  selection.selectAllChildren(inline);
+  inline.click();
+  selection.removeAllRanges();
+  expect(writeClipboardText.mock.calls).toEqual([
+    ["x^{2}"],
+    ["x^{2}"],
+    ["x^{2}"],
+  ]);
+});
+
 it("renders tagged, ordinary and invalid formulas of one note with KaTeX", async () => {
   await act(async () =>
     root.render(

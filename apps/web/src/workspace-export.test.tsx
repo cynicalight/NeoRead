@@ -40,6 +40,7 @@ const panels = vi.hoisted(() => ({
   composer: undefined as ComponentProps<typeof ChatCommandInput> | undefined,
 }));
 
+vi.mock("@lobehub/icons", () => import("./provider-icons.test-fixtures"));
 vi.mock("@neoread/api", () => ({
   randomUUID: () => crypto.randomUUID(),
   RequestError: class extends Error {
@@ -371,12 +372,17 @@ it.each(["Close"])(
   },
 );
 
+async function waitForAnnotationRequest(documentId: string) {
+  await act(async () => {
+    await vi.waitFor(() =>
+      expect(api.annotations).toHaveBeenCalledWith(documentId, expect.any(AbortSignal)),
+    );
+  });
+}
+
 it("loads saved annotations without running recovery on open or progress updates", async () => {
   await act(async () => render(0));
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 60));
-  });
-  expect(api.annotations).toHaveBeenCalledWith(doc.id, expect.any(AbortSignal));
+  await waitForAnnotationRequest(doc.id);
   expect(api.recoverAnnotations).not.toHaveBeenCalled();
   await act(async () => render(1));
   expect(api.recoverAnnotations).not.toHaveBeenCalled();
@@ -583,7 +589,9 @@ it.each(["pdf", "epub"] as const)(
     const document = { ...doc, type, id: `selection-tools-${type}` };
     const selection: ReaderSelection = {
       text: "selected text",
-      location: { type: "pdf", page: 1 },
+      location: type === "pdf"
+        ? { type, page: 1 }
+        : { type, href: "chapter.xhtml", blockId: "p1", start: 0, end: 13 },
       anchor: { x: 100, top: 100, bottom: 120 },
     };
     const toolbar = () =>
@@ -594,10 +602,10 @@ it.each(["pdf", "epub"] as const)(
     };
     await act(async () => render(0, hiddenQuestion, document));
     await act(async () => panels.reader!.events.selection(selection));
-    expect(toolbar()?.querySelector('[aria-label="提问"]')).toBeNull();
-    expect(toolbar()?.querySelector('[aria-label="问 AI"]')).not.toBeNull();
+    expect(toolbar()!.querySelector('[aria-label="提问"]')).toBeNull();
+    expect(toolbar()!.querySelector('[aria-label="问 AI"]')).not.toBeNull();
     await act(async () => render(1, defaultTheme, document));
-    expect(toolbar()?.querySelector('[aria-label="提问"]')).not.toBeNull();
+    expect(toolbar()!.querySelector('[aria-label="提问"]')).not.toBeNull();
     const hiddenAll = {
       ...defaultTheme,
       hiddenSelectionTools: [...selectionTools],
@@ -664,6 +672,7 @@ async function mountWithDraft() {
     },
   );
   await act(async () => render(0, defaultTheme, readerDoc));
+  await waitForAnnotationRequest(readerDoc.id);
   const reader = panels.reader;
   if (!reader) throw new Error("Reader is not mounted");
   await vi.waitFor(() =>
@@ -826,6 +835,7 @@ it("saves a quoted answer as one note, then jumps to it instead of saving again"
         }),
     );
   await act(async () => render(0, defaultTheme, noteDoc));
+  await waitForAnnotationRequest(noteDoc.id);
   const jump = vi.fn(async () => {});
   await act(async () =>
     panels.reader!.onReady(
@@ -960,9 +970,7 @@ it("appends answers asked from a saved annotation to its note", async () => {
     }),
   );
   await act(async () => render(0, defaultTheme, noteDoc));
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
+  await waitForAnnotationRequest(noteDoc.id);
   const button = (id: string) =>
     host.querySelector<HTMLButtonElement>(
       `[data-message-id="${id}"] .chat-annotate-button`,
