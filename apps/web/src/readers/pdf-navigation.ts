@@ -23,6 +23,10 @@ export class PDFReadingNavigation {
   private settleFocus?: () => void;
   private focus: PDFPassage[] = [];
   private linkedRanges: Range[] = [];
+  private cachedBlocksSource?: PDFBlock[];
+  private cachedReadable: PDFBlock[] = [];
+  private cachedByPage = new Map<number, PDFBlock[]>();
+  private cachedPages: number[] = [];
   get isNavigating() {
     return this.moving;
   }
@@ -72,11 +76,23 @@ export class PDFReadingNavigation {
     this.onFocus(null);
     const r = node.getBoundingClientRect(),
       v = this.host.getBoundingClientRect();
-    await this.moveTo(
-      this.host.scrollLeft + r.left - v.left + (point?.x ?? 0) * r.width,
-      this.host.scrollTop + r.top - v.top + (point?.y ?? 0) * r.height - 24,
-      operation,
-    );
+    const targetLeft =
+      this.host.scrollLeft + r.left - v.left + (point?.x ?? 0) * r.width;
+    const targetTop =
+      this.host.scrollTop + r.top - v.top + (point?.y ?? 0) * r.height - 24;
+    const span = this.host.clientHeight;
+    // Far cross-page jumps (e.g. TOC jumps) land directly without animating
+    // across intermediate pages and triggering redundant PDF.js page renders.
+    if (span > 0 && Math.abs(targetTop - this.host.scrollTop) > span * 2) {
+      const maxLeft = Math.max(0, this.host.scrollWidth - this.host.clientWidth);
+      const maxTop = Math.max(0, this.host.scrollHeight - this.host.clientHeight);
+      this.host.scrollLeft = Math.max(0, Math.min(maxLeft, targetLeft));
+      this.host.scrollTop = Math.max(0, Math.min(maxTop, targetTop));
+      this.scrolled();
+      this.onSettled();
+      return true;
+    }
+    await this.moveTo(targetLeft, targetTop, operation);
     return !this.disposed && operation === this.operation;
   }
   /**
@@ -128,27 +144,65 @@ export class PDFReadingNavigation {
     });
   };
   anchor(): PDFReadingAnchor | undefined {
+    const byPage = this.readableByPage();
+    if (!byPage.size) return undefined;
     const viewport = this.host.getBoundingClientRect(),
       y = viewport.top + viewport.height * 0.5,
       x = viewport.left + viewport.width / 2;
+    const visiblePages: { page: number; rect: DOMRect }[] = [];
+    const current = Math.max(1, this.viewer.currentPageNumber || 1);
+    const checkPage = (pageNum: number): "above" | "visible" | "below" | "missing" => {
+      const node = this.pageNode(pageNum);
+      if (!node) return "missing";
+      const r = node.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) return "missing";
+      if (r.bottom < viewport.top) return "above";
+      if (r.top > viewport.bottom) return "below";
+      if (byPage.has(pageNum)) visiblePages.push({ page: pageNum, rect: r });
+      return "visible";
+    };
+    const centerPos = checkPage(current);
+    if (centerPos !== "missing") {
+      // Expand outward from currentPageNumber until outside the viewport.
+      for (let p = current - 1; p >= 1; p--) {
+        const pos = checkPage(p);
+        if (pos === "above") break;
+        if (pos === "missing" && current - p > 4) break;
+      }
+      for (let p = current + 1; p <= current + 50; p++) {
+        const pos = checkPage(p);
+        if (pos === "below" || pos === "missing") break;
+      }
+    }
+    // Fallback if currentPageNumber was stale during a fast scroll jump.
+    if (!visiblePages.length) {
+      for (const pageNum of this.cachedPages) {
+        const node = this.pageNode(pageNum);
+        if (!node) continue;
+        const r = node.getBoundingClientRect();
+        if (r.bottom < viewport.top) continue;
+        if (r.top > viewport.bottom) break;
+        visiblePages.push({ page: pageNum, rect: r });
+      }
+    }
     let best: PDFBlock | undefined,
       distance = Infinity,
       fraction = 0;
-    for (const b of this.readableBlocks()) {
-      const node = this.pageNode(b.page);
-      if (!node) continue;
-      const r = node.getBoundingClientRect();
-      if (r.bottom < viewport.top || r.top > viewport.bottom) continue;
-      const bx = r.left + b.bounds.x * r.width,
-        by = r.top + b.bounds.y * r.height,
-        bw = b.bounds.width * r.width,
-        bh = b.bounds.height * r.height;
-      const d =
-        Math.max(bx - x, x - bx - bw, 0) * 2 + Math.max(by - y, y - by - bh, 0);
-      if (d < distance) {
-        distance = d;
-        best = b;
-        fraction = Math.max(0, Math.min(1, (y - by) / (bh || 1)));
+    for (const { page, rect: r } of visiblePages) {
+      const pageBlocks = byPage.get(page);
+      if (!pageBlocks) continue;
+      for (const b of pageBlocks) {
+        const bx = r.left + b.bounds.x * r.width,
+          by = r.top + b.bounds.y * r.height,
+          bw = b.bounds.width * r.width,
+          bh = b.bounds.height * r.height;
+        const d =
+          Math.max(bx - x, x - bx - bw, 0) * 2 + Math.max(by - y, y - by - bh, 0);
+        if (d < distance) {
+          distance = d;
+          best = b;
+          fraction = Math.max(0, Math.min(1, (y - by) / (bh || 1)));
+        }
       }
     }
     return best ? { blockId: best.id, fraction } : undefined;
@@ -165,11 +219,32 @@ export class PDFReadingNavigation {
       this.host.scrollTop += after.top - before.top;
     }
   }
-  private readableBlocks() {
-    // The parser supplies reading order within each page, including figures.
-    return this.blocks()
+  private ensureBlockIndex() {
+    const source = this.blocks();
+    if (source === this.cachedBlocksSource) return;
+    this.cachedBlocksSource = source;
+    this.cachedReadable = source
       .filter((b) => !isPDFPageDecoration(b) && (b.image || b.text.trim()))
       .sort((a, b) => a.page - b.page);
+    const byPage = new Map<number, PDFBlock[]>();
+    for (const b of this.cachedReadable) {
+      let list = byPage.get(b.page);
+      if (!list) {
+        list = [];
+        byPage.set(b.page, list);
+      }
+      list.push(b);
+    }
+    this.cachedByPage = byPage;
+    this.cachedPages = Array.from(byPage.keys());
+  }
+  private readableBlocks() {
+    this.ensureBlockIndex();
+    return this.cachedReadable;
+  }
+  private readableByPage() {
+    this.ensureBlockIndex();
+    return this.cachedByPage;
   }
   cancelMotion() {
     this.interrupt();

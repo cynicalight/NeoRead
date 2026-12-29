@@ -130,6 +130,21 @@
 .translation-panes[data-divider-drag] .translation-document section {
   content-visibility: auto;
 }
+.translation-document[data-virtualized] {
+  overflow-anchor: none;
+}
+.translation-document[data-virtualized] .translation-body {
+  content-visibility: visible;
+  contain-intrinsic-block-size: auto;
+}
+.pdf-virtual-row {
+  position: relative;
+  display: flow-root;
+}
+.pdf-virtual-spacer {
+  pointer-events: none;
+  contain: strict;
+}
 /*
  * Paragraphs far off screen skip layout and paint. The rule sits on the body,
  * not the section, because it clips like paint containment: the toolbar above
