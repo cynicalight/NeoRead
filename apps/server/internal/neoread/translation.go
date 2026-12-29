@@ -258,7 +258,7 @@ func (s *Server) retryFailedTranslations(d Document, p Processing) error {
 		return err
 	}
 	for _, t := range items {
-		if t.Status == "failed" {
+		if t.Conversion == "" && t.Status == "failed" {
 			t.Status = "pending"
 			t.Error = ""
 			if err = s.saveTranslation(documentID, t); err != nil {
@@ -433,7 +433,7 @@ func (s *Server) requestTranslation(w http.ResponseWriter, r *http.Request) {
 			fail(w, 500, "无法读取译文")
 			return
 		}
-		if len(items) == 0 {
+		if len(items) == 0 || items[0].Conversion != "" {
 			fail(w, 404, "没有可翻译的段落")
 			return
 		}
@@ -453,7 +453,7 @@ func (s *Server) requestTranslation(w http.ResponseWriter, r *http.Request) {
 	}
 	found := req.BlockID == ""
 	for _, t := range items {
-		if req.BlockID != "" && t.BlockID != req.BlockID {
+		if t.Conversion != "" || (req.BlockID != "" && t.BlockID != req.BlockID) {
 			continue
 		}
 		found = true

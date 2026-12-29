@@ -11,6 +11,82 @@ import (
 
 const tableResult = "| A |\n| --- |\n| 1 |\n"
 
+func TestOriginalImagesControlQueueAndRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		settings       string
+		formula, table bool
+	}{
+		{`{}`, false, false},
+		{`{"formulaOriginal":false}`, true, false},
+		{`{"tableOriginal":false}`, false, true},
+		{`{"formulaOriginal":false,"tableOriginal":false}`, true, true},
+	} {
+		t.Run(tc.settings, func(t *testing.T) {
+			s, _, m := formulaFixture(t)
+			if _, err := s.Store.DB.Exec(`UPDATE settings SET value=? WHERE key='neoread'`, tc.settings); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.queueConversions("doc", m.Blocks, false, 1); err != nil {
+				t.Fatal(err)
+			}
+			for i, want := range []bool{tc.formula, tc.table} {
+				b := m.Blocks[i]
+				if got := conversionStatus(t, s, b); (got.Status == "pending") != want {
+					t.Fatalf("unexpected admission %s: %s", b.ID, got.Status)
+				}
+				if !want {
+					if err := s.requestConversion("doc", b, 1); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			seen := map[string]bool{}
+			for {
+				_, _, row, ok := s.claimConversion(t.Context())
+				if !ok {
+					break
+				}
+				seen[row.Conversion] = true
+			}
+			if seen[conversionFormula] != tc.formula || seen[conversionTable] != tc.table {
+				t.Fatalf("claimed %v", seen)
+			}
+		})
+	}
+}
+
+func TestOriginalImagesKeepResultsAndTextRetrySkipsFailures(t *testing.T) {
+	s, p, m := formulaFixture(t)
+	saveCompleteTable(t, s, m.Blocks[1])
+	failed, _ := conversionItem(m.Blocks[0])
+	failed.Status, failed.Error = "failed", "invalid result"
+	if err := s.saveConversionRow("doc", failed); err != nil {
+		t.Fatal(err)
+	}
+	before := databaseDigest(t, s)
+	if _, err := s.Store.DB.Exec(`DELETE FROM settings WHERE key='neoread'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.queueConversions("doc", m.Blocks, true, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.retryFailedTranslations(Document{ID: p.DocumentID, Type: "pdf"}, p); err != nil {
+		t.Fatal(err)
+	}
+	if got := databaseDigest(t, s); got != before {
+		t.Fatal("original mode changed a stored result")
+	}
+	if _, err := s.Store.DB.Exec(`INSERT INTO settings VALUES('neoread','{"formulaOriginal":false,"tableOriginal":false}')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.queueConversions("doc", m.Blocks, false, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := databaseDigest(t, s); got != before {
+		t.Fatal("reopening conversions reset a stored result")
+	}
+}
+
 func saveCompleteTable(t *testing.T, s *Server, table PDFBlock) {
 	t.Helper()
 	caption := newTranslation(table)

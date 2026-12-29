@@ -336,7 +336,7 @@ it("replaces the formula image placeholder when an asynchronous result arrives",
     "(6)",
   );
 });
-it("retains the placeholder and exposes an independent retry after failure", async () => {
+it("keeps a failed formula on its image without a retry prompt", async () => {
   const retry = vi.fn();
   await act(async () =>
     root.render(
@@ -355,12 +355,12 @@ it("retains the placeholder and exposes an independent retry after failure", asy
     ),
   );
   expect(host.querySelector("img")).not.toBeNull();
-  expect(host.textContent).toContain("图片识别失败");
-  await act(async () => host.querySelector("button")?.click());
-  expect(retry).toHaveBeenCalledOnce();
+  expect(host.textContent).not.toContain("图片识别失败");
+  expect(host.querySelector('[aria-label="重试公式"]')).toBeNull();
+  expect(retry).not.toHaveBeenCalled();
 });
 it.each(["text", "display_formula"])(
-  "retains the previous %s result with a visible error and retry after replacement fails",
+  "keeps %s replacement errors visible only for text",
   async (label) => {
     const retry = vi.fn();
     const previous: TranslationBlock = {
@@ -391,13 +391,15 @@ it.each(["text", "display_formula"])(
         host.querySelector(".translation-sentences")?.textContent,
       ).toContain("旧译文");
     } else {
-      expect(host.querySelector(".katex")).not.toBeNull();
+      expect(host.querySelector("img")).not.toBeNull();
+      expect(host.querySelector('[role="status"]')).toBeNull();
+      return;
     }
     expect(host.querySelector('[role="status"]')?.textContent).toContain(
       "重译失败",
     );
     const button = host.querySelector<HTMLButtonElement>(
-      `button[aria-label="${label === "text" ? "重新翻译此段" : "重试公式"}"]`,
+      'button[aria-label="重新翻译此段"]',
     );
     expect(button).toBeTruthy();
     await act(async () => button!.click());
@@ -491,7 +493,6 @@ const paragraph: PDFBlock = { ...base, label: "text", image: undefined };
 const mismatch = "重新解析后匹配错误，需要重新翻译";
 it.each([
   ["a PDF paragraph", paragraph, "重新翻译此段"],
-  ["an image formula", { ...base, label: "display_formula" }, "重试公式"],
   [
     "an EPUB paragraph",
     {
@@ -652,6 +653,21 @@ it("replaces a captioned table image with its Markdown table and keeps the capti
   expect(host.querySelectorAll('[role="separator"]')).toHaveLength(2);
 });
 
+it.each(["no table", "| A |\n| --- |\n| $\\unknown{x}$ |"])(
+  "falls back to the original when a saved table cannot render: %s",
+  async (markdown) => {
+    await renderTable(base, {
+      blockId: base.id,
+      sourceHash: "image",
+      status: "complete",
+      sentences: [],
+      table: { source: "image", markdown },
+    });
+    expect(host.querySelector("img")).not.toBeNull();
+    expect(host.querySelector("table, .katex-error, [role=status]")).toBeNull();
+  },
+);
+
 it("keeps a captioned table's conversion status apart from its caption", async () => {
   const retry = vi.fn();
   await renderTable(
@@ -667,12 +683,9 @@ it("keeps a captioned table's conversion status apart from its caption", async (
   );
   expect(host.querySelector("img")).not.toBeNull();
   expect(host.textContent).toContain("表 2. 结果。");
-  expect(host.textContent).toContain("表格识别失败");
-  const button = host.querySelector<HTMLButtonElement>(
-    'button[aria-label="重试表格"]',
-  );
-  await act(async () => button?.click());
-  expect(retry).toHaveBeenCalledOnce();
+  expect(host.textContent).not.toContain("表格识别失败");
+  expect(host.querySelector('[aria-label="重试表格"]')).toBeNull();
+  expect(retry).not.toHaveBeenCalled();
 });
 
 it.each([

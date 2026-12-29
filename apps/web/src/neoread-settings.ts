@@ -6,6 +6,20 @@ import { useReaderStore } from "./store";
 import { saveDeadline } from "./save-timeout";
 
 let pending = Promise.resolve();
+// Another window may have changed either switch since this one hydrated.
+// Send only local changes, including on close.
+let savedImages: Pick<ReaderTheme, "formulaOriginal" | "tableOriginal"> | null =
+  null;
+function settingsSnapshot(theme: ReaderTheme) {
+  if (!savedImages) return theme;
+  const snapshot = { ...theme };
+  if (theme.formulaOriginal === savedImages.formulaOriginal)
+    delete snapshot.formulaOriginal;
+  if (theme.tableOriginal === savedImages.tableOriginal)
+    delete snapshot.tableOriginal;
+  return snapshot;
+}
+
 /** Keep the last settings change last on disk, including the desktop close flush. */
 export function saveReaderSettings(theme: ReaderTheme) {
   // The deadline starts now and also covers waiting for an earlier write, so
@@ -15,7 +29,8 @@ export function saveReaderSettings(theme: ReaderTheme) {
   pending = deadline
     .run(async (signal) => {
       await previous;
-      await api.saveSettings(theme, { signal });
+      await api.saveSettings(settingsSnapshot(theme), { signal });
+      if (savedImages && !signal.aborted) savedImages = theme;
     })
     .finally(deadline.done);
   return pending;
@@ -26,7 +41,11 @@ export const settingsSaved = () => pending.catch(() => {});
 
 export function useSaveReaderSettings(theme: ReaderTheme, ready: boolean) {
   useEffect(() => {
-    if (!ready) return;
+    if (!ready) {
+      savedImages = null;
+      return;
+    }
+    savedImages ??= theme;
     const timer = setTimeout(() => {
       void saveReaderSettings(theme).catch((e) => toast.error(e.message));
     }, 350);

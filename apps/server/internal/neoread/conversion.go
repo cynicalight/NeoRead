@@ -203,7 +203,11 @@ func (s *Server) conversionConcurrency() int {
 // without its kind was left by a release whose translation stage ran
 // conversions: no worker here owns it, so it is admitted like a pending one.
 func (s *Server) queueConversions(documentID string, blocks []PDFBlock, force bool, priority int) error {
+	settings := s.conversionSettings()
 	for _, b := range blocks {
+		if kind, _, ok := conversionWork(b); !ok || settings.original(kind) {
+			continue
+		}
 		stored, ok, err := s.conversionRow(documentID, b)
 		if err != nil {
 			return err
@@ -279,12 +283,16 @@ ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.stat
 func (s *Server) claimConversion(ctx context.Context) (string, PDFBlock, TranslationBlock, bool) {
 	s.translationMu.Lock()
 	defer s.translationMu.Unlock()
+	settings := s.conversionSettings()
+	if settings.FormulaOriginal && settings.TableOriginal {
+		return "", PDFBlock{}, TranslationBlock{}, false
+	}
 	rows, err := s.Store.DB.QueryContext(ctx, `SELECT t.document_id,t.body FROM translations t JOIN documents d ON d.id=t.document_id
 LEFT JOIN document_processing p ON p.document_id=t.document_id
-WHERE t.status='pending' AND d.deleted_at='' AND json_extract(t.body,'$.conversion') IN (?,?)
+WHERE t.status='pending' AND d.deleted_at='' AND json_extract(t.body,'$.conversion') IN (CASE WHEN NOT ? THEN 'formula' END,CASE WHEN NOT ? THEN 'table' END)
 AND (t.priority>0 OR COALESCE(json_extract(p.body,'$.enabled'),0)=1)
 AND COALESCE(json_extract(p.body,'$.converting.status'),'')<>'waiting'
-ORDER BY t.priority DESC, t.rowid`, conversionFormula, conversionTable)
+ORDER BY t.priority DESC, t.rowid`, settings.FormulaOriginal, settings.TableOriginal)
 	if err != nil {
 		return "", PDFBlock{}, TranslationBlock{}, false
 	}
@@ -521,8 +529,6 @@ func (s *Server) refreshConversions(documentID string, m layoutManifest, resume 
 	case !resume && p.Converting != nil && p.Converting.Status == "waiting":
 	case total > 0 && done+failed < total:
 		p.Converting = &ProcessingStage{Status: "running", Detail: "正在转换公式与表格"}
-	case failed > 0:
-		p.Converting = &ProcessingStage{Status: "complete", Detail: "部分公式或表格转换失败"}
 	default:
 		p.Converting = &ProcessingStage{Status: "complete", Detail: "图片转换已完成"}
 	}
@@ -636,7 +642,7 @@ func (s *Server) requestConversions(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "没有可转换的段落")
 		return
 	}
-	if _, _, ok := conversionWork(block); !ok {
+	if kind, _, ok := conversionWork(block); !ok || s.conversionSettings().original(kind) {
 		fail(w, 409, "该段落没有可转换的图片")
 		return
 	}
