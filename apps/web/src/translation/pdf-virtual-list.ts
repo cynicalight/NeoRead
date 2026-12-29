@@ -1,7 +1,7 @@
 import type { PDFBlock } from "@neoread/core";
 
 export const PDF_VIRTUALIZE_THRESHOLD = 80;
-export const PDF_VIRTUAL_OVERSCAN_PX = 1400;
+const PDF_VIRTUAL_OVERSCAN_PX = 1400;
 export const PDF_VIRTUAL_MAX_SELECTION_SPAN = 120;
 
 export type VirtualSegment =
@@ -12,7 +12,7 @@ export type VirtualSegment =
  * Estimates the rendered outer height (including vertical margin) of a visible
  * PDF block before it has been mounted and measured.
  */
-export function estimatePDFRowHeight(block: PDFBlock, reflow: boolean): number {
+function estimatePDFRowHeight(block: PDFBlock, reflow: boolean): number {
   if (block.image) {
     const scaled =
       block.bounds.height > 0 ? Math.round(block.bounds.height * 720) : 220;
