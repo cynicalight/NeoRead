@@ -43,6 +43,14 @@ func TestPDFCitationTranslation(t *testing.T) {
 	}
 }
 
+func TestPDFCitationBeforePeriod(t *testing.T) {
+	p := translationParagraph{BlockID: "a", Prompt: "the observed syndrome)^{13} . Recent studies of the cortex^{14–22} . More evidence for x^{12} . Next."}
+	p.protectCitations()
+	if p.Prompt != "the observed syndrome)[[cite:a:1]] . Recent studies of the cortex[[cite:a:2]] . More evidence for x^{12} . Next." {
+		t.Fatal(p.Prompt)
+	}
+}
+
 func TestPDFCitationCountsOnlyOriginalWords(t *testing.T) {
 	for _, join := range []string{" and compare ", " today. We compare "} {
 		p := translationParagraph{BlockID: "p1-b1", Prompt: "We read text^{10}" + join + "text^{11} today."}

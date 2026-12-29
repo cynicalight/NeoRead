@@ -6,6 +6,7 @@ import { api } from "@neoread/api";
 import type { AIConfig, AgentModel } from "@neoread/core";
 import { TaskModels, taskChoice } from "./TaskModels";
 import { useReaderStore } from "./store";
+vi.mock("@lobehub/icons", () => import("./provider-icons.test-fixtures"));
 vi.mock("@neoread/api", () => ({
   api: { agentModels: vi.fn(), aiConfig: vi.fn(), saveAIConfig: vi.fn() },
 }));

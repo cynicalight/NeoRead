@@ -190,7 +190,9 @@ function partitionText(regions: Region[], spans: TextSpan[]) {
   const nests = bibliographies(regions);
   for (const span of spans) {
     let best = -1,
-      score = 0.2;
+      score = 0.2,
+      title = -1,
+      titleScore = 0.5;
     // Entries claim their lines before the box around them.
     for (const outer of [false, true]) {
       regions.forEach((region, i) => {
@@ -202,8 +204,27 @@ function partitionText(regions: Region[], spans: TextSpan[]) {
           score = overlap;
           best = i;
         }
+        if (
+          overlap > titleScore &&
+          (region.label === "paragraph_title" || region.label === "doc_title")
+        ) {
+          title = i;
+          titleScore = overlap;
+        }
       });
       if (best >= 0) break;
+    }
+    // A tall equation detection can engulf a heading and outscore its
+    // tight line box for individual small-cap runs. Keep the line together.
+    const heading = regions[title]?.bounds;
+    const winner = regions[best];
+    if (heading && winner?.label === "display_formula") {
+      const formula = winner.bounds;
+      if (
+        formula.height >= 3 * heading.height &&
+        intersection(formula, heading) >= 0.8 * heading.width * heading.height
+      )
+        best = title;
     }
     // A span the entry boxes cut off, such as a final period, joins the entry
     // on its row in the same column; the outer box keeps the lines of entries

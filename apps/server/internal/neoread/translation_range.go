@@ -51,7 +51,11 @@ func (s *Server) queueTranslationInput(d Document, input translationInput) (tran
 	}
 	pending := false
 	scope := []string{}
+	settings := s.conversionSettings()
 	for _, t := range items {
+		if settings.original(t.Conversion) || (t.Conversion != "" && t.Status == "failed") {
+			continue
+		}
 		if t.Status != "complete" {
 			scope = append(scope, t.BlockID)
 		}
@@ -76,9 +80,8 @@ func (s *Server) queueTranslationInput(d Document, input translationInput) (tran
 			cost = formulaTranslationCharacters
 		}
 		t.Status, t.Error, t.FormulaMarkdown = "pending", "", ""
-		if t.Table != nil && (t.Table.Status == "failed" || t.Table.Status == "idle") {
-			t.Table.Status, t.Table.Error = "pending", ""
-		}
+		// A caption must not restart its separately queued image conversion.
+		t.Table = nil
 		if err = s.saveTranslation(d.ID, t); err != nil {
 			return result, err
 		}

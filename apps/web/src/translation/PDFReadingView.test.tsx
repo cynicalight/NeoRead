@@ -25,6 +25,9 @@ import {
   type TranslationBlock,
 } from "@neoread/core";
 import type { ReadingMode } from "./reading-mode";
+import { translatedAnnotationRanges } from "./annotations";
+import { pdfSourceMarkRanges } from "./pdf-source-marks";
+import type { Annotation } from "@neoread/core";
 const fixture = vi.hoisted(() => ({
   events: undefined as ReaderEvents | undefined,
   mounts: 0,
@@ -138,7 +141,6 @@ vi.mock("../ReaderView", () => ({
   },
 }));
 import { levelAnnotationRanges } from "./level-annotations";
-import { pdfSourceMarkRanges } from "./pdf-source-marks";
 import { PDFReadingView } from "./PDFReadingView";
 import { EPUBBlockOverlay } from "../readers/epub-block-focus";
 let root: Root, host: HTMLDivElement;
@@ -1455,7 +1457,11 @@ it.each(["reflow", "translation"] as const)(
         )
           return new DOMRect(
             0,
-            1200 - pane.scrollTop,
+            1200 -
+              pane.scrollTop -
+              (this.matches(".pdf-footnote-text")
+                ? this.parentElement!.scrollTop
+                : 0),
             600,
             this.matches(".pdf-footnote-text") ? 2000 : 240,
           );
@@ -1479,7 +1485,9 @@ it.each(["reflow", "translation"] as const)(
         mode,
       );
       if (mode === "translation") {
-        expect(host.querySelector(".pdf-footnote-panel")).toBeNull();
+        expect(host.querySelector(".pdf-footnote-text")?.textContent).toContain(
+          "5 Note.",
+        );
         await act(async () =>
           fixture.push!({
             event: "snapshot",
@@ -1603,7 +1611,300 @@ it.each([true, false])(
     }
   },
 );
-it("folds page notes once per group, with independent keyboard and toolbar controls", async () => {
+it.each(["translation", "reflow"] as const)(
+  "keeps the translated search hit at the end of a collapsed long footnote visible in %s",
+  async (mode) => {
+    Element.prototype.getAnimations = () => [];
+    const block = {
+      id: "p1-b5",
+      page: 1,
+      label: "footnote",
+      text: "Start. End.",
+      bounds: { x: 0.1, y: 0.7, width: 0.8, height: 0.1 },
+    };
+    await renderView(defaultTheme, [block], [], undefined, undefined, mode);
+    await act(async () =>
+      fixture.push!({
+        event: "snapshot",
+        data: [
+          {
+            blockId: block.id,
+            sourceHash: "hash",
+            status: "complete",
+            sentences: [
+              { source: "Start.", target: "开头。" },
+              { source: "End.", target: "末句。" },
+            ],
+          },
+        ],
+      }),
+    );
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>(".pdf-footnote-toggle")!.click(),
+    );
+    const [hit] = await fixture.ready!.search("末句");
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    const rect = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.matches(".translation-document"))
+          return new DOMRect(0, 0, 600, 800);
+        const viewport = this.closest<HTMLElement>(
+          '.pdf-footnote-panel > [data-slot="scroll-area-viewport"]',
+        );
+        if (!viewport) return original.call(this);
+        if (viewport === this) return new DOMRect(0, 280, 600, 240);
+        const last = this.matches('[data-sentence="1"]');
+        return new DOMRect(
+          0,
+          280 + (last ? 1960 : 0) - viewport.scrollTop,
+          600,
+          last ? 40 : 2000,
+        );
+      });
+    try {
+      // Let React mount the note before the navigation measures its sentences.
+      let focus: Promise<void> | void;
+      act(() => {
+        focus = fixture.ready!.focusLocation!(hit!.location);
+      });
+      await act(async () => focus);
+      const note = host.querySelector<HTMLElement>(".pdf-footnote-text")!;
+      if (mode === "reflow")
+        expect(note.querySelector('[data-source-sentence="1"]')).not.toBeNull();
+      const viewport = note.parentElement!.getBoundingClientRect();
+      const last = note
+        .querySelector('[data-sentence="1"]')!
+        .getBoundingClientRect();
+      expect(last.top).toBeGreaterThanOrEqual(viewport.top);
+      expect(last.bottom).toBeLessThanOrEqual(viewport.bottom);
+    } finally {
+      rect.mockRestore();
+    }
+  },
+);
+it.each(["translation", "parallel", "reflow"] as const)(
+  "keeps cross-page prose and shared sentences visible while folding only note sentences in %s",
+  async (mode) => {
+    Element.prototype.getAnimations = () => [];
+    const blocks = ["Body.", "Note. Shared", "ending.", "Other."].map(
+      (text, i) => ({
+        id: "block-" + i,
+        page: i + 1,
+        text,
+        label: i % 2 ? "vision_footnote" : "text",
+        bounds: { x: 0.1, y: 0.6, width: 0.8, height: 0.1 },
+      }),
+    );
+    const group = {
+      generation: "saved",
+      members: blocks.slice(0, 3).map((b) => b.id),
+    };
+    const part = (i: number, start = 0, end = blocks[i]!.text.length) => ({
+      blockId: blocks[i]!.id,
+      sourceHash: "hash",
+      page: i + 1,
+      start,
+      end,
+      text: blocks[i]!.text.slice(start, end),
+    });
+    const sentences = [
+      { source: "Body.", target: "正文开头。", parts: [part(0)] },
+      { source: "Note.", target: "独立脚注。", parts: [part(1, 0, 5)] },
+      {
+        source: "Shared ending.",
+        target: "跨页共享句。",
+        parts: [part(1, 6), part(2)],
+      },
+    ];
+    const data = group.members.map((blockId, i) => ({
+      blockId,
+      group,
+      sourceHash: "hash",
+      status: "complete" as const,
+      sentences: i ? [] : sentences,
+    }));
+    await renderView(defaultTheme, blocks, [], undefined, undefined, mode);
+    await act(async () => fixture.push!({ event: "snapshot", data }));
+    const check = (open: boolean) => {
+      const row = host.querySelector(
+        mode === "reflow"
+          ? '[data-reflow-block="block-0"]'
+          : '[data-translation-block="block-0"]',
+      )!;
+      expect(
+        Array.from(
+          row.querySelectorAll("[data-sentence]:not([hidden] *)"),
+          (el) => el.textContent,
+        ),
+      ).toEqual(
+        open
+          ? ["正文开头。", "独立脚注。", "跨页共享句。"]
+          : ["正文开头。", "跨页共享句。"],
+      );
+      expect(row.querySelector('[data-sentence="2"]')?.textContent).toBe(
+        "跨页共享句。",
+      );
+      if (mode === "reflow")
+        expect(
+          Array.from(
+            row.querySelectorAll("[data-source-sentence]:not([hidden] *)"),
+            (el) => el.textContent.trim(),
+          ),
+        ).toEqual(
+          open
+            ? ["Body.", "Note.", "Shared ending."]
+            : ["Body.", "Shared ending."],
+        );
+      for (const index of [1, 2]) {
+        const quote = sentences[index]!.target;
+        const start = sentences
+          .slice(0, index)
+          .map((s) => s.target)
+          .join("").length;
+        const mark: Annotation = {
+          id: "a",
+          documentId: "doc",
+          kind: "highlight",
+          color: "#ff0",
+          note: "",
+          createdAt: "",
+          quote,
+          location: {
+            type: "pdf",
+            page: 2,
+            translation: {
+              blockId: "block-0",
+              sourceHash: "hash",
+              start,
+              end: start + quote.length,
+              sentenceIndexes: [index],
+            },
+          },
+        };
+        const [target] = translatedAnnotationRanges(host, [mark], data);
+        expect(target?.range.toString()).toBe(quote);
+        expect(
+          !!target?.range.startContainer.parentElement?.closest("[hidden]"),
+        ).toBe(!open && index === 1);
+        if (mode === "reflow") {
+          const b = blocks[index]!;
+          const source = index === 1 ? "Note." : "ending.";
+          const ranges = pdfSourceMarkRanges(
+            host,
+            {
+              ...mark,
+              location: {
+                type: "pdf",
+                page: b.page,
+                sourceAnchors: [
+                  { blockId: b.id, page: b.page, bounds: b.bounds, source },
+                ],
+              },
+            },
+            blocks,
+            adapter,
+            data,
+          );
+          expect(ranges.map((r) => r.toString()).join("")).toBe(source);
+          expect(
+            !!ranges[0]?.startContainer.parentElement?.closest("[hidden]"),
+          ).toBe(!open && index === 1);
+        }
+      }
+    };
+    const toggle = () =>
+      host.querySelector<HTMLButtonElement>(
+        '[data-footnote="block-1"] .pdf-footnote-toggle',
+      )!;
+    check(true);
+    await act(async () => toggle().click());
+    check(false);
+    await act(async () => toggle().click());
+    check(true);
+    await click("收起全部脚注");
+    check(false);
+    const [hit] = await fixture.ready!.search("独立脚注");
+    await act(async () => fixture.ready!.focusLocation!(hit!.location));
+    check(true);
+    expect(
+      host.querySelector('[data-footnote="block-3"] .pdf-footnote-panel'),
+    ).toBeNull();
+    await act(async () => toggle().click());
+    await act(async () => fixture.ready!.jumpToAnnotation!(hit!.location));
+    check(true);
+    await act(async () => toggle().click());
+    const [sourceHit] = await fixture.ready!.search("Note.");
+    await act(async () => fixture.ready!.focusLocation!(sourceHit!.location));
+    check(true);
+    await act(async () => toggle().click());
+    await click("展开全部脚注");
+    check(true);
+  },
+);
+
+it("keeps unmatched notes in order and reveals only the requested block", async () => {
+  Element.prototype.getAnimations = () => [];
+  const bounds = { x: 0.1, y: 0.7, width: 0.8, height: 0.05 };
+  const blocks = [
+    "† First. ‡ Second.",
+    "Next paragraph",
+    "Unnumbered.",
+    "5 One.",
+    "5 Another.",
+  ].map((text, i) => ({
+    id: `p1-b${i + 2}`,
+    page: 1,
+    bounds,
+    text,
+    label: i === 1 ? "text" : i === 0 ? "vision_footnote" : "footnote",
+  }));
+  await renderView(defaultTheme, blocks);
+  await click("重排");
+  const toggles = () =>
+    Array.from(
+      host.querySelectorAll<HTMLButtonElement>(".pdf-footnote-toggle"),
+    );
+  expect(
+    Array.from(host.querySelectorAll("[data-reflow-block]"), (e) =>
+      e.getAttribute("data-reflow-block"),
+    ).slice(-5),
+  ).toEqual(blocks.map((b) => b.id));
+  expect(toggles()).toHaveLength(4);
+  expect(host.querySelector(".pdf-footnote-ref")).toBeNull();
+  const first = toggles()[0]!;
+  await act(async () => first.click());
+  expect(first.textContent).toBe("† First. ‡ Second.");
+  expect(host.querySelectorAll(".pdf-footnote-text")).toHaveLength(3);
+  await act(async () => first.click());
+  expect(host.querySelectorAll(".pdf-footnote-text")).toHaveLength(4);
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="收起全部脚注"]')!
+      .click(),
+  );
+  await act(async () =>
+    fixture.ready!.jumpToAnnotation!({
+      type: "pdf",
+      page: 1,
+      reflowPosition: { page: 1, blockId: "p1-b4" },
+    }),
+  );
+  expect(host.querySelector(".pdf-footnote-text")?.textContent).toContain(
+    "Unnumbered.",
+  );
+  expect(host.querySelectorAll(".pdf-footnote-text")).toHaveLength(1);
+  const [hit] = await fixture.ready!.search("Another");
+  await act(async () => fixture.ready!.focusLocation!(hit!.location));
+  expect(
+    Array.from(
+      host.querySelectorAll(".pdf-footnote-text"),
+      (el) => el.textContent,
+    ),
+  ).toEqual(["Unnumbered.", "5 Another."]);
+});
+
+it("folds individual notes under shared markers with keyboard and toolbar controls", async () => {
   Element.prototype.getAnimations = () => [];
   const bounds = { x: 0.1, y: 0.7, width: 0.8, height: 0.05 };
   const blocks = [
@@ -1631,7 +1932,12 @@ it("folds page notes once per group, with independent keyboard and toolbar contr
         sourceHash: "hash",
         status: "complete",
         sentences: i
-          ? [{ source: block.text, target: `注释${block.id}` }]
+          ? [
+              {
+                source: block.text,
+                target: i === 4 ? "译文开头 $x_i$。" : `注释${block.id}`,
+              },
+            ]
           : [
               { source: "Example 5,6.", target: "示例 5,6。" },
               { source: "More 7.", target: "更多 7。" },
@@ -1659,27 +1965,32 @@ it("folds page notes once per group, with independent keyboard and toolbar contr
       await press("展开全部脚注");
     }
     expect(buttons()).toEqual(mode === "重排" ? ["true", "true"] : ["true"]);
-    expect(host.querySelectorAll(".pdf-footnote-panel")).toHaveLength(2);
+    expect(host.querySelectorAll(".pdf-footnote-panel")).toHaveLength(4);
+    const toggle = (id: string) =>
+      host.querySelector<HTMLButtonElement>(
+        `.pdf-footnote[data-footnote="${id}"] .pdf-footnote-toggle`,
+      )!;
     await act(async () => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      toggle("p1-b7").dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
     });
     expect(host.querySelector('[data-translation-block="p1-b7"]')).toBeNull();
     await press("脚注 5,6");
     expect(buttons()).toEqual(mode === "重排" ? ["false", "false"] : ["false"]);
     expect(host.querySelector('[data-translation-block="p1-b5"]')).toBeNull();
-    expect(host.textContent).toContain("注释p1-b8");
+    expect(toggle("p1-b8").getAttribute("aria-expanded")).toBe("true");
     await press("脚注 5,6");
-    expect(host.querySelectorAll(".pdf-footnote-panel")).toHaveLength(1);
-    const panel = host.querySelector(".pdf-footnote-panel")!;
-    expect(
-      Array.from(
-        panel.querySelectorAll("[data-translation-block]"),
-        (el) => el.textContent,
-      ),
-    ).toEqual(["注释p1-b5", "注释p1-b6"]);
-    const noteRows = panel.querySelectorAll<HTMLElement>(".pdf-footnote-text");
+    expect(host.querySelectorAll(".pdf-footnote-panel")).toHaveLength(3);
+    await act(async () => toggle("p1-b5").click());
+    expect(toggle("p1-b5").getAttribute("aria-expanded")).toBe("false");
+    expect(toggle("p1-b6").getAttribute("aria-expanded")).toBe("true");
+    expect(buttons().every((value) => value === "false")).toBe(true);
+    await press("脚注 5,6");
+    const panel = toggle("p1-b6").parentElement!;
+    const noteRows = host.querySelectorAll<HTMLElement>(".pdf-footnote-text");
     await act(async () =>
-      noteRows[0]!.dispatchEvent(
+      noteRows[1]!.dispatchEvent(
         new MouseEvent("pointerover", { bubbles: true }),
       ),
     );
@@ -1700,14 +2011,16 @@ it("folds page notes once per group, with independent keyboard and toolbar contr
     expect(vi.mocked(copyText)).toHaveBeenLastCalledWith(
       expect.stringContaining("注释p1-b6"),
     );
-    const sources = panel.querySelectorAll("[data-reflow-source]");
-    expect(sources).toHaveLength(mode === "重排" ? 2 : 0);
+    const sources = host.querySelectorAll(
+      ".pdf-footnote-text [data-reflow-source]",
+    );
+    expect(sources).toHaveLength(mode === "重排" ? 3 : 0);
     if (mode === "重排") {
       expect(sources[0]?.textContent).toBe("5 Note 5 [12].");
       expect(sources[0]?.querySelector("a")?.textContent).toBe("12");
     }
     await press("脚注 7");
-    expect(host.querySelectorAll(".pdf-footnote-panel")).toHaveLength(2);
+    expect(host.querySelectorAll(".pdf-footnote-panel")).toHaveLength(4);
     await press("脚注 5,6");
     expect(
       host.querySelector(".pdf-footnote-panel [data-translation-block]")
@@ -1716,11 +2029,15 @@ it("folds page notes once per group, with independent keyboard and toolbar contr
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     });
-    expect(host.querySelector(".pdf-footnote-panel")).toBeNull();
+    expect(host.querySelectorAll(".pdf-footnote-panel")).toHaveLength(1);
+    expect(toggle("p1-b8").getAttribute("aria-expanded")).toBe("true");
     await press("展开全部脚注");
-    expect(host.querySelectorAll(".pdf-footnote-panel")).toHaveLength(2);
+    expect(host.querySelectorAll(".pdf-footnote-panel")).toHaveLength(4);
     await press("收起全部脚注");
     expect(host.querySelector(".pdf-footnote-panel")).toBeNull();
+    expect(toggle("p1-b8").textContent).toBe(
+      mode === "重排" ? "8 Note 8 [12]." : "8 译文开头…",
+    );
     await act(async () =>
       fixture.ready!.goTo({
         type: "pdf",
@@ -1768,7 +2085,7 @@ it("folds page notes once per group, with independent keyboard and toolbar contr
       ranges.mockRestore();
       window.getSelection()!.removeAllRanges();
     }
-    await press("脚注 5,6");
+    await act(async () => toggle("p1-b6").click());
   }
 });
 

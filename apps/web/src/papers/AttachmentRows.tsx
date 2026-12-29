@@ -31,10 +31,14 @@ import { locale, t } from "../i18n";
 export function AttachmentRows({
   doc,
   colSpan,
+  parentIndex,
+  onMenuChange,
   openDocument,
 }: {
   doc: Document;
   colSpan?: number;
+  parentIndex?: number;
+  onMenuChange?: (open: boolean) => void;
   openDocument: (doc: Document) => void;
 }) {
   useLoadAttachments(doc);
@@ -50,7 +54,7 @@ export function AttachmentRows({
     usePaperUI.getState().select(doc.id);
     useAttachments.setState({ selected: item });
   };
-  const row = (item: PaperAttachment | null) => {
+  const row = (item: PaperAttachment | null, index: number) => {
     const title = item?.title || t("正文", { context: "attachment" });
     const content = (
       <>
@@ -80,7 +84,7 @@ export function AttachmentRows({
       else openDocument(doc);
     };
     return (
-      <ContextMenu key={key}>
+      <ContextMenu key={key} onOpenChange={onMenuChange}>
         <ContextMenuTrigger
           render={colSpan ? <tr /> : <div />}
           role={colSpan ? undefined : "listitem"}
@@ -88,6 +92,9 @@ export function AttachmentRows({
           data-attachment-drop={armed || undefined}
           {...dropHandlers}
           data-attachment-row={key}
+          aria-rowindex={
+            parentIndex === undefined ? undefined : parentIndex + 2 + index
+          }
           data-parent-id={doc.id}
           data-selected={
             (!!item && selected?.id === item.id) ||
@@ -222,11 +229,19 @@ export function AttachmentRows({
   );
   return (
     <>
-      {row(null)}
+      {row(null, -1)}
       {items?.map(row)}
       {(!items || error || batch) &&
         (colSpan ? (
-          <tr data-attachment-drop={armed || undefined} {...dropHandlers}>
+          <tr
+            aria-rowindex={
+              parentIndex === undefined
+                ? undefined
+                : parentIndex + 2 + (items?.length ?? 0)
+            }
+            data-attachment-drop={armed || undefined}
+            {...dropHandlers}
+          >
             <TableCell colSpan={colSpan}>{status}</TableCell>
           </tr>
         ) : (

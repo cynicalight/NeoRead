@@ -322,7 +322,7 @@ export function PaperDetail({
           key={`${doc.id}:${doc.title}`}
           rows={1}
           aria-label={t("标题")}
-          className="paper-title-input"
+          className="paper-title-input self-center text-center"
           defaultValue={doc.title}
           onBlur={(e) => {
             const title = e.currentTarget.value.trim();

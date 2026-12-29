@@ -9,6 +9,24 @@ const pdf = normalized(
   "Each time 𝑡𝑖 merges a record-local graph, it checks all followers.",
 );
 
+it("maps displaced interval punctuation only inside a unique intact block", () => {
+  const first = normalized(
+    "The interval T1 T2 is the window used for measurement.",
+  );
+  const actual = first.replace("t1t2", "[t1,t2]");
+  const block = first + "coefficient[,].";
+  const layer = actual + "coefficient.";
+  expect(sentenceTextRanges("intro" + layer, block, [first])).toEqual([
+    { start: 5, end: 5 + actual.length },
+  ]);
+  for (const bad of [
+    layer + layer,
+    layer.replace(",", ""),
+    layer.replace("t1,t2", "t2,t1"),
+  ])
+    expect(sentenceTextRanges(bad, block, [first])).toEqual([]);
+});
+
 it("keeps reordered subscripts in the full PDF sentence range", () => {
   const text = "preceding." + pdf + "following.";
   expect(sentenceTextRanges(text, source, [source])).toEqual([

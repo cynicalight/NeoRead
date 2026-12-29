@@ -304,7 +304,7 @@ func (s *Server) retryProcessing(w http.ResponseWriter, r *http.Request) {
 	p.Status = "queued"
 	p.Detail = "等待继续处理"
 	p.resetStages = true
-	if e = s.retryFailedTranslations(d.ID); e != nil {
+	if e = s.retryFailedTranslations(d, p); e != nil {
 		fail(w, 500, "无法恢复翻译任务")
 		return
 	}
@@ -655,7 +655,11 @@ func (s *Server) queueWaitingConversions() {
 	if !s.formulaAgentReady(s.readAIConfig()) {
 		return
 	}
-	rows, err := s.Store.DB.Query("SELECT document_id FROM document_processing WHERE json_extract(body,'$.converting.status')='waiting'")
+	s.refreshConversionDocuments(`SELECT document_id FROM document_processing WHERE json_extract(body,'$.converting.status')='waiting'`, true)
+}
+
+func (s *Server) refreshConversionDocuments(query string, resume bool) {
+	rows, err := s.Store.DB.Query(query)
 	if err != nil {
 		return
 	}
@@ -669,7 +673,7 @@ func (s *Server) queueWaitingConversions() {
 	rows.Close()
 	for _, id := range docs {
 		if m, err := s.readLayout(id); err == nil {
-			s.refreshConversions(id, m, true)
+			s.refreshConversions(id, m, resume)
 		}
 	}
 }

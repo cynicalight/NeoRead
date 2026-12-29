@@ -4,18 +4,18 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isClosedFence } from "./mermaid-fence";
 import { anchorShift, stepZoom, wheelZoom } from "./mermaid-zoom";
-import type { MermaidResult } from "./mermaid-render";
+import type { DiagramStyle, MermaidResult } from "./mermaid-render";
 
 const renderMermaid =
   vi.fn<
-    (source: string, theme: string, font: string) => Promise<MermaidResult>
+    (source: string, theme: string, style: DiagramStyle) => Promise<MermaidResult>
   >();
 vi.mock("./mermaid-render", () => ({
   cachedMermaid: () => undefined,
-  mermaidKey: (source: string, theme: string, font: string) =>
-    `${theme}\0${font}\0${source}`,
-  renderMermaid: (source: string, theme: string, font: string) =>
-    renderMermaid(source, theme, font),
+  mermaidKey: (source: string, theme: string, style: DiagramStyle) =>
+    `${theme}\0${style.font}\0${source}`,
+  renderMermaid: (source: string, theme: string, style: DiagramStyle) =>
+    renderMermaid(source, theme, style),
 }));
 const { MessageMarkdown } = await import("./MessageMarkdown");
 
@@ -96,6 +96,14 @@ describe("isClosedFence", () => {
   );
 });
 
+async function activateDiagram() {
+  const trigger = host.querySelector<HTMLElement>(".diagram-trigger")!;
+  await act(async () => trigger.click());
+  await vi.waitFor(() =>
+    expect(document.querySelector('button[aria-label="查看代码"]')).not.toBeNull(),
+  );
+}
+
 describe("SVG fences in chat Markdown", () => {
   const source =
     '<svg viewBox="0 0 400 100"><text fill="currentColor">阅读顺序</text></svg>';
@@ -110,8 +118,11 @@ describe("SVG fences in chat Markdown", () => {
     );
     expect(decodeURIComponent(url)).toContain("阅读顺序");
     expect(renderMermaid).not.toHaveBeenCalled();
+    expect(document.querySelector('[aria-label="下载 SVG"]')).toBeNull();
+    await activateDiagram();
+    expect(document.querySelector('[aria-label="下载 SVG"]')).not.toBeNull();
     await act(async () =>
-      host.querySelector<HTMLButtonElement>('[aria-label="查看代码"]')!.click(),
+      document.querySelector<HTMLButtonElement>('[aria-label="查看代码"]')!.click(),
     );
     await settled("pre");
     expect(host.textContent).toContain(source);
@@ -141,23 +152,26 @@ describe("Mermaid fences in chat Markdown", () => {
     expect(renderMermaid).not.toHaveBeenCalled();
     expect(host.querySelector(".mermaid-diagram")).toBeNull();
     expect(host.textContent).toContain("A --> B");
+    expect(host.querySelector(".code-toolbar")).toBeNull();
   });
 
   it("renders a closed fence once, with code and copy controls", async () => {
     renderMermaid.mockResolvedValue({ ok: true, svg: "<svg></svg>" });
     await show(`${diagram}\n\n继续输出`, true);
     await show(`${diagram}\n\n继续输出更多文字`, true);
-    await settled(".mermaid-diagram svg");
+    await settled(".mermaid-diagram img");
     expect(renderMermaid).toHaveBeenCalledTimes(1);
     expect(renderMermaid.mock.calls[0]?.slice(0, 2)).toEqual([
       "graph TD\n  A[开始] --> B[结束]",
       "light",
     ]);
-    expect(host.querySelector(".mermaid-diagram svg")).not.toBeNull();
-    const toggle = host.querySelector<HTMLButtonElement>(
+    expect(host.querySelector(".markdown-code")).toBeNull();
+    expect(document.querySelector('[aria-label="复制代码"]')).toBeNull();
+    await activateDiagram();
+    const toggle = document.querySelector<HTMLButtonElement>(
       'button[aria-label="查看代码"]',
     );
-    expect(host.querySelector('[aria-label="复制代码"]')).not.toBeNull();
+    expect(document.querySelector('[aria-label="复制代码"]')).not.toBeNull();
     await act(async () => toggle?.click());
     expect(host.querySelector(".mermaid-diagram")).toBeNull();
     expect(host.textContent).toContain("A[开始] --> B[结束]");
@@ -167,7 +181,7 @@ describe("Mermaid fences in chat Markdown", () => {
   it("renders again for the dark theme", async () => {
     renderMermaid.mockResolvedValue({ ok: true, svg: "<svg></svg>" });
     await show(diagram);
-    await settled(".mermaid-diagram svg");
+    await settled(".mermaid-diagram img");
     await act(async () => document.documentElement.classList.add("dark"));
     await show(diagram);
     await vi.waitFor(() => expect(renderMermaid).toHaveBeenCalledTimes(2));
@@ -195,12 +209,12 @@ describe("Mermaid fences in chat Markdown", () => {
       });
     host.style.fontFamily = "Agent Serif";
     await show(diagram);
-    await settled(".mermaid-diagram svg");
+    await settled(".mermaid-diagram img");
     await act(async () => {
       host.style.fontFamily = "Agent Sans";
     });
     await vi.waitFor(() => expect(renderMermaid).toHaveBeenCalledTimes(2));
-    expect(renderMermaid.mock.calls.map((call) => call[2])).toEqual([
+    expect(renderMermaid.mock.calls.map((call) => call[2].font)).toEqual([
       "Agent Serif",
       "Agent Sans",
     ]);
@@ -247,7 +261,7 @@ describe("Mermaid fences in chat Markdown", () => {
       await settle();
       expect(renderMermaid).not.toHaveBeenCalled();
       await render(`${open}    \`\`\`\n  B --> C\n\`\`\``, false);
-      await settled(".mermaid-diagram svg");
+      await settled(".mermaid-diagram img");
       expect(renderMermaid).toHaveBeenCalledTimes(1);
       expect(renderMermaid.mock.calls[0]?.[0]).toBe(
         "graph TD\n  A --> B\n    ```\n  B --> C",
@@ -263,7 +277,7 @@ describe("Mermaid fences in chat Markdown", () => {
   ])("renders a closed fence inside a container: %j", async (markdown) => {
     renderMermaid.mockResolvedValue({ ok: true, svg: "<svg></svg>" });
     await show(markdown);
-    await settled(".mermaid-diagram svg");
+    await settled(".mermaid-diagram img");
     expect(renderMermaid).toHaveBeenCalledTimes(1);
   });
 
@@ -274,15 +288,16 @@ describe("Mermaid fences in chat Markdown", () => {
 
   const wide = '<svg viewBox="0 0 400 100"><g></g></svg>';
   const button = (label: string) =>
-    host.querySelector<HTMLButtonElement>(`button[aria-label^="${label}"]`);
+    document.querySelector<HTMLButtonElement>(`button[aria-label^="${label}"]`);
   const width = () =>
-    host.querySelector(".mermaid-diagram svg")?.getAttribute("width");
+    host.querySelector(".mermaid-diagram img")?.getAttribute("width");
 
   it("zooms with the toolbar and resets to 100%", async () => {
     renderMermaid.mockResolvedValue({ ok: true, svg: wide });
     await show(diagram);
-    await settled(".mermaid-diagram svg");
+    await settled(".mermaid-diagram img");
     expect(width()).toBe("400");
+    await activateDiagram();
     await act(async () => button("放大")?.click());
     await act(async () => button("放大")?.click());
     expect(width()).toBe("600");
@@ -297,7 +312,7 @@ describe("Mermaid fences in chat Markdown", () => {
   it("zooms on Ctrl/Cmd + wheel only, leaving a plain wheel to scroll", async () => {
     renderMermaid.mockResolvedValue({ ok: true, svg: wide });
     await show(diagram);
-    await settled(".mermaid-diagram svg");
+    await settled(".mermaid-diagram img");
     const scroller = host.querySelector(".mermaid-diagram")!;
     const plain = new WheelEvent("wheel", { deltaY: -100, cancelable: true });
     await act(async () => scroller.dispatchEvent(plain));
@@ -318,14 +333,15 @@ describe("Mermaid fences in chat Markdown", () => {
   it("opens the diagram full screen with its own zoom, closing on Escape", async () => {
     renderMermaid.mockResolvedValue({ ok: true, svg: wide });
     await show(diagram);
-    await settled(".mermaid-diagram svg");
+    await settled(".mermaid-diagram img");
+    await activateDiagram();
     await act(async () => button("全屏查看")?.click());
     const dialog = await vi.waitFor(() => {
-      const found = document.querySelector('[role="dialog"]');
+      const found = document.querySelector(".mermaid-viewer-dialog");
       expect(found).not.toBeNull();
       return found!;
     });
-    const canvas = dialog.querySelector(".mermaid-viewer-canvas svg");
+    const canvas = dialog.querySelector(".mermaid-viewer-canvas img");
     expect(canvas?.getAttribute("width")).toBe("400");
     const zoomIn = dialog.querySelector<HTMLButtonElement>(
       'button[aria-label="放大"]',
@@ -386,7 +402,7 @@ describe("dragging a zoomed diagram", () => {
         </div>,
       ),
     );
-    await settled(".mermaid-diagram[data-pannable] svg");
+    await settled(".mermaid-diagram[data-pannable] img");
     const scroller = host.querySelector<HTMLElement>(".mermaid-diagram")!;
     const base = { pointerId: 7, pointerType: "mouse", button: 0 };
     await act(async () => {
@@ -438,7 +454,7 @@ describe("dragging a zoomed diagram", () => {
       svg: '<svg viewBox="0 0 800 100"></svg>',
     });
     await show("```mermaid\nA-->B\n```");
-    await settled(".mermaid-diagram[data-pannable] svg");
+    await settled(".mermaid-diagram[data-pannable] img");
     const scroller = host.querySelector<HTMLElement>(".mermaid-diagram")!;
     const base = { pointerId: 3, pointerType: "mouse", button: 0 };
     await act(async () => {
@@ -480,8 +496,8 @@ describe("dragging a zoomed diagram", () => {
         </div>,
       ),
     );
-    await settled(".mermaid-diagram[data-pannable] svg");
-    const svg = host.querySelector(".mermaid-diagram svg")!;
+    await settled(".mermaid-diagram[data-pannable] img");
+    const svg = host.querySelector(".mermaid-diagram img")!;
     const touch = pointer("pointerdown", {
       pointerId: 5,
       pointerType: "touch",

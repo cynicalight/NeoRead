@@ -5,7 +5,8 @@ import {
   type ComponentProps,
   type MouseEvent,
 } from "react";
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, Sigma } from "lucide-react";
+import { copyText } from "./chat/clipboard";
 import { Button } from "@neoread/ui/components/button";
 
 const COPIED_MS = 1500;
@@ -17,12 +18,14 @@ export function CopyButton({
   size = "icon-xs",
   variant = "ghost",
   iconClassName,
+  icon: Icon = Copy,
   ...props
 }: Omit<ComponentProps<typeof Button>, "onClick" | "children"> & {
   label?: string;
   /** Resolves false when the copy failed; the copy helper reports the error. */
   onCopy: (event: MouseEvent<HTMLButtonElement>) => boolean | Promise<boolean>;
   iconClassName?: string;
+  icon?: typeof Copy;
 }) {
   // Counts copies so a repeated click restarts the hold and replays the check.
   const [copied, setCopied] = useState(0);
@@ -50,8 +53,24 @@ export function CopyButton({
           className={`chat-copy-check text-emerald-600 dark:text-emerald-400 ${iconClassName ?? ""}`}
         />
       ) : (
-        <Copy aria-hidden="true" className={iconClassName} />
+        <Icon aria-hidden="true" className={iconClassName} />
       )}
     </Button>
+  );
+}
+
+export function CopyLatexButton({ tex }: { tex: string }) {
+  return (
+    <CopyButton
+      key={tex}
+      data-block-action="copy-latex"
+      variant="secondary"
+      label={t("复制 LaTeX")}
+      icon={Sigma}
+      onCopy={(event) => {
+        event.stopPropagation();
+        return copyText(tex);
+      }}
+    />
   );
 }

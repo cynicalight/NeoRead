@@ -41,6 +41,36 @@ function alignedFrom(text: string, source: string, cursor: number) {
   return span && { start: span.start + from, end: span.end + from };
 }
 
+// A PDF can emit interval brackets and commas on a later line. Require
+// every character in the paragraph, then match the sentence without moving
+// any letters, digits or operators. Offsets always refer to the PDF layer.
+function movedPunctuation(
+  text: string,
+  block: string,
+  source: string,
+  cursor: number,
+) {
+  if (source.length < 32 || !/[()[\],]/.test(block)) return;
+  const strip = (s: string) => s.replace(/[()[\],]/g, "");
+  const needle = strip(source);
+  if (needle.length < 32 || uniqueIndex(strip(block), needle) < 0) return;
+  const offset = uniqueIndex(strip(text), needle);
+  if (offset < 0) return;
+  const first = uniqueIndex(text, block.slice(0, 7));
+  if (first < 0) return;
+  const candidate = text.slice(first, first + block.length);
+  if (candidate.split("").sort().join("") !== block.split("").sort().join(""))
+    return;
+  let start = -1,
+    index = 0;
+  for (let i = 0; i < first + candidate.length; i++) {
+    if (/[()[\],]/.test(text.charAt(i))) continue;
+    if (index === offset) start = i;
+    if (++index === offset + needle.length && start >= Math.max(cursor, first))
+      return { start, end: i + 1 };
+  }
+}
+
 export function sentenceTextRanges(
   text: string,
   block: string,
@@ -115,7 +145,12 @@ export function sentenceTextRanges(
       return { start, end };
     };
     // Text whose subscripts the PDF orders differently still aligns.
-    const match = proseMatch(start) ?? alignedFrom(text, source, cursor);
+    const match =
+      proseMatch(start) ??
+      alignedFrom(text, source, cursor) ??
+      (sourceStart >= 0
+        ? movedPunctuation(text, block, source, cursor)
+        : undefined);
     if (match) {
       cursor = match.end;
       matches.push(match);

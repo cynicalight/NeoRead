@@ -101,7 +101,9 @@ func TestWorkbenchReportDraftRequiresConfirmation(t *testing.T) {
 		}
 	}
 	assertUnchanged(decodeBody[workbenchArtifactDetail](t, post(session.ID, message.ID, 200)))
-	workspaceRequest(t, s, "PATCH", workspaceGlobalChatsPath+"/"+session.ID, `{"archived":true}`, 200)
+	workspaceRequest(t, s, "DELETE", workspaceGlobalChatsPath+"/"+session.ID, "", 200)
+	workspaceRequest(t, s, "GET", workspaceGlobalChatsPath+"/"+session.ID+"/messages", "", 404)
+	post(session.ID, messages[1].ID, 404)
 	assertUnchanged(decodeBody[workbenchArtifactDetail](t, post(session.ID, message.ID, 200)))
 	assertUnchanged(decodeBody[workbenchArtifactDetail](t, workspaceRequest(t, s, "GET", workbenchArtifactTestPath+"/"+a.ID, "", 200)))
 	if entries := list(); len(entries) != 1 || entries[0].ID != a.ID || entries[0].Content != "" || len(entries[0].Resources) != 0 {
