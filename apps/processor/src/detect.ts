@@ -31,7 +31,15 @@ export async function detectRegions(
       ),
       scale_factor: new ort.Tensor("float32", new Float32Array([1, 1]), [1, 2]),
     },
-    ["fetch_name_0", "fetch_name_2", "fetch_name_3", "fetch_name_4"],
+    // Intel Mac's ONNX Runtime 1.22 keys partial results by position. Include
+    // the scalar count so the query indices and order matrices keep their names.
+    [
+      "fetch_name_0",
+      "fetch_name_1",
+      "fetch_name_2",
+      "fetch_name_3",
+      "fetch_name_4",
+    ],
   );
   try {
     const boxes = result.fetch_name_0?.data;
