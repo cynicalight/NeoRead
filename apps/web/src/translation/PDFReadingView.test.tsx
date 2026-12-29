@@ -4439,9 +4439,9 @@ function observePaperRows() {
       disconnect() {}
     },
   );
-  return async (isIntersecting: boolean) => {
+  return async (isIntersecting: boolean, selector = "[data-level-row]") => {
     const entries = Array.from(
-      host.querySelectorAll("[data-level-row]"),
+      host.querySelectorAll(selector),
       (target) =>
         ({
           target,
@@ -4488,6 +4488,61 @@ it.each(["metaKey", "ctrlKey"])(
       document.dispatchEvent(new Event("selectionchange"));
     });
     expect(rows()).toHaveLength(0);
+  },
+);
+
+it.each(["selectionchange", "pointerup"])(
+  "fills a virtual gap before reading an extended selection on %s",
+  async (event) => {
+    const visible = observePaperRows();
+    const later = ["A third paragraph.", "Outside the selection."].map(
+      (text, i) => ({
+        id: `p2-b${i + 1}`,
+        label: "text",
+        page: 2,
+        text,
+        bounds: { x: 0.1, y: 0.2 + i * 0.4, width: 0.6, height: 0.2 },
+      }),
+    );
+    await renderFoldablePaper([], "levels", [], levelExample.source, later);
+    await click("全文");
+    await click("切换到原文");
+    await visible(
+      true,
+      '[data-reflow-block="p1-b1"],[data-reflow-block="p2-b1"]',
+    );
+    const rows = () => host.querySelectorAll("[data-reflow-source]");
+    expect(rows()).toHaveLength(2);
+    const [first, last] = rows();
+    const range = document.createRange();
+    range.setStart(first, 0);
+    range.setEnd(last, last.childNodes.length);
+    Object.assign(range, {
+      getBoundingClientRect: () => new DOMRect(10, 10, 100, 20),
+    });
+    window.getSelection()!.addRange(range);
+    if (event === "selectionchange") {
+      await act(async () =>
+        document.dispatchEvent(new Event("selectionchange")),
+      );
+      expect(range.toString()).toContain("A second paragraph.");
+    }
+    await act(async () =>
+      last.dispatchEvent(
+        new MouseEvent("pointerup", { bubbles: true, shiftKey: true }),
+      ),
+    );
+    expect(fixture.ready!.getSelection()?.location).toMatchObject({
+      sourceAnchors: [
+        { blockId: "p1-b1" },
+        { blockId: "p1-b2" },
+        { blockId: "p2-b1" },
+      ],
+    });
+    expect(rows()).toHaveLength(3);
+    range.setEnd(first, first.childNodes.length);
+    await act(async () => document.dispatchEvent(new Event("selectionchange")));
+    expect(rows()).toHaveLength(2);
   },
 );
 
