@@ -1551,8 +1551,7 @@ export function Workspace({
       originKey === ""
         ? migratedLocalSessions.current.get(originGen)
         : undefined;
-    const targetKey =
-      originKey === "" ? (migratedTarget ?? composerKeyRef.current) : originKey;
+    const targetKey = migratedTarget ?? originKey;
     setRight(true);
     setRightTab("ai");
     const live =

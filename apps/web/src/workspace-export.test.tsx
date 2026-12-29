@@ -1418,5 +1418,53 @@ it("routes a pending async EPUB SVG figure attach to the newly created initial s
   await vi.waitFor(() =>
     expect(host.querySelectorAll(".image-attachments img")).toHaveLength(1),
   );
+
+  // Start another async SVG attach on local draft "" and explicitly create a new session
+  // (which does not migrate "") before rasterization finishes: the pending SVG must stay
+  // on its originating "" draft instead of leaking into the newly switched session.
+  let resolveThirdRaster!: () => void;
+  rasterSpy.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        resolveThirdRaster = resolve;
+      }),
+  );
+  const thirdSvgFigure = {
+    id: "ch1-svg3",
+    chapterHref: "ch1.xhtml",
+    label: "image",
+    image: "images/chart-3.svg",
+    text: "Third vector chart",
+    location: { type: "epub", href: "ch1.xhtml", blockId: "ch1-svg3" },
+  };
+  await act(async () => {
+    panels.reader!.events.epubBlockAction?.(thirdSvgFigure as never, "attach");
+  });
+  const thirdSession: DocumentChatSession = {
+    id: "sess-created-3",
+    documentId: epubDoc.id,
+    title: "第三个对话",
+    provider: "api",
+    createdAt: "2026-12-28T00:02:00Z",
+    updatedAt: "2026-12-28T00:02:00Z",
+  };
+  vi.mocked(api.createChatSession).mockImplementationOnce(async () => {
+    sessions.push(thirdSession);
+    return thirdSession;
+  });
+  await act(async () => {
+    panels.composer!.onNew();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  await vi.waitFor(() =>
+    expect(host.querySelectorAll(".image-attachments img")).toHaveLength(0),
+  );
+  await act(async () => {
+    resolveThirdRaster();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(host.querySelectorAll(".image-attachments img")).toHaveLength(0);
   expect(api.startChatRun).toHaveBeenCalledTimes(1);
 });
