@@ -302,6 +302,13 @@ export const PDFReadingView = memo(function PDFReadingView({
     control = useRef(new ReadingSync()),
     side = useRef<"source" | "translation">("source"),
     reading = useRef<PDFReadingAnchor | undefined>(undefined);
+  // The displayed sentence can be in a different row from its PDF anchor.
+  const levelSentence = useRef<{
+    anchor: PDFReadingAnchor;
+    row: TranslationBlock;
+    index: number;
+    fraction: number;
+  } | undefined>(undefined);
   // An unparsed page in the comparison PDF has no paragraph to anchor to.
   const unparsed = useRef<PDFLocation | undefined>(undefined);
   useLayoutEffect(() => {
@@ -1062,6 +1069,22 @@ export const PDFReadingView = memo(function PDFReadingView({
     const host = pane.current;
     if (!host) return;
     let node = targetNode(anchor.blockId, translation);
+    let position: { index: number; fraction: number } | undefined;
+    const saved = levelSentence.current;
+    // Only restore this exact reading position while its translation is shown.
+    // A new jump, changed translation or switch to source uses its own row.
+    if (
+      layered &&
+      !translation &&
+      saved?.anchor === anchor &&
+      byId.get(saved.row.blockId) === saved.row
+    ) {
+      const owner = targetNode(saved.row.blockId);
+      if (owner?.querySelector(`[data-sentence="${saved.index}"]`)) {
+        node = owner;
+        position = saved;
+      }
+    }
     let preLockedOperation: number | undefined;
     if (!node && virtualizedRef.current) {
       const ownerId = owners.get(anchor.blockId) ?? anchor.blockId;
@@ -1102,8 +1125,7 @@ export const PDFReadingView = memo(function PDFReadingView({
     if (!node) return;
     compareBlock(anchor.blockId, node);
     control.current.following("translation");
-    const position =
-      sentenceIndex === undefined ? joinedPosition(node, anchor) : undefined;
+    if (sentenceIndex === undefined) position ??= joinedPosition(node, anchor);
     // In bilingual reflow the source precedes its translation in DOM order.
     const target =
       sentenceIndex !== undefined
@@ -2207,6 +2229,8 @@ export const PDFReadingView = memo(function PDFReadingView({
                 (block.id === row.blockId ||
                   translationOwners.get(block.id) === row.blockId)
               ) {
+                if (layered)
+                  levelSentence.current = { anchor, row, index, fraction };
                 anchor.blockId = block.id;
                 anchor.fraction = Math.min(
                   1,

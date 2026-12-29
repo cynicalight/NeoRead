@@ -4013,6 +4013,37 @@ it.each(["全文", "展开此段"])(
     );
     expect(adapter.hoverBlock).toHaveBeenLastCalledWith("p2-b1");
     expect(row.hasAttribute("data-compared")).toBe(true);
+
+    // Toggling comparison rewraps the translation. Restore its midpoint
+    // even though the physical continuation has a separate row below.
+    const later = pane.querySelector<HTMLElement>(
+      '[data-reflow-block="p2-b1"]',
+    )!;
+    later.getBoundingClientRect = () =>
+      new DOMRect(0, 1000 - pane.scrollTop, 600, 100);
+    sentence.getBoundingClientRect = () =>
+      new DOMRect(0, 600 - pane.scrollTop, 600, 320);
+    const toggle = async (action: string) => {
+      pane.scrollTop = 0;
+      await click(action);
+      await act(async () => {
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+      });
+    };
+    for (const action of ["关闭原文对照", "对照原文"]) {
+      await toggle(action);
+      expect(pane.scrollTop).toBe(460);
+      expect(fixture.ready!.getLocation()).toMatchObject({
+        page: 2,
+        reflowBlockId: "p2-b1",
+      });
+    }
+    expect(row.hasAttribute("data-compared")).toBe(true);
+    expect(adapter.hoverBlock).toHaveBeenLastCalledWith("p2-b1");
+    await click("切换到原文");
+    await toggle("关闭原文对照");
+    expect(pane.scrollTop).toBe(750);
   },
 );
 
