@@ -4466,6 +4466,42 @@ it("opens a link on demand, swaps its focus and reveals the exact source excerpt
   expect(api.readingLinks).toHaveBeenCalledTimes(2);
 });
 
+it("prioritizes a cited original sentence until the translation hit is revisited", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce(allInsights);
+  vi.mocked(api.readingMap).mockResolvedValueOnce(linkedBranches);
+  vi.mocked(api.readingLinks).mockResolvedValueOnce([linkedPair]);
+  await renderFoldablePaper();
+  const hits = await fixture.ready!.search("第二句");
+  await renderFoldablePaper(hits);
+  const focus = () => fixture.ready!.focusLocation!(hits[0].location);
+  const row = () => host.querySelector('[data-reflow-block="p1-b1"]')!;
+  await act(focus);
+  expect(row().textContent).toContain("第二句。");
+  await click("全文");
+  await click("思维导图");
+  await click("证据链");
+  vi.useFakeTimers();
+  try {
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>(".chain-citation button")!.click(),
+    );
+    expect(row().querySelector("[data-link-quote]")?.textContent?.trim()).toBe(
+      "Second sentence.",
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(row().hasAttribute("data-map-destination")).toBe(false);
+    expect(row().querySelector(".level-quotes")?.textContent).toContain(
+      "Second sentence.",
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(row().hasAttribute("data-search-hit")).toBe(false);
+  await act(focus);
+  expect(row().hasAttribute("data-search-hit")).toBe(true);
+  expect(row().textContent).toContain("第二句。");
+});
+
 it("rejects stale link anchors and aborts generation when leaving the chain", async () => {
   vi.mocked(api.readingLevels).mockResolvedValueOnce(allInsights);
   vi.mocked(api.readingMap).mockResolvedValueOnce(linkedBranches);

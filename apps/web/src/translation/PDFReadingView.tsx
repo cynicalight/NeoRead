@@ -3055,6 +3055,13 @@ export const PDFReadingView = memo(function PDFReadingView({
                   guideHost={guideHost}
                   visitBlock={rowEvents.visitBlock}
                   jump={levelJump}
+                  revealEvidence={(id) =>
+                    setLevelJump({
+                      detail: "key",
+                      side: "target",
+                      blockIds: new Set([id]),
+                    })
+                  }
                   comparing={comparing}
                   toggleCompare={() => {
                     setCompareZoom("width");

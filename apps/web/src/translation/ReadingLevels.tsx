@@ -218,6 +218,7 @@ export function PaperLevelsView({
   toolbar,
   guideHost,
   jump,
+  revealEvidence,
   comparing,
   toggleCompare,
   onCompare,
@@ -249,6 +250,7 @@ export function PaperLevelsView({
   toggleCompare: () => void;
   onCompare: (id: string) => void;
   jump?: { detail: Detail; side: Side; blockIds: Set<string> };
+  revealEvidence: (id: string) => void;
   blocks: PDFBlock[];
   translations: Map<string, TranslationBlock>;
   sourceMarks: Set<string>;
@@ -345,7 +347,11 @@ export function PaperLevelsView({
     flushSync(() => {
       setMapOpen(false);
       if (mapOpen) levels.change("key");
-      if (index !== undefined) setOriginal(false);
+      if (index !== undefined) {
+        setOriginal(false);
+        // Like an annotation, a citation takes precedence until search resumes.
+        revealEvidence(block.id);
+      }
       setDestination({
         blockId: block.id,
         fromMap: true,
@@ -487,7 +493,7 @@ export function PaperLevelsView({
         {blocks.map((block, index) => {
           const id = block.id;
           const tr = translations.get(id);
-          // A search hit expands the row, hiding the annotated excerpt.
+          // A search hit expands the row, hiding selected excerpts.
           const rowJump = jump?.blockIds.has(id) ? jump : undefined;
           const hit = !rowJump && matches.has(id);
           const translatedBlock = hasReadableTranslation(tr);
@@ -626,7 +632,10 @@ export function PaperLevelsView({
                         landed ? destination.evidenceIndex : undefined
                       }
                       jump={
-                        landed && destination.fromMap ? destination : rowJump
+                        rowJump ??
+                        (landed && destination.fromMap
+                          ? destination
+                          : undefined)
                       }
                       pane={pane}
                       paragraph={p}
