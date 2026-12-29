@@ -263,6 +263,7 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 	if !session.Automation {
 		chat.ChatPrompt = chatPromptText(config.ChatPrompt)
 	}
+	chat.readingKind = document.readingKind()
 	chat.Libraries, chat.DocumentIDs = user.Libraries, user.DocumentIDs
 	checkpoint.restoreUsage(chat)
 	chat.timeline.parts = append([]WorkTimelinePart(nil), checkpoint.WorkTimeline...)

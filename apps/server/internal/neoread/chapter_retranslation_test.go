@@ -46,7 +46,7 @@ func TestChapterRetranslationKeepsOldTextAndLimitsScope(t *testing.T) {
 			}
 			// A queued replacement outside this chapter must be retracted before
 			// chapter work takes over the shared worker's execution scope.
-			forceTranslationBlock(t, s, items[len(items)-1].BlockID)
+			forceTranslationBlock(t, s, items[first-1].BlockID)
 			path := "/api/documents/doc/translations/" + route
 			out := request(t, s, "POST", path, strings.NewReader(body))
 			if out.Code != 202 {

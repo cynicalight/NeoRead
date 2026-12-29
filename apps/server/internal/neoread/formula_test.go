@@ -82,6 +82,9 @@ func TestImageAssetsTranslateOnlyCaption(t *testing.T) {
 func formulaFixture(t *testing.T) (*Server, Processing, layoutManifest) {
 	t.Helper()
 	s, p := processingFixture(t)
+	if _, err := s.Store.DB.Exec(`INSERT OR REPLACE INTO settings VALUES('neoread','{"formulaOriginal":false,"tableOriginal":false}')`); err != nil {
+		t.Fatal(err)
+	}
 	s.Token = "test-secret"
 	m, _ := s.readLayout("doc")
 	formula := m.Blocks[0]

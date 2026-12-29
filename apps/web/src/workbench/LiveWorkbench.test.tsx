@@ -25,6 +25,7 @@ import { LiveWorkbench } from "./LiveWorkbench";
 import { WorkbenchActivityProvider, WorkbenchTaskList } from "./WorkbenchActivity";
 import { createWorkbenchComposerStore } from "./composer-store";
 
+vi.mock("@lobehub/icons", () => import("../provider-icons.test-fixtures"));
 vi.mock("@neoread/api", async (importOriginal) => {
   const original = await importOriginal<typeof NeoReadAPI>();
   return {
@@ -131,6 +132,7 @@ function workbenchScenario(
         id: sessionId,
         documentId: "",
         title: "新会话",
+        hasMessages: false,
         provider: "api",
         createdAt: "",
         updatedAt: "",
@@ -254,7 +256,6 @@ function workbenchScenario(
       workPermission: patch.workPermission ?? current.workPermission,
       workExtensions: patch.workPermission === "default" ? false : patch.workExtensions ?? current.workExtensions,
       pinned: patch.pinned ?? current.pinned,
-      archived: patch.archived ?? current.archived,
     })),
   );
   let run: ChatRun;
@@ -287,6 +288,7 @@ function workbenchScenario(
       updateCatalogSession(sessionId, (current) => ({
         ...current,
         title: current.latestRun ? current.title : input.prompt,
+        hasMessages: true,
         latestRun: run,
       }));
       transcript.push({
@@ -421,6 +423,35 @@ function workbenchScenario(
   return { root, transcript, host, button, click, clickMenuItem, openArtifacts, typeInput, activeDraftRow, composerInput, typeMessage, enter, send, review, approval, openSettings, openAbout, catalog, initialDraft, revisedDraft, finishSave, finishRevision, confirmInstruction, sessionId, mount };
 }
 
+it("keeps history without runs, drafts and live tasks while hiding renamed empty sessions", async () => {
+  const store = createWorkbenchComposerStore();
+  const { catalog, mount, host } = workbenchScenario("sidebar", store);
+  const history = catalog[0]!;
+  const run = history.latestRun!;
+  history.title = "默认会话";
+  history.hasMessages = true;
+  history.latestRun = undefined;
+  const empty = { ...history, id: "empty-reader", documentId: "paper", title: "已改名", hasMessages: false };
+  catalog.push(
+    empty,
+    { ...empty, id: "empty-new", title: "新会话", documentId: "" },
+    { ...empty, id: "draft", title: "保留草稿" },
+    { ...empty, id: "running", title: "执行中", latestRun: { ...run, sessionId: "running", status: "running" } },
+    { ...empty, id: "finished", title: "无消息的已结束任务", latestRun: { ...run, sessionId: "finished" } },
+  );
+  store.setState({ drafts: { draft: { prompt: "待发送" } } });
+  await mount();
+  const rows = host.querySelector('[aria-label="工作区会话"]')!;
+  expect(rows.textContent).toContain("默认会话");
+  expect(rows.textContent).not.toContain("已改名");
+  expect(rows.textContent).not.toContain("新会话");
+  expect(rows.textContent).not.toContain("无消息的已结束任务");
+  expect(rows.textContent).toContain("执行中");
+  expect(rows.textContent).toContain("保留草稿");
+  await act(async () => store.setState({ drafts: {} }));
+  expect(rows.textContent).not.toContain("保留草稿");
+});
+
 it("mentions a document without limiting tools or changing sessions when filtering history", async () => {
   const { catalog, sessionId, mount, click, button, send, typeMessage, composerInput } =
     workbenchScenario("scope");
@@ -428,24 +459,13 @@ it("mentions a document without limiting tools or changing sessions when filteri
   const second = paper({ id: "focus-b", title: "论文 B" });
   catalog[0]!.relatedDocumentIds = [first.id];
   catalog.push({
-    ...catalog[0]!, id: "archived-secondary", title: "已归档的相关会话",
-    archived: true, latestRun: undefined, relatedDocumentIds: [second.id],
+    ...catalog[0]!, id: "secondary", title: "论文 B 的相关会话",
+    latestRun: undefined, relatedDocumentIds: [second.id],
   });
   useReaderStore.setState({ documents: [first, second] });
   await mount();
-  const expectBulkDisabled = async () => {
-    await click("工作区操作：research");
-    const menu = document.querySelector<HTMLElement>('[role="menu"][data-open]')!;
-    const bulk = [...menu.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent.trim() === "删除全部会话");
-    expect(bulk?.getAttribute("aria-disabled")).toBe("true");
-    await act(async () => menu.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-  };
-  expect(button("已归档的相关会话")?.getAttribute("aria-description")).toContain("已归档");
-  await click("只看已归档会话");
-  expect(button("查看工作区")).toBeUndefined();
-  expect(button("已归档的相关会话")).toBeDefined();
-  await expectBulkDisabled();
-  await click("只看已归档会话");
+  expect(button("只看已归档会话")).toBeUndefined();
+  expect(button("论文 B 的相关会话")).toBeDefined();
   await click("查看工作区");
   await typeMessage("对比");
   await click("提及文档");
@@ -455,8 +475,12 @@ it("mentions a document without limiting tools or changing sessions when filteri
   await click("按文档筛选会话");
   await click(second.title);
   expect(button("查看工作区")).toBeUndefined();
-  expect(button("已归档的相关会话")).toBeDefined();
-  await expectBulkDisabled();
+  expect(button("论文 B 的相关会话")).toBeDefined();
+  await click("工作区操作：research");
+  const menu = document.querySelector<HTMLElement>('[role="menu"][data-open]')!;
+  const bulk = [...menu.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent.trim() === "删除全部会话");
+  expect(bulk?.getAttribute("aria-disabled")).toBe("true");
+  await act(async () => menu.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   expect(composerInput().value).toBe("对比@《论文 A》 ");
   await click("发送");
   expect(api.startChatRun).toHaveBeenLastCalledWith("", sessionId, expect.objectContaining({ prompt: "对比@《论文 A》" }));
@@ -1089,6 +1113,7 @@ it("preserves workspace navigation and report provenance through deleting all wo
     "研究资料",
   );
   expect(button("研究资料")).toBeDefined();
+  vi.mocked(api.updateChatSession).mockClear();
   await click("工作区操作：研究资料");
   await clickMenuItem("删除全部会话");
   const dialog = document.querySelector('[role="alertdialog"]');
@@ -1098,11 +1123,7 @@ it("preserves workspace navigation and report provenance through deleting all wo
   expect(api.deleteChatWorkspaceSessions).toHaveBeenCalledExactlyOnceWith(
     "research",
   );
-  expect(api.updateChatSession).not.toHaveBeenCalledWith(
-    "",
-    sessionId,
-    expect.objectContaining({ archived: expect.anything() }),
-  );
+  expect(api.updateChatSession).not.toHaveBeenCalled();
   await vi.waitFor(() => expect(button("查看工作区")).toBeUndefined());
   expect(host.querySelector('[data-message-id="global-answer"]')).toBeNull();
   expect(activeDraftRow()).toBeUndefined();
@@ -1263,12 +1284,12 @@ it("copies, forks and permanently deletes sessions after confirmation", async ()
       </TooltipProvider>,
     ));
     expect(host.querySelector(".workbench-trash-nav")).toBeNull();
-    const archivedButton = await vi.waitFor(() => {
+    const originalButton = await vi.waitFor(() => {
       const item = button(original.title);
       expect(item).toBeDefined();
       return item!;
     }, { timeout: 4500 });
-    await act(async () => archivedButton.dispatchEvent(new MouseEvent("contextmenu", {
+    await act(async () => originalButton.dispatchEvent(new MouseEvent("contextmenu", {
       bubbles: true,
       cancelable: true,
       button: 2,
@@ -1277,6 +1298,7 @@ it("copies, forks and permanently deletes sessions after confirmation", async ()
     })));
     const contextPopup = document.querySelector('[data-slot="context-menu-content"]');
     expect(contextPopup).not.toBeNull();
+    expect(contextPopup!.textContent).not.toContain("归档");
     const copy = [...contextPopup!.querySelectorAll<HTMLElement>('[role="menuitem"]')]
       .find((el) => el.textContent.trim() === "复制 Session ID");
     await click(copy);
@@ -1309,6 +1331,7 @@ it("copies, forks and permanently deletes sessions after confirmation", async ()
 
     await openOriginalActions();
     expect(menuItem("删除")).toBeDefined();
+    expect(menuItem("归档")).toBeUndefined();
     expect(menuItem("移到回收站")).toBeUndefined();
     await act(async () => menu().dispatchEvent(
       new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),

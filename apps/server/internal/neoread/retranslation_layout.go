@@ -142,6 +142,7 @@ func (s *Server) refreshRetranslationLayout(ctx context.Context, p *Processing) 
 	}
 	phase = "materializing"
 	items := source.translationItems()
+	settings := s.conversionSettings()
 	chapterOnly := options.Automatic && (d.Type == "epub" || d.Library == "books")
 	manual := false
 	if layout, ok := source.(layoutManifest); ok {
@@ -157,7 +158,7 @@ func (s *Server) refreshRetranslationLayout(ctx context.Context, p *Processing) 
 	} else if !manual {
 		// A full reparse redoes its image conversions: the crops are new.
 		for i := range items {
-			if items[i].Conversion != "" {
+			if items[i].Conversion != "" && !settings.original(items[i].Conversion) {
 				items[i].Status = "pending"
 			}
 		}
@@ -172,6 +173,13 @@ func (s *Server) refreshRetranslationLayout(ctx context.Context, p *Processing) 
 	}
 	defer tx.Rollback()
 	for _, item := range items {
+		if settings.original(item.Conversion) {
+			// Materialize new crops as idle without replacing an existing result.
+			if _, err = tx.Exec(`INSERT OR IGNORE INTO translations(document_id,block_id,source_hash,status,body) VALUES(?,?,?,?,?)`, p.DocumentID, item.BlockID, item.SourceHash, item.Status, jsonText(item)); err != nil {
+				return err
+			}
+			continue
+		}
 		if _, err = tx.Exec(`INSERT OR IGNORE INTO translation_previous(document_id,block_id,source_hash,body)
 SELECT document_id,block_id,source_hash,body FROM translations WHERE document_id=? AND block_id=? AND source_hash=? AND status='complete'`, p.DocumentID, item.BlockID, item.SourceHash); err != nil {
 			return err

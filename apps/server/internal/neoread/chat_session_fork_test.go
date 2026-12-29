@@ -16,7 +16,7 @@ func TestForkWorkbenchChatSessionCopiesCompletedPrefix(t *testing.T) {
 	path := workspaceGlobalChatsPath + "/" + source.ID
 	title := strings.Repeat("会", 80)
 	source = decodeBody[ChatSession](t, workspaceRequest(t, s, "PATCH", path,
-		jsonText(map[string]any{"title": title, "workPermission": workWorkspaceWrite, "pinned": true, "archived": true}), 200))
+		jsonText(map[string]any{"title": title, "workPermission": workWorkspaceWrite, "pinned": true}), 200))
 	prefix := []Message{
 		{ID: "question-1", Role: "user", Content: "先问", Context: "上下文", Libraries: []string{"library"}, WebSearch: true},
 		{ID: "answer-1", Role: "assistant", Content: "先答", Reasoning: "推理", WebSources: []WebSource{{ID: "source", Title: "来源", URL: "https://example.org"}}},
@@ -63,7 +63,7 @@ func TestForkWorkbenchChatSessionCopiesCompletedPrefix(t *testing.T) {
 	fork := decodeBody[ChatSession](t, workspaceRequest(t, s, "POST", path+"/fork", "", 201))
 	if fork.ID == "" || fork.ID == source.ID || fork.DocumentID != "" || fork.Title != strings.Repeat("会", 76)+"（分叉）" ||
 		fork.Provider != source.Provider || fork.WorkDirectory != workspace.Directory || fork.WorkPermission != workWorkspaceWrite ||
-		fork.Pinned || fork.Archived || fork.Automation || fork.LatestRun != nil {
+		fork.Pinned || fork.Automation || !fork.HasMessages || fork.LatestRun != nil {
 		t.Fatalf("unexpected fork metadata: %+v", fork)
 	}
 	if saved, err := s.Store.chatSession("", fork.ID); err != nil || !reflect.DeepEqual(saved, fork) {
@@ -110,6 +110,7 @@ func TestForkWorkbenchChatSessionCopiesCompletedPrefix(t *testing.T) {
 		t.Fatalf("fork retained source execution or provenance: count=%d, err=%v", inherited, err)
 	}
 	source.Automation = true
+	source.HasMessages = true
 	if saved, err := s.Store.chatSession("", source.ID); err != nil || !reflect.DeepEqual(saved, source) {
 		t.Fatal("fork changed source metadata", saved, err)
 	}
@@ -118,7 +119,7 @@ func TestForkWorkbenchChatSessionCopiesCompletedPrefix(t *testing.T) {
 		t.Fatalf("fork changed source history: %+v", got)
 	}
 	delete(s.chatRuns, source.ID)
-	workspaceRequest(t, s, "PATCH", path, `{"archived":false}`, 200)
+	workspaceRequest(t, s, "DELETE", path, "", 200)
 	if got := getMessages(forkPath); !reflect.DeepEqual(got, copied) {
 		t.Fatalf("fork history depends on the source: %+v", got)
 	}

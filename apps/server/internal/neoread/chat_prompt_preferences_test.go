@@ -159,10 +159,10 @@ func TestChatPromptAppliesToManualChatOnly(t *testing.T) {
 		t.Fatalf("expected 4 system prompts, got %d", len(systems))
 	}
 	docSys, docSys2, wbSys, transSys := systems[0], systems[1], systems[2], systems[3]
-	if !strings.Contains(docSys, chatInstructions) || !strings.Contains(docSys, documentReadingRules) || !strings.Contains(docSys, pref) {
+	if !strings.Contains(docSys, chatInstructions) || !strings.Contains(docSys, readingInstructions) || !strings.Contains(docSys, pref) {
 		t.Fatalf("document chat missing rules or chatPrompt: %q", docSys)
 	}
-	if strings.Index(docSys, pref) < strings.Index(docSys, documentReadingRules) {
+	if strings.Index(docSys, pref) < strings.Index(docSys, readingInstructions) {
 		t.Fatal("chatPrompt must be appended after built-in document rules")
 	}
 	if !strings.Contains(docSys2, updatedPref) || strings.Contains(docSys2, pref) {

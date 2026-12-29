@@ -270,6 +270,7 @@ func (s *Server) startManagedSessionChat(admission, parent context.Context, sess
 	if automation == nil && !session.Automation {
 		chat.ChatPrompt = chatPromptText(config.ChatPrompt)
 	}
+	chat.readingKind = document.readingKind()
 	chat.appliedInstructions = appliedInstructions
 	chat.Libraries, chat.DocumentIDs = user.Libraries, user.DocumentIDs
 	chat.libraryResourceIDs = libraryIDs

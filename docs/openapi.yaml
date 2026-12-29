@@ -8428,7 +8428,7 @@
               },
               "timeZone": {
                 "type": "string",
-                "description": "IANA time zone used for local clock times."
+                "description": "IANA time zone or fixed UTC offset (±HH:MM) used for local clock times."
               },
               "at": {
                 "type": "string",
@@ -8646,15 +8646,11 @@
               }
             ],
             "unevaluatedProperties": false,
-            "description": "Changing only sidebar flags leaves the session's updatedAt and active runs unchanged.",
+            "description": "Changing only the sidebar pin leaves the session's updatedAt and active runs unchanged.",
             "properties": {
               "pinned": {
                 "type": "boolean",
-                "description": "Set or clear the sidebar pin independently of archive state."
-              },
-              "archived": {
-                "type": "boolean",
-                "description": "Archive or restore the session without deleting its transcript or changing its pin."
+                "description": "Set or clear the sidebar pin."
               }
             }
           },
@@ -11200,10 +11196,6 @@
                     "type": "boolean",
                     "description": "False when omitted."
                   },
-                  "archived": {
-                    "type": "boolean",
-                    "description": "False when omitted."
-                  },
                   "automation": {
                     "type": "boolean",
                     "description": "This conversation contains automation runs, even after deletion of its task."
@@ -11218,6 +11210,7 @@
                   "workExtensions": { "type": "boolean", "description": "Project extensions and MCP trusted for this workspace. False when omitted, after changing directory, leaving full access or forking." },
                   "createdAt": { "type": "string" },
                   "updatedAt": { "type": "string" },
+                  "hasMessages": { "type": "boolean", "description": "Whether the session has any saved messages, including history without a run." },
                   "latestRun": { "$ref": "#/components/schemas/ChatRun" },
                 },
             },

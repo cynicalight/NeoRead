@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -378,6 +379,130 @@ func TestEPUBMigrationQuoteRepairSkipsImageText(t *testing.T) {
 				t.Fatal("repeated repair changed quote")
 			}
 		})
+	}
+}
+
+func TestEPUBMigrationBatchRollbackAndRestart(t *testing.T) {
+	root := t.TempDir()
+	s, err := OpenStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.DB.Close()
+	if _, err = s.DB.Exec(`INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at) VALUES
+		('a','epub','A','',0,'',''),('b','epub','B','',0,'',''),('p','pdf','P','',0,'','');
+		INSERT INTO messages VALUES('global',NULL,'{"locator":"x"}','');
+		CREATE TRIGGER fail_second AFTER INSERT ON epub_location_migrations
+		WHEN (SELECT count(*) FROM epub_location_migrations)=2 BEGIN SELECT RAISE(FAIL,'interrupted'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.migrateEPUBLocations(); err == nil {
+		t.Fatal("expected interrupted batch")
+	}
+	var count int
+	if err = s.DB.QueryRow("SELECT count(*) FROM epub_location_migrations").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("partial markers after rollback: %d, %v", count, err)
+	}
+	if _, err = s.DB.Exec("DROP TRIGGER fail_second"); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.DB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.DB.Close()
+	var ids string
+	if err = reopened.DB.QueryRow(`SELECT group_concat(document_id ORDER BY document_id) FROM epub_location_migrations WHERE version=1`).Scan(&ids); err != nil || ids != "a,b" {
+		t.Fatalf("markers after restart: %q, %v", ids, err)
+	}
+}
+
+func TestEPUBMigrationNullDocumentID(t *testing.T) {
+	s := testServer(t)
+	var doc Document
+	if err := json.Unmarshal(upload(t, s, "the-art-of-reading.epub", sample(t, "the-art-of-reading.epub")).Body.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	blocks, err := s.readEPUBBlocks(doc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := blocks[0]
+	progress := jsonText(map[string]any{"type": "epub", "href": b.Location.Href, "locator": legacyBlockLocator(b), "quote": b.Text})
+	db := s.Store.DB
+	if _, err = db.Exec("UPDATE documents SET progress=? WHERE id=?", progress, doc.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at) VALUES(NULL,'epub','broken','',0,'','')`); err != nil {
+		t.Fatal(err)
+	}
+	if opened, err := OpenStore(s.Store.Root); err == nil {
+		opened.DB.Close()
+		t.Fatal("accepted an EPUB without an ID")
+	} else if !strings.Contains(err.Error(), "NULL") {
+		t.Fatal(err)
+	}
+	var broken, marked int
+	if err = db.QueryRow(`SELECT (SELECT count(*) FROM documents WHERE id IS NULL),
+		(SELECT count(*) FROM epub_location_migrations WHERE document_id IS NULL)`).Scan(&broken, &marked); err != nil || broken != 1 || marked != 0 {
+		t.Fatalf("invalid documents %d, NULL markers %d: %v", broken, marked, err)
+	}
+	// Simulate manual removal of the broken book with a stale NULL marker left behind.
+	if _, err = db.Exec(`DELETE FROM documents WHERE id IS NULL;
+		INSERT INTO epub_location_migrations VALUES(NULL,1);
+		INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at) VALUES('empty','epub','Empty','',0,'','')`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		opened, err := OpenStore(s.Store.Root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var blockID, original string
+		var backups, completed int
+		err = opened.DB.QueryRow(`SELECT json_extract(progress,'$.blockId'),
+			(SELECT body FROM epub_location_backups WHERE source='documents' AND document_id=documents.id),
+			(SELECT count(*) FROM epub_location_backups),
+			(SELECT count(document_id) FROM epub_location_migrations WHERE version=1),
+			(SELECT count(*) FROM epub_location_migrations WHERE document_id IS NULL)
+			FROM documents WHERE id=?`, doc.ID).Scan(&blockID, &original, &backups, &completed, &marked)
+		opened.DB.Close()
+		if err != nil || blockID != b.ID || original != progress || backups != 1 || completed != 2 || marked != 1 {
+			t.Fatalf("block %q, original %q, backups %d, completed %d, NULL markers %d: %v", blockID, original, backups, completed, marked, err)
+		}
+	}
+}
+
+func TestEPUBMigrationMixedOwners(t *testing.T) {
+	s := testServer(t).Store
+	// Each source must independently keep its owner out of the empty batch.
+	if _, err := s.DB.Exec(`INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at) VALUES
+		('a','epub','A','',0,'',''),('b','epub','B','',0,'',''),('c','epub','C','',0,'',''),
+		('d','epub','D','',0,'',''),('e','epub','E','',0,'',''),('f','epub','F','',0,'',''),('g','epub','G','',0,'','');
+		INSERT INTO chat_sessions VALUES('s',NULL,'','','','');
+		INSERT INTO annotations VALUES('note','a','{"location":{"type":"epub","locator":"x"}}');
+		INSERT INTO messages VALUES('msg','b','{"type":"epub","locator":"x"}','');
+		INSERT INTO document_navigation VALUES('c',1,'{"type":"epub","locator":"x"}');
+		UPDATE documents SET progress='{"type":"epub","locator":"x"}' WHERE id='d';
+		INSERT INTO chat_agent_runs VALUES('agent','e','{"type":"epub","locator":"x"}');
+		INSERT INTO chat_runs VALUES('run','s','{"documentId":"f","type":"epub","locator":"x"}');`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := s.migrateEPUBLocations(); err != nil {
+			t.Fatal(err)
+		}
+		var owners string
+		if err := s.DB.QueryRow(`SELECT group_concat(document_id ORDER BY document_id) FROM epub_location_backups WHERE body LIKE '%"locator":"x"%'`).Scan(&owners); err != nil || owners != "a,b,c,d,e,f" {
+			t.Fatalf("missing original positions: %q, %v", owners, err)
+		}
+		var count int
+		if err := s.DB.QueryRow("SELECT count(*) FROM epub_location_migrations WHERE version=1").Scan(&count); err != nil || count != 7 {
+			t.Fatalf("completion markers: %d, %v", count, err)
+		}
 	}
 }
 

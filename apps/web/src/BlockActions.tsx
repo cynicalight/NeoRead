@@ -3,7 +3,12 @@ import { useSyncExternalStore, type ReactNode } from "react";
 import { Expand, MessageSquarePlus, Sparkles, Trash2 } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
 import type { PDFBlockAction, SelectionAnchor } from "@neoread/core";
-import { CopyButton } from "./CopyButton";
+import { CopyButton, CopyLatexButton } from "./CopyButton";
+import {
+  formulaExpressions,
+  splitFormulaTag,
+  useFormulaSource,
+} from "./translation/formulaNumbers";
 /**
  * After the pointer leaves a block, its toolbar stays clickable this long, so
  * the pointer can cross a gap to reach it. Reaching the toolbar or the block
@@ -42,6 +47,14 @@ const subscribeNoted = (listener: () => void) => {
     notedListeners.delete(listener);
   };
 };
+function FormulaCopy({ id }: { id: string }) {
+  const source = useFormulaSource((state) => state.lookup?.(id));
+  if (!source) return null;
+  const tex = formulaExpressions(splitFormulaTag(source).markdown)
+    .map((expression) => expression.trim())
+    .join("\n");
+  return tex && <CopyLatexButton tex={tex} />;
+}
 /** A block-specific icon action shown before the shared ones. */
 export type BlockTool = {
   action: string;
@@ -50,7 +63,9 @@ export type BlockTool = {
   run: () => void;
 };
 // Shared by PDF layout blocks and EPUB paragraphs.
-export function BlockActions<Block extends { image?: string }>({
+export function BlockActions<
+  Block extends { id?: string; image?: string; label?: string },
+>({
   block,
   onAction,
   tools = [],
@@ -125,6 +140,10 @@ export function BlockActions<Block extends { image?: string }>({
           }}
         />
       )}
+      {shared &&
+        block.id &&
+        (block.label === "display_formula" ||
+          block.label === "inline_formula") && <FormulaCopy id={block.id} />}
       {shared &&
         action(
           "explain",

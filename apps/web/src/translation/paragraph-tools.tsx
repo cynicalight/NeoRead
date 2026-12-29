@@ -30,7 +30,7 @@ export function originalAssets(
   theme: Pick<ReaderTheme, "formulaOriginal" | "tableOriginal">,
 ) {
   return {
-    formulaOriginal: theme.formulaOriginal === true,
+    formulaOriginal: theme.formulaOriginal !== false,
     tableOriginal: theme.tableOriginal !== false,
   };
 }
@@ -53,14 +53,10 @@ export function paragraphTools(
   const status = translation?.status;
   const halted = paused && status === "pending";
   if (["display_formula", "inline_formula"].includes(block.label)) {
-    if (
-      block.image &&
-      !formulaOriginal &&
-      (status === "failed" || status === "idle" || halted)
-    )
+    if (block.image && !formulaOriginal && (status === "idle" || halted))
       tools.push({
         action: "convert",
-        label: status === "failed" ? t("重试公式") : t("识别公式"),
+        label: t("识别公式"),
         icon: <Sigma />,
       });
     return tools;
@@ -71,10 +67,9 @@ export function paragraphTools(
     block.label === "table" && block.image ? translation?.table : undefined;
   if (conversion && !conversion.markdown && !tableOriginal) {
     const converting = block.caption?.trim() ? conversion.status : status;
-    if (converting === "failed")
-      tools.push({ action: "convert", label: t("重试表格"), icon: <Table2 /> });
-    else if (
-      (converting !== "pending" && converting !== "running") ||
+    if (
+      !converting ||
+      converting === "idle" ||
       (paused && converting === "pending")
     )
       tools.push({ action: "convert", label: t("识别表格"), icon: <Table2 /> });
