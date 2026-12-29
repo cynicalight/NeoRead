@@ -32,7 +32,8 @@ function sameSentences(
     if (
       sa.source !== sb.source ||
       sa.target !== sb.target ||
-      sa.anchor !== sb.anchor
+      sa.anchor !== sb.anchor ||
+      Boolean(sa.paragraphStart) !== Boolean(sb.paragraphStart)
     )
       return false;
     const pa = sa.parts,

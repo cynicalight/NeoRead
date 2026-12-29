@@ -150,6 +150,20 @@ it("reuses unchanged TranslationBlock references across tab-switch snapshots and
     expect(latest[0]).toBe(firstRow0);
     expect(latest[1]).not.toBe(firstRow1);
     expect(latest[1]?.sentences[0]?.target).toBe("新乙。");
+
+    // Receive snapshot where only paragraphStart changed (same sourceHash and text)
+    const beforePara = latest;
+    const beforeRow0 = latest[0];
+    const beforeRow1 = latest[1];
+    const withParaStart = makeRows("新乙。");
+    withParaStart[1]!.sentences[0]!.paragraphStart = true;
+    await act(async () =>
+      receivers[1]!({ event: "snapshot", data: withParaStart }),
+    );
+    expect(latest).not.toBe(beforePara);
+    expect(latest[0]).toBe(beforeRow0);
+    expect(latest[1]).not.toBe(beforeRow1);
+    expect(latest[1]?.sentences[0]?.paragraphStart).toBe(true);
   } finally {
     await act(async () => root.unmount());
   }
