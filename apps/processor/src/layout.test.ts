@@ -36,6 +36,48 @@ it("uses all corners of a skewed box and ranks only retained rows", () => {
   expect(boxes[0]?.bounds).toEqual({ x: 0.1, y: 0.1, width: 0.8, height: 0.6 });
 });
 describe("layout boundary", () => {
+  it("keeps small caps in a heading engulfed by a tall formula, but not an adjacent equation", () => {
+    const heading = {
+      label: "paragraph_title",
+      confidence: 1,
+      order: 0,
+      bounds: { x: 0.18, y: 0.323, width: 0.21, height: 0.014 },
+    };
+    const formula = {
+      label: "display_formula",
+      confidence: 1,
+      order: 1,
+      bounds: { x: 0.2, y: 0.1, width: 0.39, height: 0.37 },
+    };
+    const smallCaps = {
+      text: "HE",
+      bounds: { x: 0.22, y: 0.322, width: 0.02, height: 0.012 },
+    };
+    const spans = [
+      {
+        text: "III. T",
+        bounds: { x: 0.18, y: 0.322, width: 0.04, height: 0.013 },
+      },
+      smallCaps,
+      { text: "x", bounds: { x: 0.25, y: 0.45, width: 0.01, height: 0.01 } },
+    ];
+    for (const regions of [
+      [heading, formula],
+      [formula, heading],
+    ]) {
+      const { texts } = assignText(regions, spans);
+      expect(texts[regions.indexOf(heading)]).toBe("III. T HE");
+      expect(texts[regions.indexOf(formula)]).toBe("x");
+    }
+    const adjacent = {
+      ...formula,
+      bounds: { x: 0.22, y: 0.321, width: 0.04, height: 0.015 },
+    };
+    expect(assignText([heading, adjacent], [smallCaps]).texts).toEqual([
+      "",
+      "HE",
+    ]);
+  });
   it("rejects invalid boxes, clips coordinates and retains logical reading order", () => {
     const regions = decodeRegions(
       [
