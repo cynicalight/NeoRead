@@ -3946,6 +3946,51 @@ function joinedPaper() {
     renderFoldablePaper(hits, "levels", [], levelExample.source, [later]);
 }
 
+it.each(["全文", "展开此段"])(
+  "tracks the physical page of the visible joined sentence in %s",
+  async (detail) => {
+    const render = joinedPaper();
+    await render();
+    await act(async () =>
+      fixture.push!({ event: "snapshot", data: [...fixture.translations] }),
+    );
+    if (detail === "展开此段") await click("要点");
+    await click(detail);
+    await click("对照原文");
+    await act(async () => {
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+    });
+    const pane = host.querySelector<HTMLElement>(".translation-document")!;
+    const row = pane.querySelector<HTMLElement>('[data-reflow-block="p1-b1"]')!;
+    const sentence = row.querySelector<HTMLElement>('[data-sentence="2"]')!;
+    pane.getBoundingClientRect = () => new DOMRect(0, 0, 600, 600);
+    row.getBoundingClientRect = () => new DOMRect(0, 0, 600, 450);
+    sentence.getBoundingClientRect = () => new DOMRect(0, 200, 600, 200);
+    events.location.mockClear();
+    await act(async () => {
+      pane.dispatchEvent(
+        new WheelEvent("wheel", { bubbles: true, deltaY: 100 }),
+      );
+      pane.dispatchEvent(new Event("scroll", { bubbles: true }));
+      await new Promise(requestAnimationFrame);
+    });
+    expect(fixture.ready!.getLocation()).toMatchObject({
+      page: 2,
+      reflowBlockId: "p2-b1",
+    });
+    expect(events.location).toHaveBeenCalledWith(
+      expect.objectContaining({
+        page: 2,
+        reflowPosition: { page: 2, blockId: "p2-b1" },
+      }),
+      expect.any(Number),
+    );
+    expect(adapter.hoverBlock).toHaveBeenLastCalledWith("p2-b1");
+    expect(row.hasAttribute("data-compared")).toBe(true);
+  },
+);
+
 it("scrolls to the joined translation mark while comparing its physical page", async () => {
   const render = joinedPaper();
   await render();

@@ -491,10 +491,7 @@ export function PDFReadingView({
   const blockImages =
     imageCache?.theme === imageTheme ? imageCache.cache : undefined;
   const imageKey = `${imageTheme}:${blockImages ? "ready" : "pending"}`;
-  const owners = useMemo(() => {
-    // Level results and evidence are validated against physical PDF blocks.
-    // Only the ordinary reader collapses continuation rows into their owner.
-    if (layered) return noOwners;
+  const translationOwners = useMemo(() => {
     const result = new Map<string, string>();
     for (const row of translations) {
       const group = row.group;
@@ -515,7 +512,9 @@ export function PDFReadingView({
           for (const part of sentence.parts ?? [])
             if (part.blockId !== owner) result.set(part.blockId, owner);
     return result;
-  }, [translations, byId, previews, reflow, layered]);
+  }, [translations, byId, previews, reflow]);
+  // Levels keep physical source rows even when a translation spans pages.
+  const owners = layered ? noOwners : translationOwners;
   const rows = useMemo(
     () =>
       blocks.filter(
@@ -1822,12 +1821,14 @@ export function PDFReadingView({
         fraction: Math.max(0, Math.min(1, (y - rect.top) / (rect.height || 1))),
       };
       const row = byId.get(anchor.blockId);
-      if (!layered && row?.group) {
+      if (row?.group) {
         // The section can extend beyond the last inline sentence's box.
         let rect: DOMRect | undefined;
         let index = -1;
         for (const element of node.querySelectorAll<HTMLElement>(
-          "[data-sentence], [data-source-sentence]",
+          layered
+            ? "[data-sentence]"
+            : "[data-sentence], [data-source-sentence]",
         )) {
           const bounds = element.getBoundingClientRect();
           if (!bounds.height) continue;
@@ -1855,7 +1856,7 @@ export function PDFReadingView({
               if (
                 block?.text.length &&
                 (block.id === row.blockId ||
-                  owners.get(block.id) === row.blockId)
+                  translationOwners.get(block.id) === row.blockId)
               ) {
                 anchor.blockId = block.id;
                 anchor.fraction = Math.min(
@@ -1870,20 +1871,21 @@ export function PDFReadingView({
         }
       }
       recordReading(anchor);
-      return anchor;
+      return { anchor, node };
     }
   };
   const translatedScroll = (noteViewport?: HTMLElement) => {
-    const anchor = captureTranslatedReading(noteViewport);
+    const position = captureTranslatedReading(noteViewport);
     cancelAnimationFrame(scrollFrame.current);
     scrollFrame.current = 0;
-    if (!anchor) return;
+    if (!position) return;
+    const { anchor, node } = position;
     const operation = explicitFocus.current.operation;
     scrollFrame.current = requestAnimationFrame(() => {
       scrollFrame.current = 0;
       if (operation !== explicitFocus.current.operation) return;
       publishReading(anchor);
-      if (comparing) compareBlock(anchor.blockId);
+      if (comparing) compareBlock(anchor.blockId, node);
       if (mode === "parallel" && !reflow && syncEnabledRef.current) {
         control.current.following("source");
         void engine?.followBlock?.(anchor);
