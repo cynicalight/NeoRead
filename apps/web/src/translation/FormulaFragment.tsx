@@ -2,7 +2,50 @@ import { FormulaRow } from "./FormulaRow";
 import { formulaExpressions } from "./formulaNumbers";
 import katex from "katex";
 import { MessageMarkdown } from "../chat/MessageMarkdown";
-import type { ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
+
+// Markdown errors can render as plain text. Only replace the crop when the
+// renderer actually produced a table and all its math can be typeset.
+export function TableFragment({
+  content,
+  fallback,
+}: {
+  content: string;
+  fallback: ReactNode;
+}) {
+  const [failed, setFailed] = useState(false);
+  const checkTable = useCallback(
+    (element: HTMLDivElement | null) => {
+      if (!element) return;
+      if (!element.querySelector("table")) {
+        setFailed(true);
+        return;
+      }
+      try {
+        for (const expression of content.matchAll(/(?<!\\)\$[^$\n]+\$/g)) {
+          const tex = expression[0].slice(1, -1).replaceAll("\\|", "|");
+          katex.renderToString(tex, {
+            throwOnError: true,
+            trust: false,
+            strict: "ignore",
+            maxExpand: 100,
+            maxSize: 20,
+          });
+        }
+      } catch {
+        setFailed(true);
+      }
+    },
+    [content],
+  );
+  return failed ? (
+    fallback
+  ) : (
+    <div ref={checkTable} className="translation-table">
+      <MessageMarkdown content={content} resizableTables />
+    </div>
+  );
+}
 
 export default function FormulaFragment({
   content,

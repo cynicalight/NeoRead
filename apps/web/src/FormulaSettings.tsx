@@ -66,7 +66,7 @@ export function OriginalImageSettings({ theme, setTheme }: ThemeSettingProps) {
         <span>{t("译文中公式用原图显示")}</span>
         <Switch
           aria-label={t("译文中公式用原图显示")}
-          checked={theme.formulaOriginal === true}
+          checked={theme.formulaOriginal !== false}
           onCheckedChange={(checked) => setTheme({ formulaOriginal: checked })}
         />
       </div>

@@ -5,6 +5,12 @@ import { renderTeX, stripTeXTags } from "./tex-render";
 const error = (html: string) => html.includes("katex-error");
 
 describe("renderTeX", () => {
+  it("recovers a trailing escaped prime only with an inline base", () => {
+    expect(renderTeX(String.raw`3\'`, false)).toEqual(renderTeX("3'", false));
+    expect(error(renderTeX(String.raw`\'`, false).html)).toBe(true);
+    expect(error(renderTeX(String.raw`3\'`, true).html)).toBe(true);
+    expect(renderTeX(String.raw`\'e`, false).html).not.toContain("katex-error");
+  });
   it("renders tagged display equations in display mode", () => {
     const result = renderTeX(String.raw`E=mc^2 \tag{1}`, true);
     expect(result.display).toBe(true);

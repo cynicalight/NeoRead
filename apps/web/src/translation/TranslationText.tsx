@@ -25,6 +25,11 @@ import { ErrorBoundary } from "../ErrorBoundary";
 import { t } from "../i18n";
 import { translationDetail } from "./failure";
 const FormulaFragment = lazy(() => import("./FormulaFragment"));
+const TableFragment = lazy(() =>
+  import("./FormulaFragment").then(({ TableFragment }) => ({
+    default: TableFragment,
+  })),
+);
 const Markdown = lazy(() =>
   import("../chat/MessageMarkdown").then((module) => ({
     default: module.MessageMarkdown,
@@ -34,12 +39,10 @@ function MessageMarkdown({
   content,
   blockId,
   onCitation,
-  resizableTables,
 }: {
   content: string;
   blockId?: string;
   onCitation?: (blockId: string, label: string) => void;
-  resizableTables?: boolean;
 }) {
   return (
     <Suspense fallback={<span>{content}</span>}>
@@ -47,7 +50,6 @@ function MessageMarkdown({
         <Markdown
           content={content}
           citationBlockId={onCitation ? blockId : undefined}
-          resizableTables={resizableTables}
         />
       </ReadingLinkNavigation.Provider>
     </Suspense>
@@ -428,24 +430,28 @@ function TranslationContent({
       : undefined;
   const captioned = !!block.caption?.trim();
   const tableStatus = captioned ? conversion?.status : translation?.status;
-  const tableError = captioned ? conversion?.error : translation?.error;
-  const table = conversion?.markdown ? (
-    <div className="translation-table">
-      <MessageMarkdown content={conversion.markdown} resizableTables />
-    </div>
-  ) : (
-    image
-  );
+  const table =
+    conversion?.markdown && tableStatus === "complete" ? (
+      <ErrorBoundary resetKey={conversion.markdown} fallback={image}>
+        <Suspense fallback={image}>
+          <TableFragment
+            key={conversion.markdown}
+            content={conversion.markdown}
+            fallback={image}
+          />
+        </Suspense>
+      </ErrorBoundary>
+    ) : (
+      image
+    );
   // Converting, retrying and translating are icon actions in the paragraph
   // capsule; the block shows only what is happening.
   const tableNote =
-    tableStatus === "failed"
-      ? tableError || t("表格识别失败")
-      : tableStatus === "pending" || tableStatus === "running"
-        ? paused && tableStatus === "pending"
-          ? t("翻译已暂停")
-          : t("表格识别中…")
-        : "";
+    tableStatus === "pending" || tableStatus === "running"
+      ? paused && tableStatus === "pending"
+        ? t("翻译已暂停")
+        : t("表格识别中…")
+      : "";
   const tableState =
     conversion && !conversion.markdown && showTranslation && tableNote ? (
       <div className="translation-table-status" role="status">
@@ -455,12 +461,10 @@ function TranslationContent({
   const formulaFallback = image || <MessageMarkdown content={block.text} />;
   const preservedFailure =
     translation?.status === "failed" &&
-    (translation.sentences.length > 0 || translation.formulaMarkdown) ? (
+    !formula &&
+    translation.sentences.length > 0 ? (
       <div className="translation-pending" role="status">
-        <span>
-          {translationDetail(translation.error) ||
-            (formula ? t("公式识别失败") : t("此段翻译失败"))}
-        </span>
+        <span>{translationDetail(translation.error) || t("此段翻译失败")}</span>
       </div>
     ) : null;
   if (formula && formulaOriginal && image) {
@@ -474,13 +478,13 @@ function TranslationContent({
   if (
     formula &&
     translation &&
-    (translation.status === "complete" || preservedFailure) &&
+    translation.status === "complete" &&
     translation.formulaMarkdown
   ) {
     const tagged = splitFormulaTag(translation.formulaMarkdown);
     const number = tagged.number ?? formulaNumber;
     return (
-      <>
+      <ErrorBoundary resetKey={tagged.markdown} fallback={formulaFallback}>
         <Suspense
           fallback={<FormulaRow number={number}>{formulaFallback}</FormulaRow>}
         >
@@ -490,25 +494,21 @@ function TranslationContent({
             number={number}
           />
         </Suspense>
-        {showTranslation && preservedFailure}
-      </>
+      </ErrorBoundary>
     );
   }
   if (formula)
     return (
       <div>
         <FormulaRow number={formulaNumber}>{formulaFallback}</FormulaRow>
-        {showTranslation && block.image && !idle && (
-          <div className="translation-formula-status" role="status">
-            <span>
-              {translation?.status === "failed"
-                ? translation.error || t("公式识别失败")
-                : halted
-                  ? t("图片识别已暂停")
-                  : t("公式识别中…")}
-            </span>
-          </div>
-        )}
+        {showTranslation &&
+          block.image &&
+          !idle &&
+          translation?.status !== "failed" && (
+            <div className="translation-formula-status" role="status">
+              <span>{halted ? t("图片识别已暂停") : t("公式识别中…")}</span>
+            </div>
+          )}
       </div>
     );
   const preserve =

@@ -63,17 +63,20 @@ type translationParagraph struct {
 }
 
 func (p translationParagraph) MarshalJSON() ([]byte, error) {
-	source, extracted := p.Source, ""
+	source := p.Source
 	if p.Prompt != "" {
-		extracted = p.Source
 		source = p.Prompt
 	}
+	var role string
+	if len(p.order) > 0 {
+		role = pdfFloatRole(p.order[0])
+	}
 	return json.Marshal(struct {
-		BlockID   string `json:"blockId"`
-		Source    string `json:"source"`
-		Page      int    `json:"page,omitempty"`
-		Extracted string `json:"extracted,omitempty"`
-	}{p.BlockID, source, p.Page, extracted})
+		BlockID string `json:"blockId"`
+		Source  string `json:"source"`
+		Page    int    `json:"page,omitempty"`
+		Role    string `json:"role,omitempty"`
+	}{p.BlockID, source, p.Page, role})
 }
 
 type translationContext struct {
@@ -102,7 +105,7 @@ type translationBatch struct {
 
 func (b translationBatch) MarshalJSON() ([]byte, error) {
 	// Omit blockId from contextBefore/contextAfter so the model never references
-	// neighbouring batches' blockIds in its output or parts.
+	// neighbouring batches' blockIds in its output.
 	return json.Marshal(struct {
 		Before     []translationContext   `json:"contextBefore"`
 		Paragraphs []translationParagraph `json:"paragraphs"`
@@ -117,6 +120,38 @@ func (b translationBatch) MarshalJSON() ([]byte, error) {
 func endsSentence(source string) bool {
 	last, _ := utf8.DecodeLastRuneInString(strings.TrimRight(source, `"'”’）)]】》」』`))
 	return strings.ContainsRune(".!?。！？:：", last)
+}
+
+// Keep one continuation with the last body block, even when the target
+// falls inside intervening captions. Never grow an ordinary batch past 150%.
+const pdfBatchLimit = pdfBatchCharacters * 3 / 2
+
+func pdfContinuationEnd(ps []translationParagraph, start, end, size int) int {
+	last := end - 1
+	for last >= start && pdfFloatRole(ps[last].order[0]) != "" {
+		last--
+	}
+	if last < start || ps[last].order[0].Label != "text" || endsSentence(ps[last].Source) {
+		return end
+	}
+	for next := end; next < len(ps) && ps[next].Page <= ps[last].Page+2; next++ {
+		p := ps[next]
+		size += utf8.RuneCountInString(p.Source)
+		if pdfFloatRole(p.order[0]) != "" {
+			continue
+		}
+		if p.order[0].Label != "text" || !ps[last].order.followedBy(p.BlockID) {
+			break
+		}
+		if size <= pdfBatchLimit {
+			return next + 1
+		}
+		if last > start {
+			return last
+		}
+		break
+	}
+	return end
 }
 
 // Count whole blocks. A single oversized block or a saved group stays intact.
@@ -135,37 +170,69 @@ func translationBatches(m translationInput, items []TranslationBlock, target int
 	}
 	batches := []translationBatch{}
 	_, pdf := m.(layoutManifest)
+	// Keep prose adjacent in the prompt as well as in the physical order
+	// check. A historical mixed group must still be replaced atomically.
+	var floats []translationParagraph
+	if pdf {
+		bodyGroups := map[string]bool{}
+		if len(owners) != 0 {
+			for _, p := range paragraphs {
+				if g := owners[p.BlockID]; g != nil && pdfFloatRole(p.order[0]) == "" {
+					bodyGroups[g.Generation] = true
+				}
+			}
+		}
+		body := paragraphs[:0]
+		for _, p := range paragraphs {
+			g := owners[p.BlockID]
+			if pdfFloatRole(p.order[0]) != "" && (g == nil || !bodyGroups[g.Generation]) {
+				floats = append(floats, p)
+			} else {
+				body = append(body, p)
+			}
+		}
+		paragraphs = body
+	}
+	batches = appendTranslationBatches(batches, paragraphs, pending, owners, target, pdf)
+	if len(floats) != 0 {
+		batches = appendTranslationBatches(batches, floats, pending, owners, target, pdf)
+	}
+	return batches
+}
+
+func appendTranslationBatches(batches []translationBatch, paragraphs []translationParagraph, pending map[string]bool, owners map[string]*pdfParagraphGroup, target int, pdf bool) []translationBatch {
+	var groupEnds map[string]int
+	if len(owners) != 0 {
+		groupEnds = make(map[string]int)
+		for i, p := range paragraphs {
+			if g := owners[p.BlockID]; g != nil {
+				groupEnds[g.Generation] = i + 1
+			}
+		}
+	}
 	for start := 0; start < len(paragraphs); {
 		end, characters := start, 0
 		for end < len(paragraphs) {
 			p := paragraphs[end]
-			characters += utf8.RuneCountInString(p.Source)
+			n := utf8.RuneCountInString(p.Source)
+			if pdf && end > start && characters+n > pdfBatchLimit {
+				end = pdfContinuationEnd(paragraphs, start, end, characters)
+				break
+			}
+			characters += n
 			end++
 			if characters < target {
 				continue
 			}
-			// After reaching target, if the last block ends mid-sentence, pull in
-			// at most one continuation block (skipping intervening floating blocks
-			// such as figure captions) regardless of character count, then stop.
-			if pdf && end < len(paragraphs) && !endsSentence(p.Source) {
-				for next := end; next < len(paragraphs); next++ {
-					if paragraphs[next].order[0].Label == "text" && p.order.followedBy(paragraphs[next].BlockID) {
-						end = next + 1
-						break
-					}
-					if paragraphs[next].Page > p.Page+2 || paragraphs[next].order[0].Label == "paragraph_title" {
-						break
-					}
-				}
+			if pdf && end < len(paragraphs) {
+				end = pdfContinuationEnd(paragraphs, start, end, characters)
 			}
 			break
 		}
-		for end < len(paragraphs) {
-			left, right := owners[paragraphs[end-1].BlockID], owners[paragraphs[end].BlockID]
-			if left == nil || right == nil || left.Generation != right.Generation {
-				break
+		for i := start; groupEnds != nil && i < end; i++ {
+			if g := owners[paragraphs[i].BlockID]; g != nil {
+				end = max(end, groupEnds[g.Generation])
 			}
-			end++
 		}
 		batch := translationBatch{Before: paragraphs[max(0, start-2):start], After: paragraphs[end:min(len(paragraphs), end+2)], Paragraphs: []translationParagraph{}}
 		for _, paragraph := range paragraphs[start:end] {
@@ -194,7 +261,13 @@ func translationPrompt(doc Document, m translationInput, batch translationBatch,
 		Batch       translationBatch `json:"batch"`
 	}{doc.Title, doc.Author, frontMatter, batch})
 	if _, pdf := m.(layoutManifest); pdf && doc.Type != "epub" {
-		return pdfParagraphPrompt + sourceRule + "\n" + translationStyle(instructions) + "输入资料：\n" + string(data) + "\n逐句检查 parts 按序完整覆盖，跨块续句只翻译一次，多句段落必须输出多个元素。"
+		prompt := pdfParagraphPrompt
+		if len(batch.Paragraphs) > 0 && !slices.ContainsFunc(batch.Paragraphs, func(p translationParagraph) bool {
+			return len(p.order) == 0 || pdfFloatRole(p.order[0]) == ""
+		}) {
+			prompt = pdfFloatPrompt
+		}
+		return prompt + sourceRule + "\n" + translationStyle(instructions) + "输入资料：\n" + string(data) + "\n检查每个输入块 ID 在 blockIds 中恰好出现一次，多句段落必须输出多个元素。"
 	}
 	return `翻译输入 JSON 中 batch.paragraphs 列出的段落。
 只输出 JSONL，每段一行，顺序与输入一致，不输出说明、代码围栏或外层数组。以下两行只示范格式，blockId 为示意，不要输出示例行：
@@ -223,11 +296,12 @@ func translationStyle(instructions string) string {
 }
 
 type translationJSONL struct {
-	pdf          bool
-	ordered      []translationParagraph
-	partial      *pdfParagraphDecoder
+	pdf     bool
+	ordered []translationParagraph
+
 	strictSource bool
 	buffer       string
+	multiline    strings.Builder
 	// lines counts non-empty output lines; malformed ones no paragraph could claim.
 	lines          int
 	malformed      int
@@ -239,7 +313,7 @@ type translationJSONL struct {
 	emit           func(TranslationBlock) error
 }
 
-var translationRowID = regexp.MustCompile(`"blockId"\s*:\s*"([^"\\]+)"`)
+var translationRowID = regexp.MustCompile(`"(?:blockId"\s*:\s*|blockIds"\s*:\s*\[\s*)"([^"\\]+)"`)
 
 func repairInvalidJSONEscapes(line string) (string, bool) {
 	var repaired strings.Builder
@@ -302,6 +376,31 @@ func (d *translationJSONL) feed(text string) error {
 		}
 		line := d.buffer[:i]
 		d.buffer = d.buffer[i+1:]
+		if d.pdf || d.ordered != nil {
+			trimmed := strings.TrimSpace(line)
+			if d.multiline.Len() != 0 && strings.HasPrefix(line, `{"blockId`) {
+				// A truncated object must not consume the next independent row.
+				if err := d.line(d.multiline.String()); err != nil {
+					return err
+				}
+				d.multiline.Reset()
+			}
+			if d.multiline.Len() != 0 || trimmed == "{" {
+				d.multiline.WriteString(line)
+				d.multiline.WriteByte('\n')
+				if d.multiline.Len() > 1<<20 {
+					return errors.New("译文单行超过大小限制")
+				}
+				if trimmed != "}" && !strings.HasSuffix(trimmed, "]}") {
+					continue
+				}
+				if !json.Valid([]byte(d.multiline.String())) && line != "}" {
+					continue
+				}
+				line = d.multiline.String()
+				d.multiline.Reset()
+			}
+		}
 		if err := d.line(line); err != nil {
 			return err
 		}
@@ -317,7 +416,8 @@ func (d *translationJSONL) line(line string) error {
 	}
 	d.lines++
 	var row struct {
-		BlockID string `json:"blockId"`
+		BlockID  string   `json:"blockId"`
+		BlockIDs []string `json:"blockIds"`
 	}
 	parsedLine := line
 	err := json.Unmarshal([]byte(parsedLine), &row)
@@ -329,7 +429,6 @@ func (d *translationJSONL) line(line string) error {
 		}
 	}
 	if err != nil {
-		d.partial = nil
 		message := fmt.Sprintf("第 %d 行不是合法的 JSON，请重试此段", d.lines)
 		// A broken row still names its paragraph when the blockId is readable.
 		if id := translationRowID.FindStringSubmatch(line); id != nil {
@@ -344,13 +443,22 @@ func (d *translationJSONL) line(line string) error {
 		}
 		return nil
 	} // Missing rows are failed at batch completion.
+	pdf := d.pdf || d.ordered != nil
+	if pdf {
+		if row.BlockIDs == nil {
+			row.BlockIDs = []string{row.BlockID}
+		} else if len(row.BlockIDs) == 0 || row.BlockID != "" && row.BlockID != row.BlockIDs[0] {
+			d.malformed++
+			return nil
+		}
+		row.BlockID = row.BlockIDs[0]
+	}
 	source, ok := d.expected[row.BlockID]
 	if !ok || d.completed[row.BlockID] {
-		d.partial = nil
 		return nil
-	} // Never write context, unknown IDs or duplicate output.
-	if d.pdf || d.ordered != nil {
-		return d.pdfLine(parsedLine, source)
+	}
+	if pdf {
+		return d.pdfLine(parsedLine, source, row.BlockIDs)
 	}
 	sentences, err := parseTranslationSource(parsedLine, source, !d.strictSource)
 	if err != nil {
@@ -437,6 +545,10 @@ func (s *Server) translationAttempt(ctx context.Context, doc Document, m transla
 	}
 	// A successful EOF may terminate the final JSONL record without a newline.
 	// Cancellation/truncation never promotes an unfinished line to a saved record.
+	if a.err == nil && a.decoder.multiline.Len() != 0 {
+		a.decoder.buffer = a.decoder.multiline.String() + a.decoder.buffer
+		a.decoder.multiline.Reset()
+	}
 	if a.err == nil && strings.TrimSpace(a.decoder.buffer) != "" {
 		a.err = a.decoder.line(a.decoder.buffer)
 	}
@@ -498,7 +610,13 @@ func (a *translationAttempt) reason(blockID string) string {
 	if message := a.decoder.invalid[blockID]; message != "" {
 		return message
 	}
-	reason := fmt.Sprintf("模型只返回了 %d/%d 段", len(a.decoder.completed), a.paragraphs)
+	reason := fmt.Sprintf("请求 %d 个原文块，%d 个通过校验", a.paragraphs, len(a.decoder.completed))
+	for _, p := range a.decoder.ordered {
+		if message := a.decoder.invalid[p.BlockID]; message != "" {
+			reason += "，同批校验失败（" + message + "）"
+			break
+		}
+	}
 	if a.decoder.malformed > 0 {
 		reason += fmt.Sprintf("，另有 %d 行无法解析（%s）", a.decoder.malformed, a.decoder.firstMalformed)
 	}
