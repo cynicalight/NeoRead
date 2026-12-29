@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -91,19 +92,50 @@ function useNearbyRows(pane: Pane, blocks: PDFBlock[]) {
   const [near, setNear] = useState<Set<string> | null>(() =>
     typeof IntersectionObserver === "undefined" ? null : new Set(),
   );
-  const [selectingAll, setSelectingAll] = useState(false);
+  const [selected, setSelected] = useState({ start: -1, end: -1 });
   const heights = useRef(new Map<string, number>());
   const restore = useRef<(() => void) | undefined>(undefined);
   useLayoutEffect(() => {
     restore.current?.();
     restore.current = undefined;
-  }, [near, selectingAll]);
+  }, [near, selected]);
+  const updateSelection = useEffectEvent(
+    (host: HTMLElement, start: number, end: number) => {
+      if (selected.start === start && selected.end === end) return;
+      restore.current = prepareLevelChange(host, undefined, false);
+      flushSync(() => setSelected({ start, end }));
+    },
+  );
   useEffect(() => {
     const host = pane.current;
-    if (!host || typeof IntersectionObserver === "undefined") return;
-    const held = new Set<string>();
-    // Materialize only for an explicit select-all. The native selection and
-    // the reader's existing keyup handler then see the same paragraph ranges.
+    const article = host?.querySelector(".level-paper");
+    if (!host || !article || typeof IntersectionObserver === "undefined")
+      return;
+    // Each block keeps its section even when the paragraph is virtualized.
+    // Resolve only the two endpoints as the user extends or shrinks a range.
+    const indices = new Map(Array.from(article.children, (row, i) => [row, i]));
+    const boundary = (node: Node, offset: number, end: boolean) => {
+      if (node === article) return end ? offset - 1 : offset;
+      const el = node instanceof Element ? node : node.parentElement;
+      const row = el?.closest("[data-reflow-block]");
+      return (row && indices.get(row)) ?? (end ? blocks.length - 1 : 0);
+    };
+    const syncSelection = () => {
+      const selection = window.getSelection();
+      const range =
+        selection?.rangeCount && !selection.isCollapsed
+          ? selection.getRangeAt(0)
+          : undefined;
+      if (!range?.intersectsNode(article)) {
+        updateSelection(host, -1, -1);
+        return;
+      }
+      updateSelection(
+        host,
+        boundary(range.startContainer, range.startOffset, false),
+        boundary(range.endContainer, range.endOffset, true),
+      );
+    };
     const selectAll = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
@@ -116,41 +148,21 @@ function useNearbyRows(pane: Pane, blocks: PDFBlock[]) {
           event.target.closest("input, textarea, [contenteditable]"))
       )
         return;
-      const article = host.querySelector(".level-paper");
       const selection = window.getSelection();
-      if (!article || !selection) return;
+      if (!selection) return;
       event.preventDefault();
-      restore.current = prepareLevelChange(host, undefined, false);
-      flushSync(() => setSelectingAll(true));
       selection.selectAllChildren(article);
+      syncSelection();
     };
     host.addEventListener("keydown", selectAll);
-    const releaseSelection = () => {
-      const selection = window.getSelection();
-      if (
-        !selection?.isCollapsed &&
-        host.contains(selection?.anchorNode ?? null)
-      )
-        return;
-      setSelectingAll(false);
-      if (!held.size) return;
-      const released = [...held];
-      held.clear();
-      restore.current = prepareLevelChange(host, undefined, false);
-      setNear((previous) => {
-        const next = new Set(previous);
-        for (const id of released) next.delete(id);
-        return next;
-      });
-    };
-    document.addEventListener("selectionchange", releaseSelection);
+    document.addEventListener("selectionchange", syncSelection);
+    // The reader can capture the selection before selectionchange fires.
+    host.addEventListener("pointerup", syncSelection, true);
+    host.addEventListener("keyup", syncSelection, true);
+    host.addEventListener("copy", syncSelection, true);
     const observer = new IntersectionObserver(
       (entries) => {
-        const selection = window.getSelection();
-        const range =
-          selection?.rangeCount && !selection.isCollapsed
-            ? selection.getRangeAt(0)
-            : undefined;
+        syncSelection();
         const changes = entries.map((entry) => {
           const row = entry.target as HTMLElement;
           const id = row.dataset.reflowBlock!;
@@ -159,9 +171,7 @@ function useNearbyRows(pane: Pane, blocks: PDFBlock[]) {
           const keep =
             entry.isIntersecting ||
             !!row.querySelector("[data-open],[data-quotes],:focus");
-          if (!keep && range?.intersectsNode(row)) held.add(id);
-          else held.delete(id);
-          return { id, visible: keep || held.has(id) };
+          return { id, visible: keep };
         });
         restore.current = prepareLevelChange(host, undefined, false);
         setNear((previous) => {
@@ -179,12 +189,15 @@ function useNearbyRows(pane: Pane, blocks: PDFBlock[]) {
       observer.observe(el);
     return () => {
       host.removeEventListener("keydown", selectAll);
-      document.removeEventListener("selectionchange", releaseSelection);
+      document.removeEventListener("selectionchange", syncSelection);
+      host.removeEventListener("pointerup", syncSelection, true);
+      host.removeEventListener("keyup", syncSelection, true);
+      host.removeEventListener("copy", syncSelection, true);
       observer.disconnect();
       stopLevelMotion(host);
     };
   }, [blocks, pane]);
-  return { near: selectingAll ? null : near, heights };
+  return { near, heights, selected };
 }
 
 /** This article has its own layout and controls. The PDF adapter continues to
@@ -247,7 +260,7 @@ export function PaperLevelsView({
   renderBlock: (block: PDFBlock, side: Side) => ReactNode;
 }) {
   const levels = useReadingLevels(documentId, revision, blocks, primary, pane);
-  const { near, heights } = useNearbyRows(pane, blocks);
+  const { near, heights, selected } = useNearbyRows(pane, blocks);
   const [original, setOriginal] = useState(false);
   const { extras } = levels;
   const mapPosition = useRef<TopicPosition>(undefined);
@@ -497,6 +510,7 @@ export function PaperLevelsView({
             p &&
             near &&
             !near.has(id) &&
+            (index < selected.start || index > selected.end) &&
             !rowJump &&
             !hit &&
             !marked &&

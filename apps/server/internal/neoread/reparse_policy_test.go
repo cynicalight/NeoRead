@@ -89,6 +89,49 @@ func TestReparseAutomaticPaperPolicy(t *testing.T) {
 	}
 }
 
+func TestReparseResumeAndRetryPreserveFailedTranslations(t *testing.T) {
+	for _, tc := range []struct {
+		library, settings, want string
+	}{
+		{"books", `{"autoTranslateMaxPages":10}`, "failed"},
+		{"papers", `{"autoTranslateMaxPages":0}`, "failed"},
+		{"papers", `{"autoTranslateMaxPages":10}`, "pending"},
+	} {
+		for _, action := range []string{"resume", "retry"} {
+			t.Run(tc.library+"/"+tc.want+"/"+action, func(t *testing.T) {
+				s, _, m := completedTranslationFixture(t)
+				prepareReparseDocument(t, s)
+				if _, err := s.Store.DB.Exec("UPDATE documents SET library=? WHERE id='doc'", tc.library); err != nil {
+					t.Fatal(err)
+				}
+				item := newTranslation(m.Blocks[0])
+				item.Status, item.Error = "failed", "translation interrupted"
+				if err := s.saveTranslation("doc", item); err != nil {
+					t.Fatal(err)
+				}
+				reparseSettings(t, s, tc.settings)
+				p := queueReparseForTest(t, s, "doc")
+				if action == "resume" {
+					assistanceRequest(t, s, "pause")
+					assistanceRequest(t, s, "resume")
+				} else {
+					p.Status = "failed"
+					if err := s.Store.saveProcessing(p); err != nil {
+						t.Fatal(err)
+					}
+					if w := request(t, s, "POST", "/api/documents/doc/processing", nil); w.Code != http.StatusOK {
+						t.Fatal(w.Code, w.Body.String())
+					}
+				}
+				items, err := s.translations("doc", m)
+				if err != nil || len(items) == 0 || items[0].Status != tc.want || (tc.want == "failed" && items[0].Error != item.Error) {
+					t.Fatalf("want %s, got %+v (%v)", tc.want, items, err)
+				}
+			})
+		}
+	}
+}
+
 func TestReparseDeniedPolicyMakesNoTextOrFormulaCalls(t *testing.T) {
 	for _, tc := range []struct {
 		library  string

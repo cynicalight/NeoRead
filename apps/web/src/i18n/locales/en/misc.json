@@ -218,6 +218,8 @@
   "收起全部脚注": "Collapse all footnotes",
   "脚注 {{number}}": "Footnote {{number}}",
   "脚注操作": "Footnote actions",
+  "展开脚注": "Expand footnote",
+  "收起脚注": "Collapse footnote",
   "开启同步滚动": "Turn on synced scrolling",
   "正在识别本章，完成后开始翻译": "Recognizing this chapter. Translation starts when it finishes.",
   "PDF 原文": "PDF original",

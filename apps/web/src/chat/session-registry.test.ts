@@ -172,7 +172,9 @@ it("keeps an observed controller alive while idle conversations leave the cache"
   const current = getChatSession(id);
   const close = current.subscribe(() => {});
   try {
-    for (let i = 0; i < 26; i++) getChatSession(`background-${i}`);
+    const idle = getChatSession("background-0");
+    for (let i = 1; i < 26; i++) getChatSession(`background-${i}`);
+    expect(getChatSession("background-0")).not.toBe(idle);
     expect(getChatSession(id)).toBe(current);
   } finally {
     close();

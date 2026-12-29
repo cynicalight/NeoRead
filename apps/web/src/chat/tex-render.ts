@@ -52,6 +52,9 @@ export function renderTeX(
     return { html: render(value, display), display };
   } catch (error) {
     if (!(error instanceof katex.ParseError)) throw error;
+    // An escaped quote without an accent argument can be a model's prime.
+    if (!display && /[a-zA-Z0-9}]\\'$/.test(value))
+      retries.push([value.slice(0, -2) + "'", false]);
     if (!display && /only in display/i.test(error.message))
       retries.push([value, true]);
   }

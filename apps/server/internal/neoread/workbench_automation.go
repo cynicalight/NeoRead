@@ -248,7 +248,7 @@ func (s *Server) updateWorkbenchAutomation(w http.ResponseWriter, r *http.Reques
 		task.setNext(calendar, current)
 	}
 	// Editing the target is explicit permission to create a new dedicated
-	// session. Otherwise an unavailable or archived target is never replaced.
+	// session. Otherwise an unavailable target is never replaced.
 	resetSession := task.WorkspaceID != original.WorkspaceID || task.Target != original.Target
 	tx, err := s.Store.DB.BeginTx(ctx, nil)
 	if err != nil {

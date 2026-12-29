@@ -75,7 +75,8 @@ func invalidatePDFGroups(m layoutManifest, saved map[string]TranslationBlock) {
 		valid := true
 		for i, member := range g.Members {
 			r := saved[member+":"+blocks.hash(member)]
-			if r.Group == nil || r.Group.Generation != g.Generation || !slices.Equal(r.Group.Members, g.Members) || i > 0 && !blocks[g.Members[i-1]].followedBy(member) || i == 0 && len(r.Sentences) == 0 {
+			if r.Group == nil || r.Group.Generation != g.Generation || !slices.Equal(r.Group.Members, g.Members) ||
+				i > 0 && blocks[g.Members[i-1]].continuationIndex(member) < 0 || i == 0 && len(r.Sentences) == 0 {
 				valid = false
 				break
 			}
@@ -85,7 +86,7 @@ func invalidatePDFGroups(m layoutManifest, saved map[string]TranslationBlock) {
 						valid = false
 					}
 					for _, p := range s.Parts {
-						if order := blocks[p.BlockID]; len(order) == 0 || p.Page != order[0].Page || p.SourceHash != blocks.hash(p.BlockID) {
+						if order := blocks[p.BlockID]; len(order) == 0 || !slices.Contains(g.Members, p.BlockID) || p.Page != order[0].Page || p.SourceHash != blocks.hash(p.BlockID) {
 							valid = false
 						}
 					}

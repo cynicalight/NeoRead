@@ -732,6 +732,9 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		tools.localImport = native && in.Chat.allowsLibraryImport("library_import")
 		tools.paperImport = (noFocus || native) && in.Chat.allowsLibraryImport("library_import_paper")
 		for _, d := range libraryToolDefinitions {
+			if d.Name == "library_attachments" && in.Chat.canListAttachmentPaths() {
+				d.Description += nativeAttachmentHelp
+			}
 			if d.Name == "library_import" && !tools.localImport || d.Name == "library_import_paper" && !tools.paperImport {
 				continue
 			}

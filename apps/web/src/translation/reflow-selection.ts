@@ -34,8 +34,14 @@ export function reflowSourceSelection(
     const row = translations?.get(block.id);
     const excerpts = node.hasAttribute("data-excerpts");
     if (row?.group || excerpts) {
+      let previous: (typeof anchors)[number] | undefined;
       for (const sentence of sentenceNodes(node)) {
         if (!range.intersectsNode(sentence)) continue;
+        if (sentence.closest("[hidden]")) {
+          // The next visible sentence may resume the same physical block.
+          previous = undefined;
+          continue;
+        }
         // An excerpt is one physical slice, even when translation joins
         // several blocks. Align rendered formulas against the raw quote.
         const parts = excerpts
@@ -81,12 +87,12 @@ export function reflowSourceSelection(
           )
             return;
           // Never include the omitted text between separate excerpts.
-          const prev = excerpts ? undefined : anchors.at(-1);
-          if (prev?.blockId === member.id && prev.start !== undefined) {
-            prev.end = b;
-            prev.source = text.slice(prev.start, b);
-          } else
-            anchors.push({
+          if (excerpts) previous = undefined;
+          if (previous?.blockId === member.id && previous.start !== undefined) {
+            previous.end = b;
+            previous.source = text.slice(previous.start, b);
+          } else {
+            previous = {
               blockId: member.id,
               page: member.page,
               bounds: member.bounds,
@@ -94,7 +100,9 @@ export function reflowSourceSelection(
               end: b,
               text,
               source: text.slice(a, b),
-            });
+            };
+            anchors.push(previous);
+          }
         }
       }
       continue;

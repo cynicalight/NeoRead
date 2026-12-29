@@ -517,7 +517,7 @@ export interface ReaderTheme {
   pdfSyncScrollByDefault?: boolean;
   /** The reading mode switch shows icons without labels; on unless false. */
   readingModeIconsOnly?: boolean;
-  /** Translation panes show formula images instead of their conversion. */
+  /** Translation panes show formula images instead of their conversion; on unless false. */
   formulaOriginal?: boolean;
   /** Translation panes show table images instead of their conversion; on unless false. */
   tableOriginal?: boolean;
@@ -619,7 +619,7 @@ export const defaultTheme: ReaderTheme = {
   sourceReflow: false,
   pdfSyncScrollByDefault: true,
   readingModeIconsOnly: true,
-  formulaOriginal: false,
+  formulaOriginal: true,
   tableOriginal: true,
   blockFocus: true,
   epubFlow: "scroll",
@@ -1322,8 +1322,8 @@ export interface DocumentChatSession {
   createdAt: string;
   updatedAt: string;
   pinned?: boolean;
-  archived?: boolean;
   automation?: boolean;
+  hasMessages?: boolean;
   latestRun?: ChatRun;
 }
 

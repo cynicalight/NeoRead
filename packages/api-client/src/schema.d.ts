@@ -8152,7 +8152,7 @@ export interface components {
         WorkbenchAutomationRule: {
             /** @enum {unknown} */
             kind: "once" | "daily" | "weekly" | "monthly" | "paper-import";
-            /** @description IANA time zone used for local clock times. */
+            /** @description IANA time zone or fixed UTC offset (±HH:MM) used for local clock times. */
             timeZone: string;
             /** @description Local date and time, YYYY-MM-DDTHH:mm, for a one-time occurrence. */
             at?: string;
@@ -8202,12 +8202,10 @@ export interface components {
             sessionId?: string;
             lastRun?: components["schemas"]["WorkbenchAutomationRun"];
         } & WithRequired<components["schemas"]["WorkbenchAutomationFields"], "name" | "prompt" | "provider" | "libraries" | "target" | "rule">;
-        /** @description Changing only sidebar flags leaves the session's updatedAt and active runs unchanged. */
+        /** @description Changing only the sidebar pin leaves the session's updatedAt and active runs unchanged. */
         UpdateGlobalChatSession: {
-            /** @description Set or clear the sidebar pin independently of archive state. */
+            /** @description Set or clear the sidebar pin. */
             pinned?: boolean;
-            /** @description Archive or restore the session without deleting its transcript or changing its pin. */
-            archived?: boolean;
         } & components["schemas"]["ChatSessionChanges"];
         CreateDocumentChatSession: {
             title?: string;
@@ -9320,8 +9318,6 @@ export interface components {
         DocumentChatSession: {
             /** @description False when omitted. */
             pinned?: boolean;
-            /** @description False when omitted. */
-            archived?: boolean;
             /** @description This conversation contains automation runs, even after deletion of its task. */
             automation?: boolean;
             id: string;
@@ -9337,6 +9333,8 @@ export interface components {
             workExtensions?: boolean;
             createdAt: string;
             updatedAt: string;
+            /** @description Whether the session has any saved messages, including history without a run. */
+            hasMessages?: boolean;
             latestRun?: components["schemas"]["ChatRun"];
         };
         WorkTimelinePart: {

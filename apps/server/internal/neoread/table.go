@@ -32,6 +32,68 @@ var (
 	tableDelimiter = regexp.MustCompile(`^\|(?:\s*:?-+:?\s*\|)+$`)
 )
 
+// Only rewrite paired delimiters inside inline math. Preserve existing GFM
+// escapes and never pair currency amounts across a column boundary.
+func tableMathPipes(row string) string {
+	var out strings.Builder
+	start, copied := -1, 0
+	for i := 0; i < len(row); i++ {
+		switch row[i] {
+		case '\\':
+			i++
+		case '`':
+			start = -1
+			end := strings.IndexByte(row[i+1:], '`')
+			if end < 0 {
+				return row
+			}
+			i += end + 1
+		case '|':
+			if i > 0 && i+1 < len(row) && row[i-1] == ' ' && row[i+1] == ' ' {
+				start = -1
+			}
+		case '$':
+			if i+1 < len(row) && row[i+1] == '$' {
+				start = -1
+				i++
+				continue
+			}
+			if start >= 0 && row[i-1] != ' ' && (i+1 == len(row) || row[i+1] < '0' || row[i+1] > '9') {
+				math := row[start:i]
+				start = -1
+				pipes := tableCells(math) + 1
+				if pipes < 2 || pipes%2 != 0 {
+					continue
+				}
+				for j := i - len(math); j < i; j++ {
+					if row[j] == '\\' {
+						j++
+						continue
+					}
+					if row[j] != '|' {
+						continue
+					}
+					out.WriteString(row[copied:j])
+					if j+1 < i && row[j+1] == '|' {
+						out.WriteString(`\Vert `)
+						j++
+					} else {
+						out.WriteString(`\vert `)
+					}
+					copied = j + 1
+				}
+			} else if i+1 < len(row) && row[i+1] != ' ' {
+				start = i + 1
+			}
+		}
+	}
+	if copied == 0 {
+		return row
+	}
+	out.WriteString(row[copied:])
+	return out.String()
+}
+
 // tableCells counts a row's cells by its unescaped pipes, as GFM splits them;
 // adjacent pipes are an empty cell.
 func tableCells(row string) int {
@@ -69,6 +131,10 @@ func tableMarkdown(response string) (string, error) {
 		if !tableRow.MatchString(line) {
 			continue
 		}
+		if strings.Contains(line, "$") {
+			lines[i] = tableMathPipes(lines[i])
+			line = strings.TrimSpace(lines[i])
+		}
 		if i > 0 && tableRow.MatchString(strings.TrimSpace(lines[i-1])) {
 			if tableCells(line) != width {
 				return "", invalid
@@ -88,7 +154,7 @@ func tableMarkdown(response string) (string, error) {
 	if tables == 0 {
 		return "", invalid
 	}
-	return content + "\n", nil
+	return strings.Join(lines, "\n") + "\n", nil
 }
 
 func generateTable(ctx context.Context, service *GenerationService, input AIInput) (string, error) {
