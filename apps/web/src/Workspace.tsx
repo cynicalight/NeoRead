@@ -807,7 +807,12 @@ export function Workspace({
       setPageInput((prev) => (prev === nextPageStr ? prev : nextPageStr));
       startTransition(() =>
         setLocation((prev) =>
-          prev?.type === "pdf" && prev.page === next.page ? prev : next,
+          prev?.type === "pdf" &&
+          prev.page === next.page &&
+          prev.x === next.x &&
+          prev.y === next.y
+            ? prev
+            : next,
         ),
       );
     } else {

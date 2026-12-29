@@ -521,9 +521,30 @@ export const PDFReadingView = memo(function PDFReadingView({
   const virtualizedRef = useRef(virtualized);
   virtualizedRef.current = virtualized;
   const virtualMetrics = useMemo(() => new PDFVirtualMetrics(), []);
+  const prevVirtualOwners = useRef(owners);
+  const prevVisibleBlocks = useRef(visibleBlocks);
+  const pendingListShift = useRef(0);
   useMemo(() => {
+    const blocksChanged = prevVisibleBlocks.current !== visibleBlocks;
+    const anchorId = reading.current?.blockId;
+    const prevOwner = anchorId
+      ? (prevVirtualOwners.current.get(anchorId) ?? anchorId)
+      : undefined;
+    const prevIdx =
+      blocksChanged && prevOwner ? virtualMetrics.indexOf(prevOwner) : -1;
+    const prevOffset = prevIdx >= 0 ? virtualMetrics.offsetOf(prevIdx) : -1;
     virtualMetrics.sync(visibleBlocks, reflow);
-  }, [virtualMetrics, visibleBlocks, reflow]);
+    if (blocksChanged && prevOffset >= 0 && anchorId) {
+      const nextOwner = owners.get(anchorId) ?? anchorId;
+      const nextIdx = virtualMetrics.indexOf(nextOwner);
+      if (nextIdx >= 0) {
+        const delta = virtualMetrics.offsetOf(nextIdx) - prevOffset;
+        if (Math.abs(delta) >= 1) pendingListShift.current += delta;
+      }
+    }
+    prevVirtualOwners.current = owners;
+    prevVisibleBlocks.current = visibleBlocks;
+  }, [virtualMetrics, visibleBlocks, reflow, owners]);
   const paneInsetTop = useRef(32);
   const [virtualWindow, setVirtualWindow] = useState<{
     start: number;
@@ -565,16 +586,36 @@ export const PDFReadingView = memo(function PDFReadingView({
     setVirtualRevision((v) => v + 1);
   }, [doc.id, typographyKey, virtualMetrics]);
   useLayoutEffect(() => {
+    const host = pane.current;
+    if (!host || !virtualizedRef.current) return;
     const restore = pendingAnchorRestore.current;
-    if (!restore || !pane.current || !virtualizedRef.current) return;
-    const node = targetNode(restore.id);
-    if (!node) return;
-    pendingAnchorRestore.current = null;
-    const delta = node.getBoundingClientRect().top - restore.top;
-    if (Math.abs(delta) > 0.5) {
-      pane.current.scrollTop += delta;
+    if (restore) {
+      const node = targetNode(restore.id);
+      if (node) {
+        pendingAnchorRestore.current = null;
+        pendingListShift.current = 0;
+        const delta = node.getBoundingClientRect().top - restore.top;
+        if (Math.abs(delta) > 0.5) {
+          host.scrollTop += delta;
+          syncVirtualWindow(host);
+        }
+        return;
+      }
     }
-  }, [virtualRevision, virtualWindow]);
+    const shift = pendingListShift.current;
+    if (shift !== 0) {
+      pendingListShift.current = 0;
+      if (
+        active &&
+        !pendingRestore.current &&
+        !translationMotion.current.moving &&
+        !explicitFocus.current.moving
+      ) {
+        host.scrollTop = Math.max(0, host.scrollTop + shift);
+        syncVirtualWindow(host);
+      }
+    }
+  }, [virtualRevision, virtualWindow, visibleBlocks, active]);
   const syncVirtualWindow = useCallback(
     (host: HTMLElement) => {
       if (!virtualizedRef.current) return false;
