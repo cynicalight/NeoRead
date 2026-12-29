@@ -1466,8 +1466,16 @@ export function PDFReadingView({
     side.current = active;
     control.current.input(active);
   };
-  // Dragging the overlay thumb drives the translation like a press inside it.
   const translationShown = reflow || mode !== "source";
+  // When opening the split view, mount rows with TranslationPanes' resize
+  // before paint. Otherwise capturing the source anchor lays out the whole
+  // translation while its panel is still collapsed.
+  const [paneMounted, setPaneMounted] = useState(translationShown);
+  useLayoutEffect(() => {
+    setPaneMounted(pane.current !== null);
+  }, [translationShown]);
+  const rows = paneMode === "parallel" && !paneMounted ? null : visibleBlocks;
+  // Dragging the overlay thumb drives the translation like a press inside it.
   const scrollbarDragStart = useEffectEvent(() => input("translation"));
   useEffect(() => {
     if (!translationShown || !pane.current) return;
@@ -2105,7 +2113,7 @@ export function PDFReadingView({
                     : t("正在识别正文，完成后会显示在这里。")}
                 </p>
               )}
-              {visibleBlocks.map((block) => {
+              {rows?.map((block) => {
                 const groups = notes.rows.get(block.id);
                 const ranges = showNotes && notes.ranges.get(block.id);
                 if (!showNotes || ranges || !notes.ids.has(block.id))
