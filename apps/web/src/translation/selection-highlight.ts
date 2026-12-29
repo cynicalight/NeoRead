@@ -7,17 +7,36 @@ export function installTranslationSelectionHighlight(host: HTMLElement) {
   const document = host.ownerDocument;
   const name = "neoread-translation-selection";
   let highlight: Highlight | undefined;
+  let active = false;
+  let observing = false;
+  const observer = new MutationObserver(() => update());
+  const startObserving = () => {
+    if (observing) return;
+    observing = true;
+    observer.observe(host, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+    });
+  };
+  const stopObserving = () => {
+    if (!observing) return;
+    observing = false;
+    observer.disconnect();
+  };
   const clear = () => {
+    stopObserving();
+    if (!active && !highlight) return;
     if (highlight && registry.get(name) === highlight) registry.delete(name);
     highlight = undefined;
+    active = false;
     markFormulas(host, name, []);
     host.removeAttribute("data-compact-selection");
   };
   const update = () => {
     const selection = document.getSelection();
     const range = selection?.rangeCount ? selection.getRangeAt(0) : undefined;
-    // Every DOM change in the pane runs this; settle cheap checks before
-    // serializing the selection, which lays out what it spans.
+    // Settle cheap checks before serializing the selection, which lays out what it spans.
     if (
       !range ||
       selection?.isCollapsed ||
@@ -32,21 +51,16 @@ export function installTranslationSelectionHighlight(host: HTMLElement) {
     // Active selection remains visible over saved annotation backgrounds.
     highlight.priority = 1;
     registry.set(name, highlight);
+    active = true;
     // A selection touching a formula selects it whole.
     markFormulas(host, name, [range]);
     host.setAttribute("data-compact-selection", "");
+    startObserving();
   };
   document.addEventListener("selectionchange", update);
-  const observer = new MutationObserver(update);
-  observer.observe(host, {
-    subtree: true,
-    childList: true,
-    characterData: true,
-  });
   update();
   return () => {
     document.removeEventListener("selectionchange", update);
-    observer.disconnect();
     clear();
   };
 }

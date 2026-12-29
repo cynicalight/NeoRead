@@ -30,6 +30,7 @@ export function ReaderView({
 }) {
   const host = useRef<HTMLDivElement>(null);
   const adapter = useRef<ReaderAdapter | null>(null);
+  const appliedTheme = useRef<ReaderTheme | undefined>(undefined);
   const latest = useRef({
     theme,
     annotations,
@@ -133,7 +134,8 @@ export function ReaderView({
       engine.preferTheme?.(latest.current.theme);
       await engine.open(doc);
       if (disposed) return;
-      await engine.setTheme(latest.current.theme);
+      const initialTheme = latest.current.theme;
+      await engine.setTheme(initialTheme);
       await engine.highlight(latest.current.annotations).catch((e) => {
         if (!disposed) toast.error(e.message);
       });
@@ -141,6 +143,7 @@ export function ReaderView({
       const toc = await engine.getTOC();
       if (disposed) return;
       adapter.current = engine;
+      appliedTheme.current = initialTheme;
       latest.current.onReady(engine, toc);
       setLoading(false);
     };
@@ -153,6 +156,7 @@ export function ReaderView({
     return () => {
       disposed = true;
       adapter.current = null;
+      appliedTheme.current = undefined;
       void pending
         .finally(async () => {
           await engine?.destroy();
@@ -162,8 +166,14 @@ export function ReaderView({
     };
   }, [doc.id]);
   useEffect(() => {
-    if (!active) return;
-    void adapter.current?.setTheme(theme).catch((e) => toast.error(e.message));
+    if (!active || !adapter.current || appliedTheme.current === theme) return;
+    const target = adapter.current;
+    void target
+      .setTheme(theme)
+      .then(() => {
+        if (adapter.current === target) appliedTheme.current = theme;
+      })
+      .catch((e) => toast.error(e.message));
   }, [theme, active]);
   useEffect(() => {
     void adapter.current

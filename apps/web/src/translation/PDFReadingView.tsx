@@ -1212,25 +1212,60 @@ export function PDFReadingView({
     };
     progressSeeded.current = true;
   }, [blocks, doc.id]);
+  const typographyKey = `${theme.fontSize}|${theme.translationFontSize ?? ""}|${theme.lineHeight}|${theme.fontFamily}|${theme.translationFontFamily ?? ""}|${theme.formulaOriginal ? 1 : 0}|${theme.tableOriginal ? 1 : 0}`;
+  const activeLayout = useRef<{
+    readingMode: ReadingMode;
+    paneMode: string;
+    reflow: boolean;
+    docId: string;
+    typographyKey: string;
+  } | null>(null);
   useLayoutEffect(() => {
-    input(paneMode === "translation" ? "translation" : "source", true);
-    if (!active && sourceReturnOperation.current !== undefined) {
-      engine?.discardSourceZoom?.();
-      sourceView.current = undefined;
-      sourceReturnOperation.current = undefined;
+    if (!active) {
+      if (sourceReturnOperation.current !== undefined) {
+        engine?.discardSourceZoom?.();
+        sourceView.current = undefined;
+        sourceReturnOperation.current = undefined;
+      }
+      cancelAnimationFrame(scrollFrame.current);
+      scrollFrame.current = 0;
+      cancelTranslationMotion();
+      deferredFocus.cancel();
+      explicitFocus.current.operation++;
+      engine?.cancelBlockFocus?.();
+      setPopup(undefined);
+      return;
     }
-    cancelAnimationFrame(scrollFrame.current);
-    scrollFrame.current = 0;
-    pendingRestore.current = true;
-    reflowRestored.current = false;
-    if (reading.current) {
-      const label = blocks.find(
-        (b) => b.id === reading.current?.blockId,
-      )?.label;
-      if (label !== "footnote" && label !== "vision_footnote")
-        reading.current = { ...reading.current, fraction: 0.5 };
+    const previous = activeLayout.current;
+    const layoutChanged =
+      !previous ||
+      previous.readingMode !== readingMode ||
+      previous.paneMode !== paneMode ||
+      previous.reflow !== reflow ||
+      previous.docId !== doc.id ||
+      previous.typographyKey !== typographyKey;
+    activeLayout.current = {
+      readingMode,
+      paneMode,
+      reflow,
+      docId: doc.id,
+      typographyKey,
+    };
+    if (layoutChanged) {
+      input(paneMode === "translation" ? "translation" : "source", true);
+      cancelAnimationFrame(scrollFrame.current);
+      scrollFrame.current = 0;
+      pendingRestore.current = true;
+      reflowRestored.current = false;
+      if (reading.current) {
+        const label = blocks.find(
+          (b) => b.id === reading.current?.blockId,
+        )?.label;
+        if (label !== "footnote" && label !== "vision_footnote")
+          reading.current = { ...reading.current, fraction: 0.5 };
+      }
+      engine?.cancelBlockFocus?.();
     }
-    engine?.cancelBlockFocus?.();
     setPopup(undefined);
     return () => {
       cancelAnimationFrame(scrollFrame.current);
@@ -1240,7 +1275,7 @@ export function PDFReadingView({
       explicitFocus.current.operation++;
       engine?.cancelBlockFocus?.();
     };
-  }, [readingMode, paneMode, active, doc.id]);
+  }, [readingMode, paneMode, reflow, active, doc.id, typographyKey]);
   // A late translation snapshot can move notes after initial restoration.
   // Ignore text-only updates and let active navigation own its scroll.
   const previousParents = useRef(notes.parents);
@@ -1401,7 +1436,16 @@ export function PDFReadingView({
       cancelAnimationFrame(frame);
       engine.hoverBlock?.(null);
     };
-  }, [readingMode, paneMode, engine, active, reflow, blocks, doc.id]);
+  }, [
+    readingMode,
+    paneMode,
+    engine,
+    active,
+    reflow,
+    blocks,
+    doc.id,
+    typographyKey,
+  ]);
   const restoreReflow = () => {
     if (
       !active ||
