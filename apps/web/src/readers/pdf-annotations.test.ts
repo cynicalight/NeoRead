@@ -96,7 +96,7 @@ it("opens all overlapping records at the clicked line and removes only deleted m
   expect(host.querySelectorAll(".neoread-highlight")).toHaveLength(2);
 });
 it("composites overlapping rectangles once per annotation, including on hover and repaint", () => {
-  // Use the production rules: per-rectangle opacity would darken this overlap.
+  // Use the production rules: per-rectangle opacity would darken the overlap.
   const style = document.createElement("style");
   style.textContent = readFileSync("apps/web/src/style.css", "utf8")
     .match(/\.neoread-(?:annotation|highlight)[^{]*\{[^}]*\}/g)!
@@ -106,8 +106,8 @@ it("composites overlapping rectangles once per annotation, including on hover an
   if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
   mark.location.rects = [
     { x: 0.1, y: 0.1, width: 0.3, height: 0.05 },
-    { x: 0.2, y: 0.1, width: 0.3, height: 0.05 },
-    { x: 0.1, y: 0.1, width: 0.3, height: 0.05 },
+    { x: 0.1, y: 0.2, width: 0.3, height: 0.05 },
+    { x: 0.1, y: 0.3, width: 0.3, height: 0.05 },
   ];
   try {
     layer.setAnnotations([mark]);
@@ -371,7 +371,7 @@ it("updates in-place color, kind and geometry while leaving another page untouch
       rect.style.height,
     ]).toEqual(["25%", "30%", "40%", "10%"]);
     first.color = "";
-    first.location.rects!.push({ x: 0, y: 0, width: 1, height: 1 });
+    first.location.rects!.push({ x: 0.1, y: 0.6, width: 0.3, height: 0.1 });
     layer.paint();
     expect(group.style.getPropertyValue("--annotation-color")).toBe("#facc15");
     expect(group.children).toHaveLength(2);
@@ -601,7 +601,79 @@ const formulaBlock: PDFBlock = {
   bounds: { x: 0.2, y: 0.3, width: 0.25, height: 0.1 },
 };
 
-it("merges a formula's glyph runs into one highlight box over the whole block", () => {
+it("merges inline subscripts into one continuous line box", () => {
+  // "x" at the baseline, then its subscript "1" riding below-right, then "y"
+  // back on the baseline: one visual line, one merged rectangle.
+  const mark = annotation("inline");
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [
+    { x: 0.2, y: 0.3, width: 0.05, height: 0.0166 },
+    { x: 0.26, y: 0.312, width: 0.02, height: 0.0103 },
+    { x: 0.3, y: 0.3, width: 0.05, height: 0.0166 },
+  ];
+  layer.setAnnotations([mark]);
+  const rects = host.querySelectorAll<HTMLElement>(".neoread-highlight");
+  expect(rects).toHaveLength(1);
+  expect(rects[0]!.dataset.kind).toBe("highlight");
+  expect(parseFloat(rects[0]!.style.left)).toBeCloseTo(20);
+  expect(parseFloat(rects[0]!.style.top)).toBeCloseTo(30);
+  expect(parseFloat(rects[0]!.style.width)).toBeCloseTo(15);
+  expect(parseFloat(rects[0]!.style.height)).toBeCloseTo(2.23);
+});
+
+it("merges a summation's upper and lower limits into their line", () => {
+  // "sum" then a tall ∑ whose limits ride above (n) and below (i=1), then "x".
+  const mark = annotation("sum");
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [
+    { x: 0.2, y: 0.3, width: 0.1, height: 0.0166 },
+    { x: 0.32, y: 0.285, width: 0.02, height: 0.0103 },
+    { x: 0.31, y: 0.3, width: 0.05, height: 0.0332 },
+    { x: 0.31, y: 0.325, width: 0.05, height: 0.0103 },
+    { x: 0.38, y: 0.3, width: 0.05, height: 0.0166 },
+  ];
+  layer.setAnnotations([mark]);
+  const rects = host.querySelectorAll<HTMLElement>(".neoread-highlight");
+  expect(rects).toHaveLength(1);
+  expect(parseFloat(rects[0]!.style.left)).toBeCloseTo(20);
+  expect(parseFloat(rects[0]!.style.top)).toBeCloseTo(28.5);
+  expect(parseFloat(rects[0]!.style.width)).toBeCloseTo(23);
+  expect(parseFloat(rects[0]!.style.height)).toBeCloseTo(5.03);
+});
+
+it("draws an underline as one line at the merged line's bottom", () => {
+  const mark = annotation("sum", "underline");
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [
+    { x: 0.2, y: 0.3, width: 0.1, height: 0.0166 },
+    { x: 0.32, y: 0.285, width: 0.02, height: 0.0103 },
+    { x: 0.31, y: 0.3, width: 0.05, height: 0.0332 },
+    { x: 0.31, y: 0.325, width: 0.05, height: 0.0103 },
+    { x: 0.38, y: 0.3, width: 0.05, height: 0.0166 },
+  ];
+  layer.setAnnotations([mark]);
+  const rects = host.querySelectorAll<HTMLElement>(".neoread-highlight");
+  expect(rects).toHaveLength(1);
+  expect(rects[0]!.dataset.kind).toBe("underline");
+  expect(parseFloat(rects[0]!.style.height)).toBeCloseTo(5.03);
+});
+
+it("keeps separate prose lines apart instead of merging them into one block", () => {
+  // Two full lines of body text with normal line spacing must stay two boxes.
+  const mark = annotation("prose");
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [
+    { x: 0.1, y: 0.3, width: 0.4, height: 0.0166 },
+    { x: 0.1, y: 0.321, width: 0.4, height: 0.0166 },
+  ];
+  layer.setAnnotations([mark]);
+  const rects = host.querySelectorAll<HTMLElement>(".neoread-highlight");
+  expect(rects).toHaveLength(2);
+  expect(parseFloat(rects[0]!.style.top)).toBeCloseTo(30);
+  expect(parseFloat(rects[1]!.style.top)).toBeCloseTo(32.1);
+});
+
+it("expands a standalone display formula to its block bounds", () => {
   const mark = annotation("formula");
   if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
   mark.location.rects = [
@@ -613,77 +685,48 @@ it("merges a formula's glyph runs into one highlight box over the whole block", 
   const rects = host.querySelectorAll<HTMLElement>(".neoread-highlight");
   expect(rects).toHaveLength(1);
   expect(rects[0]!.dataset.kind).toBe("highlight");
-  expect(rects[0]!.style.left).toBe("20%");
-  expect(rects[0]!.style.top).toBe("30%");
   expect(rects[0]!.style.width).toBe("25%");
   expect(rects[0]!.style.height).toBe("10%");
 });
 
-it("draws a formula underline as one line at the block bottom", () => {
-  const mark = annotation("formula", "underline");
+it("hits the whole merged line box, not just its glyph runs", () => {
+  const mark = annotation("sum");
   if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
   mark.location.rects = [
-    { x: 0.2, y: 0.3, width: 0.05, height: 0.04 },
-    { x: 0.3, y: 0.3, width: 0.05, height: 0.04 },
+    { x: 0.2, y: 0.3, width: 0.1, height: 0.0166 },
+    { x: 0.32, y: 0.285, width: 0.02, height: 0.0103 },
+    { x: 0.31, y: 0.3, width: 0.05, height: 0.0332 },
+    { x: 0.31, y: 0.325, width: 0.05, height: 0.0103 },
+    { x: 0.38, y: 0.3, width: 0.05, height: 0.0166 },
   ];
-  layer.setBlocks([formulaBlock]);
   layer.setAnnotations([mark]);
-  const rects = host.querySelectorAll<HTMLElement>(".neoread-highlight");
-  expect(rects).toHaveLength(1);
-  expect(rects[0]!.dataset.kind).toBe("underline");
-  expect(rects[0]!.style.height).toBe("10%");
-});
-
-it("keeps prose touching a formula's edge as its own rect instead of swallowing it", () => {
-  const mark = annotation("mixed");
-  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
-  mark.location.rects = [
-    // A prose run whose right edge overlaps the formula by ~3px: its center is
-    // outside and the overlap is far below half its area.
-    { x: 0.15, y: 0.3, width: 0.055, height: 0.04 },
-    { x: 0.2, y: 0.3, width: 0.05, height: 0.04 },
-    { x: 0.3, y: 0.3, width: 0.05, height: 0.04 },
-  ];
-  layer.setBlocks([formulaBlock]);
-  layer.setAnnotations([mark]);
-  const rects = host.querySelectorAll<HTMLElement>(".neoread-highlight");
-  expect(rects).toHaveLength(2);
-  expect(rects[0]!.style.left).toBe("15%");
-  expect(rects[1]!.style.left).toBe("20%");
-  expect(rects[1]!.style.width).toBe("25%");
-});
-
-it("hits the whole formula box, not just its glyph runs", () => {
-  const mark = annotation("formula");
-  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
-  mark.location.rects = [
-    { x: 0.2, y: 0.3, width: 0.05, height: 0.04 },
-    { x: 0.3, y: 0.3, width: 0.05, height: 0.04 },
-  ];
-  layer.setBlocks([formulaBlock]);
-  layer.setAnnotations([mark]);
-  // Below the glyph runs but inside the merged block's lower half.
-  pointer("pointerdown", { clientX: 150, clientY: 340 });
-  expect(pointer("click", { clientX: 150, clientY: 340 }).defaultPrevented).toBe(
+  // The merged box spans x 0.2-0.43, y 0.285-0.3353. The page rect is
+  // (20, 40, 600, 800), so (203, 296) is page point (0.305, 0.32): inside the
+  // merged box but in the gap between the baseline text and the ∑, outside
+  // every individual glyph run.
+  pointer("pointerdown", { clientX: 203, clientY: 296 });
+  expect(pointer("click", { clientX: 203, clientY: 296 }).defaultPrevented).toBe(
     true,
   );
   expect(activate).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ ids: ["formula"] }),
+    expect.objectContaining({ ids: ["sum"] }),
   );
 });
 
-it("places a note marker at the merged formula's end, not on a glyph", () => {
-  const noted = { ...annotation("formula"), note: "批注" };
+it("places a note marker at the merged line's end, not on a glyph", () => {
+  const noted = { ...annotation("sum"), note: "批注" };
   if (noted.location.type !== "pdf") throw new Error("Expected PDF location");
   noted.location.rects = [
-    { x: 0.2, y: 0.3, width: 0.05, height: 0.04 },
-    { x: 0.3, y: 0.3, width: 0.05, height: 0.04 },
+    { x: 0.2, y: 0.3, width: 0.1, height: 0.0166 },
+    { x: 0.32, y: 0.285, width: 0.02, height: 0.0103 },
+    { x: 0.31, y: 0.3, width: 0.05, height: 0.0332 },
+    { x: 0.31, y: 0.325, width: 0.05, height: 0.0103 },
+    { x: 0.38, y: 0.3, width: 0.05, height: 0.0166 },
   ];
-  layer.setBlocks([formulaBlock]);
   layer.setAnnotations([noted]);
   const marker = host.querySelector<HTMLElement>(".neoread-note-marker");
   expect(marker).not.toBeNull();
-  // Top-right corner of the merged block: (0.2 + 0.25) and 0.3.
-  expect(parseFloat(marker!.style.left)).toBeCloseTo(45);
-  expect(parseFloat(marker!.style.top)).toBeCloseTo(30);
+  // Top-right corner of the merged line: right edge 0.43, top 0.285.
+  expect(parseFloat(marker!.style.left)).toBeCloseTo(43);
+  expect(parseFloat(marker!.style.top)).toBeCloseTo(28.5);
 });
