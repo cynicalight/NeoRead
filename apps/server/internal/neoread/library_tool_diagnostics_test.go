@@ -161,7 +161,7 @@ func TestLibraryToolsReturnClassifiedErrors(t *testing.T) {
 	}{
 		{"library_status", "{}", "UPDATE documents SET metadata='PRIVATE_INVALID_JSON'", "load_documents", "library_status_read_failed"},
 		{"library_list", `{"query":"PRIVATE_QUERY","folder":"PRIVATE_FOLDER"}`, "UPDATE documents SET metadata='PRIVATE_INVALID_JSON'", "load_documents", "library_list_read_failed"},
-		{"library_show", "{}", "UPDATE documents SET metadata='PRIVATE_INVALID_JSON'", "resolve_document", "document_lookup_failed"},
+		{"library_metadata", "{}", "UPDATE documents SET metadata='PRIVATE_INVALID_JSON'", "resolve_document", "document_lookup_failed"},
 		{"library_search", `{"query":"PRIVATE_QUERY"}`, "UPDATE documents SET metadata='PRIVATE_INVALID_JSON'", "load_documents", "search_scope_read_failed"},
 		{"library_read", `{"side":"both"}`, "ALTER TABLE translations RENAME TO unavailable_translations", "read_translation", "translation_read_failed"},
 		{"library_annotations", "{}", `INSERT INTO annotations VALUES('bad','doc','{"kind":"note","note":42,"quote":"PRIVATE_ANNOTATION"}')`, "decode_annotations", "annotation_record_invalid"},

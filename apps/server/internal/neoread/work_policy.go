@@ -30,8 +30,8 @@ type workAction struct {
 func automaticWorkTool(name string) bool {
 	switch name {
 	case "get_outline", "search_document", "read_passage", "read_pdf_pages",
-		"library_status", "library_list", "library_show", "library_search", "library_read",
-		"library_annotations", "library_note", "library_attachments", "library_import_paper",
+		"library_status", "library_list", "library_metadata", "library_search", "library_read",
+		"library_annotations", "library_note", "library_tags", "library_attachments", "library_import_paper",
 		libraryFoldersToolName, libraryFolderPlanToolName, libraryDeletionPlanToolName,
 		workbenchArtifactToolName, "web_search", "web_fetch", "tool_search":
 		return true

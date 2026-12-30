@@ -105,7 +105,7 @@ func piImage(data []byte) map[string]string {
 	return map[string]string{"type": "image", "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(data)}
 }
 
-type piToolHandler func(name string, args json.RawMessage, callID string) ([]any, error)
+type piToolHandler func(*piEvent) ([]any, error)
 
 func (e piEvent) tokens() *TokenCounts {
 	u := e.Usage
@@ -345,9 +345,14 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 			if (req.ApprovalPolicy != "each" && (workspace == nil || workspace.Permission != workDefault)) || req.host == nil || bridge == nil || e.ID == "" || e.Name == "" {
 				return piEvent{}, reject("invalid_tool", "无效的工具审批")
 			}
-			decision, err := req.host.authorizeWorkTool(ctx, bridge.run, workspace, req.ApprovalPolicy, e)
-			if err != nil {
-				return piEvent{}, err
+			// Library mutations are confirmed once at dispatch, after resolving
+			// the actual document IDs, including under the per-call policy.
+			decision := "approve"
+			if libraryMutationTitle(e.Name, e.Args) == "" {
+				decision, err = req.host.authorizeWorkTool(ctx, bridge.run, workspace, req.ApprovalPolicy, e)
+				if err != nil {
+					return piEvent{}, err
+				}
 			}
 			if err = reply("approval", piReply{Decision: decision}); err != nil {
 				return piEvent{}, err
@@ -370,7 +375,7 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 				}
 				continue
 			}
-			content, callErr := tool(e.Name, e.Args, e.ID)
+			content, callErr := tool(&e)
 			if callErr != nil {
 				return piEvent{}, callErr
 			}
@@ -731,7 +736,12 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		// Local imports require native access and the workspace approval policy.
 		tools.localImport = native && in.Chat.allowsLibraryImport("library_import")
 		tools.paperImport = (noFocus || native) && in.Chat.allowsLibraryImport("library_import_paper")
-		for _, d := range libraryToolDefinitions {
+		definitions := libraryToolDefinitions
+		tools.libraryWrite = in.Chat.canWriteLibrary()
+		if tools.libraryWrite {
+			definitions = writableLibraryTools
+		}
+		for _, d := range definitions {
 			if d.Name == "library_attachments" && in.Chat.canListAttachmentPaths() {
 				d.Description += nativeAttachmentHelp
 			}
@@ -899,7 +909,8 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			}
 		}
 		return nil
-	}, func(name string, args json.RawMessage, toolID string) ([]any, error) {
+	}, func(e *piEvent) ([]any, error) {
+		name, args, toolID := e.Name, e.Args, e.ID
 		callID := request.RunID + ":" + toolID
 		forbidden := restricted && (name == "library_import" || name == "library_import_paper" || name == workbenchArtifactToolName || name == libraryFolderPlanTool.Name || name == libraryDeletionPlanTool.Name)
 		if forbidden || !piRequestHasTool(request, name) {
@@ -933,7 +944,8 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			return []any{map[string]string{"type": "text", "text": string(raw)}}, nil
 		}
 		if _, ok := libraryToolTitles[name]; ok {
-			raw, err := in.Chat.callLibraryTool(ctx, name, args, callID)
+			callCtx := context.WithValue(ctx, libraryCallKey{}, e)
+			raw, err := in.Chat.callLibraryTool(callCtx, name, args, callID)
 			if err != nil {
 				return nil, err
 			}

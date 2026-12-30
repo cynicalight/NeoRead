@@ -33,6 +33,7 @@ func (in AIInput) systemPrompt() string {
 type chatTools struct {
 	documents, pages, web                        bool
 	library, localImport, paperImport, proposals bool
+	libraryWrite                                 bool
 }
 
 var (
@@ -84,9 +85,12 @@ func (in AIInput) chatSystemPrompt(tools chatTools) string {
 	chat.writeReadingInstructions(&b, tools)
 	if tools.library {
 		writeLibraryInstructions(&b, tools.localImport, tools.paperImport)
+		if tools.libraryWrite {
+			b.WriteString("\n书库：library_metadata 读取书目信息和标签、修改标题等书目字段，library_tags 查询或增删标签，library_note 管理论文整篇笔记，library_annotations 管理选区高亮与批注。查询默认 read，读当前文档可用 {}。只查询不写入。仅按明确委托修改，先核对当前内容。写入必须指定 action 和 document（当前文档或查询结果中的完整 ID，不用标题）；仅批量标签改用 documentIds。元数据修改只把指定字段放进 patch。每次写入单独确认，拒绝后不重试，按实际结果报告。")
+		}
 	}
 	if tools.proposals {
-		b.WriteString(libraryFolderPlanInstructions + "\n书库删除只可用 library_plan_deletions 拟定。删除分类和把论文移入回收站是独立的操作；提交方案后只说明待用户确认，不要绕过确认。\n")
+		b.WriteString(libraryFolderPlanInstructions + "\n分类删除和论文移入回收站只可用 library_plan_deletions 拟定。删除分类和把论文移入回收站是独立的操作；提交方案后只说明待用户确认，不要绕过确认。\n")
 		b.WriteString(reportInstructions)
 		if chat.WorkDirectory != "" {
 			b.WriteString("用户明确要求呈现已有工作区文件时，使用 title 和相对路径 path，不传 markdown 或 publish。")

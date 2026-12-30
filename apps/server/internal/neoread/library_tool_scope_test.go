@@ -65,15 +65,15 @@ func TestGlobalLibraryScopeResolvesOnlySelectedDocuments(t *testing.T) {
 		Libraries: []string{"papers"}, DocumentIDs: []string{"abcd-book", "abcd-paper"},
 	}
 	for _, ref := range []string{"abcd-book", "Catalog Book", "Hidden Translation", "doc", "Concurrency Control"} {
-		expectScopedLibraryRejection(t, chat, "library_show", jsonText(map[string]string{"document": ref}), "document_not_found")
+		expectScopedLibraryRejection(t, chat, "library_metadata", jsonText(map[string]string{"document": ref}), "document_not_found")
 	}
-	for _, tool := range []string{"library_show", "library_read", "library_annotations", "library_note", "library_attachments"} {
+	for _, tool := range []string{"library_metadata", "library_read", "library_annotations", "library_note", "library_attachments"} {
 		expectScopedLibraryRejection(t, chat, tool, `{"document":" "}`, "missing_document_reference")
 		expectScopedLibraryRejection(t, chat, tool, `{"document":"abcd-book"}`, "document_not_found")
 	}
 	expectScopedLibraryRejection(t, chat, "library_search", `{"document":"Catalog Book","query":"transactions"}`, "document_not_found")
 	for _, ref := range []string{"abcd-paper", "abcd", "Catalog", "visible translation"} {
-		raw := callScopedLibraryTool(t, chat, "library_show", jsonText(map[string]string{"document": ref}))
+		raw := callScopedLibraryTool(t, chat, "library_metadata", jsonText(map[string]string{"document": ref}))
 		result := decodeBody[struct {
 			ID        string            `json:"id"`
 			Resources []LibraryResource `json:"resources"`
