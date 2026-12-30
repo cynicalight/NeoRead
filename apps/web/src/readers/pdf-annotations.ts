@@ -166,8 +166,12 @@ function mergeIndexed(items: IndexedRect[]): IndexedRect[] {
   // Run height is the median rect height: subscripts and superscripts are set
   // noticeably smaller than the text they ride on.
   const heights = valid.map(({ rect }) => rect.height).sort((a, b) => a - b);
-  const run = heights[Math.floor(heights.length / 2)];
-  if (run === undefined) return valid;
+  const median = heights[Math.floor(heights.length / 2)];
+  const tallest = heights.at(-1);
+  if (median === undefined || tallest === undefined) return valid;
+  // A selection of one variable and a long subscript has more script glyphs
+  // than bases. Recover the base size without promoting a double-height ∑.
+  const run = tallest <= median * 1.8 ? tallest : median;
 
   // Split into the runs on the baseline and the marks that ride above/below.
   const main: IndexedRect[] = [];
@@ -226,7 +230,10 @@ function mergeIndexed(items: IndexedRect[]): IndexedRect[] {
   const lineBand = (members: IndexedRect[]): IndexedRect => {
     if (members.length === 1 && members[0]) return members[0];
     const box = envelope(members.map((member) => member.rect));
-    const { y, height } = textBand(members, box);
+    const baseline = members.filter(({ rect }) =>
+      rect.height >= run * 0.75 && rect.height <= run * 1.35,
+    );
+    const { y, height } = textBand(baseline.length ? baseline : members, box);
     return {
       rect: { ...box, y, height },
       index: Math.min(...members.map((member) => member.index)),
@@ -270,6 +277,7 @@ function displayBands(runs: IndexedRect[], bounds: Rect): IndexedRect[] {
 export class PDFAnnotationLayer {
   readonly ink: PDFInk;
   private annotations: Annotation[] = [];
+  private rectCache = new Map<Annotation, Rect[]>();
   private blocks: PDFBlock[] = [];
   /** Formula blocks grouped by page, for merging formula runs at paint time. */
   private formulaBlocks = new Map<number, PDFBlock[]>();
@@ -410,6 +418,13 @@ export class PDFAnnotationLayer {
   }
   /** Rects to paint and hit-test an annotation, merged into visual lines. */
   private displayRects(annotation: Annotation): Rect[] {
+    const cached = this.rectCache.get(annotation);
+    if (cached) return cached;
+    const result = this.computeDisplayRects(annotation);
+    this.rectCache.set(annotation, result);
+    return result;
+  }
+  private computeDisplayRects(annotation: Annotation): Rect[] {
     if (annotation.location.type !== "pdf") return [];
     const rects = annotation.location.rects ?? [];
     const blocks = this.formulaBlocks.get(annotation.location.page) ?? [];
@@ -454,6 +469,7 @@ export class PDFAnnotationLayer {
       .map((item) => item.rect);
   }
   paint = () => {
+    this.rectCache.clear();
     const figures = this.figureBlocks;
     const byPage = new Map<number, Annotation[]>();
     const strokes = new Map<number, Annotation[]>();

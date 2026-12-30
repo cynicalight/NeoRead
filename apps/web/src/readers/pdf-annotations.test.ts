@@ -647,6 +647,21 @@ it("joins a sequence when the subscript bridges its base and the next comma", ()
   expect(parseFloat(rects[0]!.style.height)).toBeCloseTo(1.66);
 });
 
+it("uses the variable's baseline even when its subscript is longer and wider", () => {
+  const mark = annotation("long-subscript");
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [
+    { x: 0.2, y: 0.3, width: 0.01, height: 0.0166 },
+    ...[0.21, 0.216, 0.222].map((x) => ({ x, y: 0.31, width: 0.006, height: 0.0103 })),
+  ];
+  layer.setAnnotations([mark]);
+  const rects = host.querySelectorAll<HTMLElement>(".neoread-highlight");
+  expect(rects).toHaveLength(1);
+  expect(parseFloat(rects[0]!.style.top)).toBeCloseTo(30);
+  expect(parseFloat(rects[0]!.style.height)).toBeCloseTo(1.66);
+  expect(parseFloat(rects[0]!.style.width)).toBeCloseTo(2.8);
+});
+
 it("merges a summation's upper and lower limits into their line", () => {
   const mark = annotation("sum");
   if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
