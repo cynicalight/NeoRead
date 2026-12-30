@@ -55,20 +55,26 @@ function rectInFormula(rect: Rect, bounds: Rect): boolean {
   return (ox * oy) / (rect.width * rect.height) >= 0.5;
 }
 
+/** A rect together with its position in the original selection. */
+type IndexedRect = { rect: Rect; index: number };
+
 /**
- * Merges the annotation rects that fall inside a formula block into one rect
- * covering the whole block, so the highlight/underline paints one continuous
- * box instead of one strip per formula glyph. Other rects pass through
- * unchanged.
+ * Horizontal gap (as a fraction of the page width) still joined into one
+ * line. Word spaces fall below this; the gutter between columns is far wider,
+ * so same-height text in two columns stays apart.
  */
-/** Positive when the two boxes overlap vertically. */
+const wordGap = 0.01;
+/** Float tolerance so a gap measured at exactly the threshold still joins. */
+const eps = 1e-6;
+
+/** Positive when the two boxes overlap vertically, negative when they gap. */
 function verticalOverlap(a: Rect, b: Rect): number {
   return Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
 }
 
-/** Positive when the two boxes overlap horizontally. */
-function horizontalOverlap(a: Rect, b: Rect): number {
-  return Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+/** Negative when the two boxes overlap horizontally, otherwise the gap. */
+function horizontalGap(a: Rect, b: Rect): number {
+  return Math.max(a.x, b.x) - Math.min(a.x + a.width, b.x + b.width);
 }
 
 /** The smallest rectangle covering every rect in the list. */
@@ -83,89 +89,113 @@ function envelope(rects: Rect[]): Rect {
   };
 }
 
+/** Two baseline runs share a line: same baseline and horizontally adjacent. */
+function sameLine(a: Rect, b: Rect): boolean {
+  return (
+    verticalOverlap(a, b) > Math.min(a.height, b.height) / 2 &&
+    horizontalGap(a, b) <= wordGap + eps
+  );
+}
+
+/** Groups baseline runs into visual lines by adjacency (union-find). */
+function clusterByLine(items: IndexedRect[]): IndexedRect[][] {
+  const parent = new Map<number, number>();
+  const find = (index: number): number => {
+    let root = index;
+    for (;;) {
+      const next = parent.get(root);
+      if (next === undefined || next === root) return root;
+      parent.set(root, parent.get(next) ?? next);
+      root = next;
+    }
+  };
+  for (let i = 0; i < items.length; i++) {
+    const a = items[i];
+    if (a === undefined) continue;
+    for (let j = i + 1; j < items.length; j++) {
+      const b = items[j];
+      if (b === undefined || !sameLine(a.rect, b.rect)) continue;
+      const ri = find(i);
+      const rj = find(j);
+      if (ri !== rj) parent.set(ri, rj);
+    }
+  }
+  const groups = new Map<number, IndexedRect[]>();
+  items.forEach((item, index) => {
+    const root = find(index);
+    const members = groups.get(root);
+    if (members) members.push(item);
+    else groups.set(root, [item]);
+  });
+  return [...groups.values()];
+}
+
 /**
  * Merges the annotation rects that share one visual line into a single rect
- * per line. A formula's superscripts, subscripts, sum/integral limits and
- * stacked fractions ride above or below the line's text rather than forming
+ * per line, in reading order. A formula's superscripts, subscripts and
+ * sum/integral limits ride above or below the line's text instead of forming
  * their own line, so painting each glyph box left highlights and underlines
  * fragmented into uneven strips. The merged line spans the union of its
  * fragments — leftmost to rightmost edge, topmost to bottommost edge — which
  * paints one continuous highlight and one underline at the line's bottom.
  */
-function mergeLineRects(rects: Rect[]): Rect[] {
-  const valid = rects.filter((r) => r.width > 0 && r.height > 0);
+function mergeIndexed(items: IndexedRect[]): IndexedRect[] {
+  const valid = items.filter(({ rect }) => rect.width > 0 && rect.height > 0);
   if (valid.length <= 1) return valid;
 
   // Run height is the median rect height: subscripts and superscripts are set
   // noticeably smaller than the text they ride on.
-  const heights = valid.map((r) => r.height).sort((a, b) => a - b);
+  const heights = valid.map(({ rect }) => rect.height).sort((a, b) => a - b);
   const run = heights[Math.floor(heights.length / 2)];
   if (run === undefined) return valid;
 
   // Split into the runs on the baseline and the marks that ride above/below.
-  const main: Rect[] = [];
-  const small: Rect[] = [];
-  for (const rect of valid) (rect.height >= run * 0.75 ? main : small).push(rect);
+  const main: IndexedRect[] = [];
+  const small: IndexedRect[] = [];
+  for (const item of valid)
+    (item.rect.height >= run * 0.75 ? main : small).push(item);
 
   // Cluster baseline runs into visual lines. Runs on one line overlap
-  // vertically — a stacked fraction's numerator and denominator meet the text
-  // that bridges them — while neighbouring lines leave a full line-spacing
-  // gap, so this never merges two prose lines together.
-  main.sort((a, b) => a.y - b.y || a.x - b.x);
-  const lines: Rect[][] = [];
-  for (const rect of main) {
-    let line = lines.find((members) =>
-      members.some((member) => verticalOverlap(member, rect) > -run * 0.1),
-    );
-    if (!line) lines.push((line = []));
-    line.push(rect);
-  }
+  // vertically and sit side by side; neighbouring prose lines leave a full
+  // line-spacing gap, and the gutter between columns exceeds `wordGap`, so
+  // neither is merged together.
+  const lines = clusterByLine(main);
 
-  // Attach each small mark to the line of the run it sits above or below: a
-  // subscript follows its base and a sum/integral limit follows its operator,
-  // so they line up horizontally. Marks without an overlapping run fall back
-  // to the nearest line.
-  for (const rect of small) {
-    let target: Rect[] | undefined;
-    let bestOverlap = -Infinity;
-    let bestGap = Infinity;
+  // Attach each small mark to the nearest line, capped to half a run height:
+  // a subscript sits just below its base and a sum/integral limit just above
+  // or below its operator. Marks with no nearby line become their own line.
+  for (const item of small) {
+    const rect = item.rect;
+    let target: IndexedRect[] | undefined;
+    let bestVDist = Infinity;
+    let bestHDist = Infinity;
     for (const line of lines) {
-      for (const member of line) {
-        const overlap = horizontalOverlap(member, rect);
-        const gap = Math.max(0, -verticalOverlap(member, rect));
-        // Prefer the run this mark lines up with horizontally (a subscript
-        // follows its base, a limit follows its operator); among ties pick the
-        // one it sits closest to vertically.
-        if (overlap > bestOverlap || (overlap === bestOverlap && gap < bestGap)) {
-          bestOverlap = overlap;
-          bestGap = gap;
-          target = line;
-        }
+      const box = envelope(line.map((member) => member.rect));
+      const vGap = Math.max(
+        0,
+        box.y - (rect.y + rect.height),
+        rect.y - (box.y + box.height),
+      );
+      if (vGap > run * 0.5) continue;
+      const hGap = Math.min(
+        ...line.map((member) => horizontalGap(member.rect, rect)),
+      );
+      if (vGap < bestVDist || (vGap === bestVDist && hGap < bestHDist)) {
+        bestVDist = vGap;
+        bestHDist = hGap;
+        target = line;
       }
     }
-    target?.push(rect);
+    if (target) target.push(item);
+    else lines.push([item]);
   }
 
   return lines
-    .map((members) => envelope(members))
-    .sort((a, b) => a.y - b.y || a.x - b.x);
-}
-
-function mergeFormulaRects(rects: Rect[], blocks: PDFBlock[]): Rect[] {
-  if (!blocks.length || !rects.length) return rects;
-  const result: Rect[] = [];
-  const emitted = new Set<PDFBlock>();
-  for (const rect of rects) {
-    const block = blocks.find((b) => rectInFormula(rect, b.bounds));
-    if (!block) {
-      result.push(rect);
-      continue;
-    }
-    if (emitted.has(block)) continue;
-    emitted.add(block);
-    result.push({ ...block.bounds });
-  }
-  return result;
+    .map((members) => ({
+      rect: envelope(members.map((member) => member.rect)),
+      index: Math.min(...members.map((member) => member.index)),
+    }))
+    .sort((a, b) => a.index - b.index);
 }
 
 // Observe the text layer without intercepting text selection or PDF links.
@@ -313,9 +343,30 @@ export class PDFAnnotationLayer {
   /** Rects to paint and hit-test an annotation, merged into visual lines. */
   private displayRects(annotation: Annotation): Rect[] {
     if (annotation.location.type !== "pdf") return [];
-    const lines = mergeLineRects(annotation.location.rects ?? []);
+    const rects = annotation.location.rects ?? [];
     const blocks = this.formulaBlocks.get(annotation.location.page) ?? [];
-    return blocks.length ? mergeFormulaRects(lines, blocks) : lines;
+
+    // Distinguish formula-block rects from free prose and inline rects before
+    // merging, so expanding a formula to its block bounds never clips the
+    // prose on the same line. Formula blocks contribute their full bounds once;
+    // everything else merges by visual line.
+    const items: IndexedRect[] = [];
+    const emitted = new Set<PDFBlock>();
+    for (let index = 0; index < rects.length; index++) {
+      const rect = rects[index];
+      if (!rect || rect.width <= 0 || rect.height <= 0) continue;
+      const block = blocks.find((candidate) =>
+        rectInFormula(rect, candidate.bounds),
+      );
+      if (!block) {
+        items.push({ rect, index });
+        continue;
+      }
+      if (emitted.has(block)) continue;
+      emitted.add(block);
+      items.push({ rect: { ...block.bounds }, index });
+    }
+    return mergeIndexed(items).map((item) => item.rect);
   }
   paint = () => {
     const figures = this.figureBlocks;
