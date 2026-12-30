@@ -1947,6 +1947,10 @@ export function Workspace({
         onRegenerate={() => void regenerate()}
         regenerateDisabled={aiModelSaving || sending || scheduledRun}
         answerAnnotation={answerAnnotation}
+        onOpenPaperNote={() => {
+          setRight(true);
+          setRightTab("paper-note");
+        }}
         empty={
           <div className="chat-empty">
             <Button

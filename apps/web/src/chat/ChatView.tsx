@@ -2,7 +2,7 @@ import { lazy, Suspense, useId, useMemo, useRef, useState, type ComponentProps, 
 import { BookOpen, CalendarClock, X } from "lucide-react";
 import { api, blockImageURL } from "@neoread/api";
 import type {
-  DocumentLocation, ImageAttachment, Message, ReaderAdapter, TOCItem,
+  DocumentLocation, ImageAttachment, Message, ReaderAdapter, TOCItem, ToolActivity,
   WorkbenchArtifact, WorkbenchAutomationRun, WorkbenchFolderPlan,
 } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
@@ -16,7 +16,9 @@ import { LiveSourceReferences, SourceReferences } from "../SourceReferences";
 import { ArtifactLink, DeliveryError } from "../workbench/WorkbenchArtifacts";
 import { WorkbenchFolderReview } from "../workbench/WorkbenchFolderReview";
 import { automationRunStatus, type useWorkbenchArtifacts, type useWorkbenchSessionRuns } from "../workbench/workbench-delivery";
+import { insertIntoPaperNote } from "../paper-note-insert";
 import { AssistantPanel } from "./AssistantPanel";
+import { formatAnswerForPaperNote } from "./answer-to-note";
 import { ChatFileList } from "./ChatFiles";
 import { LibraryResourceScope } from "./LibraryResourceLinks";
 import { LibraryResourceSession } from "./citations";
@@ -85,13 +87,14 @@ type ReaderNavigation = {
 };
 
 export function ChatView({
-  session, chat, busy, reader, empty, answerAnnotation, onRegenerate, regenerateDisabled,
+  session, chat, busy, reader, empty, answerAnnotation, onOpenPaperNote, onRegenerate, regenerateDisabled,
   artifacts, sessionRuns, onOpenArtifact, onOpenRun,
 }: Pick<PanelProps, "session" | "answerAnnotation" | "onRegenerate" | "regenerateDisabled"> & {
   empty?: ReactNode;
   chat: ChatSnapshot;
   busy: boolean;
   reader?: ReaderNavigation;
+  onOpenPaperNote?: () => void;
   artifacts: ReturnType<typeof useWorkbenchArtifacts>;
   sessionRuns: ReturnType<typeof useWorkbenchSessionRuns>;
   onOpenArtifact: (id: string) => void;
@@ -104,6 +107,8 @@ export function ChatView({
   const [reportApprovals, setReportApprovals] = useState<Partial<Record<string, ReportApproval>>>({});
   const folderApprovalLocks = useRef(new Set<string>());
   const [folderApprovals, setFolderApprovals] = useState<Partial<Record<string, FolderApproval>>>({});
+  const noteInsertLocks = useRef(new Set<string>());
+  const [savingNoteIds, setSavingNoteIds] = useState<Set<string>>(() => new Set());
   const latestDraftId = useMemo(() => {
     for (let index = chat.messages.length - 1; index >= 0; index--) {
       const message = chat.messages[index];
@@ -203,12 +208,93 @@ export function ChatView({
         openChatDocument(documentId, session.sessionId, location, text),
     };
   };
+  const appendAnswerToPaperNote = async (
+    message: Message,
+    tools: ToolActivity[],
+    targetId: string,
+    targetTitle?: string,
+  ) => {
+    if (noteInsertLocks.current.has(message.id)) return false;
+    const isCurrentReaderDoc = reader?.documentId === targetId;
+    const markdown = formatAnswerForPaperNote(message, {
+      targetDocumentId: targetId,
+      toc: isCurrentReaderDoc ? reader?.toc : undefined,
+      tools,
+    });
+    if (!markdown) return false;
+    noteInsertLocks.current.add(message.id);
+    setSavingNoteIds((prev) => new Set(prev).add(message.id));
+    try {
+      const where = await insertIntoPaperNote(targetId, markdown);
+      if (isCurrentReaderDoc) {
+        toast.success(
+          where === "caret" ? t("已写入笔记") : t("已写入笔记末尾"),
+          {
+            id: "neoread-answer-note",
+            action: onOpenPaperNote
+              ? { label: t("查看笔记"), onClick: onOpenPaperNote }
+              : undefined,
+          },
+        );
+      } else {
+        toast.success(
+          targetTitle
+            ? t("已写入《{{title}}》笔记", { title: targetTitle })
+            : t("已写入笔记末尾"),
+          {
+            id: "neoread-answer-note",
+            action: {
+              label: t("打开文档"),
+              onClick: () => {
+                void openChatDocument(targetId, session.sessionId).catch(
+                  (error: unknown) =>
+                    toast.error(
+                      error instanceof Error ? error.message : String(error),
+                    ),
+                );
+              },
+            },
+          },
+        );
+      }
+      return true;
+    } catch (error) {
+      toast.error(t("写入笔记失败"), {
+        description: error instanceof Error ? error.message : undefined,
+      });
+      return false;
+    } finally {
+      noteInsertLocks.current.delete(message.id);
+      setSavingNoteIds((prev) => {
+        const next = new Set(prev);
+        next.delete(message.id);
+        return next;
+      });
+    }
+  };
+  const answerPaperNote = (message: Message, tools: ToolActivity[]) => {
+    const targetId = message.documentId || reader?.documentId || "";
+    if (!targetId) return undefined;
+    const targetDoc = documents.find((doc) => doc.id === targetId);
+    const isCurrentReaderDoc = reader?.documentId === targetId;
+    if (!targetDoc && !isCurrentReaderDoc) return undefined;
+    return {
+      busy: savingNoteIds.has(message.id),
+      label:
+        !isCurrentReaderDoc && targetDoc?.title
+          ? t("写入《{{title}}》笔记", { title: targetDoc.title })
+          : t("写入笔记"),
+      onClick: () =>
+        appendAnswerToPaperNote(message, tools, targetId, targetDoc?.title),
+    };
+  };
   return (
     <LibraryResourceSession value={session.sessionId}>
       <AssistantPanel
         session={session}
         empty={empty}
         answerAnnotation={answerAnnotation}
+        answerPaperNote={answerPaperNote}
         onRegenerate={onRegenerate}
         regenerateDisabled={regenerateDisabled}
         renderAnswer={(message, content) => message.documentId ? (

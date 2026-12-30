@@ -119,3 +119,32 @@ it.each([
     if (input === "—") expect(counts.title).toContain("总输入 100");
   },
 );
+
+it("shows a temporary check after appending to paper note and stays unchanged on failure", async () => {
+  const onClick = vi.fn(async () => true);
+  await act(async () =>
+    root.render(
+      <AnswerActions
+        content="answer"
+        paperNote={{ label: "写入笔记", onClick }}
+      />,
+    ),
+  );
+  const noteButton = () =>
+    row().querySelector<HTMLButtonElement>(".chat-paper-note-button")!;
+  expect(noteButton().getAttribute("aria-label")).toBe("写入笔记");
+
+  await act(async () => noteButton().click());
+  expect(onClick).toHaveBeenCalledTimes(1);
+  expect(row().hasAttribute("data-note-saved")).toBe(true);
+  expect(noteButton().getAttribute("aria-label")).toBe("已写入笔记");
+
+  await act(async () => vi.advanceTimersByTime(COPIED_HOLD_MS));
+  expect(row().hasAttribute("data-note-saved")).toBe(false);
+  expect(noteButton().getAttribute("aria-label")).toBe("写入笔记");
+
+  onClick.mockResolvedValueOnce(false);
+  await act(async () => noteButton().click());
+  expect(row().hasAttribute("data-note-saved")).toBe(false);
+  expect(noteButton().getAttribute("aria-label")).toBe("写入笔记");
+});

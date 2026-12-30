@@ -1796,6 +1796,7 @@ body[data-resizing] .library-sidebar {
 .chat-message.assistant:hover .chat-message-actions,
 .chat-message.assistant:focus-within .chat-message-actions,
 .chat-message-actions[data-copied],
+.chat-message-actions[data-note-saved],
 .chat-message-actions[data-status] {
   --action-opacity: 1;
   pointer-events: auto;
@@ -1822,11 +1823,13 @@ body[data-resizing] .library-sidebar {
   line-height: 1.4;
 }
 .chat-copy-button,
-.chat-annotate-button {
+.chat-annotate-button,
+.chat-paper-note-button {
   transition: transform 120ms ease;
 }
 .chat-copy-button:active,
-.chat-annotate-button:active {
+.chat-annotate-button:active,
+.chat-paper-note-button:active {
   transform: scale(0.85);
 }
 .chat-copy-check {
@@ -1847,11 +1850,13 @@ body[data-resizing] .library-sidebar {
   .chat-message-actions,
   .chat-message-actions[data-usage] > button,
   .chat-copy-button,
-  .chat-annotate-button {
+  .chat-annotate-button,
+  .chat-paper-note-button {
     transition: none;
   }
   .chat-copy-button:active,
-  .chat-annotate-button:active {
+  .chat-annotate-button:active,
+  .chat-paper-note-button:active {
     transform: none;
   }
   .chat-copy-check {

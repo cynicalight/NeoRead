@@ -189,6 +189,7 @@ export function AssistantPanel({
   onRegenerate,
   regenerateDisabled = false,
   answerAnnotation,
+  answerPaperNote,
   renderAnswer = (_message, content) => content,
   renderPendingAnswer = (_answer, content) => content,
 }: {
@@ -203,6 +204,17 @@ export function AssistantPanel({
     question: Message,
     answer: { id: string; content: string },
   ) => { saved: boolean; busy?: boolean; onClick: () => void } | undefined;
+  /** Offers to append a saved answer to a document's paper note. */
+  answerPaperNote?: (
+    message: Message,
+    tools: ToolActivity[],
+  ) =>
+    | {
+        busy?: boolean;
+        label?: string;
+        onClick: () => Promise<boolean> | boolean;
+      }
+    | undefined;
   renderAnswer?: (message: Message, content: ReactNode) => ReactNode;
   /**
    * Wraps the current unsaved answer from its first render until it is saved,
@@ -487,6 +499,13 @@ export function AssistantPanel({
                             id: message.id,
                             content: fullContent,
                           })
+                        : undefined
+                    }
+                    paperNote={
+                      message?.role === "assistant" &&
+                      answer?.phase !== "generating" &&
+                      fullContent.trim()
+                        ? answerPaperNote?.(message, resourceTools)
                         : undefined
                     }
                   />
