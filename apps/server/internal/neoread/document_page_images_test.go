@@ -127,6 +127,9 @@ func TestPDFPageToolScopeAndEvidence(t *testing.T) {
 	if out := request(t, s, "GET", path, nil); out.Code != 409 {
 		t.Fatal("changed image passed citation validation", out.Code)
 	}
+	if refs, err := a.references("原图 S1，样本 S2"); err != nil || string(refs) != "[]" {
+		t.Fatalf("bare labels gained navigation metadata: %s %v", refs, err)
+	}
 	refs, err := a.references("图 [S1]")
 	if err != nil || !strings.Contains(string(refs), "pageImage") {
 		t.Fatal("missing visual citation", string(refs), err)
@@ -168,8 +171,8 @@ func TestPiPageImagesPersistAndReplay(t *testing.T) {
 		}
 		calls++
 		if calls == 1 {
-			if !bytes.Contains(raw, []byte("read_pdf_pages")) {
-				t.Error("vision tool missing")
+			if !bytes.Contains(raw, []byte("read_pdf_pages")) || !bytes.Contains(raw, []byte("Cite each returned sourceId in its own ASCII square brackets")) {
+				t.Error("missing page tool or citation format")
 			}
 			writeToolReply(w, "read_pdf_pages", `{"pages":[1,2]}`)
 			return
@@ -185,7 +188,11 @@ func TestPiPageImagesPersistAndReplay(t *testing.T) {
 			return
 		}
 		count := 0
+		hasCitationRule := false
 		for _, m := range payload.Messages {
+			if m.Role == "tool" && bytes.Contains(m.Content, []byte("square brackets")) {
+				hasCitationRule = true
+			}
 			if !bytes.Contains(m.Content, []byte("data:image/png;base64,")) {
 				continue
 			}
@@ -211,6 +218,9 @@ func TestPiPageImagesPersistAndReplay(t *testing.T) {
 					}
 				}
 			}
+		}
+		if !hasCitationRule {
+			t.Error("page tool result omitted citation format")
 		}
 		if count != 2 {
 			t.Errorf("received %d images", count)

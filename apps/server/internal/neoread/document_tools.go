@@ -26,8 +26,10 @@ var documentTextToolDefinitions = []documentToolDefinition{
 	{"read_passage", "Read original text by exactly one selector: blockId (with neighbors), sectionId, PDF fromPage/toPage, or full=true. Ranges are returned in full source order; cursor can resume an explicitly selected range. Cite returned sourceId only. A short paper can be read in one call; a range may span many paragraphs.", json.RawMessage(`{"type":"object","properties":{"blockId":{"type":"string"},"before":{"type":"integer","minimum":0,"maximum":3},"after":{"type":"integer","minimum":0,"maximum":3},"sectionId":{"type":"string"},"fromPage":{"type":"integer","minimum":1},"toPage":{"type":"integer","minimum":1},"full":{"type":"boolean"},"cursor":{"type":"string"}},"additionalProperties":false}`)},
 }
 
+const pageCitationRule = "Cite each returned sourceId in its own ASCII square brackets, never as a bare ID."
+
 var documentToolDefinitions = append(append([]documentToolDefinition(nil), documentTextToolDefinitions...), documentToolDefinition{
-	"read_pdf_pages", "View original PDF pages as images to inspect figures, tables, formulas, scans and layout. Request one or several 1-based page numbers in pages. Images have page labels and source IDs. If remainingPages is nonempty, request those next. Use text tools for ordinary prose; never guess unread visual details.", json.RawMessage(`{"type":"object","properties":{"pages":{"type":"array","items":{"type":"integer","minimum":1},"minItems":1}},"required":["pages"],"additionalProperties":false}`),
+	"read_pdf_pages", "View original PDF pages as images to inspect figures, tables, formulas, scans and layout. Request one or several 1-based page numbers in pages. " + pageCitationRule + " If remainingPages is nonempty, request those next. Use text tools for ordinary prose; never guess unread visual details.", json.RawMessage(`{"type":"object","properties":{"pages":{"type":"array","items":{"type":"integer","minimum":1},"minItems":1}},"required":["pages"],"additionalProperties":false}`),
 })
 
 // The optional vision tool does not invalidate existing text-tool capability probes.

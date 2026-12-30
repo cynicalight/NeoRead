@@ -28,7 +28,7 @@ func TestDiagramInstructions(t *testing.T) {
 }
 
 func TestChatPromptScopeAndTaskIsolation(t *testing.T) {
-	tools := chatTools{library: true, documents: true, proposals: true}
+	tools := chatTools{library: true, documents: true, pages: true, proposals: true}
 	chat := &chatInput{SessionID: "shared", Libraries: []string{"papers"}, Question: "PRIVATE-QUESTION", CurrentText: "PRIVATE-EXCERPT"}
 	in := AIInput{Chat: chat}
 	workbench := in.chatSystemPrompt(tools)
@@ -41,7 +41,7 @@ func TestChatPromptScopeAndTaskIsolation(t *testing.T) {
 	doc := Document{Category: "book", Library: "papers", Type: "pdf"}
 	chat.DocumentID, chat.Agent, chat.readingKind = "book-id", &documentAgent{}, doc.readingKind()
 	book := in.chatSystemPrompt(tools)
-	if !strings.Contains(book, "剧透") || !strings.Contains(book, "[S1]") || strings.Contains(book, paperInstructions) {
+	if !strings.Contains(book, "剧透") || !strings.Contains(book, "[S1][S2]") || !strings.Contains(book, "原图 [S1]") || strings.Contains(book, paperInstructions) {
 		t.Fatal("focused book lost spoiler or citation rules, or inherited paper review guidance")
 	}
 	venue := AIInput{SystemPrompt: venueLookupInstructions, Chat: &chatInput{}}

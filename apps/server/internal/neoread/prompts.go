@@ -120,7 +120,10 @@ func (chat *chatInput) writeReadingInstructions(b *strings.Builder, tools chatTo
 	if tools.documents {
 		b.WriteString(readingInstructions)
 		if chat.Agent != nil {
-			b.WriteString("当前文档：search_document 的原文 excerpt 可直接用实际 [blockId] 引用，不为引用额外读取。read_passage 只用返回的 sourceId，半角格式 [S1]，多处写 [S1][S2]，不自行编号。\n")
+			b.WriteString("当前文档：追问时，若上下文中同一版本的原文已足够，直接复用，不重复检索或读段。search_document 的原文 excerpt 可直接用实际 [blockId] 引用，不为引用额外读取。read_passage 只用返回的 sourceId，半角格式 [S1]，多处写 [S1][S2]，不自行编号。\n")
+			if tools.pages {
+				b.WriteString("引用当前文档页图时，将每页实际返回的 sourceId 分别放在半角方括号内，如原图 [S1]，禁止裸写编号。\n")
+			}
 		}
 		if tools.pages {
 			b.WriteString("read_pdf_pages 一次可查看多页 PDF 原图。问具体图表、曲线、公式版面或扫描内容时，先定位并查看对应页或复用版本有效的已读图像；图注和附近文字不能代替看图。按页标注来源，不把看图当作读完正文。核对轴、单位、刻度、图例、条件和误差，区分图中事实与解释，模糊处不猜数值。\n")

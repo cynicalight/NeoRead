@@ -210,5 +210,5 @@ func (a *documentAgent) readPDFPages(ctx context.Context, args json.RawMessage) 
 			a.turnRead[images[i].SourceID] = true
 		}
 	}
-	return map[string]any{"pageImages": images, "remainingPages": pages[count:], "truncated": count < len(pages), "message": "Images follow in page order. Cite sourceId. These are rendered pages, not extracted passages."}, nil
+	return map[string]any{"pageImages": images, "remainingPages": pages[count:], "truncated": count < len(pages), "message": "Images follow in page order. " + pageCitationRule + " These are rendered pages, not extracted passages."}, nil
 }
