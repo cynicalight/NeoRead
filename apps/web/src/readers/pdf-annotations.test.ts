@@ -592,3 +592,98 @@ it("shows a figure note as a corner badge, leaving the image untinted", () => {
   expect(host.querySelector(".figure-note-marker")).toBeNull();
   expect(host.querySelectorAll(".neoread-highlight")).toHaveLength(1);
 });
+
+const formulaBlock: PDFBlock = {
+  id: "p1-f",
+  page: 1,
+  label: "display_formula",
+  text: "x+y",
+  bounds: { x: 0.2, y: 0.3, width: 0.25, height: 0.1 },
+};
+
+it("merges a formula's glyph runs into one highlight box over the whole block", () => {
+  const mark = annotation("formula");
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [
+    { x: 0.2, y: 0.3, width: 0.05, height: 0.04 },
+    { x: 0.3, y: 0.3, width: 0.05, height: 0.04 },
+  ];
+  layer.setBlocks([formulaBlock]);
+  layer.setAnnotations([mark]);
+  const rects = host.querySelectorAll<HTMLElement>(".neoread-highlight");
+  expect(rects).toHaveLength(1);
+  expect(rects[0]!.dataset.kind).toBe("highlight");
+  expect(rects[0]!.style.left).toBe("20%");
+  expect(rects[0]!.style.top).toBe("30%");
+  expect(rects[0]!.style.width).toBe("25%");
+  expect(rects[0]!.style.height).toBe("10%");
+});
+
+it("draws a formula underline as one line at the block bottom", () => {
+  const mark = annotation("formula", "underline");
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [
+    { x: 0.2, y: 0.3, width: 0.05, height: 0.04 },
+    { x: 0.3, y: 0.3, width: 0.05, height: 0.04 },
+  ];
+  layer.setBlocks([formulaBlock]);
+  layer.setAnnotations([mark]);
+  const rects = host.querySelectorAll<HTMLElement>(".neoread-highlight");
+  expect(rects).toHaveLength(1);
+  expect(rects[0]!.dataset.kind).toBe("underline");
+  expect(rects[0]!.style.height).toBe("10%");
+});
+
+it("keeps prose touching a formula's edge as its own rect instead of swallowing it", () => {
+  const mark = annotation("mixed");
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [
+    // A prose run whose right edge overlaps the formula by ~3px: its center is
+    // outside and the overlap is far below half its area.
+    { x: 0.15, y: 0.3, width: 0.055, height: 0.04 },
+    { x: 0.2, y: 0.3, width: 0.05, height: 0.04 },
+    { x: 0.3, y: 0.3, width: 0.05, height: 0.04 },
+  ];
+  layer.setBlocks([formulaBlock]);
+  layer.setAnnotations([mark]);
+  const rects = host.querySelectorAll<HTMLElement>(".neoread-highlight");
+  expect(rects).toHaveLength(2);
+  expect(rects[0]!.style.left).toBe("15%");
+  expect(rects[1]!.style.left).toBe("20%");
+  expect(rects[1]!.style.width).toBe("25%");
+});
+
+it("hits the whole formula box, not just its glyph runs", () => {
+  const mark = annotation("formula");
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [
+    { x: 0.2, y: 0.3, width: 0.05, height: 0.04 },
+    { x: 0.3, y: 0.3, width: 0.05, height: 0.04 },
+  ];
+  layer.setBlocks([formulaBlock]);
+  layer.setAnnotations([mark]);
+  // Below the glyph runs but inside the merged block's lower half.
+  pointer("pointerdown", { clientX: 150, clientY: 340 });
+  expect(pointer("click", { clientX: 150, clientY: 340 }).defaultPrevented).toBe(
+    true,
+  );
+  expect(activate).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ ids: ["formula"] }),
+  );
+});
+
+it("places a note marker at the merged formula's end, not on a glyph", () => {
+  const noted = { ...annotation("formula"), note: "批注" };
+  if (noted.location.type !== "pdf") throw new Error("Expected PDF location");
+  noted.location.rects = [
+    { x: 0.2, y: 0.3, width: 0.05, height: 0.04 },
+    { x: 0.3, y: 0.3, width: 0.05, height: 0.04 },
+  ];
+  layer.setBlocks([formulaBlock]);
+  layer.setAnnotations([noted]);
+  const marker = host.querySelector<HTMLElement>(".neoread-note-marker");
+  expect(marker).not.toBeNull();
+  // Top-right corner of the merged block: (0.2 + 0.25) and 0.3.
+  expect(parseFloat(marker!.style.left)).toBeCloseTo(45);
+  expect(parseFloat(marker!.style.top)).toBeCloseTo(30);
+});

@@ -16,11 +16,75 @@ import {
 } from "./note-anchors";
 
 import { paintInk, PDFInk } from "./pdf-ink";
+
+type Rect = { x: number; y: number; width: number; height: number };
+
+/** Labels that mark a rendered math formula block. */
+const formulaLabels: Record<string, true> = {
+  display_formula: true,
+  inline_formula: true,
+};
+
+/**
+ * A text run belongs to a formula block when its center lies inside the
+ * block's bounds, or the overlap covers at least half of the run. PDF.js text
+ * spans and the layout model's bounds share 1-3px edges; requiring one of
+ * these keeps adjacent prose out of the formula's merged box.
+ */
+function rectInFormula(rect: Rect, bounds: Rect): boolean {
+  if (rect.width <= 0 || rect.height <= 0) return false;
+  const cx = rect.x + rect.width / 2;
+  const cy = rect.y + rect.height / 2;
+  if (
+    cx >= bounds.x &&
+    cx <= bounds.x + bounds.width &&
+    cy >= bounds.y &&
+    cy <= bounds.y + bounds.height
+  )
+    return true;
+  const ox = Math.max(
+    0,
+    Math.min(rect.x + rect.width, bounds.x + bounds.width) -
+      Math.max(rect.x, bounds.x),
+  );
+  const oy = Math.max(
+    0,
+    Math.min(rect.y + rect.height, bounds.y + bounds.height) -
+      Math.max(rect.y, bounds.y),
+  );
+  return (ox * oy) / (rect.width * rect.height) >= 0.5;
+}
+
+/**
+ * Merges the annotation rects that fall inside a formula block into one rect
+ * covering the whole block, so the highlight/underline paints one continuous
+ * box instead of one strip per formula glyph. Other rects pass through
+ * unchanged.
+ */
+function mergeFormulaRects(rects: Rect[], blocks: PDFBlock[]): Rect[] {
+  if (!blocks.length || !rects.length) return rects;
+  const result: Rect[] = [];
+  const emitted = new Set<PDFBlock>();
+  for (const rect of rects) {
+    const block = blocks.find((b) => rectInFormula(rect, b.bounds));
+    if (!block) {
+      result.push(rect);
+      continue;
+    }
+    if (emitted.has(block)) continue;
+    emitted.add(block);
+    result.push({ ...block.bounds });
+  }
+  return result;
+}
+
 // Observe the text layer without intercepting text selection or PDF links.
 export class PDFAnnotationLayer {
   readonly ink: PDFInk;
   private annotations: Annotation[] = [];
   private blocks: PDFBlock[] = [];
+  /** Formula blocks grouped by page, for merging formula runs at paint time. */
+  private formulaBlocks = new Map<number, PDFBlock[]>();
   /** Annotations on image blocks: a corner badge, without a tint over the image. */
   private figures = new Set<string>();
   /** Noted image blocks; matched when annotations or blocks change, not per page render. */
@@ -99,9 +163,8 @@ export class PDFAnnotationLayer {
     if (end?.page !== page) {
       const boxOf = (last: boolean) => {
         const current = this.annotations.find((item) => item.id === id);
-        const rects =
-          current?.location.type === "pdf" ? current.location.rects : undefined;
-        return last ? rects?.at(-1) : rects?.[0];
+        const rects = current ? this.displayRects(current) : [];
+        return last ? rects.at(-1) : rects[0];
       };
       const marker = () => {
         const rect = boxOf(true);
@@ -141,12 +204,27 @@ export class PDFAnnotationLayer {
   }
   setBlocks(blocks: PDFBlock[]) {
     this.blocks = blocks;
+    this.formulaBlocks.clear();
+    for (const block of blocks) {
+      if (!formulaLabels[block.label]) continue;
+      const { width, height } = block.bounds;
+      if (width <= 0 || height <= 0) continue;
+      const page = this.formulaBlocks.get(block.page) ?? [];
+      page.push(block);
+      this.formulaBlocks.set(block.page, page);
+    }
     this.matchFigures();
   }
   private matchFigures() {
     this.figureBlocks = figureNotes(this.annotations, this.blocks);
     this.figures = new Set([...this.figureBlocks.values()].flat());
     this.paint();
+  }
+  /** Rects to paint and hit-test an annotation, with formula runs merged. */
+  private displayRects(annotation: Annotation): Rect[] {
+    if (annotation.location.type !== "pdf") return [];
+    const blocks = this.formulaBlocks.get(annotation.location.page) ?? [];
+    return mergeFormulaRects(annotation.location.rects ?? [], blocks);
   }
   paint = () => {
     const figures = this.figureBlocks;
@@ -180,7 +258,7 @@ export class PDFAnnotationLayer {
       for (const annotation of byPage.get(Number(page.dataset.pageNumber)) ??
         []) {
         if (annotation.location.type !== "pdf") continue;
-        const rects = annotation.location.rects ?? [];
+        const rects = this.displayRects(annotation);
         if (!rects.length || this.figures.has(annotation.id)) continue;
         let group = remaining.get(annotation.id);
         remaining.delete(annotation.id);
@@ -270,7 +348,7 @@ export class PDFAnnotationLayer {
         this.figures.has(annotation.id)
       )
         continue;
-      const rect = annotation.location.rects?.at(-1);
+      const rect = this.displayRects(annotation).at(-1);
       if (!rect) continue;
       let marker = stale.get(annotation.id);
       stale.delete(annotation.id);
@@ -354,7 +432,7 @@ export class PDFAnnotationLayer {
         this.figures.has(annotation.id)
       )
         continue;
-      const rect = annotation.location.rects?.find(
+      const rect = this.displayRects(annotation).find(
         (r) =>
           x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height,
       );
@@ -368,11 +446,7 @@ export class PDFAnnotationLayer {
     // highlight's first line whichever line the pointer is on.
     const boxes = this.annotations
       .filter((annotation) => ids.includes(annotation.id))
-      .flatMap((annotation) =>
-        annotation.location.type === "pdf"
-          ? (annotation.location.rects ?? [])
-          : [],
-      );
+      .flatMap((annotation) => this.displayRects(annotation));
     return {
       ids,
       anchor: {
