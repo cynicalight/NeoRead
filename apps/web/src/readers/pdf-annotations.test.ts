@@ -763,6 +763,65 @@ it("does not let a farther line steal the first line's subscript", () => {
   expect(parseFloat(rects[1]!.style.top)).toBeCloseTo(35);
 });
 
+it("does not let a display formula swallow an adjacent prose line", () => {
+  // A prose line above a standalone display formula must stay its own box,
+  // even though the formula block is far taller than the prose.
+  const displayBlock: PDFBlock = {
+    id: "p1-display",
+    page: 1,
+    label: "display_formula",
+    text: "x",
+    bounds: { x: 0.2, y: 0.3, width: 0.2, height: 0.1 },
+  };
+  const mark = annotation("display-prose");
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [
+    { x: 0.2, y: 0.1, width: 0.2, height: 0.0166 },
+    { x: 0.2, y: 0.3, width: 0.05, height: 0.04 },
+  ];
+  layer.setBlocks([displayBlock]);
+  layer.setAnnotations([mark]);
+  const rects = host.querySelectorAll<HTMLElement>(".neoread-highlight");
+  expect(rects).toHaveLength(2);
+  expect(parseFloat(rects[0]!.style.top)).toBeCloseTo(10);
+  expect(parseFloat(rects[1]!.style.top)).toBeCloseTo(30);
+});
+
+it("does not let two small body lines absorb each other", () => {
+  // Two fragments of a tall title plus two short body lines: the body lines
+  // must stay two boxes, not collapse into one spanning the blank space.
+  const mark = annotation("small-body");
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [
+    { x: 0.1, y: 0.1, width: 0.5, height: 0.04 },
+    { x: 0.1, y: 0.1, width: 0.4, height: 0.04 },
+    { x: 0.1, y: 0.5, width: 0.4, height: 0.02 },
+    { x: 0.1, y: 0.53, width: 0.4, height: 0.02 },
+  ];
+  layer.setAnnotations([mark]);
+  const rects = host.querySelectorAll<HTMLElement>(".neoread-highlight");
+  expect(rects).toHaveLength(3);
+  expect(parseFloat(rects[0]!.style.top)).toBeCloseTo(10);
+  expect(parseFloat(rects[1]!.style.top)).toBeCloseTo(50);
+  expect(parseFloat(rects[2]!.style.top)).toBeCloseTo(53);
+});
+
+it("keeps a same-height small run in the other column apart", () => {
+  // A tall left-column run and a short right-column run at the same height:
+  // the gutter between columns must keep them apart.
+  const mark = annotation("small-column");
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [
+    { x: 0.1, y: 0.3, width: 0.3, height: 0.04 },
+    { x: 0.6, y: 0.3, width: 0.2, height: 0.02 },
+  ];
+  layer.setAnnotations([mark]);
+  const rects = host.querySelectorAll<HTMLElement>(".neoread-highlight");
+  expect(rects).toHaveLength(2);
+  expect(parseFloat(rects[0]!.style.left)).toBeCloseTo(10);
+  expect(parseFloat(rects[1]!.style.left)).toBeCloseTo(60);
+});
+
 it("hits the whole merged line box, not just its glyph runs", () => {
   const mark = annotation("sum");
   if (mark.location.type !== "pdf") throw new Error("Expected PDF location");

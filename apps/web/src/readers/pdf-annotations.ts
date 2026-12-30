@@ -161,9 +161,12 @@ function mergeIndexed(items: IndexedRect[]): IndexedRect[] {
   // neither is merged together.
   const lines = clusterByLine(main);
 
-  // Attach each small mark to the nearest line, capped to half a run height:
-  // a subscript sits just below its base and a sum/integral limit just above
-  // or below its operator. Marks with no nearby line become their own line.
+  // Attach each small mark to the nearest line, capped vertically to half a
+  // run height and horizontally to the word gap: a subscript sits just below
+  // its base and a sum/integral limit just above or below its operator, while
+  // a same-height small run in the other column stays apart. Marks with no
+  // nearby line are clustered on their own baseline afterwards.
+  const orphans: IndexedRect[] = [];
   for (const item of small) {
     const rect = item.rect;
     let target: IndexedRect[] | undefined;
@@ -180,6 +183,7 @@ function mergeIndexed(items: IndexedRect[]): IndexedRect[] {
       const hGap = Math.min(
         ...line.map((member) => horizontalGap(member.rect, rect)),
       );
+      if (hGap > wordGap + eps) continue;
       if (vGap < bestVDist || (vGap === bestVDist && hGap < bestHDist)) {
         bestVDist = vGap;
         bestHDist = hGap;
@@ -187,8 +191,9 @@ function mergeIndexed(items: IndexedRect[]): IndexedRect[] {
       }
     }
     if (target) target.push(item);
-    else lines.push([item]);
+    else orphans.push(item);
   }
+  lines.push(...clusterByLine(orphans));
 
   return lines
     .map((members) => ({
@@ -348,8 +353,10 @@ export class PDFAnnotationLayer {
 
     // Distinguish formula-block rects from free prose and inline rects before
     // merging, so expanding a formula to its block bounds never clips the
-    // prose on the same line. Formula blocks contribute their full bounds once;
-    // everything else merges by visual line.
+    // prose on the same line. Standalone display formulas are emitted as-is;
+    // only inline formulas and prose merge by visual line, so a tall display
+    // block never skews the run size and swallows adjacent prose lines.
+    const standalone: IndexedRect[] = [];
     const items: IndexedRect[] = [];
     const emitted = new Set<PDFBlock>();
     for (let index = 0; index < rects.length; index++) {
@@ -364,9 +371,12 @@ export class PDFAnnotationLayer {
       }
       if (emitted.has(block)) continue;
       emitted.add(block);
-      items.push({ rect: { ...block.bounds }, index });
+      const box = { rect: { ...block.bounds }, index };
+      (block.label === "display_formula" ? standalone : items).push(box);
     }
-    return mergeIndexed(items).map((item) => item.rect);
+    return [...standalone, ...mergeIndexed(items)]
+      .sort((a, b) => a.index - b.index)
+      .map((item) => item.rect);
   }
   paint = () => {
     const figures = this.figureBlocks;
