@@ -56,7 +56,28 @@ function rectInFormula(rect: Rect, bounds: Rect): boolean {
 }
 
 /** A rect together with its position in the original selection. */
-type IndexedRect = { rect: Rect; index: number };
+type IndexedRect = { rect: Rect; index: number; formula?: boolean };
+
+/** Take the vertical band occupying the most text width, not the tallest
+ * glyph or the most numerous fragments (PDF.js can split limits by glyph). */
+function textBand(members: IndexedRect[], fallback: Rect): Rect {
+  if (members.length === 1) return members[0]?.rect ?? fallback;
+  const widths = new Map<string, number>();
+  const hasText = members.some((member) => !member.formula);
+  let best = fallback;
+  let maxWidth = 0;
+  for (const { rect, formula } of members) {
+    if (formula && hasText) continue;
+    const key = `${rect.y.toFixed(4)}:${rect.height.toFixed(4)}`;
+    const width = (widths.get(key) ?? 0) + rect.width;
+    widths.set(key, width);
+    if (width > maxWidth) {
+      maxWidth = width;
+      best = rect;
+    }
+  }
+  return best;
+}
 
 /**
  * Horizontal gap (as a fraction of the page width) still joined into one
@@ -135,9 +156,8 @@ function clusterByLine(items: IndexedRect[]): IndexedRect[][] {
  * per line, in reading order. A formula's superscripts, subscripts and
  * sum/integral limits ride above or below the line's text instead of forming
  * their own line, so painting each glyph box left highlights and underlines
- * fragmented into uneven strips. The merged line spans the union of its
- * fragments — leftmost to rightmost edge, topmost to bottommost edge — which
- * paints one continuous highlight and one underline at the line's bottom.
+ * fragmented into uneven strips. All fragments contribute horizontal extent;
+ * the dominant text band sets the highlight height and underline baseline.
  */
 function mergeIndexed(items: IndexedRect[]): IndexedRect[] {
   const valid = items.filter(({ rect }) => rect.width > 0 && rect.height > 0);
@@ -195,12 +215,22 @@ function mergeIndexed(items: IndexedRect[]): IndexedRect[] {
   }
   lines.push(...clusterByLine(orphans));
 
-  return lines
-    .map((members) => ({
-      rect: envelope(members.map((member) => member.rect)),
+  const lineBand = (members: IndexedRect[]): IndexedRect => {
+    if (members.length === 1 && members[0]) return members[0];
+    const box = envelope(members.map((member) => member.rect));
+    const { y, height } = textBand(members, box);
+    return {
+      rect: { ...box, y, height },
       index: Math.min(...members.map((member) => member.index)),
-    }))
-    .sort((a, b) => a.index - b.index);
+    };
+  };
+  const bands = lines.map(lineBand);
+  // A subscript can fill the gap between its base and the next comma.
+  // Join those now-adjacent bands without enlarging them vertically.
+  return (bands.length > 1 && small.length
+    ? clusterByLine(bands).map(lineBand)
+    : bands
+  ).sort((a, b) => a.index - b.index);
 }
 
 // Observe the text layer without intercepting text selection or PDF links.
@@ -358,7 +388,7 @@ export class PDFAnnotationLayer {
     // block never skews the run size and swallows adjacent prose lines.
     const standalone: IndexedRect[] = [];
     const items: IndexedRect[] = [];
-    const emitted = new Set<PDFBlock>();
+    const formulaRuns = new Map<PDFBlock, [IndexedRect, ...IndexedRect[]]>();
     for (let index = 0; index < rects.length; index++) {
       const rect = rects[index];
       if (!rect || rect.width <= 0 || rect.height <= 0) continue;
@@ -369,9 +399,17 @@ export class PDFAnnotationLayer {
         items.push({ rect, index });
         continue;
       }
-      if (emitted.has(block)) continue;
-      emitted.add(block);
-      const box = { rect: { ...block.bounds }, index };
+      const runs = formulaRuns.get(block);
+      if (runs) runs.push({ rect, index });
+      else formulaRuns.set(block, [{ rect, index }]);
+    }
+    for (const [block, runs] of formulaRuns) {
+      const { y, height } = textBand(runs, block.bounds);
+      const box = {
+        rect: { ...block.bounds, y, height },
+        index: runs[0].index,
+        formula: true,
+      };
       (block.label === "display_formula" ? standalone : items).push(box);
     }
     return [...standalone, ...mergeIndexed(items)]
