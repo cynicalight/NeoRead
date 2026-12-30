@@ -81,6 +81,18 @@ it("writes a figure image with its caption from the app main frame", () => {
     items: { "image/png": expect.any(Blob), "text/plain": "图 1" },
   });
 });
+it("writes only the PNG when the reader copies an image", async () => {
+  const { contents, event } = sender();
+  await writeClipboardImage(
+    event,
+    new Uint8Array([137, 80, 78, 71]),
+    "",
+    contents,
+    "http://127.0.0.1:1234",
+  );
+  const [[item]] = vi.mocked(clipboard.write).mock.calls[0];
+  expect(item).toEqual({ items: { "image/png": expect.any(Blob) } });
+});
 it.each([
   ["external origin", "https://example.com", new Uint8Array([1]), ""],
   ["non-binary data", undefined, "png", ""],

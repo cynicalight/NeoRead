@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { EditorSelection } from "@codemirror/state";
 import { afterEach, expect, it } from "vitest";
-import { createNoteEditor, type NoteEditorInstance } from "./note-editor";
+import { createNoteEditor, type NoteEditorInstance, type NoteEditorOptions } from "./note-editor";
 import type { NoteAction } from "./note-actions";
 import { slashCommands } from "./note-toolbar-model";
 
@@ -13,13 +13,15 @@ afterEach(() => {
 });
 
 /** `|` marks the caret, `«` `»` a selection. */
-function mount(text: string, onChange?: (value: string) => void, slash?: (open: boolean) => void) {
+function mount(text: string, onChange?: (value: string) => void, slash?: (open: boolean) => void, onPasteImages?: NoteEditorOptions["onPasteImages"]) {
   const host = document.createElement("div");
   document.body.append(host);
   hosts.push(host);
   const doc = text.replace(/[|«»]/g, "");
   const editor = createNoteEditor(host, doc, onChange ?? (() => {}), {
     onSlash: (state) => slash?.(!!state),
+    onPasteImages,
+    newlineAfterImagePaste: true,
   });
   editors.push(editor);
   const caret = text.indexOf("|");
@@ -138,6 +140,48 @@ it("filters slash commands by label and pinyin initials", () => {
   expect(slashCommands("公式", context).map((c) => c.id)).toEqual(["math"]);
   expect(slashCommands("", context).some((c) => c.id === "image")).toBe(false);
   expect(slashCommands("", { canUpload: true, canCite: true })[0]?.id).toBe("cite");
+});
+
+function pasteImage(text: string) {
+  let finish!: () => void;
+  const editor = mount(text, undefined, undefined, (_, point) => {
+    finish = () => point.insert("![图](assets/a.png)");
+  });
+  editor.focus();
+  const event = new Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "clipboardData", {
+    value: { files: [new File(["png"], "a.png", { type: "image/png" })], getData: () => "" },
+  });
+  editor.view.contentDOM.dispatchEvent(event);
+  return { editor, finish };
+}
+
+it.each([
+  ["前|", "前", ""],
+  ["前|\n后", "前", "后"],
+  ["前|后", "前", "后"],
+  ["前«选中»后", "前", "后"],
+  ["```\nco|de\n```\n后", "```\ncode\n```\n\n", "后"],
+  ["$$\nx|^2\n$$", "$$\nx^2\n$$\n\n", ""],
+])("continues typing on the line after a pasted image in %j", (text, before, after) => {
+  const { editor, finish } = pasteImage(text);
+  finish();
+  const prefix = `${before}![图](assets/a.png)\n`;
+  expect(editor.view.hasFocus).toBe(true);
+  expect(editor.view.state.selection.main.head).toBe(prefix.length);
+  editor.view.dispatch(editor.view.state.replaceSelection("输入"));
+  expect(editor.markdown()).toBe(`${prefix}输入${after}`);
+});
+
+it("keeps the caret and focus where the user moved them during upload", () => {
+  const { editor, finish } = pasteImage("前|后");
+  editor.view.dispatch({ selection: { anchor: 0 } });
+  const other = mount("另一个|");
+  other.focus();
+  finish();
+  expect(other.view.hasFocus).toBe(true);
+  expect(editor.view.state.selection.main.head).toBe(0);
+  expect(editor.markdown()).toBe("前![图](assets/a.png)\n后");
 });
 
 it("inserts images after a code or formula block, never inside it", () => {

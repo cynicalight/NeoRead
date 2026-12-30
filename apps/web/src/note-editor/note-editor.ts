@@ -96,6 +96,7 @@ export interface NoteEditorOptions {
   onOpenImage?: (request: NoteImageRequest) => void;
   /** Receives pasted image files and where their Markdown belongs. */
   onPasteImages?: (files: File[], point: NoteInsertionPoint) => void;
+  newlineAfterImagePaste?: boolean;
   /** ⌘/Ctrl+click on a link; the editor itself never navigates. */
   onOpenLink?: (url: string) => void;
   /** Every view update, for toolbars that follow the selection. */
@@ -280,7 +281,7 @@ export function createNoteEditor(
         const files = pastedNoteImages(event.clipboardData);
         if (!files.length) return false;
         event.preventDefault();
-        options.onPasteImages(files, insertionPoint(view));
+        options.onPasteImages(files, insertionPoint(view, options.newlineAfterImagePaste));
         return true;
       },
       mousedown(event, view) {
@@ -331,8 +332,9 @@ export function createNoteEditor(
    * The selection as a place for content that arrives later (an upload).
    * It follows every edit; selected text is replaced only if unchanged.
    */
-  function insertionPoint(view: EditorView): NoteInsertionPoint {
-    const range = view.state.selection.main;
+  function insertionPoint(view: EditorView, paste = false): NoteInsertionPoint {
+    const { selection, doc: original } = view.state;
+    const range = selection.main;
     // An image never lands inside code or math.
     const { pos, block } = outsideCode(view.state, range.from);
     const point = {
@@ -351,11 +353,17 @@ export function createNoteEditor(
             ? at + point.length
             : at;
         const doc = view.state.doc;
-        const insert = block
-          ? `\n\n${markdown}${at < doc.length ? "\n" : ""}`
-          : markdown;
+        const image = block ? `\n\n${markdown}` : markdown;
+        const newline = paste
+          ? doc.sliceString(end, end + 1) !== "\n"
+          : block && at < doc.length;
+        // A late upload must not redirect typing after the user moved on.
+        const follow =
+          paste && view.hasFocus && doc === original && view.state.selection.eq(selection);
         view.dispatch({
-          changes: { from: at, to: end, insert },
+          changes: { from: at, to: end, insert: newline ? `${image}\n` : image },
+          selection: follow ? EditorSelection.cursor(at + image.length + 1) : undefined,
+          scrollIntoView: follow,
           userEvent: "input.paste",
         });
         return true;
