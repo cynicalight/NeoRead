@@ -438,6 +438,50 @@ it("removes marks with empty geometry or bookmark kind and restores later geomet
   expect(host.querySelector(".neoread-annotation")).toBeNull();
 });
 
+it("removes the last saved stroke without erasing an in-progress stroke", () => {
+  layer.setAnnotations([
+    {
+      ...annotation("saved", "ink"),
+      location: {
+        type: "pdf",
+        page: 1,
+        ink: { width: 2, points: [0.1, 0.2, 0.3, 0.4] },
+      },
+    },
+  ]);
+  const saved = host.querySelector('.pdf-ink [data-id="saved"]')!;
+  const preview = saved.cloneNode() as SVGPolylineElement;
+  preview.removeAttribute("data-id");
+  saved.after(preview);
+  layer.setAnnotations([]);
+  layer.paint();
+  expect(saved.isConnected).toBe(false);
+  expect(preview.isConnected).toBe(true);
+  preview.remove();
+  layer.paint();
+  expect(host.querySelector(".pdf-ink")).toBeNull();
+});
+
+it("clears the last note even when its page returns after deletion", () => {
+  const page = host.firstElementChild!;
+  const note = { ...annotation("last"), note: "Remember" };
+  layer.setAnnotations([note]);
+  expect(page.querySelector(".neoread-note-marker")).toBeTruthy();
+  page.remove();
+  layer.setAnnotations([]);
+  host.append(page);
+  layer.paint();
+  expect(
+    page.querySelector(".neoread-annotation, .neoread-note-marker"),
+  ).toBeNull();
+  layer.setAnnotations([note]);
+  expect(page.querySelector(".neoread-highlight")).toBeTruthy();
+  layer.setAnnotations([]);
+  expect(
+    page.querySelector(".neoread-annotation, .neoread-note-marker"),
+  ).toBeNull();
+});
+
 it("reconciles a reattached page against changes made while it was detached", () => {
   const page = host.firstElementChild!;
   const retained = page.querySelector('[data-annotation-id="note"]');
@@ -588,6 +632,9 @@ it("shows a figure note as a corner badge, leaving the image untinted", () => {
   expect(activate).toHaveBeenCalledWith(
     expect.objectContaining({ ids: ["figure"] }),
   );
+  layer.setAnnotations([]);
+  expect(host.querySelector(".figure-note-marker")).toBeNull();
+  layer.setAnnotations([figure]);
   layer.setBlocks([]);
   expect(host.querySelector(".figure-note-marker")).toBeNull();
   expect(host.querySelectorAll(".neoread-highlight")).toHaveLength(1);
