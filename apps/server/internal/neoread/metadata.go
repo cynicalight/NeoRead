@@ -52,7 +52,7 @@ type PaperMetadata struct {
 	LookedUpAt string `json:"lookedUpAt,omitempty"`
 }
 
-var itemTypes = map[string]bool{"journal": true, "conference": true, "preprint": true, "thesis": true, "book": true, "chapter": true, "report": true, "other": true}
+var itemTypes = map[string]bool{"journal": true, "conference": true, "preprint": true, "thesis": true, "book": true, "chapter": true, "report": true, "standard": true, "other": true}
 
 var (
 	doiPattern   = regexp.MustCompile(`^10\.\d{4,9}/\S+$`)

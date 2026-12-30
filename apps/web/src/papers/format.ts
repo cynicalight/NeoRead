@@ -28,6 +28,9 @@ export const itemTypeLabels: Record<PaperItemType, string> = {
   get report() {
     return t("报告");
   },
+  get standard() {
+    return t("标准");
+  },
   get other() {
     return t("其他");
   },

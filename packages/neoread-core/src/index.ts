@@ -107,6 +107,7 @@ export type PaperItemType =
   | "book"
   | "chapter"
   | "report"
+  | "standard"
   | "other";
 /** CSL-style name: given/family for split names, name for one literal name. */
 export interface Creator {

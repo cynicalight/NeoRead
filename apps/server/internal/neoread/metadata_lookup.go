@@ -139,7 +139,8 @@ func (s *Server) applyFound(id string, found PaperMetadata, title, source, looku
 					m.SuggestedTitle = t
 				}
 			}
-		} else if title != "" && (source == "lookup" || m.Sources["title"] == "") {
+		} else if title != "" && (source == "lookup" || m.Sources["title"] == "" ||
+			found.ItemType == "standard" && m.Sources["title"] != "manual") {
 			if t, e := cleanText(title, 300, false); e == nil && t != "" {
 				nextTitle, m.Sources["title"] = t, source
 			}
@@ -171,21 +172,24 @@ func (s *Server) applyFound(id string, found PaperMetadata, title, source, looku
 	return Document{}, errors.New("论文信息正在被修改，请重试")
 }
 
-// firstPagesText returns text from the first two parsed pages, where papers
-// print their DOI or arXiv stamp.
-func (s *Server) firstPagesText(id string) (string, layoutManifest) {
+// Keep cover headings separate from second-page references, just as PDF.js does.
+func (s *Server) firstPagesMetadata(id string) quickPaperMetadata {
 	m, err := s.readLayout(id)
 	if err != nil {
-		return "", m
+		return quickPaperMetadata{}
 	}
-	var b strings.Builder
+	result := quickPaperMetadata{Metadata: m.Metadata}
+	var pages [2]strings.Builder
 	for _, block := range m.Blocks {
-		if block.Page <= 2 && b.Len() < 12000 {
-			b.WriteString(block.Text)
-			b.WriteByte('\n')
+		if block.Page >= 1 && block.Page <= 2 && pages[block.Page-1].Len() < 12000 {
+			pages[block.Page-1].WriteString(block.Text)
+			pages[block.Page-1].WriteByte('\n')
 		}
 	}
-	return b.String(), m
+	if pages[0].Len()+pages[1].Len() > 0 {
+		result.Pages = []string{pages[0].String(), pages[1].String()}
+	}
+	return result
 }
 
 // fileTitle accepts a PDF's own title only when it looks like a real title.
@@ -196,16 +200,20 @@ func fileTitle(m layoutManifest) string {
 
 func usablePaperTitle(title string) string {
 	title = strings.Join(strings.Fields(title), " ")
-	lower := strings.ToLower(title)
-	if len([]rune(title)) < 8 || !strings.Contains(title, " ") {
+	if len([]rune(title)) < 8 || !strings.Contains(title, " ") || generatedPDFTitle(title) {
 		return ""
 	}
+	return title
+}
+
+func generatedPDFTitle(title string) bool {
+	lower := strings.ToLower(title)
 	for _, bad := range []string{"microsoft word", ".doc", ".tex", ".pdf", "untitled", "slide"} {
 		if strings.Contains(lower, bad) {
-			return ""
+			return true
 		}
 	}
-	return title
+	return false
 }
 
 var errNoIdentifier = errors.New("没有可用的论文标题、DOI 或 arXiv 编号")
@@ -253,12 +261,9 @@ func (s *Server) lookupDocument(ctx context.Context, id string, useCurrentTitle 
 	var quick quickPaperMetadata
 	pdfTitle := ""
 	ids := scholar.Identifiers{DOI: d.Metadata.DOI, ArXiv: d.Metadata.ArXiv}
-	if !useCurrentTitle {
-		text, layout := s.firstPagesText(id)
-		quick.Metadata = layout.Metadata
-		if text != "" {
-			quick.Pages = []string{text}
-		} else if d.Type == "pdf" {
+	if !useCurrentTitle || d.Type == "pdf" {
+		quick = s.firstPagesMetadata(id)
+		if len(quick.Pages) == 0 && d.Type == "pdf" {
 			extracted, extractErr := s.quickPaperMetadata(ctx, d)
 			if extractErr == nil {
 				quick = extracted
@@ -267,6 +272,16 @@ func (s *Server) lookupDocument(ctx context.Context, id string, useCurrentTitle 
 				s.diagnosticEvent(slog.LevelWarn, "paper.metadata.extract", "documentId", id, "outcome", "failed", "reason", "extract_failed")
 			}
 		}
+		if d.Type == "pdf" {
+			if found, title := localStandard(d.Title, quick); found.ItemType != "" {
+				return s.applyFound(id, found, title, "file", "", ctx)
+			}
+			if d.Metadata.ItemType == "standard" {
+				return d, errNoIdentifier
+			}
+		}
+	}
+	if !useCurrentTitle {
 		pdfTitle = fileTitle(layoutManifest{Metadata: quick.Metadata})
 		if ids.DOI == "" && ids.ArXiv == "" {
 			ids = scholar.Detect(strings.Join(quick.Pages, "\n"))

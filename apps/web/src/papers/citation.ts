@@ -63,6 +63,7 @@ const cslTypes = {
   book: "book",
   chapter: "chapter",
   report: "report",
+  standard: "standard",
   other: "document",
 } as const;
 
@@ -212,6 +213,7 @@ const bibTypes = {
   book: ["book", ""],
   chapter: ["incollection", "booktitle"],
   report: ["techreport", ""],
+  standard: ["misc", "howpublished"],
   other: ["misc", "howpublished"],
 } as const;
 
@@ -272,6 +274,7 @@ const risTypes = {
   book: "BOOK",
   chapter: "CHAP",
   report: "RPRT",
+  standard: "STAND",
   other: "GEN",
 } as const;
 
