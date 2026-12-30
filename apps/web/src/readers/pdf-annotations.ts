@@ -171,9 +171,11 @@ function mergeIndexed(items: IndexedRect[]): IndexedRect[] {
 
   // Split into the runs on the baseline and the marks that ride above/below.
   const main: IndexedRect[] = [];
-  const small: IndexedRect[] = [];
+  const marks: IndexedRect[] = [];
   for (const item of valid)
-    (item.rect.height >= run * 0.75 ? main : small).push(item);
+    (item.rect.height >= run * 0.75 && item.rect.height <= run * 1.35
+      ? main
+      : marks).push(item);
 
   // Cluster baseline runs into visual lines. Runs on one line overlap
   // vertically and sit side by side; neighbouring prose lines leave a full
@@ -187,11 +189,14 @@ function mergeIndexed(items: IndexedRect[]): IndexedRect[] {
   // a same-height small run in the other column stays apart. Marks with no
   // nearby line are clustered on their own baseline afterwards.
   const orphans: IndexedRect[] = [];
-  for (const item of small) {
+  // Attach operators first so their limits can find the same line.
+  marks.sort((a, b) => b.rect.height - a.rect.height);
+  for (const item of marks) {
     const rect = item.rect;
     let target: IndexedRect[] | undefined;
     let bestVDist = Infinity;
     let bestHDist = Infinity;
+    let bestCenter = Infinity;
     for (const line of lines) {
       const box = envelope(line.map((member) => member.rect));
       const vGap = Math.max(
@@ -204,7 +209,10 @@ function mergeIndexed(items: IndexedRect[]): IndexedRect[] {
         ...line.map((member) => horizontalGap(member.rect, rect)),
       );
       if (hGap > wordGap + eps) continue;
-      if (vGap < bestVDist || (vGap === bestVDist && hGap < bestHDist)) {
+      const center = Math.abs(box.y + box.height / 2 - rect.y - rect.height / 2);
+      if (vGap < bestVDist || (vGap === bestVDist &&
+          (center < bestCenter || (center === bestCenter && hGap < bestHDist)))) {
+        bestCenter = center;
         bestVDist = vGap;
         bestHDist = hGap;
         target = line;
@@ -227,10 +235,35 @@ function mergeIndexed(items: IndexedRect[]): IndexedRect[] {
   const bands = lines.map(lineBand);
   // A subscript can fill the gap between its base and the next comma.
   // Join those now-adjacent bands without enlarging them vertically.
-  return (bands.length > 1 && small.length
+  return (bands.length > 1 && marks.length
     ? clusterByLine(bands).map(lineBand)
     : bands
   ).sort((a, b) => a.index - b.index);
+}
+
+/** Within a display block, numerators and denominators can be separated
+ * horizontally from the equation's baseline. Split on vertical whitespace
+ * between normal-size runs, not the horizontal word gap used for prose. */
+function displayBands(runs: IndexedRect[], bounds: Rect): IndexedRect[] {
+  const height = textBand(runs, bounds).height;
+  const normal = runs.filter(({ rect }) =>
+    rect.height >= height * 0.75 && rect.height <= height * 1.35,
+  ).sort((a, b) => a.rect.y - b.rect.y);
+  const groups: IndexedRect[][] = [];
+  let lastTop = -Infinity;
+  for (const run of normal) {
+    const prev = groups.at(-1);
+    if (!prev || run.rect.y - lastTop > height * 0.85) groups.push([run]);
+    else prev.push(run);
+    lastTop = run.rect.y;
+  }
+  return groups.map((group) => {
+    const { y, height } = textBand(group, bounds);
+    return {
+      rect: { ...bounds, y, height },
+      index: Math.min(...group.map((item) => item.index)),
+    };
+  });
 }
 
 // Observe the text layer without intercepting text selection or PDF links.
@@ -404,13 +437,17 @@ export class PDFAnnotationLayer {
       else formulaRuns.set(block, [{ rect, index }]);
     }
     for (const [block, runs] of formulaRuns) {
+      if (block.label === "display_formula") {
+        standalone.push(...displayBands(runs, block.bounds));
+        continue;
+      }
       const { y, height } = textBand(runs, block.bounds);
       const box = {
         rect: { ...block.bounds, y, height },
         index: runs[0].index,
         formula: true,
       };
-      (block.label === "display_formula" ? standalone : items).push(box);
+      items.push(box);
     }
     return [...standalone, ...mergeIndexed(items)]
       .sort((a, b) => a.index - b.index)

@@ -724,6 +724,31 @@ it("uses the display formula's baseline across its full block width", () => {
   expect(rects[0]!.style.height).toBe("4%");
 });
 
+it.each(["highlight", "underline"] as const)("keeps both baselines of a multi-row display %s", (kind) => {
+  const mark = annotation("system", kind);
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [0.31, 0.35].map((y) => ({
+    x: 0.22, y, width: 0.18, height: 0.0166,
+  }));
+  layer.setBlocks([formulaBlock]);
+  layer.setAnnotations([mark]);
+  const rects = Array.from(host.querySelectorAll<HTMLElement>(".neoread-highlight"));
+  expect(rects.map((r) => r.style.top)).toEqual(["31%", "35%"]);
+  expect(rects.map((r) => r.style.height)).toEqual(["1.66%", "1.66%"]);
+});
+
+it.each(["highlight", "underline"] as const)("does not let a summation bridge adjacent %s lines", (kind) => {
+  const mark = annotation("sum-lines", kind);
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [...sumRects, { x: 0.1, y: 0.321, width: 0.6, height: 0.0166 }];
+  layer.setAnnotations([mark]);
+  const rects = Array.from(host.querySelectorAll<HTMLElement>(".neoread-highlight"));
+  expect(rects.map((r) => r.style.top)).toEqual(["30%", "32.1%"]);
+  expect(rects.map((r) => parseFloat(r.style.width))).toEqual([
+    expect.closeTo(22), expect.closeTo(60),
+  ]);
+});
+
 it("does not clip same-line prose when expanding an inline formula block", () => {
   // Prose on both sides of an inline formula, all on one line. Expanding the
   // formula to its block bounds must not clip the prose on either side.
