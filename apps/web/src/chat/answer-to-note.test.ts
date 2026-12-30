@@ -50,7 +50,7 @@ describe("formatAnswerForPaperNote", () => {
     );
   });
 
-  it("uses EPUB chapter labels from TOC and resolves cross-library R citations", () => {
+  it("uses EPUB chapter labels from TOC, keeps EPUB chapter/block hrefs, and resolves cross-library R citations", () => {
     const toc: TOCItem[] = [
       {
         id: "toc-3",
@@ -85,17 +85,31 @@ describe("formatAnswerForPaperNote", () => {
             annotationId: ANN_1,
             page: 4,
           },
+          {
+            id: "R3",
+            kind: "passage",
+            documentId: DOC_B,
+            title: "Distributed Systems",
+            label: "第五章",
+            href: "OEBPS/ch5(1).xhtml",
+            blockId: "ch5-b2",
+          },
         ],
       },
     ];
     const message: Pick<Message, "documentId" | "content" | "references"> = {
       documentId: DOC_A,
-      content: "本章讨论见 [S1]，外部参考 [R1] 与本人批注 [R2]。",
+      content: "本章讨论见 [S1]，外部参考 [R1]、[R3] 与本人批注 [R2]。",
       references: [
         {
           sourceId: "S1",
           text: "epub passage",
-          location: { type: "epub", href: "ch3.xhtml#p1", progression: 0.2 },
+          location: {
+            type: "epub",
+            href: "ch3.xhtml#p1",
+            blockId: "ch3-b7",
+            progression: 0.2,
+          },
           kind: "section",
         },
       ],
@@ -107,8 +121,9 @@ describe("formatAnswerForPaperNote", () => {
       tools,
     });
     expect(output).toBe(
-      `本章讨论见 [第三章 并发控制](neoread://open?id=${DOC_A})，` +
-        `外部参考 [Graph \\[2025\\] · 第 12 页](neoread://open?id=${DOC_B}&page=12) ` +
+      `本章讨论见 [第三章 并发控制](neoread://open?id=${DOC_A}&href=ch3.xhtml%23p1&block=ch3-b7)，` +
+        `外部参考 [Graph \\[2025\\] · 第 12 页](neoread://open?id=${DOC_B}&page=12)、` +
+        `[Distributed Systems · 第五章](neoread://open?id=${DOC_B}&href=OEBPS%2Fch5%281%29.xhtml&block=ch5-b2) ` +
         `与本人批注 [第 4 页](neoread://open?id=${DOC_A}&annotation=${ANN_1}&page=4)。`,
     );
   });

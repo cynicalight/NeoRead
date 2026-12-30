@@ -50,5 +50,6 @@
   "原文批注已删除": "The cited annotation was deleted",
   "跳转": "Open",
   "{{author}} 等": "{{author}} et al.",
-  "这条批注已不存在，已打开所在页": "This annotation no longer exists; opened its page"
+  "这条批注已不存在，已打开所在页": "This annotation no longer exists; opened its page",
+  "这条批注已不存在，已打开所在章节": "This annotation no longer exists; opened its chapter"
 }

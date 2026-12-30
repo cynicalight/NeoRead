@@ -48,12 +48,21 @@ function buildCitationMap(
     const label = referenceLabel(ref.location, docToc);
     let href: string | undefined;
     if (VALID_DOC_ID.test(docId)) {
-      href =
+      if (
         ref.location.type === "pdf" &&
         Number.isInteger(ref.location.page) &&
         ref.location.page > 0
-          ? neoreadLink({ id: docId, page: ref.location.page })
-          : neoreadLink({ id: docId });
+      ) {
+        href = neoreadLink({ id: docId, page: ref.location.page });
+      } else if (ref.location.type === "epub" && ref.location.href) {
+        href = neoreadLink({
+          id: docId,
+          href: ref.location.href,
+          block: ref.location.blockId || ref.blockId,
+        });
+      } else {
+        href = neoreadLink({ id: docId });
+      }
     }
     map.set(key, { label, href });
   }
@@ -95,7 +104,11 @@ function resolveLibraryResource(
         VALID_DOC_ID.test(resource.annotationId)
           ? { annotation: resource.annotationId }
           : {}),
-        ...(page ? { page } : {}),
+        ...(page
+          ? { page }
+          : resource.href
+            ? { href: resource.href, block: resource.blockId }
+            : {}),
       })
     : undefined;
   return { label, href };
