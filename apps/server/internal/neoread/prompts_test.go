@@ -67,6 +67,33 @@ func TestChatInstructionsRespectToolBoundaries(t *testing.T) {
 	}
 }
 
+func TestDocumentReadingPromptGuidance(t *testing.T) {
+	reader := AIInput{Chat: &chatInput{Agent: &documentAgent{}}}
+	textOnly := reader.chatSystemPrompt(chatTools{documents: true})
+	withPages := reader.chatSystemPrompt(chatTools{documents: true, pages: true})
+	for _, system := range []string{textOnly, withPages} {
+		for _, want := range []string{
+			"不要为了重复确认再次调用 search_document 或 read_passage",
+			"切勿在正文中写出不带方括号的内部编号",
+		} {
+			if !strings.Contains(system, want) {
+				t.Errorf("document system prompt missing %q", want)
+			}
+		}
+	}
+	if strings.Contains(textOnly, "read_pdf_pages") {
+		t.Error("text-only document prompt must not advertise read_pdf_pages")
+	}
+	for _, want := range []string{
+		"引用 read_pdf_pages 返回的页面图像时",
+		"提及图表位置时请写页码或图号并用 [S1] 标注来源",
+	} {
+		if !strings.Contains(withPages, want) {
+			t.Errorf("page-enabled document prompt missing %q", want)
+		}
+	}
+}
+
 // Inspect instructions at the provider boundary, for text and image requests.
 func TestAPISystemPrompt(t *testing.T) {
 	for _, vision := range []bool{false, true} {
