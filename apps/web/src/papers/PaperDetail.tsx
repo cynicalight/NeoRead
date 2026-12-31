@@ -1,4 +1,10 @@
-import { useEffect, useState } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type HTMLAttributes,
+  type KeyboardEvent,
+} from "react";
 import { toast } from "sonner";
 import {
   BookOpen,
@@ -50,7 +56,7 @@ import {
 } from "@neoread/ui/components/dropdown-menu";
 import { useReaderStore } from "../store";
 import { BookCoverImage } from "../book-cover";
-import { displayTitleTranslation } from "../library";
+import { displayTitleTranslation, tagKey } from "../library";
 import {
   lookupPaper,
   openLink,
@@ -59,6 +65,7 @@ import {
   removeFromCategory,
   removeTag,
   savePaperPreferences,
+  moveDocumentTag,
   setReadingStatus,
   setStarred,
 } from "./actions";
@@ -656,6 +663,18 @@ function AuthorChips({ doc }: { doc: Document }) {
   );
 }
 
+/** Makes a capsule draggable; `drop` marks the slot a drag would land in. */
+interface ChipReorder {
+  id: string;
+  dragging: boolean;
+  drop?: "before" | "after";
+  handlers: Pick<
+    HTMLAttributes<HTMLSpanElement>,
+    "onDragStart" | "onDragOver" | "onDragLeave" | "onDrop" | "onDragEnd"
+  >;
+  onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
+}
+
 /** A removable capsule. */
 function Chip({
   label,
@@ -664,6 +683,7 @@ function Chip({
   onClick,
   onDoubleClick,
   onRemove,
+  reorder,
 }: {
   label: string;
   title?: string;
@@ -671,15 +691,24 @@ function Chip({
   onClick?: () => void;
   onDoubleClick?: () => void;
   onRemove: () => void;
+  reorder?: ChipReorder;
 }) {
   return (
-    <span className="paper-chip">
+    <span
+      className="paper-chip"
+      data-chip={reorder?.id}
+      data-dragging={reorder?.dragging || undefined}
+      data-drop={reorder?.drop}
+      draggable={reorder ? true : undefined}
+      {...reorder?.handlers}
+    >
       <Button
         size="xs"
         variant="ghost"
         title={title || label}
         onClick={onClick}
         onDoubleClick={onDoubleClick}
+        onKeyDown={reorder?.onKeyDown}
       >
         {label}
       </Button>
@@ -773,11 +802,89 @@ export function TagChips({
   onSelect?: (tag: string) => void;
 }) {
   const setView = usePaperUI((s) => s.setView);
+  const row = useRef<HTMLDivElement>(null);
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [drop, setDrop] = useState<{
+    id: string;
+    side: "before" | "after";
+  } | null>(null);
+  const refocus = useRef<string | null>(null);
+  // Moving a node can drop focus, so give it back once the new order renders.
+  useEffect(() => {
+    const id = refocus.current;
+    refocus.current = null;
+    if (!id) return;
+    [...(row.current?.querySelectorAll<HTMLElement>("[data-chip]") ?? [])]
+      .find((chip) => chip.dataset.chip === id)
+      ?.querySelector("button")
+      ?.focus();
+  });
+  const endDrag = () => {
+    setDragging(null);
+    setDrop(null);
+  };
+  const reorder = (tag: string, index: number): ChipReorder | undefined => {
+    if (doc.tags.length < 2) return undefined;
+    const id = tagKey(tag);
+    return {
+      id,
+      dragging: dragging === id,
+      drop: drop?.id === id ? drop.side : undefined,
+      handlers: {
+        onDragStart: (event) => {
+          setDragging(id);
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData("application/x-neoread-tag", id);
+        },
+        onDragOver: (event) => {
+          if (!dragging || dragging === id) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "move";
+          const box = event.currentTarget.getBoundingClientRect();
+          const side =
+            event.clientX < box.left + box.width / 2 ? "before" : "after";
+          setDrop((current) =>
+            current?.id === id && current.side === side
+              ? current
+              : { id, side },
+          );
+        },
+        onDragLeave: (event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node))
+            setDrop((current) => (current?.id === id ? null : current));
+        },
+        onDrop: (event) => {
+          event.preventDefault();
+          const moved = doc.tags.find((item) => tagKey(item) === dragging);
+          if (moved && drop?.id === id)
+            void moveDocumentTag(doc, moved, tag, drop.side);
+          endDrag();
+        },
+        onDragEnd: endDrag,
+      },
+      onKeyDown: (event) => {
+        const by =
+          event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+        if (!event.altKey || !by) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const neighbour = doc.tags[index + by];
+        if (!neighbour) return;
+        refocus.current = id;
+        void moveDocumentTag(doc, tag, neighbour, by < 0 ? "before" : "after");
+      },
+    };
+  };
   return (
-    <div className="paper-chips paper-tag-chips" aria-label={t("标签")}>
-      {doc.tags.map((tag) => (
+    <div
+      ref={row}
+      className="paper-chips paper-tag-chips"
+      aria-label={t("标签")}
+    >
+      {doc.tags.map((tag, index) => (
         <Chip
           key={tag}
+          reorder={reorder(tag, index)}
           label={`#${tag}`}
           title={
             doc.library === "books"

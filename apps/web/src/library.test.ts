@@ -5,6 +5,7 @@ import {
   initialFilters,
   libraryTags,
   matchTagBoard,
+  moveTag,
   tagKey,
 } from "./library";
 import { relocateDocumentPins } from "./papers/model";
@@ -130,4 +131,26 @@ it("folds tag case like the server", () => {
   expect(tagKey("ΟΣ")).toBe(tagKey("οσ"));
   expect(tagKey("ΟΣ")).not.toBe(tagKey("ος"));
   expect(tagKey("İ")).toBe("i");
+});
+
+it("moves a tag next to another and leaves the list alone when nothing moves", () => {
+  const tags = ["Agent", "LLM", "RL", "Zero"];
+  expect(moveTag(tags, "Zero", "Agent", "before")).toEqual([
+    "Zero",
+    "Agent",
+    "LLM",
+    "RL",
+  ]);
+  expect(moveTag(tags, "agent", "rl", "after")).toEqual([
+    "LLM",
+    "RL",
+    "Agent",
+    "Zero",
+  ]);
+  expect(moveTag(tags, "LLM", "RL", "before")).toBe(tags);
+  expect(moveTag(tags, "RL", "LLM", "after")).toBe(tags);
+  expect(moveTag(tags, "LLM", "llm", "after")).toBe(tags);
+  expect(moveTag(tags, "missing", "LLM", "after")).toBe(tags);
+  expect(moveTag(tags, "LLM", "missing", "after")).toBe(tags);
+  expect(tags).toEqual(["Agent", "LLM", "RL", "Zero"]);
 });
