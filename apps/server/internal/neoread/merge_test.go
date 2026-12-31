@@ -2,8 +2,10 @@ package neoread
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -237,6 +239,91 @@ func TestMergePreservesMatchingVenueShort(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestMergeRejectsConcurrentMasterEdits(t *testing.T) {
+	for _, tc := range []struct {
+		name, change string
+		hasNote      bool
+	}{
+		{"favorite", `UPDATE documents SET favorite=1 WHERE id=?`, false},
+		{"folders", `UPDATE documents SET folders='["New"]' WHERE id=?`, false},
+		{"reading status", `UPDATE documents SET reading_status='done' WHERE id=?`, false},
+		{"edit note", `UPDATE document_notes SET body='new text' WHERE document_id=?`, true},
+		{"create note", `INSERT INTO document_notes VALUES(?, 'new text', 'now')`, false},
+		{"create empty note", `INSERT INTO document_notes VALUES(?, '', 'now')`, false},
+		{"delete note", `DELETE FROM document_notes WHERE document_id=?`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := testServer(t)
+			ids := uploadPapers(t, s, 2)
+			db := s.Store.DB
+			if _, err := db.Exec(`INSERT INTO document_notes VALUES(?, 'longer duplicate note', 'now')`, ids[1]); err != nil {
+				t.Fatal(err)
+			}
+			if tc.hasNote {
+				if _, err := db.Exec(`INSERT INTO document_notes VALUES(?, 'old', 'now')`, ids[0]); err != nil {
+					t.Fatal(err)
+				}
+			}
+			master, err := s.Store.Document(ids[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			other, err := s.Store.Document(ids[1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			other.Tags = []string{"duplicate"}
+			snapshot := func() (bool, string, string, sql.NullString) {
+				t.Helper()
+				var favorite bool
+				var folders, status string
+				var note sql.NullString
+				if err := db.QueryRow(`SELECT favorite, folders, reading_status, body FROM documents
+					LEFT JOIN document_notes ON document_id=id WHERE id=?`, master.ID).Scan(&favorite, &folders, &status, &note); err != nil {
+					t.Fatal(err)
+				}
+				return favorite, folders, status, note
+			}
+			_, folders, _, note := snapshot()
+			// Commit another writer's change between the snapshot and the merge transaction.
+			if _, err := db.Exec(tc.change, master.ID); err != nil {
+				t.Fatal(err)
+			}
+			wantFav, wantFolders, wantStatus, wantNote := snapshot()
+			w := httptest.NewRecorder()
+			s.mergeSnapshot(w, httptest.NewRequest("POST", "/", nil), master, []Document{other},
+				map[string]bool{master.ID: true, other.ID: true}, folders, note)
+			if w.Code != 409 {
+				t.Fatalf("got %d %s, want 409", w.Code, w.Body.String())
+			}
+			if fav, folders, status, note := snapshot(); fav != wantFav || folders != wantFolders || status != wantStatus || note != wantNote {
+				t.Fatalf("concurrent edit lost: %t %s %s %+v", fav, folders, status, note)
+			}
+			if d, err := s.Store.Document(master.ID); err != nil || len(d.Tags) != 0 {
+				t.Fatalf("partial merge: %+v, %v", d, err)
+			}
+			if d, err := s.Store.Document(other.ID); err != nil || d.DeletedAt != "" {
+				t.Fatalf("duplicate trashed: %+v, %v", d, err)
+			}
+		})
+	}
+}
+
+func TestMergeAcceptsStoredFolderJSON(t *testing.T) {
+	s := testServer(t)
+	ids := uploadPapers(t, s, 2)
+	if _, err := s.Store.DB.Exec(`UPDATE documents SET folders='[ "R&D" ]' WHERE id=?`, ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	w := request(t, s, "POST", "/api/documents/"+ids[0]+"/merge", strings.NewReader(`{"from":["`+ids[1]+`"]}`))
+	if w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	if d, err := s.Store.Document(ids[0]); err != nil || strings.Join(d.Folders, ",") != "R&D" {
+		t.Fatalf("folders: %v, %v", d.Folders, err)
 	}
 }
 
