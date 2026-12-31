@@ -209,7 +209,7 @@ func (s *Server) emptyTrash(w http.ResponseWriter, r *http.Request) {
 	}
 	removed := 0
 	for _, d := range docs {
-		if status, message := s.purgeDocumentWithChat(r.Context(), d.ID, r.URL.Query().Get("clearChat") == "true"); message != "" {
+		if status, message := s.purgeDocumentWithChat(r.Context(), d.ID, r.URL.Query().Get("clearChat") == "true", true); message != "" {
 			respond(w, status, map[string]any{"error": message, "removed": removed})
 			return
 		}
