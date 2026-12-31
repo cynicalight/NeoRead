@@ -95,12 +95,15 @@ it("opens all overlapping records at the clicked line and removes only deleted m
   layer.paint();
   expect(host.querySelectorAll(".neoread-highlight")).toHaveLength(2);
 });
+const css = readFileSync("apps/web/src/style.css", "utf8");
+const annotationStyles = css.slice(
+  css.indexOf(".neoread-annotation {"),
+  css.indexOf(".neoread-note-marker {"),
+);
 it("composites overlapping rectangles once per annotation, including on hover and repaint", () => {
   // Use the production rules: per-rectangle opacity would darken the overlap.
   const style = document.createElement("style");
-  style.textContent = readFileSync("apps/web/src/style.css", "utf8")
-    .match(/\.neoread-(?:annotation|highlight)[^{]*\{[^}]*\}/g)!
-    .join("\n");
+  style.textContent = annotationStyles;
   document.head.append(style);
   const mark = annotation("overlap");
   if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
@@ -139,29 +142,33 @@ it("composites overlapping rectangles once per annotation, including on hover an
   }
 });
 it("blends by each page's rendered paper in dark mode, not by the theme alone", () => {
-  // Production rules: the stage theme rule plus the per-page paper override.
-  const css = readFileSync("apps/web/src/style.css", "utf8");
   const style = document.createElement("style");
-  style.textContent = [
-    ...css.match(/\.neoread-annotation \{[^}]*\}/g)!,
-    ...css.match(
-      /\.neoread-stage\[data-theme="dark"\][^{]*neoread-annotation[^{]*\{[^}]*\}/g,
-    )!,
-  ].join("\n");
+  style.textContent = annotationStyles;
   document.head.append(style);
   const page = host.querySelector<HTMLElement>(".page")!;
   const group = () => page.querySelector<HTMLElement>(".neoread-annotation")!;
+  const underline = () =>
+    getComputedStyle(
+      page.querySelector('.neoread-annotation[data-annotation-id="underline"]')!,
+    );
   try {
     expect(getComputedStyle(group()).mixBlendMode).toBe("multiply");
     host.className = "neoread-stage";
     host.dataset.theme = "dark";
-    // Recolored dark paper: brighten.
+    // Brighten highlights, but keep thin strokes at their palette color.
     expect(getComputedStyle(group()).mixBlendMode).toBe("screen");
+    expect(underline().mixBlendMode).toBe("normal");
+    expect(underline().opacity).toBe("1");
+    pointer("pointermove");
+    expect(underline().opacity).toBe("1");
     // A scan keeps white paper in dark mode: darken, as in light mode.
     page.setAttribute("data-light-paper", "");
     expect(getComputedStyle(group()).mixBlendMode).toBe("multiply");
+    expect(underline().mixBlendMode).toBe("multiply");
+    page.removeAttribute("data-light-paper");
     host.dataset.theme = "light";
     expect(getComputedStyle(group()).mixBlendMode).toBe("multiply");
+    expect(underline().mixBlendMode).toBe("multiply");
   } finally {
     style.remove();
   }
