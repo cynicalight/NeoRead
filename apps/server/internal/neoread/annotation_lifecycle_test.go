@@ -2,6 +2,8 @@ package neoread
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -177,6 +179,50 @@ func TestScopedRecoveryAndTranslationCommitAtomically(t *testing.T) {
 	}
 	assertVisibleOldTranslation(t, s)
 }
+func TestManualMigrationRequiresAllPDFRanges(t *testing.T) {
+	s, _, m := completedTranslationFixture(t)
+	m.ParsedPages = []int{1}
+	if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), []byte(jsonText(m)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	first := translationMarkRange{BlockID: m.Blocks[0].ID, SourceHash: translationHash(m.Blocks[0].Text), Quote: "旧译文"}
+	second := translationMarkRange{BlockID: m.Blocks[1].ID, SourceHash: translationHash(m.Blocks[1].Text), Quote: "旧译文"}
+	missing := translationMarkRange{BlockID: "p1-b99", SourceHash: "missing", Quote: "失配段"}
+	originals := map[string]string{}
+	for id, parts := range map[string][]translationMarkRange{
+		"missing-first": {missing, second},
+		"missing-last":  {first, missing},
+		"missing-all":   {missing, {BlockID: "p1-b98", SourceHash: "gone"}},
+		"complete":      {first, second},
+	} {
+		mark := translationMark{translationMarkRange: parts[0], Ranges: parts}
+		a := Annotation{ID: id, DocumentID: "doc", Kind: "note", Note: "keep",
+			Location: json.RawMessage(jsonText(map[string]any{"type": "pdf", "page": 1, "translation": mark}))}
+		originals[id] = jsonText(a)
+		if _, err := s.Store.DB.Exec("INSERT INTO annotations VALUES(?,?,?)", id, a.DocumentID, originals[id]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	response := request(t, s, "POST", "/api/annotations/migrate-legacy", nil)
+	var result annotationMigrationResult
+	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &result) != nil || result != (annotationMigrationResult{Migrated: 1, Skipped: 3}) {
+		t.Errorf("migration: %d %s", response.Code, response.Body.String())
+	}
+	for _, id := range []string{"missing-first", "missing-last", "missing-all"} {
+		if storedAnnotationBody(t, s, id) != originals[id] {
+			t.Errorf("%s: migration overwrote the original annotation", id)
+		}
+	}
+	var migrated Annotation
+	if err := json.Unmarshal([]byte(storedAnnotationBody(t, s, "complete")), &migrated); err != nil {
+		t.Fatal(err)
+	}
+	ranges := recoveredMark(t, migrated).Ranges
+	if len(ranges) != 2 || ranges[0].SourceText != m.Blocks[0].Text || ranges[1].SourceText != m.Blocks[1].Text {
+		t.Fatalf("expected both ranges in order, got %+v", ranges)
+	}
+}
+
 func TestManualMigrationPreservesUnmatchedLegacyAnnotations(t *testing.T) {
 	s, _, _ := completedTranslationFixture(t)
 	body := `{"id":"missing","documentId":"doc","kind":"note","note":"preserve","location":{"type":"pdf","page":50,"translation":{"blockId":"missing","sourceHash":"missing","sentenceIndexes":[0],"start":0,"end":2}}}`
