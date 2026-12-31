@@ -33,7 +33,8 @@ import (
 
 type Server struct {
 	startupSettings        json.RawMessage
-	processingReady        <-chan struct{}
+	processingInitialized  <-chan struct{}
+	processingInitErr      error // Published by closing processingInitialized.
 	chatReservations       map[string]bool
 	chatMu                 sync.Mutex
 	workGrants             workGrants
@@ -466,12 +467,10 @@ func (s *Server) Handler() http.Handler {
 		}
 		// Recovery may update queued jobs. Keep mutations from racing recovery;
 		// local reads and independent environment delivery remain available.
-		if s.processingReady != nil && r.Method != http.MethodGet && r.Method != http.MethodHead && strings.HasPrefix(r.URL.Path, "/api/") &&
+		if s.processingInitialized != nil && r.Method != http.MethodGet && r.Method != http.MethodHead && strings.HasPrefix(r.URL.Path, "/api/") &&
 			r.URL.Path != "/api/settings" && r.URL.Path != "/api/health" &&
 			r.URL.Path != "/api/diagnostics/events" && !strings.HasPrefix(r.URL.Path, "/api/desktop-runtime/") {
-			select {
-			case <-s.processingReady:
-			case <-r.Context().Done():
+			if !s.awaitProcessing(w, r) {
 				return
 			}
 		}

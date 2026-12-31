@@ -397,20 +397,40 @@ func readValidatedLayout(path string) (layoutManifest, error) {
 	return m, nil
 }
 
+func (s *Server) awaitProcessing(w http.ResponseWriter, r *http.Request) bool {
+	select {
+	case <-s.processingInitialized:
+		if s.processingInitErr != nil {
+			fail(w, http.StatusServiceUnavailable, "后台处理启动失败")
+			return false
+		}
+		return true
+	case <-r.Context().Done():
+		return false
+	}
+}
+
 // StartProcessingAsync exposes settings and assets before background recovery.
 // The returned stop waits for initialization and all workers before DB closure.
 func (s *Server) StartProcessingAsync(parent context.Context) func() {
 	ctx, cancel := context.WithCancel(parent)
-	ready, done := make(chan struct{}), make(chan struct{})
-	s.processingReady = ready
+	initialized, done := make(chan struct{}), make(chan struct{})
+	s.processingInitialized = initialized
 	go func() {
 		defer close(done)
 		started := time.Now()
-		stop := s.StartProcessing(ctx)
-		close(ready)
-		s.diagnosticEvent(slog.LevelInfo, "startup.processing_ready", "durationMs", time.Since(started).Milliseconds())
+		stop, err := s.startProcessing(ctx)
+		s.processingInitErr = err
+		close(initialized)
+		defer stop()
+		if err != nil {
+			s.diagnosticEvent(slog.LevelError, "startup.processing_failed", "errorCode", "prepare_epub_processing", "durationMs", time.Since(started).Milliseconds())
+			return
+		}
+		if ctx.Err() == nil {
+			s.diagnosticEvent(slog.LevelInfo, "startup.processing_ready", "durationMs", time.Since(started).Milliseconds())
+		}
 		<-ctx.Done()
-		stop()
 	}()
 	return func() { cancel(); <-done }
 }
@@ -418,6 +438,11 @@ func (s *Server) StartProcessingAsync(parent context.Context) func() {
 // A layout queue keeps imports responsive; the post-layout queue translates.
 // Stop waits for children before the library database is closed.
 func (s *Server) StartProcessing(parent context.Context) func() {
+	stop, _ := s.startProcessing(parent)
+	return stop
+}
+
+func (s *Server) startProcessing(parent context.Context) (func(), error) {
 	ctx, cancel := context.WithCancel(parent)
 	if err := s.Store.recoverUsage(); err != nil {
 		log.Printf("cannot recover processing usage: %v", err)
@@ -433,7 +458,7 @@ func (s *Server) StartProcessing(parent context.Context) func() {
 	}
 	if err := s.Store.prepareManualEPUBProcessing(); err != nil {
 		log.Printf("cannot prepare EPUB processing: %v", err)
-		return cancel
+		return cancel, err
 	}
 	var workers sync.WaitGroup
 	workers.Add(1)
@@ -462,7 +487,7 @@ func (s *Server) StartProcessing(parent context.Context) func() {
  WHERE c.document_id IS NULL AND d.deleted_at=''`); e != nil {
 		log.Printf("cannot queue document indexing: %v", e)
 	}
-	rows, e := s.Store.DB.Query("SELECT body FROM document_processing WHERE status='running' OR json_extract(body,'$.translating.status')='running'")
+	rows, e := s.Store.DB.Query("SELECT body FROM document_processing WHERE status='running' OR (json_valid(body) AND json_extract(body,'$.translating.status')='running')")
 	if e == nil {
 		var pending []Processing
 		for rows.Next() {
@@ -558,7 +583,7 @@ func (s *Server) StartProcessing(parent context.Context) func() {
 	go func() { defer workers.Done(); s.metadataWorker(ctx) }()
 	workers.Add(1)
 	go func() { defer workers.Done(); s.paperRefreshWorker(ctx) }()
-	return func() { cancel(); workers.Wait() }
+	return func() { cancel(); workers.Wait() }, nil
 }
 
 func (s *Server) runProcessingTask(ctx context.Context, phase string, p Processing) {
