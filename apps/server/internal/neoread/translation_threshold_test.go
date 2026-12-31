@@ -171,8 +171,8 @@ func TestZoteroLargePaperConfirmation(t *testing.T) {
 }
 
 func TestSharedImportFileSizeLimit(t *testing.T) {
-	if maxImportBytes != 512<<20 {
-		t.Fatal("both libraries must use a 512 MB limit")
+	if maxImportBytes != 2<<30 {
+		t.Fatal("both libraries must use a 2 GB limit")
 	}
 	for _, library := range []string{"papers", "books"} {
 		for _, extra := range []int64{0, 1} {
@@ -195,7 +195,7 @@ func TestSharedImportFileSizeLimit(t *testing.T) {
 					t.Fatalf("exact limit rejected: %d %v", status, err)
 				}
 				if extra > 0 {
-					if status != 400 || err == nil || !strings.Contains(err.Error(), "512 MB") {
+					if status != 400 || err == nil || !strings.Contains(err.Error(), "2 GB") {
 						t.Fatalf("oversized file not rejected: %d %v", status, err)
 					}
 					if docs, _ := s.Store.Documents(); len(docs) != 0 {

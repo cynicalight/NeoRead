@@ -167,7 +167,7 @@ it("aborts a stalled CNKI request and removes its rule", async () => {
 it("rejects oversized downloads before buffering the response", async () => {
   fetchMock.mockResolvedValue(
     new Response("%PDF-", {
-      headers: { "content-length": String(513 * 1024 * 1024) },
+      headers: { "content-length": String(2 * 1024 ** 3 + 1) },
     }),
   );
   await expect(downloadPDF(candidate)).rejects.toMatchObject({

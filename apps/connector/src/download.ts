@@ -1,4 +1,5 @@
 /// <reference types="chrome" />
+import { maxImportBytes } from "../../../packages/neoread-core/src/import-limit";
 import { parse, type DefaultTreeAdapterTypes } from "parse5";
 import type { Candidate } from "./detect";
 import {
@@ -172,8 +173,8 @@ async function boundedBlob(
   tooLarge = () =>
     new ConnectorError(
       "download-too-large",
-      limit === 512 * 1024 * 1024
-        ? "PDF 超过 NeoRead 的 512 MB 上传限制"
+      limit === maxImportBytes
+        ? "PDF 超过 NeoRead 的 2 GB 上传限制"
         : "知网页面超过 10 MB，无法读取",
     ),
 ): Promise<Blob> {
@@ -365,7 +366,7 @@ export async function downloadPDF(
       /^text\/html(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "");
     const blob = publisherHTML
       ? await boundedBlob(response, maxPublisherHTML, scienceDirectBrowserRequired)
-      : await boundedBlob(response, 512 * 1024 * 1024);
+      : await boundedBlob(response, maxImportBytes);
     const signature = await blob.slice(0, 5).text();
     if (signature !== "%PDF-") {
       if (canOpenPublisherPage) {
