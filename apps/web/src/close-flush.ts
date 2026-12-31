@@ -7,6 +7,15 @@ import {
 } from "./paper-note-state";
 import { useReaderStore } from "./store";
 
+async function flushNotesBeforeClose() {
+  try {
+    await flushPaperNotes();
+  } catch (error) {
+    // Discarded writes are reported separately. Unresolved drafts must block close.
+    if (hasPendingPaperNotes()) throw error;
+  }
+}
+
 /** Save reading state when the window closes. Installed outside React so a crashed UI still answers the desktop close request. */
 export function installCloseFlush() {
   const flush = () => {
@@ -29,17 +38,13 @@ export function installCloseFlush() {
   const removeClose = window.neoreadDesktop?.onBeforeClose(async () => {
     const results = await Promise.allSettled([
       flushProgress(),
-      flushPaperNotes(),
+      flushNotesBeforeClose(),
       saveReaderSettings(useReaderStore.getState().theme),
     ]);
-    // Note write failures are already reported and discarded. Other reading
-    // state failures retain the existing close protection.
-    const failed = [results[0], results[2]].find(
-      (result) => result.status === "rejected",
-    );
+    const failed = results.find((result) => result.status === "rejected");
     if (failed?.status === "rejected") throw failed.reason;
     // Editing can continue while progress/settings requests are in flight.
-    await flushPaperNotes().catch(() => {});
+    await flushNotesBeforeClose();
     if (takePaperNoteSaveWarning()) return { noteSaveDiscarded: true };
   });
   return () => {
