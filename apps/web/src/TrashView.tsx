@@ -1,7 +1,7 @@
 import { t, locale } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import { BookOpen, FileText, RotateCcw, Trash2 } from "lucide-react";
-import type { Document } from "@neoread/core";
+import type { Document, LibraryMode } from "@neoread/core";
 import { api } from "@neoread/api";
 import { toast } from "sonner";
 import { Button } from "@neoread/ui/components/button";
@@ -15,10 +15,14 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@neoread/ui/components/alert-dialog";
-import { refreshTrash, useReaderStore, libraryMode } from "./store";
+import { refreshTrash, useReaderStore } from "./store";
 import { discardPaperNotes } from "./paper-note-state";
 import { restoreLibraryDocuments } from "./library-actions";
 import { notifyChatSessionsChanged } from "./chat/session-registry";
+
+function showTrashError(error: unknown) {
+  toast.error(error instanceof Error ? error.message : String(error));
+}
 
 const deletedLabel = (value?: string) => {
   if (!value) return "";
@@ -44,53 +48,86 @@ export function TrashView({
   useEffect(() => {
     target.current?.focus();
   }, [focusedId]);
-  const mode = useReaderStore((s) => libraryMode(s.libraryPreferences));
-  const [purging, setPurging] = useState<Document[] | null>(null);
+  const status = useReaderStore((s) => s.trashStatus);
+  const [confirmation, setConfirmation] = useState<{
+    list: Document[];
+    targets: Document[];
+    library: LibraryMode;
+  } | null>(null);
   const [clearChat, setClearChat] = useState(false);
   const [busy, setBusy] = useState(false);
-  const purge = async () => {
-    if (!purging) return;
+  const disabled = busy || typeof status === "string";
+  const confirm = (targets: Document[]) => {
+    if (busy || typeof status === "string") return;
+    setClearChat(false);
+    setConfirmation({ list: documents, targets, library: status.library });
+  };
+  const restore = async (id: string) => {
     setBusy(true);
     try {
-      if (purging.length === documents.length && purging.length > 1) {
-        await api.emptyTrash(mode, clearChat);
-        discardPaperNotes(purging.map((d) => d.id));
-      } else {
-        for (const d of purging) {
-          await api.removeDocument(d.id, clearChat);
-          discardPaperNotes([d.id]);
-        }
-      }
-      notifyChatSessionsChanged(clearChat ? purging.map((d) => d.id) : undefined);
-      toast.success(t("已彻底删除 {{count}} 份", { count: purging.length }));
-      setPurging(null);
+      await restoreLibraryDocuments([id]);
     } catch (e) {
-      toast.error((e as Error).message);
+      showTrashError(e);
     } finally {
       setBusy(false);
-      await refreshTrash().catch(() => {});
+    }
+  };
+  const purge = async () => {
+    const state = useReaderStore.getState();
+    if (
+      !confirmation ||
+      disabled ||
+      state.trashStatus !== status ||
+      confirmation.list !== state.trash
+    )
+      return;
+    const { targets, library } = confirmation;
+    setBusy(true);
+    try {
+      if (targets.length > 1) await api.emptyTrash(library, clearChat);
+      else if (targets[0])
+        await api.purgeTrashedDocument(targets[0].id, clearChat);
+      const ids = targets.map((d) => d.id);
+      discardPaperNotes(ids);
+      notifyChatSessionsChanged(clearChat ? ids : undefined);
+      toast.success(t("已彻底删除 {{count}} 份", { count: targets.length }));
+    } catch (e) {
+      showTrashError(e);
+    } finally {
+      setConfirmation(null);
+      await refreshTrash().catch(showTrashError);
+      setBusy(false);
     }
   };
   return (
     <section aria-label={t("回收站")} className="trash-view">
       <div className="trash-toolbar">
         <span className="text-sm text-muted-foreground">
-          {t("{{count}} 份", { count: documents.length })}
+          {status === "loading" ? (
+            t("加载中…")
+          ) : status === "error" ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void refreshTrash().catch(showTrashError)}
+            >
+              {t("重试")}
+            </Button>
+          ) : (
+            t("{{count}} 份", { count: documents.length })
+          )}
         </span>
         <Button
           size="sm"
           variant="destructive-ghost"
-          disabled={!documents.length}
-          onClick={() => {
-            setClearChat(false);
-            setPurging(documents);
-          }}
+          disabled={disabled || !documents.length}
+          onClick={() => confirm(documents)}
         >
           <Trash2 />
           {t("清空回收站")}
         </Button>
       </div>
-      {!documents.length && (
+      {typeof status !== "string" && !documents.length && (
         <p className="py-16 text-center text-sm text-muted-foreground">
           {t("回收站是空的")}
         </p>
@@ -122,7 +159,8 @@ export function TrashView({
             <Button
               size="sm"
               variant="ghost"
-              onClick={() => void restoreLibraryDocuments([d.id])}
+              disabled={disabled}
+              onClick={() => void restore(d.id)}
             >
               <RotateCcw />
               {t("恢复")}
@@ -130,10 +168,8 @@ export function TrashView({
             <Button
               size="sm"
               variant="destructive-ghost"
-              onClick={() => {
-                setClearChat(false);
-                setPurging([d]);
-              }}
+              disabled={disabled}
+              onClick={() => confirm([d])}
             >
               {t("彻底删除")}
             </Button>
@@ -141,15 +177,17 @@ export function TrashView({
         ))}
       </ul>
       <AlertDialog
-        open={!!purging}
+        open={typeof status !== "string" && confirmation?.list === documents}
         onOpenChange={(open) => {
-          if (!open && !busy) setPurging(null);
+          if (!open && !busy) setConfirmation(null);
         }}
       >
         <AlertDialogContent showCloseButton={!busy}>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {t("彻底删除 {{count}} 份？", { count: purging?.length ?? 0 })}
+              {t("彻底删除 {{count}} 份？", {
+                count: confirmation?.targets.length ?? 0,
+              })}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {t(
@@ -168,7 +206,7 @@ export function TrashView({
           <AlertDialogFooter variant="action">
             <AlertDialogAction
               variant="destructive"
-              disabled={busy}
+              disabled={disabled}
               onClick={() => void purge()}
             >
               {busy ? t("删除中…") : t("彻底删除")}

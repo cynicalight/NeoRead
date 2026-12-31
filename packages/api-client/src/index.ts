@@ -804,6 +804,11 @@ export const api = {
       `/api/documents/${encodeURIComponent(id)}${clearChat ? "?clearChat=true" : ""}`,
       { method: "DELETE" },
     ),
+  purgeTrashedDocument: (id: string, clearChat?: boolean) =>
+    request<undefined>(
+      `/api/trash/${encodeURIComponent(id)}${clearChat ? "?clearChat=true" : ""}`,
+      { method: "DELETE" },
+    ),
   trashDocument: (id: string) =>
     request<Document>(`/api/documents/${encodeURIComponent(id)}/trash`, {
       method: "POST",

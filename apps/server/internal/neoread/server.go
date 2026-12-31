@@ -233,6 +233,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/documents/{id}/restore", s.restoreDocument)
 	mux.HandleFunc("GET /api/trash", s.trashList)
 	mux.HandleFunc("DELETE /api/trash", s.emptyTrash)
+	mux.HandleFunc("DELETE /api/trash/{id}", s.deleteTrashedDocument)
 	mux.HandleFunc("POST /api/documents/{id}/classification", s.retryClassification)
 	mux.HandleFunc("POST /api/documents/{id}/annotations/undo", s.undoAnnotation)
 	mux.HandleFunc("GET /api/documents/{id}/annotations", s.annotations)

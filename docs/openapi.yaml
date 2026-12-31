@@ -5283,6 +5283,49 @@
                 },
             },
         },
+      "/api/trash/{id}":
+        {
+          "delete":
+            {
+              "summary": "Permanently delete a document only if it is still in the trash",
+              "parameters":
+                [
+                  {
+                    "in": "path",
+                    "name": "id",
+                    "required": true,
+                    "schema": { "type": "string" },
+                  },
+                  {
+                    "in": "query",
+                    "name": "clearChat",
+                    "schema": { "type": "boolean", "default": false },
+                  },
+                ],
+              "responses":
+                {
+                  "204": { "description": "Purged or already absent" },
+                  "409":
+                    {
+                      "description": "Document is no longer in the trash or is being deleted",
+                      "content":
+                        {
+                          "application/json":
+                            { "schema": { "$ref": "#/components/schemas/Error" } },
+                        },
+                    },
+                  "default":
+                    {
+                      "description": "Error",
+                      "content":
+                        {
+                          "application/json":
+                            { "schema": { "$ref": "#/components/schemas/Error" } },
+                        },
+                    },
+                },
+            },
+        },
       "/api/trash":
         {
           "get":
