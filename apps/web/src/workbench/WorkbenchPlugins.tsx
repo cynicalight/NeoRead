@@ -30,6 +30,7 @@ import {
   ChevronDown,
   ChevronRight,
   FileText,
+  Link2,
   MessageCircle,
   Plug,
   RefreshCw,
@@ -40,6 +41,7 @@ import { SearchInput } from "../SearchInput";
 import { t } from "../i18n";
 import { WorkbenchMarkdownPreview } from "./WorkbenchArtifacts";
 import { McpEditor } from "./McpEditor";
+import { InstallSkillDialog } from "./InstallSkillDialog";
 
 const toggleStyle =
   "scale-110 data-unchecked:bg-foreground/25 dark:data-unchecked:bg-foreground/30";
@@ -108,7 +110,7 @@ export function WorkbenchPlugins({ onTry }: { onTry: (name: string) => void }) {
   const mcp = useCatalog(api.mcpSettings);
   const [tab, setTab] = useState("skills");
   const [query, setQuery] = useState("");
-  const [creating, setCreating] = useState(false);
+  const [adding, setAdding] = useState<"create" | "install">();
   const [saving, setSaving] = useState(false);
   const [detail, setDetail] = useState<string>();
   const [preview, setPreview] = useState(false);
@@ -199,11 +201,20 @@ export function WorkbenchPlugins({ onTry }: { onTry: (name: string) => void }) {
                     <DropdownMenuItem
                       onClick={() => {
                         select("skills");
-                        setCreating(true);
+                        setAdding("create");
                       }}
                     >
                       <Box />
                       {t("创建技能")}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => {
+                        select("skills");
+                        setAdding("install");
+                      }}
+                    >
+                      <Link2 />
+                      {t("从链接安装")}
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       disabled={!mcp.value}
@@ -397,13 +408,26 @@ export function WorkbenchPlugins({ onTry }: { onTry: (name: string) => void }) {
             </Tabs>
           </div>
         </div>
-        {creating && (
+        {adding === "install" && (
+          <InstallSkillDialog
+            returnFocus={add}
+            onClose={() => setAdding(undefined)}
+            onInstalled={(name, items) => {
+              skills.setValue(items);
+              skills.setError("");
+              setPreview(false);
+              setDetail(name);
+              setAdding(undefined);
+            }}
+          />
+        )}
+        {adding === "create" && (
           <CreateSkillDialog
             draft={{ name: "", description: "", body: "" }}
             returnFocus={add}
-            onClose={() => setCreating(false)}
+            onClose={() => setAdding(undefined)}
             onSaved={() => {
-              setCreating(false);
+              setAdding(undefined);
               skills.reload();
             }}
           />

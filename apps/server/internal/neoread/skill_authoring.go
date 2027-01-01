@@ -119,22 +119,26 @@ func createLocalDirectory(parent *os.Root, name string) (*os.Root, error) {
 	return dir, nil
 }
 
-func writeLocalSkill(name string, header []byte, body string, overwrite bool) error {
+func localSkillRoot() (*os.Root, error) {
 	homePath, err := os.UserHomeDir()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	home, err := os.OpenRoot(homePath)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer home.Close()
 	agents, err := createLocalDirectory(home, ".agents")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer agents.Close()
-	skills, err := createLocalDirectory(agents, "skills")
+	return createLocalDirectory(agents, "skills")
+}
+
+func writeLocalSkill(name string, header []byte, body string, overwrite bool) error {
+	skills, err := localSkillRoot()
 	if err != nil {
 		return err
 	}

@@ -973,6 +973,8 @@ export const api = {
     ),
   installedSkills: (signal?: AbortSignal) =>
     request<InstalledSkill[]>("/api/skills/installed", { signal }),
+  installSkill: (url: string, approved: boolean) =>
+    request<SkillSummary>("/api/skills/install", { method: "POST", body: JSON.stringify({ url, approved }) }),
   skillFile: (name: string, signal?: AbortSignal) =>
     request<{content: string}>(`/api/skills/installed/${encodeURIComponent(name)}`, { signal }),
   setSkillEnabled: (name: string, enabled: boolean) =>

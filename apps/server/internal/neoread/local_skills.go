@@ -159,6 +159,10 @@ func (s *Server) skillCatalog(w http.ResponseWriter, r *http.Request, sessionID,
 		fail(w, 403, "无法读取技能目录，请检查权限和大小")
 		return nil, nil
 	}
+	return s.parseSkillFiles(ctx, w, directory, files)
+}
+
+func (s *Server) parseSkillFiles(ctx context.Context, w http.ResponseWriter, directory string, files []piSkillFile) ([]skillMetadata, *chatSkill) {
 	selection := &chatSkill{directory: directory, files: files}
 	if len(files) == 0 {
 		return []skillMetadata{}, selection
@@ -218,15 +222,19 @@ func (s *Server) setSkillEnabled(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Server) installedSkills(w http.ResponseWriter, r *http.Request) {
+func (s *Server) installedCatalog(w http.ResponseWriter, r *http.Request) ([]skillMetadata, *chatSkill) {
 	// Browsing plugins must not create a workspace or require a system Documents folder.
 	var workspaceID string
 	err := s.Store.DB.QueryRowContext(r.Context(), "SELECT id FROM chat_workspace_registry WHERE is_default=1").Scan(&workspaceID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		fail(w, 500, "无法读取默认工作区")
-		return
+		return nil, nil
 	}
-	skills, selection := s.skillCatalog(w, r, "", workspaceID, false)
+	return s.skillCatalog(w, r, "", workspaceID, false)
+}
+
+func (s *Server) installedSkills(w http.ResponseWriter, r *http.Request) {
+	skills, selection := s.installedCatalog(w, r)
 	if selection == nil {
 		return
 	}

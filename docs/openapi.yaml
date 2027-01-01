@@ -2757,6 +2757,19 @@
           "responses": { "200": { "description": "Bounded skill source", "content": { "application/json": { "schema": { "type": "object", "required": ["content"], "properties": { "content": { "type": "string" } } } } } } }
         }
       },
+      "/api/skills/install": {
+        "post": {
+          "summary": "Identify and install an explicitly approved public skill without replacing existing files",
+          "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["url", "approved"], "properties": { "url": { "type": "string", "format": "uri" }, "approved": { "type": "boolean" } } } } } },
+          "responses": {
+            "201": { "description": "Installed skill", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SkillSummary" } } } },
+            "403": { "description": "Installation not approved or not permitted" },
+            "409": { "description": "Skill already exists" },
+            "422": { "description": "Invalid or ambiguous skill package" },
+            "502": { "description": "Source or agent unavailable" }
+          }
+        }
+      },
       "/api/skills/enabled": {
         "post": {
           "summary": "Enable or disable a skill name in this library",
