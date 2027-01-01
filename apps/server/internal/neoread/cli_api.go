@@ -43,20 +43,17 @@ func libraryPDFText(block PDFBlock) string {
 
 // readDocumentText returns the readable blocks of a document in reading order.
 func (s *Server) readDocumentText(d Document, translations bool) (documentText, error) {
+	return s.readDocumentTextContext(context.Background(), d, translations)
+}
+
+func (s *Server) readDocumentTextContext(ctx context.Context, d Document, translations bool) (documentText, error) {
 	out := documentText{DocumentID: d.ID, Type: d.Type, Blocks: []textBlock{}}
 	var source translationInput
 	switch d.Type {
 	case "pdf":
 		m, err := s.readLayout(d.ID)
-		if errors.Is(err, fs.ErrNotExist) {
-			return out, nil
-		}
 		if err != nil {
-			var fileError *fs.PathError
-			if errors.As(err, &fileError) {
-				return out, libraryFailure("read_source", "pdf_layout_read_failed", "无法读取 PDF 版面索引，请检查书库文件。")
-			}
-			return out, libraryFailure("read_source", "pdf_layout_invalid", "PDF 版面索引无效，请重新解析文档。")
+			return out, pdfLayoutReadError(err)
 		}
 		source = m
 	case "epub":
@@ -71,6 +68,21 @@ func (s *Server) readDocumentText(d Document, translations bool) (documentText, 
 	default:
 		return out, libraryFailure("read_source", "unsupported_document_type", "这个文档格式无法读取正文。")
 	}
+	return s.projectDocumentText(ctx, out, source, translations)
+}
+
+func pdfLayoutReadError(err error) error {
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	var fileError *fs.PathError
+	if errors.As(err, &fileError) {
+		return libraryFailure("read_source", "pdf_layout_read_failed", "无法读取 PDF 版面索引，请检查书库文件。")
+	}
+	return libraryFailure("read_source", "pdf_layout_invalid", "PDF 版面索引无效，请重新解析文档。")
+}
+
+func (s *Server) projectDocumentText(ctx context.Context, out documentText, source translationInput, translations bool) (documentText, error) {
 	switch m := source.(type) {
 	case layoutManifest:
 		out.Parsed = true
@@ -105,7 +117,7 @@ func (s *Server) readDocumentText(d Document, translations bool) (documentText, 
 	if !translations {
 		return out, nil
 	}
-	items, err := s.translations(d.ID, source)
+	items, err := s.translationRecordsContext(ctx, out.DocumentID, source, false)
 	if err != nil {
 		return out, libraryFailure("read_translation", "translation_read_failed", "无法读取已有译文，可先读取原文。")
 	}
@@ -256,17 +268,21 @@ type librarySearchCoverage struct {
 	Reasons     map[string]int `json:"failureCounts,omitempty"`
 	lastFailure error
 	matched     int
+	cacheHits   int
 }
 
 // searchLibrary scans the text of every document in reading order. Documents
-// are scanned on demand; there is no index for PDF layout text yet.
+// are loaded on demand so the result limit still stops I/O early.
 func (s *Server) searchLibrary(ctx context.Context, docs []Document, terms []string, offset, limit int, coverage *librarySearchCoverage) ([]searchHit, error) {
 	hits := []searchHit{}
 	for _, d := range docs {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		text, err := s.readDocumentText(d, true)
+		text, err := s.searchText(ctx, d, coverage)
+		if canceled := ctx.Err(); canceled != nil {
+			return nil, canceled
+		}
 		if coverage != nil {
 			coverage.Scanned++
 			if err != nil {
