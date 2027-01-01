@@ -379,7 +379,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** Attach a stored file copy (up to 512 MB) or HTTP(S) link; duplicates return the existing attachment without renaming it */
+        /** Attach a stored file copy (up to 2 GB) or HTTP(S) link; duplicates return the existing attachment without renaming it */
         post: {
             parameters: {
                 query?: never;

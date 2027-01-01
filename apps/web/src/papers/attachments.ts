@@ -1,3 +1,4 @@
+import { maxImportBytes } from "../../../../packages/neoread-core/src/import-limit";
 import { useEffect } from "react";
 import { create } from "zustand";
 import { api, type PaperAttachment } from "@neoread/api";
@@ -196,9 +197,9 @@ export async function uploadAttachments(doc: Document, files: File[]) {
       entry.status = "cancelled";
       continue;
     }
-    if (entry.file!.size > 512 * 1024 * 1024) {
+    if (entry.file!.size > maxImportBytes) {
       entry.status = "failed";
-      entry.error = t("文件超过 512 MB");
+      entry.error = t("文件超过 2 GB");
       update();
       continue;
     }

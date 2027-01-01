@@ -1,5 +1,6 @@
 import { DOMMatrix, ImageData, Path2D } from "@napi-rs/canvas";
-import { readFile, writeFile } from "node:fs/promises";
+import { readPDF } from "./read-pdf";
+import { writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { join } from "node:path";
 import { PDFiumDocument } from "./pdfium";
@@ -20,8 +21,7 @@ if (!selected.length || selected.some((p) => !Number.isInteger(p) || p < 1))
   throw new Error("Invalid pages");
 // PDF.js picks up the canvas globals while it loads, so it loads after them.
 const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
-const data = await readFile(values.input);
-if (data.byteLength > 512 * 1024 * 1024) throw new Error("PDF exceeds 512 MB");
+const data = await readPDF(values.input);
 // PDF.js only measures the pages here, as it does for layout analysis.
 const task = getDocument({ data: new Uint8Array(data) });
 let pdfium: PDFiumDocument | undefined;

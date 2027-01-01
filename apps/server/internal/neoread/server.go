@@ -509,7 +509,7 @@ func webContentType(name string) string {
 func (s *Server) importDocument(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxImportBytes+(1<<20))
 	if err := r.ParseMultipartForm(8 << 20); err != nil {
-		fail(w, 400, "文件超过 512 MB 或上传无效")
+		fail(w, 400, "文件超过 2 GB 或上传无效")
 		return
 	}
 	defer r.MultipartForm.RemoveAll()
@@ -616,7 +616,7 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 	}
 	if info.Size() > maxImportBytes {
 		f.Close()
-		return failure(400, "validate", "file_too_large", "文件超过 512 MB")
+		return failure(400, "validate", "file_too_large", "文件超过 2 GB")
 	}
 	hash := sha256.New()
 	size, err := io.Copy(hash, f)

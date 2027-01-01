@@ -154,7 +154,7 @@ func (s *Server) importChatFile(ctx context.Context, path, library string) (item
 	case !info.Mode().IsRegular():
 		return fail("open_source", "not_a_regular_file", "请选择一个 PDF 或 EPUB 文件。")
 	case info.Size() > maxImportBytes:
-		return fail("validate", "file_too_large", "文件超过 512 MB。")
+		return fail("validate", "file_too_large", "文件超过 2 GB。")
 	}
 	file, err := os.Open(path)
 	if err != nil {
@@ -184,7 +184,7 @@ func (s *Server) importChatFile(ctx context.Context, path, library string) (item
 		return fail("stage_file", "staging_close_failed", "暂存文件无法完成写入，请检查书库磁盘。")
 	}
 	if size > maxImportBytes {
-		return fail("validate", "file_too_large", "文件超过 512 MB。")
+		return fail("validate", "file_too_large", "文件超过 2 GB。")
 	}
 	doc, status, err := s.importFile(ctx, temp.Name(), item.File, library, true)
 	if err != nil {
