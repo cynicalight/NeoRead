@@ -57,7 +57,6 @@ if (process.platform === "darwin") {
   if (result.status !== 0) throw new Error("Failed to compile Apple Vision OCR");
 }
 const models = join(root, "dist/models");
-await rm(models, { recursive: true, force: true });
 await mkdir(models, { recursive: true });
 const filename = `${model.name}-${model.revision}.onnx`;
 await cp(join(root, "models", filename), join(models, filename));

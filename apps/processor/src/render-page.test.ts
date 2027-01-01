@@ -62,7 +62,6 @@ it.skipIf(!pdfiumLibrary).each([
     };
     const red = [255, 0, 0, 255],
       white = [255, 255, 255, 255];
-    // Three points inside the rectangle's edges, then three outside them.
     for (const [x, y] of [
       [123, 623],
       [317, 677],

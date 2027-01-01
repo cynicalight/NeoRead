@@ -350,7 +350,6 @@
       await hover(2, 5, 0, step);
       await hover(2, 6, 1, step);
       clearHover();
-      // The two panes scroll together.
       flows.forEach((flow) => (flow.style.transform = "translateY(-110px)"));
       await step(1300);
       await hover(4, 10, 0, step);

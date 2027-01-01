@@ -414,7 +414,6 @@ describe("installing", () => {
     await mkdir(join(options.appData, "Microsoft", "Word"), {
       recursive: true,
     });
-    await writeFile(join(options.plugins, "word", "NeoRead.dotm"), "");
     const { rm } = await import("node:fs/promises");
     await rm(join(options.plugins, "word", "NeoRead.dotm"));
     expect((await citePluginStatus(options))[0].available).toBe(false);

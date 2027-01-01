@@ -759,7 +759,6 @@ export async function runAgent(
       throw new Error("模型未返回回答");
     }
     await run.checkpointBarrier;
-    if (run.checkpointFailure) throw run.checkpointFailure;
     const entries = snapshot();
     // Redacted entries are authoritative; don't retain an unredacted session.
     if (

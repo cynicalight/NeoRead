@@ -84,7 +84,6 @@ function load(): PDFium {
 
 let loaded: PDFium | undefined;
 
-/** Loads the native library once; later calls reuse it. */
 export function loadPDFium(): PDFium {
   return (loaded ??= load());
 }

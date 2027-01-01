@@ -81,11 +81,6 @@ const isolation = devIsolation({
   isPackaged: app.isPackaged,
   env: process.env,
 });
-if (isolation.userDataDirectory)
-  app.setPath(
-    "userData",
-    join(app.getPath("appData"), isolation.userDataDirectory),
-  );
 let updateService: Awaited<ReturnType<typeof startUpdateService>> | undefined;
 let diagnostics: ReturnType<typeof startDiagnosticService> | undefined;
 const migrationController = new AbortController();
@@ -388,9 +383,6 @@ async function importPaths(
 }
 // neoread:// links reach one window. The renderer claims queued links once its
 // listener exists; later links are sent directly.
-const primary =
-  app.hasSingleInstanceLock?.() || app.requestSingleInstanceLock();
-if (!primary) app.quit();
 const pendingLinks: NeoReadLinkTarget[] = [];
 let linksClaimed = false;
 function openLink(link: string) {
@@ -494,7 +486,6 @@ if (process.platform !== "darwin")
 app
   .whenReady()
   .then(async () => {
-    if (!primary) return;
     diagnostics = startDiagnosticService(
       () => window,
       () => activeLibrary,

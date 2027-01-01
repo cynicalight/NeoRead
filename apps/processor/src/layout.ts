@@ -51,7 +51,6 @@ export const isAsset = (label: string) =>
     "image",
     "table",
     "display_formula",
-    "inline_formula",
   ].includes(label);
 export function intersection(a: Box, b: Box) {
   return (
@@ -1073,7 +1072,6 @@ function splitMatrix(
       (s) => /[⎡⎣⎤⎦]/u.test(s.text) && intersection(f, s.bounds) > 0,
     );
     if (
-      !brackets.length ||
       !["⎡", "⎣", "⎤", "⎦"].every((mark) =>
         brackets.some((s) => s.text.includes(mark)),
       )

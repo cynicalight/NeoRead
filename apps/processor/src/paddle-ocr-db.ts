@@ -203,7 +203,6 @@ export function decodePaddleBoxes(
     // DB expands by area * ratio / perimeter. The oriented bounding
     // rectangle of the round offset adds this distance on all four sides.
     const expansion = (w * h * 1.5) / (2 * (w + h));
-    if (Math.min(w, h) + 2 * expansion < 5) continue;
     rect.left -= expansion;
     rect.top -= expansion;
     rect.right += expansion;

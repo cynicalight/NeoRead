@@ -381,7 +381,6 @@ export async function downloadPDF(
         }
         throw scienceDirectBrowserRequired();
       }
-      if (location !== "pdf") throw mismatchedPDF();
       if (cnki) {
         const issue = cnkiPageError(
           await blob.slice(0, 65536).text(),

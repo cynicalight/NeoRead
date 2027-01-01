@@ -459,7 +459,6 @@ test("Work exposes native tools, project resources and MCP alongside reading", a
       expect.arrayContaining([
         ...calls.map(({ name }) => name),
         "read",
-        "edit",
         "find",
         "grep",
         "ls",

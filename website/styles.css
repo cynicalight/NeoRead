@@ -32,7 +32,6 @@
     "Geist", -apple-system, BlinkMacSystemFont, "PingFang SC",
     "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --mono: "Geist Mono", "SF Mono", ui-monospace, Menlo, monospace;
-  --radius: 14px;
   --gutter: clamp(16px, 4vw, 40px);
   --max: 1160px;
 }
@@ -2417,9 +2416,6 @@ footer a:hover {
 @media (max-width: 960px) {
   .bento {
     grid-template-columns: 1fr 1fr;
-  }
-  .card.span-2 {
-    grid-column: span 2;
   }
   .qs {
     grid-template-columns: 1fr;

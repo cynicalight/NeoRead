@@ -4,7 +4,6 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { startupAppearanceFromArguments } from "../startup-appearance";
 
-// Exercise the real main-process close/flush handlers; only OS boundaries are fake.
 let app: EventEmitter & {
   quit: () => void;
   relaunch: ReturnType<typeof vi.fn>;

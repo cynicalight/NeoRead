@@ -105,7 +105,6 @@ describe("Windows system proxy", () => {
       bypass: "example.com;foo*bar;172.*.1.*;valid.org;999.*.*.1",
     });
     expect(env.HTTPS_PROXY).toBe("http://127.0.0.1:7890");
-    // Unsupported rules (foo*bar, 172.*.1.*, 999.*.*.1) are skipped
     expect(env.NO_PROXY).toBe("localhost,127.0.0.1,::1,example.com,valid.org");
   });
 
