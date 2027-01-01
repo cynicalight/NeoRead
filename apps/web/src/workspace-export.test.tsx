@@ -97,7 +97,7 @@ vi.mock("./progress", () => ({
 vi.mock("./translation/PDFReadingView", () => ({
   PDFReadingView: (props: ComponentProps<typeof PDFReadingView>) => {
     panels.reader = props;
-    return null;
+    return props.pageNavigation;
   },
 }));
 vi.mock("./translation/EPUBReadingView", () => ({
@@ -128,6 +128,17 @@ vi.mock("./NotesPanel", () => ({
     <button onClick={onExport}>导出</button>
   ),
 }));
+// Keep the real tabs, but skip the sliding indicator's layout reads in jsdom.
+vi.mock("@neoread/ui/components/tabs", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@neoread/ui/components/tabs")>();
+  return {
+    ...actual,
+    TabsList: (props: ComponentProps<typeof actual.TabsList>) => (
+      <actual.TabsList {...props} variant="line" />
+    ),
+  };
+});
 vi.mock("@neoread/ui/components/resizable", async () => {
   const { useRef } = await import("react");
   const Panel = ({ children }: { children?: ReactNode }) => (
@@ -195,6 +206,23 @@ beforeEach(() => {
   root = createRoot(host);
 });
 
+it("offers AI Guide only for PDF papers and keeps the current mode on tab changes", async () => {
+  await act(async () => render(0));
+  await act(async () => button("AI 导读").click());
+  expect(panels.reader!.guideHost?.closest(".neoread-sidebar")).toBeTruthy();
+  expect(panels.reader!.readingMode).toBe("source");
+  await act(async () => button("目录").click());
+  expect(panels.reader!.guideHost).toBeNull();
+  await act(async () =>
+    render(1, defaultTheme, { ...doc, id: "book", library: "books" }),
+  );
+  expect(button("AI 导读")).toBeUndefined();
+  await act(async () =>
+    render(2, defaultTheme, { ...doc, id: "epub", type: "epub" }),
+  );
+  expect(button("AI 导读")).toBeUndefined();
+});
+
 it.each([
   ["pdf", "parallel"],
   ["pdf", "reflow"],
@@ -241,6 +269,34 @@ it.each(["pdf", "epub"] as const)(
     expect(panels.reader!.theme.textReflow).toBe(false);
   },
 );
+
+it("rejects invalid PDF page input and keeps the current page until a valid jump", async () => {
+  await act(async () => render(0));
+  const goTo = vi.fn(async () => {});
+  await act(async () => {
+    const adapter: Partial<ReaderAdapter> = { getPageCount: () => 20, goTo };
+    panels.reader!.onReady(adapter as ReaderAdapter, []);
+    panels.reader!.events.location({ type: "pdf", page: 19 }, 0.95);
+  });
+  const input = host.querySelector<HTMLInputElement>(".page-number input")!;
+  const submit = async (value: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => input.form!.requestSubmit());
+  };
+  for (const invalid of ["192", "0", "-1", "1.5", "1e1", ""]) {
+    await submit(invalid);
+    expect(goTo).not.toHaveBeenCalled();
+    expect(input.value).toBe("19");
+  }
+  await submit("20");
+  expect(goTo).toHaveBeenCalledExactlyOnceWith({ type: "pdf", page: 20 });
+});
 
 it("saves one latest PDF paragraph across mode switches despite an old global reflow preference", async () => {
   await act(async () => render(0, { ...defaultTheme, textReflow: true }));
@@ -327,7 +383,9 @@ it("restores user sidebar sizes and collapsed state without replacing expanded s
     assistant: 32,
   });
   await act(async () =>
-    host.querySelector<HTMLButtonElement>('[aria-label="目录与搜索"]')!.click(),
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="目录、搜索与 AI 导读"]')!
+      .click(),
   );
   await act(async () =>
     host

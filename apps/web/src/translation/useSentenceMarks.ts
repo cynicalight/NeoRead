@@ -23,6 +23,7 @@ import type {
   SearchResult,
   TranslationBlock,
 } from "@neoread/core";
+import { levelAnnotationRanges } from "./level-annotations";
 import { translatedAnnotationRanges } from "./annotations";
 import { pairedMarks } from "./paired-marks";
 import { sentencePassages, translatedSentenceRanges } from "./sentence-links";
@@ -256,13 +257,15 @@ export function useSentenceMarks(
       hasSearchMarks = false;
       names = [];
       marks = translatedAnnotationRanges(host, annotations, translations);
+      if (mode === "levels")
+        marks.push(...levelAnnotationRanges(host, annotations));
       for (const annotation of annotations)
         for (const range of pdfSourceMarkRanges(
           host,
           annotation,
           blocks,
           engine,
-          translations,
+          mode === "levels" ? undefined : translations,
         ))
           marks.push({ annotation, range });
       const originals = marks.length;
@@ -356,7 +359,8 @@ export function useSentenceMarks(
             });
           } else if (
             translation?.status === "complete" &&
-            translation.sentences.length
+            translation.sentences.length &&
+            !(mode === "levels" && translation.group)
           ) {
             translation.sentences.forEach((sentence, index) => {
               if (
@@ -372,8 +376,8 @@ export function useSentenceMarks(
                 );
             });
           } else {
-            // Untranslated reflowed text is visible itself; the PDF text layer
-            // is hidden.
+            // Levels render physical source paragraphs, whose sentence indexes
+            // can differ from those of the joined translation.
             ranges.push(
               ...searchRanges(
                 hasReflowSource(host, block.id)
@@ -711,7 +715,8 @@ export function useSentenceMarks(
         // A footnote owns its bubble layer inside the observed text block.
         // Painting that layer must not schedule another paint.
         if (element?.closest(".neoread-note-layer")) return false;
-        if (element?.closest(textSelector)) return true;
+        if (record.type === "attributes" || element?.closest(textSelector))
+          return true;
         return [...record.addedNodes, ...record.removedNodes].some(
           containsText,
         );
@@ -738,7 +743,11 @@ export function useSentenceMarks(
       childList: true,
       subtree: true,
       characterData: true,
-      attributeFilter: ["data-preview", "data-sentence"],
+      attributeFilter: [
+        "data-preview",
+        "data-sentence",
+        ...(mode === "levels" ? ["data-detail", "data-side"] : []),
+      ],
     });
     const resize = new ResizeObserver(schedule);
     resize.observe(host);

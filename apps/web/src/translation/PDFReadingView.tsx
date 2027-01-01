@@ -17,14 +17,16 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslations } from "./useTranslations";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import {
   ChevronDown,
   ChevronRight,
   Crosshair,
+  Layers,
   ListCollapse,
   ListEnd,
   Move,
+  Network,
 } from "lucide-react";
 import { usePDFMiddleScroll } from "./usePDFMiddleScroll";
 import { ScrollArea } from "@neoread/ui/components/scroll-area";
@@ -35,6 +37,7 @@ import type {
   DocumentLocation,
   PDFBlock,
   PDFBlockAction,
+  PDFLocation,
   PDFReadingAnchor,
   Processing,
   ReaderAdapter,
@@ -45,6 +48,7 @@ import type {
   SearchResult,
   TOCItem,
   TranslationBlock,
+  TranslationLocation,
 } from "@neoread/core";
 import { defaultTheme, isPDFPageDecoration } from "@neoread/core";
 import { api } from "@neoread/api";
@@ -115,10 +119,15 @@ import {
 } from "./pdf-virtual-list";
 import { availableReadingModes, type ReadingMode } from "./reading-mode";
 import { ReadingModeTabs } from "./ReadingModeTabs";
+import { levelSelection, type LevelMark } from "./level-annotations";
+import { PaperLevelsView } from "./ReadingLevels";
 import { t } from "../i18n";
 /** Scroll settling after a pinned jump or click does not move the chapter. */
 const pinHold = 800;
 const noTranslations: TranslationBlock[] = [];
+const noOwners = new Map<string, string>();
+const levelImage = ".level-paper img.translation-image";
+
 function footnotePreview(note: PDFBlock, first?: string) {
   const text = note.text.trimStart();
   first = first?.trim();
@@ -150,9 +159,10 @@ export const PDFReadingView = memo(function PDFReadingView({
   blocks,
   processing,
   toolbarHost,
+  guideHost,
   autoCenterHost,
   pageNavigation,
-  searchResults = [],
+  searchResults: results = [],
   searchQuery = "",
   onReady,
   events,
@@ -168,6 +178,7 @@ export const PDFReadingView = memo(function PDFReadingView({
   blocks: PDFBlock[];
   processing?: Processing;
   toolbarHost?: HTMLElement | null;
+  guideHost?: HTMLElement | null;
   /** Where the sync toggle renders; null hides it, undefined keeps it in the toolbar. */
   autoCenterHost?: HTMLElement | null;
   pageNavigation?: ReactNode;
@@ -179,14 +190,55 @@ export const PDFReadingView = memo(function PDFReadingView({
 }) {
   const { swapped, sourceWidth } = readerLayout(theme.readerLayout);
   // The PDF engine stays mounted, hidden, for outline, search and navigation.
-  const reflow = theme.textReflow === true;
+  const layered = readingMode === "levels" && doc.library === "papers";
+  // The ordinary reader joins source rows. Levels show each physical paragraph
+  // separately, even when a search was started in the ordinary reader.
+  const searchResults = useMemo(
+    () =>
+      layered
+        ? results.map((hit) =>
+            hit.side === "source" &&
+            hit.location.type === "pdf" &&
+            hit.location.reflowBlockId
+              ? { ...hit, blockId: hit.location.reflowBlockId }
+              : hit,
+          )
+        : results,
+    [layered, results],
+  );
+  const [levelJump, setLevelJump] = useState<{
+    detail: LevelMark["detail"] | "full";
+    side: LevelMark["side"];
+    blockIds: Set<string>;
+  }>();
+  useEffect(() => {
+    if (!layered) setLevelJump(undefined);
+  }, [layered]);
+  useEffect(() => {
+    if (results.length) setLevelJump(undefined);
+  }, [results]);
+  const [mapOpen, setMapOpen] = useState(false);
+  const [comparePDF, setComparePDF] = useState(false);
+  const comparing = layered && comparePDF;
+  const [compareZoom, setCompareZoom] = useState<ReaderTheme["zoom"]>("width");
+  const pdfTheme = useMemo(
+    () => (comparing ? { ...theme, zoom: compareZoom } : theme),
+    [theme, comparing, compareZoom],
+  );
+  const [levelToolbar, setLevelToolbar] = useState<HTMLDivElement | null>(null);
+  const reflow = theme.textReflow === true || layered;
   const sourceOnly = reflow && readingMode === "source";
   const blockSelector = reflow
     ? "[data-reflow-block]"
     : "[data-translation-block]";
   const nodeBlockId = (node: HTMLElement) =>
     reflow ? node.dataset.reflowBlock : node.dataset.translationBlock;
-  const mode = readingMode === "reflow" ? "parallel" : readingMode;
+  const mode =
+    readingMode === "levels"
+      ? "translation"
+      : readingMode === "reflow"
+        ? "parallel"
+        : readingMode;
   const paneMode = reflow ? "translation" : mode;
   const [syncEnabled, setSyncEnabled] = useState(
     theme.pdfSyncScrollByDefault !== false,
@@ -253,6 +305,18 @@ export const PDFReadingView = memo(function PDFReadingView({
     control = useRef(new ReadingSync()),
     side = useRef<"source" | "translation">("source"),
     reading = useRef<PDFReadingAnchor | undefined>(undefined);
+  // The displayed sentence can be in a different row from its PDF anchor.
+  const levelSentence = useRef<{
+    anchor: PDFReadingAnchor;
+    row: TranslationBlock;
+    index: number;
+    fraction: number;
+  } | undefined>(undefined);
+  // An unparsed page in the comparison PDF has no paragraph to anchor to.
+  const unparsed = useRef<PDFLocation | undefined>(undefined);
+  useLayoutEffect(() => {
+    unparsed.current = undefined;
+  }, [doc.id, comparing]);
   const scrollOrigin = usePDFMiddleScroll(
     root,
     active ? doc.id : undefined,
@@ -303,6 +367,7 @@ export const PDFReadingView = memo(function PDFReadingView({
     const block = blockIndexRef.current.blocksById.get(anchor.blockId);
     if (block) driftPage(block.page);
     reading.current = anchor;
+    unparsed.current = undefined;
     progressSeeded.current = true;
   };
   const blockLocation = (block: PDFBlock, fraction = 0.5) => ({
@@ -430,7 +495,7 @@ export const PDFReadingView = memo(function PDFReadingView({
       linked: !sourceOnly && theme.linkTranslationAnnotations !== false,
       syncAnnotations: theme.syncTranslationAnnotations,
     },
-    mode,
+    layered ? "levels" : mode,
     events,
     searchQuery,
     searchResults,
@@ -467,7 +532,7 @@ export const PDFReadingView = memo(function PDFReadingView({
   const blockImages =
     imageCache?.theme === imageTheme ? imageCache.cache : undefined;
   const imageKey = `${imageTheme}:${blockImages ? "ready" : "pending"}`;
-  const owners = useMemo(() => {
+  const translationOwners = useMemo(() => {
     const result = new Map<string, string>();
     for (const row of translations) {
       const group = row.group;
@@ -489,35 +554,38 @@ export const PDFReadingView = memo(function PDFReadingView({
             if (part.blockId !== owner) result.set(part.blockId, owner);
     return result;
   }, [translations, byId, previews, reflow]);
+  // Levels keep physical source rows even when a translation spans pages.
+  const owners = layered ? noOwners : translationOwners;
+  const rows = useMemo(
+    () =>
+      blocks.filter(
+        (b) => !isPDFPageDecoration(b) && !equationNumbers.pairedIds.has(b.id),
+      ),
+    [blocks, equationNumbers],
+  );
+  const [focusedHit, setFocusedHit] = useState<SearchResult>();
   const showTranslated = !sourceOnly && !nativeLanguage;
-  const { visibleBlocks, notes } = useMemo(() => {
-    const rows = blocks.filter(
-      (b) => !isPDFPageDecoration(b) && !equationNumbers.pairedIds.has(b.id),
-    );
-    const notes = pdfFootnotes(
-      rows,
-      byId,
-      previews,
-      reflow,
-      showTranslated && mode !== "source",
-      owners,
-    );
-    return {
-      visibleBlocks: notes.ordered,
-      notes,
-    };
-  }, [
-    blocks,
-    owners,
-    equationNumbers,
-    byId,
-    previews,
-    reflow,
-    showTranslated,
-    mode,
-  ]);
+  // Levels keep physical footnote rows in the article's own supplement groups.
+  const notes = useMemo(
+    () =>
+      pdfFootnotes(
+        layered ? [] : rows,
+        byId,
+        previews,
+        reflow,
+        showTranslated && mode !== "source",
+        owners,
+      ),
+    [layered, owners, rows, byId, previews, reflow, showTranslated, mode],
+  );
+  const visibleBlocks = layered ? rows : notes.ordered;
+  useEffect(() => {
+    if (!layered || !visibleBlocks.length) setMapOpen(false);
+  }, [layered, visibleBlocks.length]);
   const typographyKey = `${theme.fontSize}|${theme.translationFontSize ?? ""}|${theme.lineHeight}|${theme.fontFamily}|${theme.translationFontFamily ?? ""}|${theme.formulaOriginal ? 1 : 0}|${theme.tableOriginal ? 1 : 0}`;
-  const virtualized = visibleBlocks.length > PDF_VIRTUALIZE_THRESHOLD;
+  // Levels virtualize paragraph content but keep every section as a stable
+  // destination for jumps and extended selections.
+  const virtualized = !layered && visibleBlocks.length > PDF_VIRTUALIZE_THRESHOLD;
   const virtualizedRef = useRef(virtualized);
   virtualizedRef.current = virtualized;
   const virtualMetrics = useMemo(() => new PDFVirtualMetrics(), []);
@@ -533,7 +601,7 @@ export const PDFReadingView = memo(function PDFReadingView({
     const prevIdx =
       blocksChanged && prevOwner ? virtualMetrics.indexOf(prevOwner) : -1;
     const prevOffset = prevIdx >= 0 ? virtualMetrics.offsetOf(prevIdx) : -1;
-    virtualMetrics.sync(visibleBlocks, reflow);
+    virtualMetrics.sync(layered ? [] : visibleBlocks, reflow);
     if (blocksChanged && prevOffset >= 0 && anchorId) {
       const nextOwner = owners.get(anchorId) ?? anchorId;
       const nextIdx = virtualMetrics.indexOf(nextOwner);
@@ -544,7 +612,7 @@ export const PDFReadingView = memo(function PDFReadingView({
     }
     prevVirtualOwners.current = owners;
     prevVisibleBlocks.current = visibleBlocks;
-  }, [virtualMetrics, visibleBlocks, reflow, owners]);
+  }, [virtualMetrics, visibleBlocks, reflow, owners, layered]);
   const paneInsetTop = useRef(32);
   const [virtualWindow, setVirtualWindow] = useState<{
     start: number;
@@ -824,6 +892,55 @@ export const PDFReadingView = memo(function PDFReadingView({
     [searchResults],
   );
   const searchHits = useMemo(() => new Set(searchBlockIds), [searchBlockIds]);
+  // Paragraphs whose current translation carries a saved translation mark.
+  const targetMarks = useMemo(() => {
+    const ids = new Set<string>();
+    if (!layered) return ids;
+    for (const annotation of annotations) {
+      const mark =
+        annotation.location.type === "pdf"
+          ? annotation.location.translation
+          : undefined;
+      for (const range of mark ? (mark.ranges ?? [mark]) : [])
+        if (
+          range.sentenceIndexes.length &&
+          range.sourceHash === byId.get(range.blockId)?.sourceHash
+        )
+          ids.add(range.blockId);
+    }
+    return ids;
+  }, [annotations, byId, layered]);
+  const levelMarks = useMemo(() => {
+    const ids = new Set<string>();
+    if (layered) {
+      for (const { location } of annotations) {
+        if (location.type !== "pdf") continue;
+        for (const range of location.level?.ranges ?? [])
+          ids.add(range.blockId);
+      }
+    }
+    return ids;
+  }, [annotations, layered]);
+  const sourceMarks = useMemo(() => {
+    const ids = new Set<string>();
+    if (!layered) return ids;
+    for (const { location } of annotations) {
+      if (location.type !== "pdf") continue;
+      for (const anchor of location.sourceAnchors ?? [])
+        ids.add(anchor.blockId);
+      for (const part of location.sentenceLink?.parts ?? [])
+        ids.add(part.blockId);
+      if (location.rects?.length) {
+        for (const b of blocks)
+          if (
+            b.page === location.page &&
+            location.rects.some((r) => overlap(r, b.bounds) > 0)
+          )
+            ids.add(b.id);
+      }
+    }
+    return ids;
+  }, [annotations, blocks, layered]);
   const figures = useMemo(
     () => figureNotes(annotations, blocks),
     [annotations, blocks],
@@ -842,8 +959,11 @@ export const PDFReadingView = memo(function PDFReadingView({
       toast.error((e as Error).message);
     }
   };
-  const targetNode = (id: string) => {
-    const ownerId = owners.get(id) ?? id;
+  const targetNode = (id: string, translation?: TranslationLocation) => {
+    // A translated sentence stays in the first row even when its source is
+    // on a later page. Keep the physical anchor for progress and PDF comparison.
+    const ownerId =
+      layered && translation ? translation.blockId : (owners.get(id) ?? id);
     const row = virtualRowNodes.current.get(ownerId);
     if (row?.isConnected) {
       if (row.matches(blockSelector)) return row;
@@ -858,7 +978,7 @@ export const PDFReadingView = memo(function PDFReadingView({
   };
   const joinedPosition = (node: HTMLElement, anchor: PDFReadingAnchor) => {
     const row = byId.get(nodeBlockId(node)!);
-    if (!row?.group) return;
+    if (layered || !row?.group) return;
     const block = blockIndexRef.current.blocksById.get(anchor.blockId);
     if (!block) return;
     const offset = anchor.fraction * block.text.length;
@@ -889,14 +1009,108 @@ export const PDFReadingView = memo(function PDFReadingView({
     }
     return closest;
   };
+  // The folded article remains the reading surface. Highlight the actual PDF
+  // block, scrolling the original only when that paragraph is out of view.
+  const linkedRow = useRef<HTMLElement | undefined>(undefined);
+  const mapPreview = useRef<string>(undefined);
+  const compareBlock = useCallback(
+    (id: string, row?: HTMLElement) => {
+      if (!comparing || !engine) return;
+      const block = blocksById.get(id);
+      if (!block) return;
+      if (
+        linkedRow.current?.dataset.reflowBlock !==
+          (row?.dataset.reflowBlock ?? id) ||
+        !linkedRow.current?.isConnected
+      ) {
+        linkedRow.current?.removeAttribute("data-compared");
+        linkedRow.current = row ?? targetNode(id);
+        linkedRow.current?.setAttribute("data-compared", "");
+      }
+      engine.hoverBlock?.(id);
+      if (
+        !engine.isNear?.(
+          {
+            type: "pdf",
+            page: block.page,
+            x: block.bounds.x + block.bounds.width / 2,
+            y: block.bounds.y + block.bounds.height / 2,
+          },
+          "point",
+        )
+      ) {
+        control.current.following("source");
+        void engine.followBlock?.({ blockId: id, fraction: 0.5 });
+      }
+    },
+    [comparing, engine, blocksById, owners],
+  );
+  const previewBlock = useCallback(
+    (id: string) => {
+      if (mapOpen) mapPreview.current = id;
+      compareBlock(id);
+    },
+    [mapOpen, compareBlock],
+  );
+
+  useEffect(() => {
+    if (!layered || !engine || !active) return;
+    if (!mapOpen) mapPreview.current = undefined;
+    let cancelled = false;
+    void layoutSettled().then(() => {
+      if (cancelled) return;
+      const anchor = reading.current;
+      if (mapOpen) {
+        const id =
+          mapPreview.current ?? anchor?.blockId ?? visibleBlocks[0]?.id;
+        if (id) compareBlock(id);
+        return;
+      }
+      if (anchor) followTranslation(anchor);
+      else if (!unparsed.current && visibleBlocks[0])
+        compareBlock(visibleBlocks[0].id);
+    });
+    return () => {
+      cancelled = true;
+      linkedRow.current?.removeAttribute("data-compared");
+      linkedRow.current = undefined;
+      engine.hoverBlock?.(null);
+    };
+  }, [
+    layered,
+    mapOpen,
+    comparing,
+    engine,
+    active,
+    compareBlock,
+    visibleBlocks,
+    swapped,
+  ]);
   const followTranslation = async (
     anchor: PDFReadingAnchor,
-    sentenceIndex?: number,
+    translation?: TranslationLocation,
     options: { smooth?: boolean; center?: boolean } = {},
   ): Promise<void> => {
+    const sentenceIndex = translation?.sentenceIndexes[0];
     const host = pane.current;
     if (!host) return;
-    let node = targetNode(anchor.blockId);
+    let node = targetNode(anchor.blockId, translation);
+    let position: { index: number; fraction: number } | undefined;
+    const saved = levelSentence.current;
+    // Only restore this exact reading position while its translation is shown.
+    // A new jump, changed translation or switch to source uses its own row.
+    if (
+      layered &&
+      !translation &&
+      saved?.anchor === anchor &&
+      byId.get(saved.row.blockId) === saved.row
+    ) {
+      const owner = targetNode(saved.row.blockId);
+      if (owner?.querySelector(`[data-sentence="${saved.index}"]`)) {
+        node = owner;
+        position = saved;
+      }
+    }
     let preLockedOperation: number | undefined;
     if (!node && virtualizedRef.current) {
       const ownerId = owners.get(anchor.blockId) ?? anchor.blockId;
@@ -928,16 +1142,16 @@ export const PDFReadingView = memo(function PDFReadingView({
       await layoutSettled();
       if (preLockedOperation !== motion.operation || pane.current !== host)
         return;
-      node = targetNode(anchor.blockId);
+      node = targetNode(anchor.blockId, translation);
       if (!node) {
         motion.moving = false;
         return;
       }
     }
     if (!node) return;
+    compareBlock(anchor.blockId, node);
     control.current.following("translation");
-    const position =
-      sentenceIndex === undefined ? joinedPosition(node, anchor) : undefined;
+    if (sentenceIndex === undefined) position ??= joinedPosition(node, anchor);
     // In bilingual reflow the source precedes its translation in DOM order.
     const target =
       sentenceIndex !== undefined
@@ -1021,7 +1235,7 @@ export const PDFReadingView = memo(function PDFReadingView({
   const focusBlock = (
     block: PDFBlock,
     origin: "source" | "translation",
-    sentenceIndex?: number,
+    translation?: TranslationLocation,
   ) => {
     settled.cancel();
     input(origin);
@@ -1040,10 +1254,7 @@ export const PDFReadingView = memo(function PDFReadingView({
         : undefined;
     const translated =
       mode !== "source" || reflow
-        ? followTranslation(anchor, sentenceIndex, {
-            smooth: true,
-            center: true,
-          })
+        ? followTranslation(anchor, translation, { smooth: true, center: true })
         : undefined;
     const completed = Promise.all([source, translated])
       .catch((e) => toast.error(e.message))
@@ -1078,6 +1289,7 @@ export const PDFReadingView = memo(function PDFReadingView({
       (location.reflowPosition?.page === location.page
         ? location.reflowPosition.blockId
         : undefined) ??
+      location.level?.ranges?.[0]?.blockId ??
       location.reflowBlockId ??
       (location.translation?.sentenceIndexes.length
         ? sentenceBlock(
@@ -1121,6 +1333,7 @@ export const PDFReadingView = memo(function PDFReadingView({
     );
   };
   const startJump = () => {
+    setMapOpen(false);
     settled.cancel();
     input(mode === "translation" || reflow ? "translation" : "source");
   };
@@ -1142,11 +1355,53 @@ export const PDFReadingView = memo(function PDFReadingView({
     return layoutSettled();
   };
   const go = async (location: DocumentLocation, jump = false) => {
+    const total = engine?.getPageCount?.();
+    if (
+      location.type !== "pdf" ||
+      !Number.isInteger(location.page) ||
+      location.page < 1 ||
+      (total && location.page > total)
+    )
+      return;
     startJump();
     const operation = explicitFocus.current.operation;
-    if (location.type === "pdf") pinPage(location.page);
-    if (location.type !== "pdf") return;
+    pinPage(location.page);
     const block = locationBlock(location);
+    if (
+      block &&
+      jump &&
+      doc.library === "papers" &&
+      (location.level ||
+        (layered &&
+          (location.sourceAnchors?.length ||
+            location.rects?.length ||
+            location.translation)))
+    ) {
+      const blockIds = new Set([block.id]);
+      for (const range of location.level?.ranges ?? [])
+        blockIds.add(range.blockId);
+      for (const anchor of location.sourceAnchors ?? [])
+        blockIds.add(anchor.blockId);
+      if (location.translation) blockIds.add(location.translation.blockId);
+      for (const range of location.translation?.ranges ?? [])
+        blockIds.add(range.blockId);
+      const reveal = () =>
+        setLevelJump({
+          detail: location.level?.detail ?? "full",
+          side:
+            location.level?.side ??
+            (location.translation ? "target" : "source"),
+          blockIds,
+        });
+      if (!layered) {
+        reveal();
+        recordReading({ blockId: block.id, fraction: 0.5 });
+        changeMode("levels");
+        return;
+      }
+      // Render the marked side before measuring the destination sentence.
+      flushSync(reveal);
+    }
     if (block) {
       const mounting = revealNote(block.id, location);
       if (mounting) {
@@ -1167,23 +1422,20 @@ export const PDFReadingView = memo(function PDFReadingView({
               ),
       };
       recordReading(anchor);
-      const following = followTranslation(
-        anchor,
-        location.translation?.sentenceIndexes[0],
-      );
+      const following = followTranslation(anchor, location.translation);
       publishReading(anchor);
       if (reflow) await following;
     } else {
       reading.current = undefined;
+      unparsed.current = comparing ? location : undefined;
       progressSeeded.current = true;
+      // Parsed blocks can lag behind valid jumps to unparsed pages.
       state.current.events.location(
         location,
-        location.page /
-          (engine?.getPageCount?.() ||
-            Math.max(1, ...state.current.blocks.map((b) => b.page))),
+        location.page / (total || Math.max(location.page, pageCount)),
       );
     }
-    if (!reflow) {
+    if (!reflow || (comparing && !block)) {
       explicitFocus.current.moving = true;
       try {
         await (jump && engine?.jumpToAnnotation
@@ -1201,7 +1453,7 @@ export const PDFReadingView = memo(function PDFReadingView({
     if (operation === explicitFocus.current.operation)
       followTranslation(
         reading.current ?? { blockId: block.id, fraction: 0 },
-        location.translation?.sentenceIndexes[0],
+        location.translation,
       );
   };
   // Distant paragraphs are measured from estimated heights (content-visibility)
@@ -1209,8 +1461,28 @@ export const PDFReadingView = memo(function PDFReadingView({
   // the first try. Jump close first, let the layout settle, then focus.
   const focusRequest = useRef(0);
   const focus = async (location: DocumentLocation) => {
-    const block = locationBlock(location);
     const request = ++focusRequest.current;
+    const layoutStillCurrent = async () => {
+      const operation = explicitFocus.current.operation;
+      await layoutSettled();
+      return (
+        request === focusRequest.current &&
+        operation === explicitFocus.current.operation
+      );
+    };
+    if (layered) {
+      const hit = searchResults.find((r) => r.location === location);
+      if (mapOpen || (hit && (levelJump || hit !== focusedHit))) {
+        // Reveal the active text and language before measuring even a nearby hit.
+        flushSync(() => {
+          setMapOpen(false);
+          if (hit) setLevelJump(undefined);
+          setFocusedHit(hit);
+        });
+        if (!(await layoutStillCurrent())) return;
+      } else if (!hit) setFocusedHit(undefined);
+    }
+    const block = locationBlock(location);
     const id = block && noteAt(block.id, location);
     if (
       block &&
@@ -1219,13 +1491,7 @@ export const PDFReadingView = memo(function PDFReadingView({
     ) {
       await go(location);
       // Reader input while the layout settles supersedes this jump.
-      const operation = explicitFocus.current.operation;
-      await layoutSettled();
-      if (
-        request !== focusRequest.current ||
-        operation !== explicitFocus.current.operation
-      )
-        return;
+      if (!(await layoutStillCurrent())) return;
     }
     const completed = block
       ? focusBlock(
@@ -1233,8 +1499,10 @@ export const PDFReadingView = memo(function PDFReadingView({
           state.current.mode === "translation" || state.current.reflow
             ? "translation"
             : "source",
-          id && notes.ids.has(id) && location.type === "pdf"
-            ? location.translation?.sentenceIndexes[0]
+          location.type === "pdf" &&
+            ((layered && location.translation?.blockId !== block.id) ||
+              (id && notes.ids.has(id)))
+            ? location.translation
             : undefined,
         )
       : go(location);
@@ -1258,8 +1526,8 @@ export const PDFReadingView = memo(function PDFReadingView({
     if (block && pane.current)
       flashReflowReference(pane.current, block.id, location.quote || text);
   };
-  const actions = useRef({ go, focus, flash, startJump });
-  actions.current = { go, focus, flash, startJump };
+  const actions = useRef({ go, focus, flash, startJump, targetNode });
+  actions.current = { go, focus, flash, startJump, targetNode };
   useEffect(() => {
     if (!root.current || !engine) return;
     return installCitationHover(
@@ -1311,7 +1579,8 @@ export const PDFReadingView = memo(function PDFReadingView({
       },
       () => state.current.blocks,
       reflowAction,
-      paragraphToolsFor,
+      layered ? undefined : paragraphToolsFor,
+      layered ? levelImage : undefined,
     );
     overlay.current = value;
     return () => {
@@ -1319,7 +1588,7 @@ export const PDFReadingView = memo(function PDFReadingView({
       // Its action buttons are a React root; unmount it outside this commit.
       queueMicrotask(() => value.destroy());
     };
-  }, [reflow, doc.id]);
+  }, [reflow, layered, doc.id]);
   useEffect(() => {
     const value = new TranslationHover<PDFBlock>(
       reflow
@@ -1414,7 +1683,7 @@ export const PDFReadingView = memo(function PDFReadingView({
           return (l: DocumentLocation) => actions.current.go(l, true);
         if (key === "next" || key === "previous")
           return () => {
-            if (!state.current.blocks.length) {
+            if (!state.current.blocks.length && !unparsed.current) {
               if (state.current.reflow) return Promise.resolve();
               actions.current.startJump();
               return target[key]();
@@ -1424,6 +1693,7 @@ export const PDFReadingView = memo(function PDFReadingView({
             );
             const current =
               block?.page ??
+              unparsed.current?.page ??
               (state.current.reflow
                 ? 1
                 : (target.getLocation() as { page: number }).page);
@@ -1443,7 +1713,7 @@ export const PDFReadingView = memo(function PDFReadingView({
             return block
               ? blockLocation(block, reading.current?.fraction)
               : state.current.reflow
-                ? { type: "pdf", page: 1 }
+                ? (unparsed.current ?? { type: "pdf", page: 1 })
                 : target.getLocation();
           };
         if (
@@ -1453,9 +1723,12 @@ export const PDFReadingView = memo(function PDFReadingView({
           return (location: DocumentLocation) => {
             const block = locationBlock(location),
               host = pane.current;
-            const node = block && targetNode(block.id);
-            if (!block || !host || !node || location.type !== "pdf")
-              return false;
+            if (!block || !host || location.type !== "pdf") return false;
+            const node = actions.current.targetNode(
+              block.id,
+              location.translation,
+            );
+            if (!node) return false;
             const rect = node.getBoundingClientRect(),
               view = host.getBoundingClientRect();
             const fraction = Math.max(
@@ -1553,7 +1826,15 @@ export const PDFReadingView = memo(function PDFReadingView({
       scrollFrame.current = 0;
       pendingRestore.current = true;
       reflowRestored.current = false;
-      if (reading.current) {
+      // Typography changes rewrap the same sentence. Keep its anchor identity
+      // so followTranslation can verify the row and the rendered translation.
+      const keepSentence =
+        layered &&
+        previous?.readingMode === readingMode &&
+        previous.docId === doc.id &&
+        previous.typographyKey !== typographyKey &&
+        levelSentence.current?.anchor === reading.current;
+      if (reading.current && !keepSentence) {
         const label = blocks.find(
           (b) => b.id === reading.current?.blockId,
         )?.label;
@@ -1840,11 +2121,19 @@ export const PDFReadingView = memo(function PDFReadingView({
       return;
     const range = selected.getRangeAt(0);
     if (reflow) {
-      const source = reflowSourceSelection(pane.current, range, blocks, byId);
+      const source = reflowSourceSelection(
+        pane.current,
+        range,
+        blocks,
+        layered ? undefined : byId,
+      );
       const target = sourceOnly
         ? undefined
         : captureTranslationSelection(pane.current, range, blocks, translations)
             ?.selection;
+      const folded = layered
+        ? levelSelection(pane.current, range, blocks)
+        : undefined;
       const value =
         source && target
           ? {
@@ -1869,7 +2158,31 @@ export const PDFReadingView = memo(function PDFReadingView({
               ],
             }
           : (source ?? target);
-      if (value) {
+      if (folded) {
+        if (value) {
+          const parts = value.parts ?? [
+            {
+              location: value.location,
+              text: selectedSideText(
+                pane.current,
+                range,
+                source ? "[data-reflow-source]" : "[data-translation-block]",
+              ),
+            },
+          ];
+          folded.parts = [
+            { text: folded.text, location: folded.location },
+            ...parts,
+          ];
+          folded.text = selectedSideText(
+            pane.current,
+            range,
+            "[data-level-excerpt], [data-reflow-source], [data-translation-block]",
+          );
+        }
+        selection.current = folded;
+        events.selection(folded);
+      } else if (value) {
         selection.current = value;
         events.selection(value);
       }
@@ -1920,7 +2233,9 @@ export const PDFReadingView = memo(function PDFReadingView({
         let rect: DOMRect | undefined;
         let index = -1;
         for (const element of node.querySelectorAll<HTMLElement>(
-          "[data-sentence], [data-source-sentence]",
+          layered
+            ? "[data-sentence]"
+            : "[data-sentence], [data-source-sentence]",
         )) {
           const bounds = element.getBoundingClientRect();
           if (!bounds.height) continue;
@@ -1944,12 +2259,14 @@ export const PDFReadingView = memo(function PDFReadingView({
           for (const part of parts) {
             const length = part.end - part.start;
             if (offset <= length) {
-              const block = blocks.find((b) => b.id === part.blockId);
+              const block = blocksById.get(part.blockId);
               if (
                 block?.text.length &&
                 (block.id === row.blockId ||
-                  owners.get(block.id) === row.blockId)
+                  translationOwners.get(block.id) === row.blockId)
               ) {
+                if (layered)
+                  levelSentence.current = { anchor, row, index, fraction };
                 anchor.blockId = block.id;
                 anchor.fraction = Math.min(
                   1,
@@ -1963,19 +2280,22 @@ export const PDFReadingView = memo(function PDFReadingView({
         }
       }
       recordReading(anchor);
-      return anchor;
+      return { anchor, node };
     }
   };
   const translatedScroll = (noteViewport?: HTMLElement) => {
-    const anchor = captureTranslatedReading(noteViewport);
+    if (mapOpen) return;
+    const position = captureTranslatedReading(noteViewport);
     cancelAnimationFrame(scrollFrame.current);
     scrollFrame.current = 0;
-    if (!anchor) return;
+    if (!position) return;
+    const { anchor, node } = position;
     const operation = explicitFocus.current.operation;
     scrollFrame.current = requestAnimationFrame(() => {
       scrollFrame.current = 0;
       if (operation !== explicitFocus.current.operation) return;
       publishReading(anchor);
+      if (comparing) compareBlock(anchor.blockId, node);
       if (mode === "parallel" && !reflow && syncEnabledRef.current) {
         control.current.following("source");
         void engine?.followBlock?.(anchor);
@@ -2001,6 +2321,7 @@ export const PDFReadingView = memo(function PDFReadingView({
     input(
       value === "translation" ||
         value === "reflow" ||
+        value === "levels" ||
         (value === "source" && theme.sourceReflow === true)
         ? "translation"
         : "source",
@@ -2137,6 +2458,9 @@ export const PDFReadingView = memo(function PDFReadingView({
   );
   // Rows are memoized; their handlers must keep one identity across renders.
   const rowEvents = useStableHandlers({
+    visitBlock: (block: PDFBlock) => {
+      void focus(blockLocation(block));
+    },
     citation: (blockId: string, label: string) =>
       void visitCitation(blockId, label),
     retry: (blockId: string) => void translate(blockId),
@@ -2220,62 +2544,68 @@ export const PDFReadingView = memo(function PDFReadingView({
   });
   const paused =
     processing?.enabled === false || processing?.status === "paused";
+  const renderBlock = (block: PDFBlock, single?: "source" | "target") => {
+    const groups = notes.rows.get(block.id);
+    const ranges = showNotes && notes.ranges.get(block.id);
+    return (
+      <PDFTranslationRow
+        footnotes={
+          groups || ranges
+            ? {
+                groups: groups ?? [],
+                ranges: ranges || undefined,
+                control: (note, i, side) =>
+                  (reflow ? side === "source" : side === "target")
+                    ? noteButton(
+                        note,
+                        reflow
+                          ? undefined
+                          : byId.get(block.id)?.sentences[i]?.target,
+                      )
+                    : null,
+                open: openNotes,
+                toggle: (members, expanded) =>
+                  setNotesOpen(
+                    members.map((note) => note.id),
+                    expanded,
+                  ),
+              }
+            : undefined
+        }
+        key={block.id}
+        block={block}
+        translation={byId.get(block.id)}
+        preview={byId.has(block.id) ? previews.get(block.id) : undefined}
+        reflow={reflow}
+        single={single}
+        showTranslation={single ? single === "target" : showTranslated}
+        focused={focusedBlock === block.id}
+        searchHit={searchHits.has(block.id)}
+        figureNotes={figures.get(block.id)?.join(" ")}
+        formulaNumber={equationNumbers.byFormula.get(block.id)}
+        documentId={doc.id}
+        renderImage={blockImages?.url}
+        imageTheme={imageKey}
+        paused={paused}
+        formulaOriginal={assets.formulaOriginal}
+        tableOriginal={assets.tableOriginal}
+        events={rowEvents}
+      />
+    );
+  };
   const sourceAnnotations = useMemo(
     () =>
       annotations.filter(
-        (a) => a.location.type !== "pdf" || !a.location.translation,
+        (a) =>
+          a.location.type !== "pdf" ||
+          (!a.location.translation && !a.location.level),
       ),
     [annotations],
   );
   const renderVisibleBlock = (block: PDFBlock) => {
-    const groups = notes.rows.get(block.id);
-    const ranges = showNotes && notes.ranges.get(block.id);
     let content: ReactNode;
-    if (!showNotes || ranges || !notes.ids.has(block.id)) {
-      content = (
-        <PDFTranslationRow
-          key={block.id}
-          footnotes={
-            groups || ranges
-              ? {
-                  groups: groups ?? [],
-                  ranges: ranges || undefined,
-                  control: (note, i, side) =>
-                    (reflow ? side === "source" : side === "target")
-                      ? noteButton(
-                          note,
-                          reflow
-                            ? undefined
-                            : byId.get(block.id)?.sentences[i]?.target,
-                        )
-                      : null,
-                  open: openNotes,
-                  toggle: (members, expanded) =>
-                    setNotesOpen(
-                      members.map((note) => note.id),
-                      expanded,
-                    ),
-                }
-              : undefined
-          }
-          block={block}
-          translation={byId.get(block.id)}
-          preview={byId.has(block.id) ? previews.get(block.id) : undefined}
-          reflow={reflow}
-          showTranslation={!sourceOnly && !nativeLanguage}
-          focused={focusedBlock === block.id}
-          searchHit={searchHits.has(block.id)}
-          figureNotes={figures.get(block.id)?.join(" ")}
-          formulaNumber={equationNumbers.byFormula.get(block.id)}
-          documentId={doc.id}
-          renderImage={blockImages?.url}
-          imageTheme={imageKey}
-          paused={paused}
-          formulaOriginal={assets.formulaOriginal}
-          tableOriginal={assets.tableOriginal}
-          events={rowEvents}
-        />
-      );
+    if (!showNotes || notes.ranges.has(block.id) || !notes.ids.has(block.id)) {
+      content = renderBlock(block);
     } else {
       const note = block;
       const expanded = openNotes.has(note.id);
@@ -2432,7 +2762,7 @@ export const PDFReadingView = memo(function PDFReadingView({
       style={
         { "--reading-margin": `${theme.readingMargin}px` } as CSSProperties
       }
-      data-reading-mode={mode}
+      data-reading-mode={layered ? "levels" : mode}
       data-reflow={reflow || undefined}
       ref={root}
       data-theme={theme.mode}
@@ -2447,13 +2777,58 @@ export const PDFReadingView = memo(function PDFReadingView({
       )}
       {autoCenterHost && createPortal(autoCenterButton, autoCenterHost)}
       {toolbarHost ? createPortal(toolbar, toolbarHost) : toolbar}
-      {(mode === "translation" || reflow) && (
+      {guideHost &&
+        doc.library === "papers" &&
+        createPortal(
+          <>
+            <Button
+              variant="ghost"
+              className="paper-guide-action"
+              aria-label={t("分层阅读")}
+              aria-pressed={layered && !mapOpen}
+              onClick={() => {
+                setMapOpen(false);
+                changeMode("levels");
+              }}
+            >
+              <Layers />
+              <span>
+                {t("分层阅读")}
+                <small>{t("从主题逐层展开到全文")}</small>
+              </span>
+            </Button>
+            <Button
+              variant="ghost"
+              className="paper-guide-action"
+              aria-label={t("思维导图")}
+              aria-pressed={layered && mapOpen}
+              disabled={!visibleBlocks.length}
+              onClick={() => {
+                setMapOpen(true);
+                changeMode("levels");
+              }}
+            >
+              <Network />
+              <span>
+                {t("思维导图")}
+                <small>
+                  {visibleBlocks.length
+                    ? t("章节结构、观点与证据链")
+                    : t("尚未识别正文")}
+                </small>
+              </span>
+            </Button>
+          </>,
+          guideHost,
+        )}
+      {layered && <div className="level-toolbar-slot" ref={setLevelToolbar} />}
+      {!mapOpen && (mode === "translation" || reflow) && (
         <div className="pdf-reading-controls">
           <div className="pdf-page-navigation">{pageNavigation}</div>
         </div>
       )}
       <TranslationPanes
-        mode={paneMode}
+        mode={comparing ? "parallel" : paneMode}
         swapped={swapped}
         onSwap={() => updateReaderLayout({ swapped: !swapped })}
         sourceWidth={sourceWidth}
@@ -2465,7 +2840,7 @@ export const PDFReadingView = memo(function PDFReadingView({
           <div
             ref={settled.source}
             className="translation-source"
-            inert={mode === "translation" || reflow}
+            inert={!comparing && (mode === "translation" || reflow)}
             onWheelCapture={() => input("source")}
             onPointerDownCapture={() => input("source")}
             onKeyDownCapture={() => input("source")}
@@ -2473,13 +2848,14 @@ export const PDFReadingView = memo(function PDFReadingView({
             <ReaderView
               active={active}
               document={doc}
-              theme={theme}
+              theme={pdfTheme}
               annotations={sourceAnnotations}
               blocks={blocks}
               onReady={ready}
               events={{
                 ...events,
                 selection: sourceSelection,
+                zoom: comparing ? (zoom) => setCompareZoom(zoom) : events.zoom,
                 blockFocus: (block) => {
                   if (state.current.theme.blockFocus !== false)
                     void focusBlock(block, "source");
@@ -2571,8 +2947,15 @@ export const PDFReadingView = memo(function PDFReadingView({
               className="translation-document"
               data-virtualized={virtualized ? "true" : undefined}
               ref={pane}
+              inert={mapOpen}
               tabIndex={0}
-              aria-label={sourceOnly ? t("PDF 原文") : t("论文译文")}
+              aria-label={
+                layered
+                  ? t("分层阅读")
+                  : sourceOnly
+                    ? t("PDF 原文")
+                    : t("论文译文")
+              }
               onScroll={(event) => {
                 if (virtualizedRef.current) {
                   virtualScrollPending.current = true;
@@ -2613,10 +2996,14 @@ export const PDFReadingView = memo(function PDFReadingView({
               }}
               onPointerUp={translatedSelection}
               onDoubleClick={(event) => {
-                if (imageClicks.opens(event.nativeEvent)) return;
+                const target = event.target as Element;
+                if (
+                  imageClicks.opens(event.nativeEvent) ||
+                  (layered && target.matches(levelImage))
+                )
+                  return;
                 // Select the translated sentence; untranslated text falls
                 // back to the sentence around the word.
-                const target = event.target as Element;
                 const sentence = target.closest(
                   ".translation-sentence, .reflow-sentence",
                 );
@@ -2666,7 +3053,49 @@ export const PDFReadingView = memo(function PDFReadingView({
                     : t("正在识别正文，完成后会显示在这里。")}
                 </p>
               )}
-              {renderBlockList()}
+              {layered ? (
+                <PaperLevelsView
+                  documentId={doc.id}
+                  revision={layoutRevision}
+                  primary={theme.primaryLanguage}
+                  nativeLanguage={nativeLanguage}
+                  pane={pane}
+                  toolbar={levelToolbar}
+                  title={doc.title}
+                  outline={outline.current}
+                  mapOpen={mapOpen}
+                  setMapOpen={setMapOpen}
+                  currentBlock={() => reading.current?.blockId}
+                  guideHost={guideHost}
+                  visitBlock={rowEvents.visitBlock}
+                  jump={levelJump}
+                  revealEvidence={(id) =>
+                    setLevelJump({
+                      detail: "key",
+                      side: "target",
+                      blockIds: new Set([id]),
+                    })
+                  }
+                  comparing={comparing}
+                  toggleCompare={() => {
+                    setCompareZoom("width");
+                    setComparePDF(!comparing);
+                  }}
+                  onCompare={previewBlock}
+                  blocks={visibleBlocks}
+                  translations={byId}
+                  sourceMarks={sourceMarks}
+                  targetMarks={targetMarks}
+                  levelMarks={levelMarks}
+                  focusedHit={focusedHit}
+                  clearHit={() => setFocusedHit(undefined)}
+                  searchResults={searchResults}
+                  onCitation={rowEvents.citation}
+                  renderBlock={renderBlock}
+                />
+              ) : (
+                renderBlockList()
+              )}
             </div>
           )
         }
@@ -2746,6 +3175,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
   translation,
   preview,
   reflow,
+  single,
   showTranslation,
   focused,
   searchHit,
@@ -2763,6 +3193,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
   translation?: TranslationBlock;
   preview?: TranslationBlock["sentences"];
   reflow: boolean;
+  single?: "source" | "target";
   showTranslation: boolean;
   focused: boolean;
   searchHit: boolean;
@@ -2813,7 +3244,36 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
       )}
     </>
   );
-  if (reflow)
+  if (reflow) {
+    const content = showsOriginal(block) ? (
+      <div data-translation-block={showTranslation ? block.id : undefined}>
+        {text}
+      </div>
+    ) : (
+      <TranslationText
+        {...text.props}
+        source={
+          single !== "target" && (
+            <ReflowSource
+              block={block}
+              footnotes={footnotes}
+              translation={
+                single && translation?.group ? undefined : translation
+              }
+              onCitation={events.citation}
+            />
+          )
+        }
+        markTranslation
+      />
+    );
+    if (single)
+      return (
+        <>
+          {content}
+          {indicator}
+        </>
+      );
     return (
       <section
         data-reflow-block={block.id}
@@ -2821,31 +3281,11 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
         data-label={block.label}
         data-search-hit={searchHit || undefined}
       >
-        <div className="translation-body">
-          {showsOriginal(block) ? (
-            <div
-              data-translation-block={showTranslation ? block.id : undefined}
-            >
-              {text}
-            </div>
-          ) : (
-            <TranslationText
-              {...text.props}
-              source={
-                <ReflowSource
-                  block={block}
-                  footnotes={footnotes}
-                  translation={translation}
-                  onCitation={events.citation}
-                />
-              }
-              markTranslation
-            />
-          )}
-        </div>
+        <div className="translation-body">{content}</div>
         {indicator}
       </section>
     );
+  }
   return (
     <section
       data-translation-block={block.id}

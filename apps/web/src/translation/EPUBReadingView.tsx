@@ -107,7 +107,12 @@ export function EPUBReadingView({
   processing?: Processing;
   pageNavigation?: ReactNode;
 }) {
-  const mode = readingMode === "reflow" ? "parallel" : readingMode;
+  const mode =
+    readingMode === "levels"
+      ? "source"
+      : readingMode === "reflow"
+        ? "parallel"
+        : readingMode;
   const reflow = theme.textReflow === true;
   const assets = originalAssets(theme);
   const [companions, setCompanions] = useState<Map<string, HTMLElement>>(
