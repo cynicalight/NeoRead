@@ -240,6 +240,12 @@ func TestTranslationExportEPUBReadingOrderAndLocalImages(t *testing.T) {
 	if strings.Contains(text, "## 第 1 页") || !strings.Contains(text, "### 译文 "+m[0].ID) || strings.Index(text, m[1].ID) > strings.Index(text, m[len(m)-1].ID) {
 		t.Fatal("lost EPUB reading order", text)
 	}
+	w = request(t, s, "GET", bilingualRoute, nil)
+	text = w.Body.String()
+	want := "### Title\n\n### 译文 " + m[0].ID + "\n\nParagraph.\n\n译文 " + m[1].ID
+	if w.Code != 200 || strings.Contains(text, "## 第") || !strings.Contains(text, want) || strings.Count(text, "(data:image/png;base64,") != 2 {
+		t.Fatal("lost bilingual EPUB text or images", w.Code, text)
+	}
 }
 
 func TestTranslationArchiveRejectsEscapingImages(t *testing.T) {

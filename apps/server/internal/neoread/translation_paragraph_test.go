@@ -122,14 +122,14 @@ func TestPDFContinuationWindow(t *testing.T) {
 	if err := d.feed(continuationLine + "\n"); err != nil || len(saved) != 2 || len(saved[0].Sentences) != 2 || len(saved[1].Sentences) != 0 || saved[1].Group == nil || saved[0].Sentences[1].Parts[0].Start != 20 {
 		t.Fatal(err, saved, d.invalid)
 	}
-	md, err := translationExportMarkdown("Example", m, saved, nil, nil)
+	md, err := translationExportMarkdown("Example", m, saved, nil, nil, false)
 	if err != nil || strings.Count(md, "认知活动") != 1 || strings.Count(md, "下一项") != 1 || strings.Contains(md, "尚未翻译") || !strings.Contains(md, "2 / 2") {
 		t.Fatal(err, md)
 	}
 	for i := range saved {
 		saved[i].Status = "failed"
 	}
-	md, err = translationExportMarkdown("Example", m, saved, nil, nil)
+	md, err = translationExportMarkdown("Example", m, saved, nil, nil, false)
 	if err != nil || strings.Count(md, "认知活动") != 1 || !strings.Contains(md, "2 / 2") {
 		t.Fatal("lost previous translation", err, md)
 	}
@@ -477,7 +477,7 @@ func TestPDFContinuationBatchCoverage(t *testing.T) {
 					}
 				}
 			}
-			md, err := translationExportMarkdown("Example", m, saved, nil, nil)
+			md, err := translationExportMarkdown("Example", m, saved, nil, nil, false)
 			if err != nil || len(saved) != len(m.Blocks) {
 				t.Fatal(err, len(saved))
 			}

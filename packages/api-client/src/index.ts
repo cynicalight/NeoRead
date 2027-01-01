@@ -246,7 +246,7 @@ export type GPUAction = components["schemas"]["GPUAction"];
 
 function fetchMarkdownExport(
   id: string,
-  format: "markdown" | "zip",
+  format: "markdown" | "bilingual" | "zip",
   signal?: AbortSignal,
   selection?: {
     notesMarkdown: string;
@@ -578,7 +578,7 @@ export const api = {
   /** `annotations` adds translated marks for the print renderer only. */
   exportTranslation: (
     id: string,
-    format: "markdown" | "zip",
+    format: "markdown" | "bilingual" | "zip",
     signal?: AbortSignal,
     { annotations = false }: { annotations?: boolean } = {},
   ) => fetchMarkdownExport(id, format, signal, undefined, annotations),
