@@ -67,45 +67,98 @@ export function levelParagraphs(
   return paragraphs;
 }
 
+// Keep unspaced prose out of the mailbox and metric cutoffs out of the domain.
+const contactLine =
+  /^(?:(?:contact|e-?mail):?\s+)?(?:[\w.+%-]+|\{[^}]+\})\s*@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}$/i;
+
+function bylineLine(
+  line: string,
+  afterTitle: boolean,
+  beforeAbstract: boolean,
+) {
+  // A short request can look like a name followed by a contact address.
+  if (/^(?:请|請|please\b)/i.test(line)) return;
+  if (contactLine.test(line)) return "confirmed";
+  const words = line.split(/\s+/);
+  let mailbox = "";
+  while (words.length && contactLine.test(words.at(-1)!))
+    mailbox = words.pop()!.split("@")[0].toLowerCase();
+  if (words.length === 1 && /^\p{Script=Han}{2,4}$/u.test(words[0])) {
+    if (beforeAbstract || (afterTitle && mailbox)) return "confirmed";
+    return mailbox ? undefined : "candidate";
+  }
+
+  // Check individual tokens to keep long, nearly matching lines linear.
+  if (
+    !words.length ||
+    !/^\p{Lu}/u.test(words[0]) ||
+    !words.every((word) =>
+      /^(?:\p{Lu}[\p{L}’'-]*[⁰¹²³⁴⁵⁶⁷⁸⁹]*,?|\p{Lu}\.|of|and|[∗*†‡])$/u.test(
+        word,
+      ),
+    )
+  )
+    return;
+  if (!mailbox) {
+    if (words.length < 2) return;
+    return beforeAbstract ? "confirmed" : "candidate";
+  }
+  // A two-part name immediately below the title can use a shared mailbox.
+  // Elsewhere require stronger evidence than capitalization alone.
+  if (
+    (beforeAbstract && words.length === 1) ||
+    (afterTitle &&
+      words.length === 2 &&
+      words.every((word) => /^\p{Lu}\p{Ll}+$/u.test(word))) ||
+    words.some((word) => /[.,∗*†‡]$/.test(word)) ||
+    words.some((word) => {
+      const name = word.toLowerCase();
+      return (
+        /\p{Ll}/u.test(word) &&
+        (mailbox.startsWith(name) || mailbox.endsWith(name))
+      );
+    })
+  )
+    return "confirmed";
+}
+
 // Keep the original block ids even when a run of credits is collapsed.
 export function paperExtras(blocks: PDFBlock[]) {
   const extras = new Map<
     string,
     { first: string; kind: "authors" | "footnotes" | "publication" }
   >();
-  // Metric cutoffs such as mAP@0.5 are body text, not email domains.
-  const email = /@\s*[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\s*$/i;
   const title = blocks.findIndex((b) => b.label === "doc_title");
-  const start = blocks.findIndex(
-    (b) => b.label === "abstract" || b.label === "paragraph_title",
-  );
-  // Without an abstract, only follow consecutive name, affiliation or
-  // contact lines. A later address cannot pull prose into the byline.
-  // Require the whole line to be names or an affiliation, optionally
-  // followed by a mailbox. Capitalized opening words also occur in prose.
-  const nameOrAffiliation =
-    /^\p{Lu}[\p{L}’'-]*\.?(?:,?\s+(?:of\s+)?\p{Lu}[\p{L}’'-]*\.?)+(?:\s+[^\s@]+@[^\s@]+)?$/u;
-  const contactLine =
-    /^(?:(?:contact|e-?mail):?\s+)?(?:[^\s@]+|\{[^}]+\})\s*@\S+$/i;
+  const page = blocks[title]?.page ?? 1;
   let bylineEnd = title;
-  if (title >= 0) {
+  // A mailbox or an adjacent abstract confirms a run of name and affiliation
+  // lines. Never extend that run across a body paragraph.
+  for (let i = title + 1; i < blocks.length; i++) {
+    const block = blocks[i];
     if (
-      start > title &&
-      blocks[title].page === blocks[start].page &&
-      (blocks[start].label === "abstract" ||
-        /^(abstract\b|摘要)/i.test(blocks[start].text.trim()))
-    ) {
-      bylineEnd = start - 1;
-    } else {
-      for (let i = title + 1; i < blocks.length; i++) {
-        if (i === start || blocks[i].page !== blocks[title].page) break;
-        if (blocks[i].label !== "text") continue;
-        const line = blocks[i].text.trim();
-        if (!nameOrAffiliation.test(line) && !contactLine.test(line)) break;
-        if (email.test(line)) bylineEnd = i;
-      }
-    }
+      block.page !== page ||
+      block.label === "abstract" ||
+      block.label === "paragraph_title"
+    )
+      break;
+    if (block.label !== "text") continue;
+    const next = blocks[i + 1];
+    const line = bylineLine(
+      block.text.trim(),
+      title >= 0 && i === title + 1,
+      next?.page === page &&
+        (next.label === "abstract" ||
+          (next.label === "paragraph_title" &&
+            /^(abstract\b|摘要)/i.test(next.text.trim()))),
+    );
+    if (!line) break;
+    if (line === "confirmed") bylineEnd = i;
   }
+  const unstructured =
+    title < 0 &&
+    !blocks.some(
+      (b) => b.label === "abstract" || b.label === "paragraph_title",
+    );
   // Large collaborations can put a numbered byline after the bibliography.
   const numberedAuthors =
     /^(?:(?:\p{Lu}\.\s*)+[\p{L}’'-]+,\s*\d+(?:,\d+)*\s+){3}/u;
@@ -124,11 +177,9 @@ export function paperExtras(blocks: PDFBlock[]) {
         : block.label === "text" &&
             (authorList ||
               (i > title && i <= bylineEnd) ||
-              (title < 0 &&
-                start < 0 &&
+              (unstructured &&
                 block.page === 1 &&
-                contactLine.test(block.text.trim()) &&
-                email.test(block.text)))
+                contactLine.test(block.text.trim())))
           ? "authors"
           : block.label === "text" &&
               /^\s*doi\s*:\s*10\.\S+\s*$/i.test(block.text)

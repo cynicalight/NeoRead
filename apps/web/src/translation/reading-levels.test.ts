@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { ReadingLevel } from "@neoread/api";
 import type { PDFBlock } from "@neoread/core";
 import example from "../../../server/internal/neoread/example-paper/analysis/manifest.json";
@@ -208,8 +208,10 @@ it("keeps first-page credits out of local and AI topics without dropping body te
     block("h", "paragraph_title", "I. Introduction"),
     block("p", "text", "We achieve an mAP@.5 of 55.7%."),
   ];
-  expect([...levelParagraphs(paper).keys()]).toEqual(["abstract", "p"]);
-  expect(paperExtras(paper).get("b")).toEqual({ first: "a", kind: "authors" });
+  const extras = paperExtras(paper);
+  expect([...levelParagraphs(paper, extras).keys()]).toEqual(["abstract", "p"]);
+  expect(extras.get("doi")).toEqual({ first: "doi", kind: "publication" });
+  expect(extras.get("b")).toEqual({ first: "a", kind: "authors" });
   expect(levelParagraphs([paper[0], paper[7], paper[6]]).has("p")).toBe(true);
 });
 
@@ -305,6 +307,160 @@ it("reselects local excerpts on verified translation boundaries only", () => {
   };
   expect(paragraphInsight(sentences, tr).point).toBe("提出低成本方案。");
   expect(paragraphInsight([...sentences, "Different."], tr).point).toBe("");
+});
+
+describe("paper bylines", () => {
+  const row = (id: string, text: string, label = "text", page = 1) => ({
+    ...example.blocks[2],
+    id,
+    label,
+    page,
+    text,
+  });
+  const title = row("title", "A study", "doc_title");
+  const author = row("author", "A. Chen, Lab a@lab.example.edu");
+  const heading = row("heading", "Introduction", "paragraph_title");
+  const abstract = row("abstract", "Abstract text.", "abstract");
+
+  it.each([
+    ["no title", [author, heading], ["author"], []],
+    [
+      "joined names",
+      [
+        title,
+        row("names", "Alice Chen and Bob Jones alice@lab.example.edu"),
+        heading,
+      ],
+      ["names"],
+      [],
+    ],
+    [
+      "Chinese name",
+      [title, row("name", "陈明 ming@lab.example.edu"), heading],
+      ["name"],
+      [],
+    ],
+    [
+      "uppercase prose",
+      [
+        title,
+        author,
+        row("body", "SEND RESULTS TO study@example.org"),
+        heading,
+      ],
+      ["author"],
+      ["body"],
+    ],
+    [
+      "title case prose",
+      [title, author, row("body", "Please Email study@example.org"), heading],
+      ["author"],
+      ["body"],
+    ],
+    [
+      "unspaced prose",
+      [row("body", "请将研究结果发送至study@example.org")],
+      [],
+      ["body"],
+    ],
+    [
+      "prose before abstract",
+      [
+        title,
+        row(
+          "body",
+          "This study investigates the effect of temperature on growth.",
+        ),
+        abstract,
+      ],
+      [],
+      ["body", "abstract"],
+    ],
+    ["send request", [row("body", "请发送至 study@example.org")], [], ["body"]],
+    [
+      "contact request",
+      [row("body", "请联系 study@example.org")],
+      [],
+      ["body"],
+    ],
+    [
+      "request after author",
+      [title, author, row("body", "请发送至 study@example.org"), heading],
+      ["author"],
+      ["body"],
+    ],
+    [
+      "Chinese name before abstract",
+      [title, row("name", "陈明"), abstract],
+      ["name"],
+      ["abstract"],
+    ],
+    [
+      "affiliation superscripts",
+      [title, row("names", "Alice Chen¹, Bob Jones²"), abstract],
+      ["names"],
+      ["abstract"],
+    ],
+    [
+      "shared mailbox",
+      [title, row("name", "Alice Chen lab@lab.example.edu"), heading],
+      ["name"],
+      [],
+    ],
+  ] as const)(
+    "distinguishes credits from body text: %s",
+    (_, rows, authors, body) => {
+      const paper = [...rows];
+      expect.soft([...paperExtras(paper).keys()]).toEqual(authors);
+      const paragraphs = levelParagraphs(paper);
+      expect.soft([...paragraphs.keys()]).toEqual(body);
+      for (const id of body)
+        expect
+          .soft(paragraphs.get(id)?.sentences.join(""))
+          .toBe(paper.find((block) => block.id === id)!.text);
+    },
+  );
+
+  it("confines untitled credits to the opening run on page one", () => {
+    const body = row("body", "We collected samples.");
+    const later = row("later", author.text);
+    const second = row("second", "Contact a@lab.example.edu", "text", 2);
+    for (const paper of [[body, later], [heading, later], [second]]) {
+      expect(paperExtras(paper).size).toBe(0);
+      expect([...levelParagraphs(paper).keys()]).toEqual(
+        paper.filter((b) => b.label === "text").map((b) => b.id),
+      );
+    }
+  });
+
+  it("keeps a name and affiliation together before the abstract without email", () => {
+    const paper = [
+      title,
+      row("name", "Alice Chen"),
+      row("lab", "University of Science"),
+      abstract,
+    ];
+    expect([...paperExtras(paper).keys()]).toEqual(["name", "lab"]);
+    expect([...levelParagraphs(paper).keys()]).toEqual(["abstract"]);
+  });
+
+  it("keeps ordinary names and stops before prose even with a later abstract", () => {
+    const name = row("name", "Alice Chen alice@lab.example.edu");
+    const body = row("body", "We contacted study@example.org");
+    const paper = [title, name, body, abstract];
+    expect([...paperExtras(paper).keys()]).toEqual(["name"]);
+    expect([...levelParagraphs(paper).keys()]).toEqual(["body", "abstract"]);
+  });
+
+  it("leaves long near-matches in the body", () => {
+    const body = row(
+      "body",
+      "Of ".repeat(3000) + "Results to study@example.org",
+    );
+    const paper = [title, body, heading];
+    expect(paperExtras(paper).size).toBe(0);
+    expect([...levelParagraphs(paper).keys()]).toEqual(["body"]);
+  });
 });
 
 it("uses email as a byline clue without hiding paragraphs that mention an address", () => {
