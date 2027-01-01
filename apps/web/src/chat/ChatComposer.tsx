@@ -15,13 +15,14 @@ export type WorkbenchSuggestion = { title: string };
 export function ChatComposer({
   documents, draft, onChange, canSend, busy, onSend, onSendInstruction, onCancel,
   session, draftPermission, onRefresh, onPrepare, onNew, onExit, onSettings, placeholder,
-  suggestions, modelOutside = false, reader,
+  suggestions, modelOutside = false, reader, running = false,
 }: {
   documents: Document[];
   draft: ChatDraft;
   onChange: (draft: ChatDraft) => void;
   canSend: boolean;
   busy: boolean;
+  running?: boolean;
   onSend: () => void;
   onSendInstruction?: () => void;
   onCancel?: () => void;
@@ -53,6 +54,7 @@ export function ChatComposer({
   const fileInput = chatFileInput(files, (next) => onChange({ ...draft, files: next }), busy, reader?.figureCount);
   const hasPrompt = !!draft.prompt.trim() || !!files.length || !!reader?.figureCount;
   const sendable = canSend && !busy && !workspaceSaving && hasPrompt && !tooManyFiles;
+  const editingNextTurn = busy && running && !!session && !session.automation;
   return (
     <div className={reader ? "chat-compose" : "chat-compose workbench-compose"} data-tour={reader ? "compose" : undefined} onPaste={fileInput.onPaste}>
       <div className="max-h-[26vh] space-y-1 overflow-y-auto [scrollbar-width:none]">
@@ -115,6 +117,7 @@ export function ChatComposer({
           )}
           {session && !session.automation ? (
             <WorkspacePicker key={session.id} session={session} disabled={busy || workspaceSaving}
+              editingNextTurn={editingNextTurn && !workspaceSaving}
               onSaving={setWorkspaceSaving} onRefresh={onRefresh} />
           ) : !session && onPrepare ? (
             <WorkspacePicker disabled={busy || workspaceSaving} onPrepare={onPrepare}
@@ -123,7 +126,7 @@ export function ChatComposer({
         </div>
         <div className="workbench-compose-actions ml-auto flex min-w-0 items-center gap-1">
           {!modelOutside && (
-            <ModelSelector disabled={busy} onSettings={onSettings} />
+            <ModelSelector disabled={busy && !editingNextTurn} onSettings={onSettings} />
           )}
           {reader && busy && onSendInstruction && (
             <Button type="button" size="icon-sm" className="shrink-0 rounded-full"

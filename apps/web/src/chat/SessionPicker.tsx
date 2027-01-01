@@ -38,6 +38,7 @@ import {
 } from "../workbench/WorkbenchSessionMenu";
 import { createDocumentChatSession } from "./create-session";
 import { notifyChatSessionsChanged } from "./session-registry";
+import { clearNextPermission } from "./next-permission";
 
 const statusLabel = (
   status: NonNullable<DocumentChatSession["latestRun"]>["status"],
@@ -125,6 +126,7 @@ export function SessionPicker({
   });
   const remove = (session: DocumentChatSession) => void perform(async () => {
     await api.deleteChatSession("", session.id);
+    clearNextPermission(session.id);
     setDeleting(undefined);
     await refresh();
     if (session.id === current?.id)

@@ -71,6 +71,7 @@ import type { ChatSnapshot } from "../chat/chat-session";
 import { getChatSession, notifyChatSessionsChanged, subscribeChatSessions } from "../chat/session-registry";
 import { clearSentText, sendChatInstruction, startChatTurn } from "../chat/send-turn";
 import { WorkspaceTrustDialog } from "../chat/WorkspacePermissionPicker";
+import { clearNextPermission, reconcileNextPermissions } from "../chat/next-permission";
 import { SidebarAppActions } from "../SidebarAppActions";
 import { LibrarySidebarResizer } from "../LibrarySidebarResizer";
 import {
@@ -264,6 +265,7 @@ export function LiveWorkbench({
     const reserved = composerStore.getState().pendingSessions;
     const items = await api.chatSessions("", AbortSignal.timeout(15_000));
     if (serial === catalogSerial.current) {
+      reconcileNextPermissions(items, true);
       setSessions(items);
       setLoading(false);
       setLoadError("");
@@ -667,6 +669,7 @@ export function LiveWorkbench({
     try {
       if (kind === "delete") {
         await api.deleteChatSession("", id);
+        clearNextPermission(id);
         notifyChatSessionsChanged();
         invalidateCatalog();
         setSessions((items) => items.filter((item) => item.id !== id));
@@ -790,6 +793,7 @@ export function LiveWorkbench({
       placeholder={placeholder}
       canSend={canSend}
       busy={busy}
+      running={!preparing && !scheduledRun && (chat.pending?.run?.status === "running" || current?.latestRun?.status === "running")}
       draftPermission={draftPermission}
       onSend={() => send()}
       onSendInstruction={
