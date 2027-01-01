@@ -523,6 +523,37 @@ it("keeps a deduplicated workbench scope across turns until its documents are re
   expect(vi.mocked(api.startChatRun).mock.calls.at(-1)?.[2].documentIds).toBeUndefined();
 });
 
+it("keeps the document query open when typing @C# and inserts the title", async () => {
+  const { mount, typeMessage, enter, composerInput } = workbenchScenario("create");
+  useReaderStore.setState({ documents: [paper({ title: "C# in Depth" })] });
+  await mount();
+  await typeMessage("查阅@C");
+  await typeMessage("查阅@C#");
+  expect(composerInput().hasAttribute("aria-controls")).toBe(true);
+  await enter();
+  expect(composerInput().value).toBe("查阅@《C# in Depth》 ");
+  expect(api.startChatRun).not.toHaveBeenCalled();
+});
+
+it("selects a C# category and still recognizes a later tag trigger", async () => {
+  const { mount, typeMessage, enter, composerInput, button } = workbenchScenario("create");
+  useReaderStore.setState({ documents: [
+    paper({ id: "a", title: "语言基础", folders: ["C#"] }),
+    paper({ id: "b", title: "开发实践", tags: ["编程"] }),
+  ] });
+  await mount();
+  await typeMessage("总结@C#");
+  expect(composerInput().hasAttribute("aria-controls")).toBe(true);
+  await enter();
+  expect(composerInput().value).toBe("总结");
+  expect(button("移除《语言基础》")).toBeDefined();
+  await typeMessage("总结@C# #编程");
+  await enter();
+  expect(composerInput().value).toBe("总结@C# ");
+  expect(button("移除《开发实践》")).toBeDefined();
+  expect(button("移除《语言基础》")).toBeDefined();
+});
+
 it.each(["@", "#"])("corrects a %s query in place without consuming the following text", async (prefix) => {
   const { mount, composerInput, typeMessage, enter, button } = workbenchScenario("create");
   useReaderStore.setState({ documents: [paper({ title: "甲", folders: ["检索实验"], tags: ["检索实验"] })] });

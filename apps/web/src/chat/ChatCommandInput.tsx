@@ -37,9 +37,11 @@ type Mention = { start: number; end: number; hidden?: boolean };
 
 function editedMention(value: string, next: string, caret: number, range: Mention | null, workbench: boolean) {
   if (workbench && (/^\/import\s/i.test(next) || createSkillRequest.test(next))) return;
-  const start = Math.max(next.lastIndexOf("@", caret - 1), workbench ? next.lastIndexOf("#", caret - 1) : -1);
+  const at = next.lastIndexOf("@", caret - 1);
+  const hash = workbench ? next.lastIndexOf("#", caret - 1) : -1;
+  const tag = hash > at && /(?:^|[\s\p{Script=Han}，。；：、])$/u.test(next.slice(0, hash));
+  const start = tag ? hash : at;
   if (start < 0 || start >= caret) return;
-  const tag = next[start] === "#";
   const continuing = range?.start === start && next[start] === value[start];
   let end = caret;
   if (continuing && workbench) {
@@ -51,8 +53,7 @@ function editedMention(value: string, next: string, caret: number, range: Mentio
     if (caret > end) return;
   } else if (!continuing) {
     if (value[start] === next[start] && value[start + 1] !== "《") return;
-    if (tag ? !/(?:^|[\s\p{Script=Han}，。；：、])$/u.test(next.slice(0, start))
-            : /[A-Za-z0-9._+-]/.test(next[start - 1] ?? "")) return;
+    if (!tag && /[A-Za-z0-9._+-]/.test(next[start - 1] ?? "")) return;
   }
   const invalid = tag ? /[\s，。；：、]/ : /[\n《》]/;
   if (!invalid.test(next.slice(start + 1, end))) return { start, end };
