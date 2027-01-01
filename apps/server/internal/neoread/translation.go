@@ -1,6 +1,7 @@
 package neoread
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -85,7 +86,11 @@ func (s *Server) visibleTranslations(documentID string, m translationInput) ([]T
 }
 
 func (s *Server) translationRecords(documentID string, m translationInput, visible bool, scoped ...bool) ([]TranslationBlock, error) {
-	d, err := s.Store.Document(documentID)
+	return s.translationRecordsContext(context.Background(), documentID, m, visible, scoped...)
+}
+
+func (s *Server) translationRecordsContext(ctx context.Context, documentID string, m translationInput, visible bool, scoped ...bool) ([]TranslationBlock, error) {
+	d, err := s.Store.documentByID(ctx, documentID)
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +132,7 @@ SELECT 1 FROM translations t WHERE t.document_id=previous.document_id AND t.bloc
 		encoded, _ := json.Marshal(ids)
 		args = append(args, string(encoded))
 	}
-	rows, err := s.Store.DB.Query(query, args...)
+	rows, err := s.Store.DB.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
