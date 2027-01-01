@@ -1389,7 +1389,11 @@ export const PDFReadingView = memo(function PDFReadingView({
       }
       const reveal = () =>
         setLevelJump({
-          expanded: location.level ? expanded : undefined,
+          expanded:
+            location.level ||
+            (location.sourceAnchors?.length && location.translation)
+              ? expanded
+              : undefined,
           detail: location.level?.detail ?? "full",
           side:
             location.level?.side ??
@@ -2141,6 +2145,14 @@ export const PDFReadingView = memo(function PDFReadingView({
         source && target
           ? {
               ...source,
+              // A written note keeps the top-level location. In levels, the
+              // two languages occupy different rows, each with its own mark.
+              location: layered
+                ? {
+                    ...source.location,
+                    translation: target.location.translation,
+                  }
+                : source.location,
               parts: [
                 {
                   ...source,

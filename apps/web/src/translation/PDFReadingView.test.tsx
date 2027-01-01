@@ -4929,17 +4929,29 @@ it("reopens a topic at Key, preserving the map and the original PDF adapter", as
   expect(api.readingLevels).toHaveBeenCalledTimes(1);
 });
 
-async function selectPaper(first: Element, last = first) {
-  const range = document.createRange();
-  range.setStart(first, 0);
-  range.setEnd(last, last.childNodes.length);
-  Object.assign(range, {
+async function selectPaper(
+  first: Element,
+  last = first,
+  backward = false,
+  partial = false,
+) {
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  const firstText = (element: Element) =>
+    document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode()!;
+  const start = partial ? firstText(first) : first;
+  const end = partial ? firstText(last) : last;
+  const from = partial ? 1 : 0;
+  const to = partial ? 3 : last.childNodes.length;
+  if (backward) selection.setBaseAndExtent(end, to, start, from);
+  else selection.setBaseAndExtent(start, from, end, to);
+  Object.assign(selection.getRangeAt(0), {
     getBoundingClientRect: () => new DOMRect(10, 10, 100, 20),
   });
-  window.getSelection()!.removeAllRanges();
-  window.getSelection()!.addRange(range);
   await act(async () =>
-    last.dispatchEvent(new MouseEvent("pointerup", { bubbles: true })),
+    (backward ? first : last).dispatchEvent(
+      new MouseEvent("pointerup", { bubbles: true }),
+    ),
   );
   return fixture.ready!.getSelection()!;
 }
@@ -5142,6 +5154,35 @@ async function saveLevelNote(
   return saved;
 }
 
+async function renderMixedPaper(extra = 0) {
+  const text = [
+    levelExample.source,
+    "A second paragraph. Some other text.",
+    ...(extra ? ["More evidence 3."] : []),
+  ];
+  const blocks = text.map(
+    (text, i) => ({ id: "p1-b" + (i + 1), page: 1, text }) as PDFBlock,
+  );
+  fixture.translations = [
+    fixture.translations[0],
+    ...blocks.slice(1).map((block, i): TranslationBlock => ({
+      blockId: block.id,
+      sourceHash: "hash" + (i + 2),
+      status: "complete",
+      sentences: [
+        { source: block.text, target: i ? "更多证据。" : "第三句。" },
+      ],
+    })),
+  ];
+  const render = (hits: SearchResult[] = [], saved: Annotation[] = []) =>
+    renderFoldablePaper(hits, "levels", extra, saved);
+  await render();
+  await act(async () =>
+    fixture.push!({ event: "snapshot", data: fixture.translations }),
+  );
+  return { blocks, render };
+}
+
 it.each([
   ["note", "source hit"],
   ["question", "source hit"],
@@ -5155,29 +5196,7 @@ it.each([
     const sourceHit = scenario === "source hit";
     const quotes = scenario === "quotes";
     const extra = sourceHit ? 1 : 0;
-    const text = [
-      levelExample.source,
-      "A second paragraph. Some other text.",
-      "More evidence 3.",
-    ];
-    const blocks = text.map(
-      (text, i) => ({ id: "p1-b" + (i + 1), page: 1, text }) as PDFBlock,
-    );
-    fixture.translations = [
-      fixture.translations[0],
-      ...blocks.slice(1).map((block, i): TranslationBlock => ({
-        blockId: block.id,
-        sourceHash: "hash" + (i + 2),
-        status: "complete",
-        sentences: [
-          { source: block.text, target: i ? "更多证据。" : "第三句。" },
-        ],
-      })),
-    ];
-    await renderFoldablePaper([], "levels", extra);
-    await act(async () =>
-      fixture.push!({ event: "snapshot", data: fixture.translations }),
-    );
+    const { blocks, render } = await renderMixedPaper(extra);
     if (scenario === "translation hit") await click("切换到原文");
     await click("要点");
     if (quotes) {
@@ -5185,7 +5204,7 @@ it.each([
     } else {
       const hits = await fixture.ready!.search(sourceHit ? "First" : "第一句");
       expect(hits.map((h) => h.blockId)).toEqual(["p1-b1"]);
-      await renderFoldablePaper(hits, "levels", extra);
+      await render(hits);
       if (sourceHit) await click("展开此段");
     }
     const first = host.querySelector(
@@ -5215,7 +5234,7 @@ it.each([
     );
     await act(async () => root.unmount());
     root = createRoot(host);
-    await renderFoldablePaper([], "levels", extra, saved);
+    await render([], saved);
     await act(async () => fixture.ready!.jumpToAnnotation!(saved[0].location));
     const after = highlights();
     expect(after.map((ranges) => ranges.length)).toEqual(
@@ -5279,6 +5298,107 @@ it.each([
           ({ range }) => range,
         );
     expect(marks.map((range) => range.toString().trim()).join("")).toBe(quote);
+  },
+);
+
+for (const partial of [false, true])
+  it.each([
+    ["note", "source", false],
+    ["note", "source", true],
+    ["question", "source", false],
+    ["question", "source", true],
+    ["note", "translation", false],
+    ["note", "translation", true],
+    ["question", "translation", false],
+    ["question", "translation", true],
+  ] as const)(
+    `restores both expanded languages of a %s without a folded excerpt (%s first, backward=%s, partial=${partial})`,
+    async (kind, firstSide, backward) => {
+      const { blocks, render } = await renderMixedPaper();
+      const sourceFirst = firstSide === "source";
+      if (!sourceFirst) await click("切换到原文");
+      await click("要点");
+      const hits = await fixture.ready!.search(
+        sourceFirst ? "First" : "第一句",
+      );
+      await render(hits);
+      await click("展开此段");
+      expect(host.querySelector("[data-level-excerpt]")).toBeNull();
+      const source = host.querySelector("[data-reflow-source]")!;
+      const target = host.querySelector("[data-translation-block]")!;
+      const [first, last] = sourceFirst ? [source, target] : [target, source];
+      const selection = await selectPaper(first, last, backward, partial);
+      const firstText = first.textContent!.slice(partial ? 1 : 0).trim();
+      const lastText = last
+        .textContent!.slice(0, partial ? 3 : undefined)
+        .trim();
+      const [sourceText, targetText] = sourceFirst
+        ? [firstText, lastText]
+        : [lastText, firstText];
+      const marks = annotationRequests(
+        "underline",
+        selection,
+        selection.location,
+        "",
+        "#e6b94c",
+      );
+      expect(marks.map((mark) => mark.quote)).toEqual([sourceText, targetText]);
+      expect(marks[0].location).not.toHaveProperty("translation");
+      expect(marks[1].location).not.toHaveProperty("sourceAnchors");
+      const saved = await saveLevelNote(kind, selection);
+      expect(saved).toHaveLength(1);
+      expect(saved[0].location).not.toHaveProperty("level");
+      expect(saved[0]).toMatchObject({ kind, quote: selection.text });
+      expect(saved[0].quote).toContain(sourceText);
+      expect(saved[0].quote).toContain(targetText);
+      await act(async () => root.unmount());
+      root = createRoot(host);
+      await render([], saved);
+      await click("切换到原文");
+      await act(async () =>
+        fixture.ready!.jumpToAnnotation!(saved[0].location),
+      );
+      expect
+        .soft(
+          pdfSourceMarkRanges(host, saved[0], blocks, adapter)
+            .map((range) => range.toString().trim())
+            .join(""),
+        )
+        .toBe(sourceText);
+      expect
+        .soft(
+          translatedAnnotationRanges(host, saved, fixture.translations)
+            .map(({ range }) => range.toString().trim())
+            .join(""),
+        )
+        .toBe(targetText);
+      expect.soft(saved[0].location).toMatchObject({
+        sourceAnchors: [{ blockId: sourceFirst ? "p1-b1" : "p1-b2" }],
+        translation: { ranges: [{ blockId: sourceFirst ? "p1-b2" : "p1-b1" }] },
+      });
+    },
+  );
+
+it.each(["source", "translation"])(
+  "keeps a single expanded %s selection on its own side",
+  async (side) => {
+    await renderMixedPaper();
+    const source = side === "source";
+    if (source) await click("切换到原文");
+    await click("全文");
+    const row = host.querySelector(
+      source ? "[data-reflow-source]" : "[data-translation-block]",
+    )!;
+    const selection = await selectPaper(row);
+    expect(selection.parts).toBeUndefined();
+    const saved = await saveLevelNote("note", selection);
+    expect(saved).toHaveLength(1);
+    expect(saved[0].location).toHaveProperty(
+      source ? "sourceAnchors" : "translation",
+    );
+    expect(saved[0].location).not.toHaveProperty(
+      source ? "translation" : "sourceAnchors",
+    );
   },
 );
 
