@@ -85,6 +85,17 @@ class PaperNoteState {
       });
     return this.loading;
   };
+  async refreshSaved() {
+    if (this.loading) await this.loading;
+    if (this.discarded || this.hasPending() || !this.listeners.size) return;
+    const snapshot = this.snapshot;
+    const remote = await api.documentNote(this.id);
+    // An edit or merge started while we were reading. Never replace its draft.
+    if (this.discarded || this.snapshot !== snapshot || this.hasPending()) return;
+    if (remote.body === this.saved) return;
+    this.saved = remote.body;
+    this.update({ body: remote.body, status: "saved", error: "" });
+  }
   edit = (body: string) => {
     if (this.discarded || this.saved === undefined) return;
     // An in-flight PUT may replace the saved text; a concurrent revert must
@@ -261,6 +272,9 @@ export async function readPaperNote(id: string): Promise<string> {
 export async function flushPaperNote(id: string): Promise<string> {
   const note = notes.get(id);
   return note ? note.flush() : (await api.documentNote(id)).body;
+}
+export async function refreshSavedPaperNotes() {
+  await Promise.all(Array.from(notes.values(), (note) => note.refreshSaved()));
 }
 export async function flushPaperNotes() {
   // Another document may become dirty while the current batch is saving.

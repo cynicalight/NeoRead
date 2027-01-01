@@ -158,6 +158,14 @@ const defaultToolArgumentMaxBytes = 4096
 
 // Keep the bridge and tool decoder on the same limit. Zero means unlimited.
 func toolArgumentMaxBytes(name string) int {
+	switch name {
+	case "library_note":
+		return libraryWriteNoteArgumentMaxBytes
+	case "library_annotations", "library_metadata":
+		return 128 << 10
+	case "library_tags":
+		return 16 << 10
+	}
 	if name == workbenchArtifactToolName {
 		// The same call may carry the full Markdown report, not just a path.
 		return 0
