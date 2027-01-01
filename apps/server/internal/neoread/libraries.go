@@ -176,11 +176,8 @@ func (s *Server) savePreferences(w http.ResponseWriter, r *http.Request) {
 	}
 	limit := 64 << 10
 	if key == "note-templates" {
-		if !validNoteTemplates(v) {
-			fail(w, 400, "论文笔记模板格式无效")
-			return
-		}
-		limit = 1 << 20
+		s.saveNoteTemplates(w, r, v)
+		return
 	}
 	if key == "chat-prompts" {
 		if msg := validChatPromptPreferences(v); msg != "" {

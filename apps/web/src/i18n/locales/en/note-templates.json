@@ -1,4 +1,6 @@
 {
+  "其他窗口已修改模板，请重新读取后核对。": "Templates have changed in another window. Reload and review them before saving.",
+  "重新读取模板": "Reload templates",
   "论文笔记模板": "Paper note templates",
   "添加模板": "Add template",
   "编辑模板": "Edit template",

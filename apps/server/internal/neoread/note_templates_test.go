@@ -31,7 +31,11 @@ func TestNoteTemplates(t *testing.T) {
 	if got := read(testServer(t)); strings.TrimSpace(got) != "{}" {
 		t.Fatal(got)
 	}
-	put(`{"templates":[],"defaultName":""}`, 200)
+	var saved struct{ Revision string }
+	if err := json.Unmarshal([]byte(read(s)), &saved); err != nil {
+		t.Fatal(err)
+	}
+	put(`{"templates":[],"defaultName":"","revision":"`+saved.Revision+`"}`, 200)
 }
 
 func TestPaperNoteConditionalSave(t *testing.T) {
@@ -62,5 +66,34 @@ func TestPaperNoteConditionalSave(t *testing.T) {
 	save(`{"body":"stale","expectedUpdatedAt":"`+first.UpdatedAt+`"}`, 409)
 	if got := request(t, s, "GET", path, nil).Body.String(); !strings.Contains(got, `"body":"Agent"`) {
 		t.Fatal(got)
+	}
+}
+
+func TestNoteTemplatesRejectStaleWindows(t *testing.T) {
+	s := testServer(t)
+	const path = "/api/preferences/note-templates"
+	read := func() string {
+		return request(t, s, "GET", path, nil).Body.String()
+	}
+	put := func(data string, status int) string {
+		t.Helper()
+		w := request(t, s, "PUT", path, strings.NewReader(data))
+		if w.Code != status {
+			t.Fatalf("expected %d, got %d", status, w.Code)
+		}
+		return w.Body.String()
+	}
+	if strings.TrimSpace(read()) != "{}" || strings.TrimSpace(read()) != "{}" {
+		t.Fatal("expected two empty snapshots")
+	}
+	a := put(`{"templates":[{"name":"A","body":"first"}],"defaultName":"A"}`, 200)
+	put(`{"templates":[{"name":"B","body":"second"}],"defaultName":"B"}`, 409)
+	if read() != a || !strings.Contains(a, `"revision"`) {
+		t.Fatal("first save lost")
+	}
+	b := put(strings.Replace(a, "first", "updated", 1), 200)
+	put(a, 409)
+	if read() != b || !strings.Contains(b, "updated") {
+		t.Fatal("stale update won")
 	}
 }

@@ -22,6 +22,7 @@ export function NoteTemplateSettings() {
   const id = useId();
   const { value, status } = useNoteTemplates();
   const busy = status !== "ready";
+  const waiting = status === "loading" || status === "saving";
   const [draft, setDraft] = useState<NoteTemplate & { original?: string }>();
   const templates = value?.templates ?? [];
   const defaultName = value?.defaultName ?? "";
@@ -30,6 +31,26 @@ export function NoteTemplateSettings() {
     (item) => item.name === name && name !== draft?.original,
   );
   const invalid = busy || !name || !draft?.body.trim() || duplicate;
+  const reload = (status === "error" || status === "conflict") && (
+    <div role="alert" className="text-sm text-destructive">
+      {status === "conflict"
+        ? t("其他窗口已修改模板，请重新读取后核对。")
+        : t("笔记模板读取失败，原数据已保留。")}
+      <Button
+        type="button"
+        variant="link"
+        size="sm"
+        onClick={() => {
+          // Recheck the draft as a new template. A renamed, deleted or changed
+          // template in the other window must not be silently replaced.
+          if (draft) setDraft({ name: draft.name, body: draft.body });
+          void loadNoteTemplates();
+        }}
+      >
+        {status === "conflict" ? t("重新读取模板") : t("重试")}
+      </Button>
+    </div>
+  );
   return (
     <section
       id="settings-note-templates"
@@ -47,14 +68,7 @@ export function NoteTemplateSettings() {
           {t("添加模板")}
         </Button>
       </div>
-      {status === "error" && (
-        <div role="alert" className="text-sm text-destructive">
-          {t("笔记模板读取失败，原数据已保留。")}
-          <Button variant="link" size="sm" onClick={loadNoteTemplates}>
-            {t("重试")}
-          </Button>
-        </div>
-      )}
+      {!draft && reload}
       {templates.length > 0 && (
         <p className="text-xs text-muted-foreground">
           {t("默认模板仅在点击「新建笔记」时使用。")}
@@ -112,7 +126,7 @@ export function NoteTemplateSettings() {
       <Dialog
         open={!!draft}
         onOpenChange={(open) => {
-          if (!open && !busy) setDraft(undefined);
+          if (!open && !waiting) setDraft(undefined);
         }}
       >
         {draft && (
@@ -142,6 +156,7 @@ export function NoteTemplateSettings() {
                   setDraft(undefined);
               }}
             >
+              {reload}
               <label htmlFor={id} className="block text-sm">
                 {t("模板名称")}
               </label>
@@ -173,7 +188,7 @@ export function NoteTemplateSettings() {
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={busy}
+                  disabled={waiting}
                   onClick={() => setDraft(undefined)}
                 >
                   {t("取消")}

@@ -8,7 +8,7 @@ import { t } from "./i18n";
 // Like paper-note-state, shared by editors and settings in this library session.
 const usePreferences = create<{
   value?: NoteTemplatePreferences;
-  status: "idle" | "loading" | "ready" | "saving" | "error";
+  status: "idle" | "loading" | "ready" | "saving" | "error" | "conflict";
 }>(() => ({ status: "idle" }));
 
 function parse(
@@ -17,8 +17,9 @@ function parse(
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new Error("invalid preferences");
   if (!Object.keys(value).length) return { templates: [], defaultName: "" };
-  const { templates, defaultName } = value;
+  const { templates, defaultName, revision } = value;
   if (
+    (revision !== undefined && (typeof revision !== "string" || !revision)) ||
     !Array.isArray(templates) ||
     !templates.every(
       (item) =>
@@ -34,12 +35,12 @@ function parse(
     (defaultName && !templates.some((item) => item.name === defaultName))
   )
     throw new Error("invalid templates");
-  return { templates, defaultName };
+  return { templates, defaultName, revision };
 }
 
 export async function loadNoteTemplates() {
   const { status } = usePreferences.getState();
-  if (status !== "idle" && status !== "error") return;
+  if (status !== "idle" && status !== "error" && status !== "conflict") return;
   usePreferences.setState({ status: "loading" });
   let reason = "read_failed";
   try {
@@ -59,19 +60,28 @@ export async function loadNoteTemplates() {
 export function useNoteTemplates() {
   const state = usePreferences();
   useEffect(() => {
-    void loadNoteTemplates();
+    if (usePreferences.getState().status === "idle") void loadNoteTemplates();
   }, []);
   return state;
 }
 
 export async function saveNoteTemplates(value: NoteTemplatePreferences) {
-  if (usePreferences.getState().status !== "ready") return false;
+  const current = usePreferences.getState();
+  if (current.status !== "ready") return false;
   usePreferences.setState({ status: "saving" });
   try {
-    await api.saveNoteTemplates(value);
-    usePreferences.setState({ value, status: "ready" });
+    const saved = await api.saveNoteTemplates({
+      ...value,
+      revision: current.value?.revision,
+    });
+    usePreferences.setState({ value: parse(saved), status: "ready" });
     return true;
-  } catch {
+  } catch (error) {
+    if ((error as { status?: number })?.status === 409) {
+      usePreferences.setState({ status: "conflict" });
+      reportDiagnostic({ level: "warn", event: "note_templates.conflict" });
+      return false;
+    }
     usePreferences.setState({ status: "ready" });
     reportDiagnostic({
       level: "error",

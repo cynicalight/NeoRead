@@ -76,6 +76,7 @@ import type {
 let sessionToken = "";
 export type NoteTemplate = { name: string; body: string };
 export type NoteTemplatePreferences = {
+  revision?: string;
   templates: NoteTemplate[];
   defaultName: string;
 };

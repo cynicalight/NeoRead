@@ -4985,6 +4985,7 @@
             },
           "put":
             {
+              "description": "For note-templates, send the revision returned by the last read or save. Omit it only when no revision was supplied.",
               "parameters":
                 [
                   {
@@ -5020,6 +5021,18 @@
                                   "type": "object",
                                   "additionalProperties": true,
                                 },
+                            },
+                        },
+                    },
+                  "409":
+                    {
+                      "description": "Note templates have changed since the last read",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Error" },
                             },
                         },
                     },

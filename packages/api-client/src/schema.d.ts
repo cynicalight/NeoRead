@@ -4673,6 +4673,7 @@ export interface paths {
                 };
             };
         };
+        /** @description For note-templates, send the revision returned by the last read or save. Omit it only when no revision was supplied. */
         put: {
             parameters: {
                 query?: never;
@@ -4699,6 +4700,15 @@ export interface paths {
                         "application/json": {
                             [key: string]: unknown;
                         };
+                    };
+                };
+                /** @description Note templates have changed since the last read */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
                     };
                 };
                 /** @description Error */
