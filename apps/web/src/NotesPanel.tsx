@@ -8,6 +8,7 @@ import {
   ChevronDown,
   CircleHelp,
   Download,
+  Link2,
   Loader2,
   Pencil,
   Sparkles,
@@ -43,6 +44,7 @@ import {
 import { Tabs, TabsList, TabsTrigger } from "@neoread/ui/components/tabs";
 import { toast } from "sonner";
 import { copyText } from "./chat/clipboard";
+import { citationHref } from "./note-editor/note-citation-format";
 import {
   colorLabel,
   documentOrder,
@@ -173,6 +175,7 @@ function NoteCard({
           </Button>
         )}
         <CopyButton
+          label={t("复制文本")}
           onCopy={() =>
             copyText(
               [a.quote || place || locationText(a.location), a.note]
@@ -180,6 +183,13 @@ function NoteCard({
                 .filter(Boolean)
                 .join("\n\n"),
             )
+          }
+        />
+        <CopyButton
+          label={t("复制链接")}
+          icon={Link2}
+          onCopy={() =>
+            copyText(citationHref(a.documentId, a), t("已复制批注链接"))
           }
         />
         <Button
