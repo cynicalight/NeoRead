@@ -2,7 +2,10 @@ import { appendNoteMarkdown } from "./note-images";
 import { getPaperNote } from "./paper-note-state";
 
 /** Inserts a block at the open editor's caret; false when it cannot. */
-type InsertTarget = (markdown: string) => boolean;
+type InsertTarget = (
+  markdown: string,
+  template?: { expectedBody: string },
+) => boolean;
 
 const targets = new Map<string, InsertTarget>();
 
@@ -15,6 +18,21 @@ export function registerPaperNoteInsert(
   return () => {
     if (targets.get(documentId) === insert) targets.delete(documentId);
   };
+}
+
+/** Templates require a live editor. Never append to a closed or loading note. */
+export function insertPaperNoteTemplate(
+  documentId: string,
+  markdown: string,
+  create = false,
+) {
+  const target = targets.get(documentId);
+  if (!target) return false;
+  const note = getPaperNote(documentId);
+  return note.insertTemplate(
+    () => target(markdown, { expectedBody: note.getSnapshot().body }),
+    create,
+  );
 }
 
 /**

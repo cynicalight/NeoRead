@@ -2,6 +2,7 @@ import {
   defaultKeymap,
   history,
   historyKeymap,
+  isolateHistory,
   indentWithTab,
 } from "@codemirror/commands";
 import {
@@ -431,14 +432,29 @@ export function createNoteEditor(
     },
     /**
      * A block from outside the editor, such as a citation from the reader:
-     * at the caret once the user has placed one, else at the end. Focus
-     * stays where it is.
+     * at the caret once the user has placed one, else at the end. Only
+     * an explicit template insertion returns focus to the editor.
      */
-    insertExternal(markdown: string) {
+    insertExternal(markdown: string, template = false) {
       if (!placed)
         view.dispatch({
           selection: EditorSelection.cursor(view.state.doc.length),
         });
+      if (template) {
+        // Preserve selections and surrounding whitespace, including Markdown
+        // hard breaks. A template is one undo step even next to typed input.
+        const from = view.state.selection.main.head;
+        const insert = view.state.toText(markdown);
+        view.dispatch({
+          changes: { from, insert },
+          selection: EditorSelection.cursor(from + insert.length),
+          annotations: isolateHistory.of("full"),
+          userEvent: "input.insert",
+          scrollIntoView: true,
+        });
+        view.focus();
+        return;
+      }
       insertBlock(view, markdown, undefined, false, true);
     },
     /** The block type at the caret and whether text is selected. */

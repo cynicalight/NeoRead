@@ -24,6 +24,7 @@ import {
 import { annotationDigest } from "./notes-export";
 import { registerTabCloseGuard } from "./document-tab-guards";
 import { getPaperNote } from "./paper-note-state";
+import { PaperNoteTemplates } from "./PaperNoteTemplates";
 import { NoteEditor } from "./NoteEditor";
 import { appendNoteMarkdown } from "./note-images";
 import { useDocumentNavigation } from "./navigation-state";
@@ -67,7 +68,7 @@ export function PaperNote({
     [doc, annotations, outline, navigation, annotationsLoaded],
   );
   const note = useMemo(() => getPaperNote(documentId), [documentId]);
-  const { body, status, error } = useSyncExternalStore(
+  const { body, status, error, canCreate } = useSyncExternalStore(
     note.subscribe,
     note.getSnapshot,
   );
@@ -166,6 +167,16 @@ export function PaperNote({
       {t("摘录批注")}
     </Button>
   );
+  const tools = (ready: boolean) => (
+    <div className="flex items-center gap-1">
+      <PaperNoteTemplates
+        documentId={documentId}
+        disabled={!ready}
+        canCreate={!!canCreate}
+      />
+      {excerpt}
+    </div>
+  );
   return (
     <Dialog
       open={expanded && active}
@@ -183,7 +194,7 @@ export function PaperNote({
             disabled={unavailable}
             onChange={note.edit}
             onBlur={save}
-            besideTabs={excerpt}
+            besideTabs={tools}
             citations={citations}
             actions={
               <>
@@ -228,7 +239,7 @@ export function PaperNote({
             disabled={unavailable}
             onChange={note.edit}
             onBlur={save}
-            besideTabs={excerpt}
+            besideTabs={tools}
             citations={citations}
             actions={
               <>

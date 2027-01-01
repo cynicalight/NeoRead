@@ -88,7 +88,7 @@ export function NoteEditor({
   leading?: ReactNode;
   actions?: ReactNode;
   /** Controls after `leading`, before the end-side actions. */
-  besideTabs?: ReactNode;
+  besideTabs?: (ready: boolean) => ReactNode;
   /** Cards keep only the floating capsule and slash commands. */
   compact?: boolean;
   ariaLabel?: string;
@@ -314,8 +314,10 @@ export function NoteEditor({
   const citedDocument = citations?.documentId;
   useEffect(() => {
     if (!editor || !citedDocument) return;
-    return registerPaperNoteInsert(citedDocument, (markdown) => {
-      editor.insertExternal(markdown);
+    return registerPaperNoteInsert(citedDocument, (markdown, template) => {
+      // The shared draft can refresh before React commits it to CodeMirror.
+      if (template && latest.current.body !== template.expectedBody) return false;
+      editor.insertExternal(markdown, !!template);
       return true;
     });
   }, [editor, citedDocument]);
@@ -463,7 +465,7 @@ export function NoteEditor({
           data-centered={leading ? "" : undefined}
         >
           {leading ? <div className="paper-note-leading">{leading}</div> : null}
-          {besideTabs}
+          {besideTabs?.(!!editor && !showFallback)}
           {actions ? <div className="paper-note-actions">{actions}</div> : null}
         </div>
       ) : null}

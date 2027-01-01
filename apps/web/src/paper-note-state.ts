@@ -5,7 +5,12 @@ import { reportDiagnostic } from "./diagnostics";
 import { diagnosticError } from "../../../packages/neoread-core/src/diagnostics";
 
 type NoteStatus = "loading" | "load-error" | "dirty" | "saving" | "saved";
-type NoteSnapshot = { body: string; status: NoteStatus; error: string };
+type NoteSnapshot = {
+  body: string;
+  status: NoteStatus;
+  error: string;
+  canCreate?: boolean;
+};
 // One renderer session / library. Failed writes discard pending edits.
 let saveWarning = false;
 export function takePaperNoteSaveWarning() {
@@ -22,6 +27,8 @@ class PaperNoteState {
   private snapshot: NoteSnapshot = { body: "", status: "loading", error: "" };
   private listeners = new Set<() => void>();
   private saved: string | undefined;
+  private updatedAt?: string;
+  private templateWrite = false;
   private pending = false;
   private uncertain = false;
   private timer?: ReturnType<typeof setTimeout>;
@@ -72,7 +79,12 @@ class PaperNoteState {
       .then((note) => {
         if (this.discarded) return;
         this.saved = note.body;
-        this.update({ body: note.body, status: "saved" });
+        this.updatedAt = note.updatedAt;
+        this.update({
+          body: note.body,
+          status: "saved",
+          canCreate: note.body === "" && note.updatedAt === undefined,
+        });
       })
       .catch((error) => {
         if (this.discarded) return;
@@ -92,9 +104,10 @@ class PaperNoteState {
     const remote = await api.documentNote(this.id);
     // An edit or merge started while we were reading. Never replace its draft.
     if (this.discarded || this.snapshot !== snapshot || this.hasPending()) return;
-    if (remote.body === this.saved) return;
+    if (remote.body === this.saved && remote.updatedAt === this.updatedAt) return;
+    this.updatedAt = remote.updatedAt;
     this.saved = remote.body;
-    this.update({ body: remote.body, status: "saved", error: "" });
+    this.update({ body: remote.body, status: "saved", error: "", canCreate: false });
   }
   edit = (body: string) => {
     if (this.discarded || this.saved === undefined) return;
@@ -103,6 +116,7 @@ class PaperNoteState {
     this.pending = body !== this.saved || this.uncertain;
     this.update({
       body,
+      canCreate: false,
       status: this.saving ? "saving" : this.pending ? "dirty" : "saved",
       error: "",
     });
@@ -160,11 +174,13 @@ class PaperNoteState {
             ? this.snapshot.body
             : remote.body;
         this.saved = remote.body;
+        this.updatedAt = remote.updatedAt;
         this.needsRefresh = false;
         this.uncertain = false;
         this.pending = body !== remote.body;
         this.update({
           body,
+          canCreate: false,
           status: this.pending ? "dirty" : "saved",
           error: "",
         });
@@ -206,15 +222,35 @@ class PaperNoteState {
       });
     return this.merging;
   };
+  // The editor dispatches synchronously. Guard the entire resulting save,
+  // including edits queued while its first PUT is in flight.
+  insertTemplate(insert: () => boolean, create: boolean) {
+    if (
+      this.discarded ||
+      this.merging ||
+      this.needsRefresh ||
+      this.saving ||
+      (this.snapshot.status !== "saved" && this.snapshot.status !== "dirty") ||
+      (create && !this.snapshot.canCreate) ||
+      !insert()
+    )
+      return false;
+    this.templateWrite = true;
+    void this.flush().catch(() => {});
+    return true;
+  }
   private async write() {
     try {
       while (this.pending) {
         const body = this.snapshot.body;
         this.update({ status: "saving", error: "" });
         this.uncertain = true;
-        await api.saveDocumentNote(this.id, body);
+        const result = this.templateWrite
+          ? await api.saveDocumentNote(this.id, body, this.updatedAt ?? "")
+          : await api.saveDocumentNote(this.id, body);
         if (this.discarded) return this.snapshot.body;
         this.uncertain = false;
+        this.updatedAt = result.updatedAt;
         this.saved = body;
         this.pending = this.snapshot.body !== body;
       }
@@ -226,6 +262,14 @@ class PaperNoteState {
       this.pending = false;
       this.uncertain = false;
       this.needsRefresh = false;
+      if (this.templateWrite && (error as { status?: number })?.status === 409) {
+        // Never fall back to an unconditional save or the merge length rule.
+        this.saved = undefined;
+        void this.load().catch(() => {});
+        reportDiagnostic({ level: "warn", event: "paper_note.template_conflict" });
+        toast.error(t("论文笔记已更新，未插入模板。"));
+        throw error;
+      }
       this.update({ body: this.saved ?? "", status: "saved", error: "" });
       saveWarning = true;
       try {
@@ -239,6 +283,8 @@ class PaperNoteState {
       }
       toast.error(t("论文笔记保存失败，本次未保存的修改已丢弃"));
       throw error;
+    } finally {
+      this.templateWrite = false;
     }
   }
   discard = () => {

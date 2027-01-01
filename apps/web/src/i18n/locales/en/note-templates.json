@@ -7,6 +7,11 @@
   "默认模板仅在点击「新建笔记」时使用。": "The default template is used only when you click New note.",
   "取消默认": "Clear default",
   "设为默认": "Set as default",
+  "新建笔记": "New note",
+  "插入模板": "Insert template",
   "笔记模板保存失败，请检查模板大小后重试。": "Could not save note templates. Check their size and try again.",
-  "笔记模板读取失败，原数据已保留。": "Could not load note templates. Saved templates are unchanged."
+  "笔记模板读取失败，原数据已保留。": "Could not load note templates. Saved templates are unchanged.",
+  "论文笔记已更新，未插入模板。": "The paper note changed. The template was not inserted.",
+  "插入后笔记将超过 100000 个字符。": "This would exceed the 100,000-character note limit.",
+  "请等待笔记就绪后再插入模板。": "Wait for the note to be ready before inserting a template."
 }

@@ -5,10 +5,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "@neoread/api";
 import { tabCloseWarning } from "./document-tab-guards";
 import type { Annotation } from "@neoread/core";
+import { undo } from "@codemirror/commands";
 import { EditorView } from "@codemirror/view";
 import { PaperNote } from "./PaperNote";
 import { paper } from "./papers/fixtures";
-import { insertIntoPaperNote } from "./paper-note-insert";
+import { insertIntoPaperNote, insertPaperNoteTemplate } from "./paper-note-insert";
 import { openNoteLink } from "./note-editor/note-links";
 import {
   getPaperNote,
@@ -17,6 +18,13 @@ import {
 } from "./paper-note-state";
 vi.mock("@neoread/api", () => ({
   api: {
+    noteTemplates: vi.fn(async () => ({
+      templates: [
+        { name: "研读", body: "## 摘要  \n" },
+        { name: "记录", body: "{{literal}}" },
+      ],
+      defaultName: "研读",
+    })),
     documentNote: vi.fn(async () => ({ body: "original", updatedAt: "" })),
     saveDocumentNote: vi.fn(async (_id: string, body: string) => ({
       body,
@@ -402,4 +410,99 @@ it("appends a reader citation to the end and saves it when the note is closed", 
     closedDoc,
     "original\n\n> reader\n",
   );
+});
+
+it("creates on request only once and keeps an undone note empty on reopen", async () => {
+  vi.mocked(api.documentNote).mockResolvedValueOnce({ body: "" });
+  await mount();
+  await waitForRich();
+  expect(value()).toBe("");
+  expect(api.saveDocumentNote).not.toHaveBeenCalled();
+  const docId = `editor-${id}`;
+  vi.mocked(api.saveDocumentNote).mockResolvedValueOnce({
+    body: "## 摘要  \n", updatedAt: "v1",
+  });
+  await act(async () => button("新建笔记").click());
+  expect(api.saveDocumentNote).toHaveBeenCalledExactlyOnceWith(
+    docId, "## 摘要  \n", "",
+  );
+  expect(value()).toBe("## 摘要  \n");
+  expect(insertPaperNoteTemplate(docId, "again", true)).toBe(false);
+  await act(async () => { expect(undo(view())).toBe(true); });
+  expect(value()).toBe("");
+  expect(button("新建笔记")).toBeUndefined();
+  await act(async () => button("保存").click());
+  await act(async () => root.render(null));
+  vi.mocked(api.documentNote).mockResolvedValueOnce({ body: "", updatedAt: "v2" });
+  await act(async () =>
+    root.render(<PaperNote document={paper({ id: docId })} annotations={[]} />),
+  );
+  await waitForRich();
+  expect(value()).toBe("");
+  expect(button("新建笔记")).toBeUndefined();
+  expect(api.saveDocumentNote).toHaveBeenCalledTimes(2);
+});
+
+it("inserts literally at the selection head in the expanded editor", async () => {
+  const original = "甲  乙  丙";
+  vi.mocked(api.documentNote).mockResolvedValueOnce({ body: original, updatedAt: "v1" });
+  await mount();
+  await act(async () => button("展开论文笔记").click());
+  await waitForRich();
+  await act(async () => {
+    view().focus();
+    view().dispatch({ selection: { anchor: 0, head: 4 } });
+  });
+  await act(async () => button("插入模板").click());
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    .find(el => el.textContent === "记录");
+  await act(async () => item!.click());
+  expect(value()).toBe("甲  乙{{literal}}  丙");
+  expect(api.saveDocumentNote).toHaveBeenCalledExactlyOnceWith(
+    `editor-${id}`, value(), "v1",
+  );
+  await act(async () => { expect(undo(view())).toBe(true); });
+  expect(value()).toBe(original);
+});
+
+it("never appends during loading or over a concurrent Agent creation", async () => {
+  let resolve!: (note: {body:string}) => void;
+  vi.mocked(api.documentNote).mockReturnValueOnce(new Promise(done => { resolve = done; }));
+  await mount();
+  const docId = `editor-${id}`;
+  expect(button("插入模板").disabled).toBe(true);
+  expect(insertPaperNoteTemplate(docId, "late")).toBe(false);
+  await act(async () => resolve({ body: "" }));
+  await waitForRich();
+  vi.mocked(api.saveDocumentNote).mockRejectedValueOnce({ status: 409 });
+  vi.mocked(api.documentNote).mockResolvedValueOnce({ body: "Agent", updatedAt: "agent" });
+  await act(async () => button("新建笔记").click());
+  await waitForRich();
+  expect(value()).toBe("Agent");
+  expect(button("新建笔记")).toBeUndefined();
+  await act(async () => flushPaperNotes());
+  expect(api.saveDocumentNote).toHaveBeenCalledExactlyOnceWith(docId, "## 摘要  \n", "");
+});
+
+it("rejects an insertion while the editor still shows the previous Agent revision", async () => {
+  await mount();
+  await waitForRich();
+  const note = getPaperNote(`editor-${id}`);
+  vi.mocked(api.documentNote).mockResolvedValueOnce({
+    body: "Agent revision",
+    updatedAt: "v2",
+  });
+  let inserted = false;
+  const release = note.subscribe(() => {
+    if (note.getSnapshot().body === "Agent revision")
+      inserted = insertPaperNoteTemplate(note.id, "stale");
+  });
+  try {
+    await act(async () => note.refreshSaved());
+    expect(inserted).toBe(false);
+    expect(value()).toBe("Agent revision");
+    expect(api.saveDocumentNote).not.toHaveBeenCalled();
+  } finally {
+    release();
+  }
 });
