@@ -25,6 +25,7 @@ import {
   type PDFBlock,
   type ReaderAdapter,
   type ReaderEvents,
+  type ReaderSelection,
   type ReaderTheme,
   type SearchResult,
   type TranslationBlock,
@@ -5109,6 +5110,121 @@ async function renderBilingualPaper() {
   );
 }
 
+async function saveLevelNote(
+  kind: "note" | "question",
+  selection: ReaderSelection,
+) {
+  const prepared = await fixture.ready!.prepareAnnotation!(selection);
+  const saved: Annotation[] = [];
+  // Workspace saves a single written annotation, unlike independent highlights.
+  await saveAnnotationParts(
+    pdfNoteSelection(prepared),
+    async (part) => {
+      const [input] = annotationRequests(
+        kind,
+        part,
+        selection.location,
+        "Comment",
+        "#e6b94c",
+      );
+      return JSON.parse(
+        JSON.stringify({
+          ...input,
+          id: "saved",
+          documentId: "doc",
+          createdAt: "now",
+        }),
+      ) as Annotation;
+    },
+    (row) => saved.push(row),
+    () => {},
+  );
+  return saved;
+}
+
+it.each([
+  ["note", "source hit"],
+  ["question", "source hit"],
+  ["note", "translation hit"],
+  ["question", "translation hit"],
+  ["note", "quotes"],
+  ["question", "quotes"],
+] as const)(
+  "restores mixed rows in a %s after reopening (%s)",
+  async (kind, scenario) => {
+    const sourceHit = scenario === "source hit";
+    const quotes = scenario === "quotes";
+    const extra = sourceHit ? 1 : 0;
+    const text = [
+      levelExample.source,
+      "A second paragraph. Some other text.",
+      "More evidence 3.",
+    ];
+    const blocks = text.map(
+      (text, i) => ({ id: "p1-b" + (i + 1), page: 1, text }) as PDFBlock,
+    );
+    fixture.translations = [
+      fixture.translations[0],
+      ...blocks.slice(1).map((block, i): TranslationBlock => ({
+        blockId: block.id,
+        sourceHash: "hash" + (i + 2),
+        status: "complete",
+        sentences: [
+          { source: block.text, target: i ? "更多证据。" : "第三句。" },
+        ],
+      })),
+    ];
+    await renderFoldablePaper([], "levels", extra);
+    await act(async () =>
+      fixture.push!({ event: "snapshot", data: fixture.translations }),
+    );
+    if (scenario === "translation hit") await click("切换到原文");
+    await click("要点");
+    if (quotes) {
+      await click("看原句");
+    } else {
+      const hits = await fixture.ready!.search(sourceHit ? "First" : "第一句");
+      expect(hits.map((h) => h.blockId)).toEqual(["p1-b1"]);
+      await renderFoldablePaper(hits, "levels", extra);
+      if (sourceHit) await click("展开此段");
+    }
+    const first = host.querySelector(
+      quotes
+        ? "[data-level-excerpt]"
+        : sourceHit
+          ? "[data-reflow-source]"
+          : "[data-translation-block]",
+    )!;
+    const last = host.querySelector(
+      quotes ? ".level-quotes [data-reflow-source]" : "[data-level-excerpt]",
+    )!;
+    const saved = await saveLevelNote(kind, await selectPaper(first, last));
+    expect(saved).toHaveLength(1);
+    const highlights = () => [
+      levelAnnotationRanges(host, saved).map(({ range }) => range.toString()),
+      pdfSourceMarkRanges(host, saved[0], blocks, adapter).map((r) =>
+        r.toString(),
+      ),
+      translatedAnnotationRanges(host, saved, fixture.translations).map(
+        ({ range }) => range.toString(),
+      ),
+    ];
+    const before = highlights();
+    expect(before.map((ranges) => ranges.length)).toEqual(
+      quotes ? [1, 2, 0] : sourceHit ? [1, 1, 1] : [1, 0, 1],
+    );
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await renderFoldablePaper([], "levels", extra, saved);
+    await act(async () => fixture.ready!.jumpToAnnotation!(saved[0].location));
+    const after = highlights();
+    expect(after.map((ranges) => ranges.length)).toEqual(
+      before.map((ranges) => ranges.length),
+    );
+    expect(after).toEqual(before);
+  },
+);
+
 it.each([
   ["note", "source"],
   ["question", "source"],
@@ -5127,31 +5243,7 @@ it.each([
     )!;
     const folded = host.querySelector("[data-level-excerpt]")!;
     const selection = await selectPaper(expanded, folded);
-    const prepared = await fixture.ready!.prepareAnnotation!(selection);
-    const saved: Annotation[] = [];
-    // Workspace saves a single written annotation, unlike independent highlights.
-    await saveAnnotationParts(
-      pdfNoteSelection(prepared),
-      async (part) => {
-        const [input] = annotationRequests(
-          kind,
-          part,
-          selection.location,
-          "Comment",
-          "#e6b94c",
-        );
-        return JSON.parse(
-          JSON.stringify({
-            ...input,
-            id: "saved",
-            documentId: "doc",
-            createdAt: "now",
-          }),
-        ) as Annotation;
-      },
-      (row) => saved.push(row),
-      () => {},
-    );
+    const saved = await saveLevelNote(kind, selection);
     const quote = expanded.textContent!.trim();
     const excerpt = folded.textContent!.trim();
     expect(saved).toHaveLength(1);

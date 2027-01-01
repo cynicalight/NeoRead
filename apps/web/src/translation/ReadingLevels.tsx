@@ -79,6 +79,12 @@ const roleNames = () => ({
 });
 const steps: Detail[] = ["full", "brief", "key", "point", "topic"];
 type Side = "source" | "target";
+export type LevelJump = {
+  detail: Detail;
+  side: Side;
+  blockIds: Set<string>;
+  expanded?: Map<string, Side | "quotes">;
+};
 type Pane = RefObject<HTMLDivElement | null>;
 
 function transition(pane: Pane, update: () => void, focus?: HTMLElement) {
@@ -249,12 +255,7 @@ export function PaperLevelsView({
   comparing: boolean;
   toggleCompare: () => void;
   onCompare: (id: string) => void;
-  jump?: {
-    detail: Detail;
-    side: Side;
-    blockIds: Set<string>;
-    expanded?: Set<string>;
-  };
+  jump?: LevelJump;
   revealEvidence: (id: string) => void;
   blocks: PDFBlock[];
   translations: Map<string, TranslationBlock>;
@@ -508,13 +509,15 @@ export function PaperLevelsView({
                 (jump.side === "target") === target))
               ? jump
               : undefined;
+          const reveal = rowJump?.expanded?.get(id);
           const hit = !rowJump && matches.has(id);
           const translatedBlock = hasReadableTranslation(tr);
-          const side =
-            translatedBlock &&
-            (hit ? matches.get(id) === "translation" : target)
-              ? "target"
-              : "source";
+          const showTarget = hit
+            ? matches.get(id) === "translation"
+            : reveal && reveal !== "quotes"
+              ? reveal === "target"
+              : target;
+          const side = translatedBlock && showTarget ? "target" : "source";
           const marked =
             side === "target" ? targetMarks.has(id) : sourceMarks.has(id);
           const p = levels.paragraphs.get(id);
@@ -644,7 +647,9 @@ export function PaperLevelsView({
                       evidenceIndex={
                         landed ? destination.evidenceIndex : undefined
                       }
-                      expandOnJump={rowJump?.expanded?.has(id)}
+                      openOnJump={
+                        reveal === "quotes" ? "quotes" : reveal && "full"
+                      }
                       jump={
                         rowJump ??
                         (landed && destination.fromMap
@@ -1069,12 +1074,12 @@ function FoldedParagraph({
   pane,
   missing,
   jump,
-  expandOnJump,
+  openOnJump,
 }: {
   related?: ReactNode;
   evidenceIndex?: number;
   jump?: object;
-  expandOnJump?: boolean;
+  openOnJump?: "full" | "quotes";
   paragraph: ReadingLevelParagraph;
   missing: boolean;
   detail: Detail;
@@ -1084,11 +1089,8 @@ function FoldedParagraph({
   children: ReactNode;
   pane: Pane;
 }) {
-  const initial = expandOnJump
-    ? "full"
-    : evidenceIndex !== undefined
-      ? "quotes"
-      : "closed";
+  const initial =
+    openOnJump ?? (evidenceIndex !== undefined ? "quotes" : "closed");
   const [view, setView] = useState<"closed" | "quotes" | "full">(initial);
   const stateKey = detail + String(!!translation) + String(missing);
   const [openedAt, setOpenedAt] = useState(stateKey);

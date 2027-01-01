@@ -119,8 +119,8 @@ import {
 } from "./pdf-virtual-list";
 import { availableReadingModes, type ReadingMode } from "./reading-mode";
 import { ReadingModeTabs } from "./ReadingModeTabs";
-import { levelSelection, type LevelMark } from "./level-annotations";
-import { PaperLevelsView } from "./ReadingLevels";
+import { levelSelection } from "./level-annotations";
+import { PaperLevelsView, type LevelJump } from "./ReadingLevels";
 import { t } from "../i18n";
 /** Scroll settling after a pinned jump or click does not move the chapter. */
 const pinHold = 800;
@@ -206,12 +206,7 @@ export const PDFReadingView = memo(function PDFReadingView({
         : results,
     [layered, results],
   );
-  const [levelJump, setLevelJump] = useState<{
-    detail: LevelMark["detail"] | "full";
-    side: LevelMark["side"];
-    blockIds: Set<string>;
-    expanded?: Set<string>;
-  }>();
+  const [levelJump, setLevelJump] = useState<LevelJump>();
   useEffect(() => {
     if (!layered) setLevelJump(undefined);
   }, [layered]);
@@ -1378,15 +1373,20 @@ export const PDFReadingView = memo(function PDFReadingView({
             location.rects?.length ||
             location.translation)))
     ) {
-      const expanded = new Set<string>();
+      const expanded: LevelJump["expanded"] = new Map();
       for (const anchor of location.sourceAnchors ?? [])
-        expanded.add(anchor.blockId);
-      if (location.translation) expanded.add(location.translation.blockId);
+        expanded.set(anchor.blockId, "source");
+      if (location.translation)
+        expanded.set(location.translation.blockId, "target");
       for (const range of location.translation?.ranges ?? [])
-        expanded.add(range.blockId);
-      const blockIds = new Set([block.id, ...expanded]);
-      for (const range of location.level?.ranges ?? [])
+        expanded.set(range.blockId, "target");
+      const blockIds = new Set([block.id, ...expanded.keys()]);
+      for (const range of location.level?.ranges ?? []) {
         blockIds.add(range.blockId);
+        // The summary and its original sentences were visible together.
+        if (expanded.get(range.blockId) === "source")
+          expanded.set(range.blockId, "quotes");
+      }
       const reveal = () =>
         setLevelJump({
           expanded: location.level ? expanded : undefined,
