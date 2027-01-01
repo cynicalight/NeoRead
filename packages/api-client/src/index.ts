@@ -851,6 +851,8 @@ export const api = {
       category?: Document["category"];
       tags?: string[];
       folders?: string[];
+      expectedTags?: string[];
+      expectedLibrary?: LibraryMode;
       expectedFolders?: string[];
       favorite?: boolean;
       progress?: DocumentLocation;

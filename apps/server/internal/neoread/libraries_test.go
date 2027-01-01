@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -605,5 +606,86 @@ func TestFontPreferences(t *testing.T) {
 	}
 	if w := request(t, s, "PUT", "/api/preferences/fonts", strings.NewReader(`{"families":[`+strings.Join(names, ",")+`]}`)); w.Code != 200 {
 		t.Fatal(w.Body.String())
+	}
+}
+
+func TestPaperTagRenameUsesPersistedRules(t *testing.T) {
+	for _, tc := range []struct{ name, extra string }{
+		{"stale client", `,"preferences":{"smartCategories":[{"id":"s","tags":["Final"]}]}`},
+		{"missing client preferences", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := testServer(t)
+			if _, err := s.Store.DB.Exec(`INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library,tags) VALUES('a','pdf','Paper','',1,'t','t','papers','["Draft"]')`); err != nil {
+				t.Fatal(err)
+			}
+			const latest = `{"papers":{"categories":["NewFolder"],"future":true,"smartCategories":[{"id":"s","tags":["draft","Keep"],"color":"blue"},{"id":"new","tags":["FINAL","Draft","Keep"]},{"id":"other","tags":["Other"]}]},"books":{"sort":"title"}}`
+			if _, err := s.Store.DB.Exec("INSERT INTO settings VALUES('preferences:library',?)", latest); err != nil {
+				t.Fatal(err)
+			}
+			body := `{"from":"Draft","to":"Final","expectedDocumentIds":["a"]` + tc.extra + `}`
+			if w := request(t, s, "POST", "/api/libraries/papers/tags", strings.NewReader(body)); w.Code != 200 {
+				t.Fatal(w.Code, w.Body.String())
+			}
+			got := request(t, s, "GET", "/api/preferences/library", nil).Body.String()
+			want := strings.ReplaceAll(latest, `"draft","Keep"`, `"Final","Keep"`)
+			want = strings.ReplaceAll(want, `"FINAL","Draft"`, `"Final"`)
+			var a, b any
+			if json.Unmarshal([]byte(got), &a) != nil || json.Unmarshal([]byte(want), &b) != nil || !reflect.DeepEqual(a, b) {
+				t.Fatalf("saved preferences = %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+func TestTagPatchRejectsConcurrentChanges(t *testing.T) {
+	for _, tc := range []struct{ name, library, tags string }{
+		{"extra tag", "papers", `["Final","Keep"]`},
+		{"moved to books", "books", `["Final"]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := testServer(t)
+			if _, err := s.Store.DB.Exec(`INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library,tags) VALUES('a','pdf','Paper','',1,'t','t','papers','["Final"]')`); err != nil {
+				t.Fatal(err)
+			}
+			snapshot, err := s.Store.Document("a")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Store.DB.Exec("UPDATE documents SET library=?,tags=? WHERE id='a'", tc.library, tc.tags); err != nil {
+				t.Fatal(err)
+			}
+			body, _ := json.Marshal(map[string]any{"tags": []string{"Final", "Next"}, "expectedTags": snapshot.Tags, "expectedLibrary": snapshot.Library})
+			if w := request(t, s, "PATCH", "/api/documents/a", bytes.NewReader(body)); w.Code != 409 {
+				t.Fatalf("stale PATCH status=%d, want 409", w.Code)
+			}
+			got, err := s.Store.Document("a")
+			tags, _ := json.Marshal(got.Tags)
+			if err != nil || got.Library != tc.library || string(tags) != tc.tags {
+				t.Fatalf("library=%s tags=%s err=%v", got.Library, tags, err)
+			}
+		})
+	}
+}
+
+func TestTagPatchAcceptsCurrentAndLegacyClients(t *testing.T) {
+	s := testServer(t)
+	if _, err := s.Store.DB.Exec(`INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library,tags) VALUES('a','pdf','Paper','',1,'t','t','papers','[]')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		body string
+		code int
+	}{
+		{`{"expectedTags":[],"expectedLibrary":"papers","tags":["Final","Keep"]}`, 200},
+		{`{"expectedTags":[],"expectedLibrary":"papers","tags":["Next"]}`, 409},
+		{`{"expectedTags":["Final","Keep"],"expectedLibrary":"papers","tags":["Final","Keep","Next"]}`, 200},
+		{`{"expectedTags":[]}`, 400},
+		{`{"tags":[],"expectedLibrary":"invalid"}`, 400},
+		{`{"tags":["Legacy"]}`, 200},
+	} {
+		if w := request(t, s, "PATCH", "/api/documents/a", strings.NewReader(tc.body)); w.Code != tc.code {
+			t.Fatalf("PATCH %s: got %d, want %d", tc.body, w.Code, tc.code)
+		}
 	}
 }

@@ -1941,6 +1941,8 @@
                                           "maxLength": 40,
                                         },
                                     },
+                                  "expectedTags": { "type": "array", "items": { "type": "string" }, "description": "When replacing tags, reject a stale tag snapshot with HTTP 409." },
+                                  "expectedLibrary": { "enum": ["books", "papers"], "description": "When replacing tags, reject a change of library with HTTP 409." },
                                   "expectedFolders": { "type": "array", "items": { "type": "string" }, "description": "When replacing folders, reject a stale membership snapshot with HTTP 409." },
                                   "folders":
                                     {
@@ -5573,7 +5575,7 @@
                               "properties":
                                 {
                                   "from": { "type": "string", "minLength": 1 },
-                                  "preferences": { "type": "object", "additionalProperties": true, "description": "With expectedDocumentIds and to, persist the paper library preferences (smart categories using the new name) in the same transaction." },
+                                  "preferences": { "type": "object", "additionalProperties": true, "description": "Legacy paper rename snapshot, accepted but ignored. Paper renames update matching smart category rules from persisted preferences in the same transaction." },
                                   "expectedDocumentIds":
                                     {
                                       "type": "array",

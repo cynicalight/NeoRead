@@ -818,6 +818,8 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 		Category        json.RawMessage            `json:"category"`
 		Tags            json.RawMessage            `json:"tags"`
 		Folders         json.RawMessage            `json:"folders"`
+		ExpectedTags    []string                   `json:"expectedTags"`
+		ExpectedLibrary *string                    `json:"expectedLibrary"`
 		ExpectedFolders []string                   `json:"expectedFolders"`
 		Favorite        *bool                      `json:"favorite"`
 		Progress        json.RawMessage            `json:"progress"`
@@ -968,6 +970,24 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 		reading_status=COALESCE(?,CASE WHEN reading_status='unread' AND ?>0 THEN 'reading' ELSE reading_status END),
 		category_source=CASE WHEN ? IS NOT NULL THEN 'manual' ELSE category_source END,classification_status=CASE WHEN ? IS NOT NULL THEN 'done' ELSE classification_status END,classification_error=CASE WHEN ? IS NOT NULL THEN '' ELSE classification_error END WHERE id=?`
 	args := []any{title, author, v.Favorite, progress, v.Percentage, openedAt, category, tags, folders, library, metadata, v.Status, v.Percentage, category, category, category, d.ID}
+	checkTags := v.ExpectedTags != nil || v.ExpectedLibrary != nil
+	if checkTags && v.Tags == nil {
+		fail(w, 400, "须同时指定标签")
+		return
+	}
+	if v.ExpectedTags != nil {
+		expected, _ := json.Marshal(v.ExpectedTags)
+		query += " AND (SELECT json_group_array(value) FROM json_each(tags)) = (SELECT json_group_array(value) FROM json_each(?))"
+		args = append(args, string(expected))
+	}
+	if v.ExpectedLibrary != nil {
+		if !validLibrary(*v.ExpectedLibrary) {
+			fail(w, 400, "未知书库")
+			return
+		}
+		query += " AND library=?"
+		args = append(args, *v.ExpectedLibrary)
+	}
 	if v.ExpectedFolders != nil {
 		if v.Folders == nil {
 			fail(w, 400, "须同时指定分类")
@@ -984,10 +1004,14 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "保存失败")
 		return
 	}
-	if v.ExpectedFolders != nil {
+	if checkTags || v.ExpectedFolders != nil {
 		changed, err := result.RowsAffected()
 		if err != nil {
-			fail(w, 500, "无法确认分类更新")
+			fail(w, 500, "无法确认文档更新")
+			return
+		}
+		if changed == 0 && checkTags {
+			fail(w, 409, "标签或所属书库已变更，请刷新后重试")
 			return
 		}
 		if changed == 0 {

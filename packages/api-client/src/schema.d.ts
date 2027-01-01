@@ -1945,6 +1945,13 @@ export interface paths {
                         /** @enum {unknown} */
                         category?: "book" | "article" | "paper";
                         tags?: string[];
+                        /** @description When replacing tags, reject a stale tag snapshot with HTTP 409. */
+                        expectedTags?: string[];
+                        /**
+                         * @description When replacing tags, reject a change of library with HTTP 409.
+                         * @enum {unknown}
+                         */
+                        expectedLibrary?: "books" | "papers";
                         /** @description When replacing folders, reject a stale membership snapshot with HTTP 409. */
                         expectedFolders?: string[];
                         folders?: string[];
@@ -5180,7 +5187,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         from: string;
-                        /** @description With expectedDocumentIds and to, persist the paper library preferences (smart categories using the new name) in the same transaction. */
+                        /** @description Legacy paper rename snapshot, accepted but ignored. Paper renames update matching smart category rules from persisted preferences in the same transaction. */
                         preferences?: {
                             [key: string]: unknown;
                         };

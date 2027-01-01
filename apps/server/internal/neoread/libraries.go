@@ -243,6 +243,55 @@ func tagSuffix(tag, name string) (string, bool) {
 	return "", false
 }
 
+// Read the rules inside the document transaction. An older client may send a
+// stale papers snapshot, or none at all. Preserve fields this version doesn't know.
+func renamedSmartCategories(tx *sql.Tx, fromKey, toKey, to string) (json.RawMessage, error) {
+	var raw sql.NullString
+	err := tx.QueryRow(`SELECT json_extract(value,'$.papers.smartCategories') FROM settings WHERE key='preferences:library'`).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil || !raw.Valid {
+		return nil, err
+	}
+	var rules []map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw.String), &rules); err != nil {
+		return nil, err
+	}
+	changed := false
+	for _, rule := range rules {
+		if rule["tags"] == nil {
+			continue
+		}
+		var tags []string
+		if err := json.Unmarshal(rule["tags"], &tags); err != nil {
+			return nil, err
+		}
+		next := tags[:0]
+		matched, replaced := false, false
+		for _, tag := range tags {
+			key := strings.ToLower(tag)
+			if key != fromKey && key != toKey {
+				next = append(next, tag)
+				continue
+			}
+			matched = matched || key == fromKey
+			if !replaced {
+				next = append(next, to)
+				replaced = true
+			}
+		}
+		if matched {
+			rule["tags"], _ = json.Marshal(next)
+			changed = true
+		}
+	}
+	if !changed {
+		return nil, nil
+	}
+	return json.Marshal(rules)
+}
+
 func (s *Store) changeLabels(library, column, from, to string, preferences json.RawMessage, expectedDocumentIDs []string) (int, error) {
 	nested := column == "folders"
 	paperTag := library == "papers" && !nested
@@ -339,10 +388,17 @@ func (s *Store) changeLabels(library, column, from, to string, preferences json.
 			return 0, err
 		}
 	}
+	path := "$." + library
+	if paperTag && to != "" {
+		path = "$.papers.smartCategories"
+		preferences, err = renamedSmartCategories(tx, fromKey, toKey, to)
+		if err != nil {
+			return 0, err
+		}
+	}
 	if preferences != nil {
-		// Save the folder tree or smart category rules together with document memberships.
 		var value string
-		err = tx.QueryRow(`SELECT json_set(COALESCE((SELECT value FROM settings WHERE key='preferences:library'),'{}'),'$.'||?,json(?))`, library, string(preferences)).Scan(&value)
+		err = tx.QueryRow(`SELECT json_set(COALESCE((SELECT value FROM settings WHERE key='preferences:library'),'{}'),?,json(?))`, path, string(preferences)).Scan(&value)
 		if err != nil {
 			return 0, err
 		}
@@ -402,7 +458,7 @@ func (s *Server) changeLibraryLabel(w http.ResponseWriter, r *http.Request, colu
 		fail(w, 400, "无效的分类移动")
 		return
 	}
-	// A confirmed paper tag rename saves the renamed smart categories in the same transaction.
+	// Validate the legacy request shape, but never persist its client-side snapshot.
 	if v.Preferences != nil && column == "tags" && (v.ExpectedDocumentIDs == nil || to == "" || v.Preferences[0] != '{') {
 		fail(w, 400, "无效的论文标签改名")
 		return
