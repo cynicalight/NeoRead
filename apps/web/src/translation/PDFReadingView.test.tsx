@@ -59,7 +59,7 @@ vi.mock("@neoread/api", () => ({
     ),
     translate: vi.fn(async () => ({ queued: true })),
   },
-  blockImageURL: () => "",
+  blockImageURL: () => "figure.png",
 }));
 vi.mock("../chat/clipboard", () => ({
   copyText: vi.fn(async () => true),
@@ -3634,6 +3634,76 @@ async function renderFoldablePaper(
   );
   await act(async () => fixture.setReadingMode!(mode));
 }
+it.each(["全文", "主题"])(
+  "offers notes and previews only on visible level images in %s",
+  async (detail) => {
+    const figure: PDFBlock = {
+      id: "p1-image",
+      page: 1,
+      label: "image",
+      text: "Figure 1",
+      image: "figure.png",
+      bounds: { x: 0.1, y: 0.9, width: 0.6, height: 0.1 },
+    };
+    const blockAction = vi.fn();
+    Object.assign(events, { blockAction });
+    const move = (target: Element) =>
+      act(async () => {
+        target.dispatchEvent(new MouseEvent("pointermove", { bubbles: true }));
+      });
+    try {
+      await renderFoldablePaper([], "levels", 0, [], levelExample.source, [
+        figure,
+      ]);
+      await click(detail);
+      const row = host.querySelector<HTMLElement>(
+        '[data-reflow-block="p1-image"]',
+      )!;
+      row.getBoundingClientRect = () => new DOMRect(0, 0, 300, 100);
+      const note = () =>
+        host.querySelector<HTMLButtonElement>('[data-block-action="note"]');
+      const toggle = row.querySelector<HTMLButtonElement>(".level-supplement");
+      if (detail === "主题") {
+        expect(row.querySelector("img")).toBeNull();
+        await move(toggle!);
+        expect(note()).toBeNull();
+        await act(async () => toggle!.click());
+      }
+      const text = host.querySelector<HTMLElement>(
+        '[data-reflow-block="p1-b1"]',
+      )!;
+      text.getBoundingClientRect = () => new DOMRect(0, 120, 300, 100);
+      await move(text);
+      expect(host.querySelector(".neoread-block-hover")).toBeNull();
+      const image = row.querySelector("img.translation-image")!;
+      await move(image);
+      expect(note()).toBeTruthy();
+      await act(async () => note()!.click());
+      expect(blockAction).toHaveBeenCalledExactlyOnceWith(figure, "note");
+      blockAction.mockClear();
+      await act(async () => {
+        for (const detail of [1, 2]) {
+          for (const type of ["pointerdown", "pointerup", "click"])
+            image.dispatchEvent(
+              new MouseEvent(type, { bubbles: true, detail }),
+            );
+        }
+        image.dispatchEvent(
+          new MouseEvent("dblclick", { bubbles: true, detail: 2 }),
+        );
+      });
+      expect(blockAction).toHaveBeenCalledExactlyOnceWith(figure, "preview");
+      if (toggle) {
+        await act(async () => toggle.click());
+        expect(row.querySelector("img")).toBeNull();
+        expect(note()).toBeNull();
+      }
+    } finally {
+      delete (events as { blockAction?: unknown }).blockAction;
+    }
+  },
+);
+
 it("keeps a single paragraph open in a folded paper, and uses original evidence and translations", async () => {
   vi.mocked(api.readingLevels).mockResolvedValueOnce([levelExample]);
   await renderFoldablePaper();
