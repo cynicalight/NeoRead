@@ -1076,3 +1076,15 @@ it("acknowledges a discarded note warning and continues closing without a retry 
     }),
   );
 });
+
+it("forwards only browser app commands to reading history", () => {
+  const preventDefault = vi.fn();
+  window.webContents.send.mockClear();
+  for (const command of ["browser-backward", "browser-forward", "media-stop"])
+    window.emit("app-command", { preventDefault }, command);
+  expect(preventDefault).toHaveBeenCalledTimes(2);
+  expect(window.webContents.send.mock.calls).toEqual([
+    ["neoread:reference-navigation", "back"],
+    ["neoread:reference-navigation", "forward"],
+  ]);
+});

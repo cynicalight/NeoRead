@@ -14,6 +14,7 @@ import {
   selectionTools,
   type Annotation,
   type DocumentChatSession,
+  type DocumentLocation,
   type Message,
   type PDFBlock,
   type Processing,
@@ -157,11 +158,17 @@ const processing: Processing = {
   updatedAt: "",
 };
 let root: Root, host: HTMLDivElement;
-const render = (tick: number, theme = defaultTheme, document = doc) =>
+const render = (
+  tick: number,
+  theme = defaultTheme,
+  document = doc,
+  active = true,
+) =>
   root.render(
     <TooltipProvider>
       <Workspace
         key={document.id}
+        active={active}
         document={document}
         theme={theme}
         processing={{ ...processing, updatedAt: String(tick) }}
@@ -1222,3 +1229,73 @@ it("hides the annotation tool bar on request and selects text as usual", async (
     host.querySelector('[role="toolbar"][aria-label="选中文字操作"]'),
   ).not.toBeNull();
 });
+
+function mouseButton(button: number, target: Element) {
+  return ["mousedown", "mouseup", "auxclick"].map((type) =>
+    target.dispatchEvent(
+      new MouseEvent(type, { button, bubbles: true, cancelable: true }),
+    ),
+  );
+}
+
+it.each(["pdf", "epub"] as const)(
+  "uses mouse side buttons for one %s history step per press",
+  async (type) => {
+    const book = { ...doc, type };
+    const position = (page: number): DocumentLocation =>
+      type === "pdf"
+        ? { type, page, y: 0.5 }
+        : { type, href: "chapter.xhtml", blockId: "p" + page, start: 2, end: 5 };
+    let current = position(3);
+    const goTo = vi.fn(async (target: DocumentLocation) => {
+      current = target;
+    });
+    await act(async () => render(0, defaultTheme, book));
+    await act(async () =>
+      panels.reader!.onReady(
+        {
+          getLocation: () => current,
+          goTo,
+          clearSelection: vi.fn(),
+        } as unknown as ReaderAdapter,
+        [],
+      ),
+    );
+    const pane = host.querySelector(".reading-pane")!;
+    const press = async (button: number) => {
+      await act(async () => {
+        mouseButton(button, pane);
+      });
+    };
+    await act(async () => {
+      panels.reader!.events.internalLink!(position(1));
+      panels.reader!.events.internalLink!(position(2));
+    });
+    await press(3);
+    expect(current).toEqual(position(2));
+    await press(3);
+    expect(current).toEqual(position(1));
+    expect(mouseButton(3, pane)).toEqual([false, false, false]);
+    await press(4);
+    await press(4);
+    expect(current).toEqual(position(3));
+    expect(mouseButton(4, pane)).toEqual([false, false, false]);
+    expect(goTo).toHaveBeenCalledTimes(4);
+
+    const input = document.createElement("input");
+    pane.append(input);
+    mouseButton(3, input);
+    input.focus();
+    await press(3);
+    input.remove();
+    const dialog = document.createElement("div");
+    dialog.role = "dialog";
+    document.body.append(dialog);
+    await press(3);
+    dialog.remove();
+    expect(mouseButton(1, pane)).toEqual([true, true, true]);
+    await act(async () => render(1, defaultTheme, book, false));
+    await press(3);
+    expect(goTo).toHaveBeenCalledTimes(4);
+  },
+);

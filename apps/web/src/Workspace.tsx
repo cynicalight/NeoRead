@@ -134,6 +134,7 @@ import {
 import { readingContext } from "./chat/reading-context";
 import {
   ReferenceNavigation,
+  watchReferenceButtons,
   watchReferenceScroll,
 } from "./reference-navigation";
 import { SelectionToolbar } from "./SelectionToolbar";
@@ -308,7 +309,13 @@ export function Workspace({
     }
   };
   const moveReference = async (direction: "back" | "forward") => {
-    if (!referenceNavigation || referenceNavigation.busy) return;
+    if (
+      !referenceNavigation ||
+      referenceNavigation.busy ||
+      (direction === "back" && !referenceNavigation.canBack) ||
+      (direction === "forward" && !referenceNavigation.canForward)
+    )
+      return;
     setReferenceBusy(true);
     try {
       await referenceNavigation.move(direction);
@@ -676,6 +683,10 @@ export function Workspace({
   useShortcut("readerLeft", () => setLeft(!left), active);
   useShortcut("readerRight", () => setRight(!right), active);
   const bindings = useBindings();
+  const sideButton = useEffectEvent(moveReference);
+  useEffect(() => {
+    if (active && referenceNavigation) return watchReferenceButtons(sideButton);
+  }, [active, referenceNavigation]);
   useShortcut(
     "returnLocation",
     () => void moveReference("back"),
