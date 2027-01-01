@@ -76,10 +76,20 @@ const openOnlyMemory = panelMemory<boolean>();
 const colorMemory = panelMemory<string>();
 const searchMemory = panelMemory<string>();
 
+/**
+ * The one tab a record is listed under. A highlight or underline with text is
+ * shown with the notes; its saved kind stays as it is.
+ */
+export function annotationFilter(
+  a: Pick<Annotation, "kind" | "note">,
+): NotesFilter | undefined {
+  if (a.kind === "highlight" || a.kind === "underline")
+    return a.note.trim() ? "note" : "highlight";
+  return a.kind === "ink" ? undefined : a.kind;
+}
+
 export const matchesFilter = (a: Annotation, filter: NotesFilter) =>
-  filter === "highlight"
-    ? a.kind === "highlight" || a.kind === "underline"
-    : a.kind === filter;
+  annotationFilter(a) === filter;
 
 /** Colors used by more than one kind of mark are worth filtering by. */
 export function annotationFacets(annotations: Annotation[]) {
@@ -504,7 +514,16 @@ export function NotesPanel({
               answering={answering.has(a.id)}
               onGo={() => onGo(a)}
               onDelete={() => onDelete(a.id)}
-              onSave={(note) => onSave(a, { note, tags: a.tags || [] })}
+              onSave={async (note) => {
+                const ok = await onSave(a, { note, tags: a.tags || [] });
+                const next = annotationFilter({ ...a, note });
+                // The card leaves this tab; say where it went.
+                if (ok && next && next !== annotationFilter(a))
+                  toast.info(
+                    t("已移到「{{tab}}」", { tab: filterLabels()[next] }),
+                  );
+                return ok;
+              }}
               onAnswer={() => onAnswer(a)}
               onResolve={(resolved) => onResolve(a, resolved)}
               onShowAnswer={onShowAnswer}
