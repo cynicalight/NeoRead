@@ -10,9 +10,6 @@ import (
 // A tool-local failure can be reported to the model. A cancelled or invalidated
 // document attempt must still end so that stale evidence is never saved.
 func (a *documentAgent) toolFailure(ctx context.Context, err error) (json.RawMessage, error) {
-	if err == nil {
-		return nil, nil
-	}
 	a.mu.Lock()
 	fatal := a.fatal
 	a.mu.Unlock()

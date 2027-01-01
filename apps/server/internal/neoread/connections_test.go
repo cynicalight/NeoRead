@@ -177,8 +177,6 @@ func TestFallbackAndCancellation(t *testing.T) {
 	}
 }
 
-// Opt-in integration test. Uses the local CLI login; never reads credential files.
-// A real document image is sent only when NEOREAD_TEST_IMAGE is explicitly supplied.
 func TestSaveConfigRetainsUnavailableProviderEfforts(t *testing.T) {
 	for _, field := range []string{"efforts", "translationEfforts", "visionEfforts"} {
 		t.Run(field, func(t *testing.T) {

@@ -76,7 +76,6 @@ func TestTagAnnotations(t *testing.T) {
 	if got := patch(`{"tags":[" method ","Method","proof"]}`); strings.Join(got.Tags, ",") != "method,proof" {
 		t.Fatalf("tags: %v", got.Tags)
 	}
-	// Other edits keep the tags.
 	if got := patch(`{"note":"n","color":"#5b9fe8"}`); strings.Join(got.Tags, ",") != "method,proof" || got.Note != "n" {
 		t.Fatalf("kept: %+v", got)
 	}

@@ -37,7 +37,6 @@ func (s *Server) scholarClient() *scholar.Client {
 const paperLookupAttempts = 10
 const paperLookupInterval = 500 * time.Millisecond
 
-// retryPaperLookup waits between failed external lookups and respects cancellation.
 func retryPaperLookup(ctx context.Context, interval time.Duration, lookup func(context.Context) (scholar.Metadata, error)) (scholar.Metadata, int, error) {
 	var found scholar.Metadata
 	var err error
@@ -188,7 +187,6 @@ func (s *Server) firstPagesText(id string) (string, layoutManifest) {
 	return b.String(), m
 }
 
-// fileTitle accepts a PDF's own title only when it looks like a real title.
 func fileTitle(m layoutManifest) string {
 	title, _ := m.Metadata["Title"].(string)
 	return usablePaperTitle(title)
@@ -345,8 +343,6 @@ func (s *Server) lookupDocument(ctx context.Context, id string, useCurrentTitle 
 			}
 		} else if !foundPrimary {
 			lookupErr = extraErr
-		}
-		if !foundPrimary && extraErr != nil {
 			titleHint = suggestion
 		}
 		s.diagnosticEvent(slog.LevelInfo, "paper.title.lookup", "documentId", id, "outcome", outcome)

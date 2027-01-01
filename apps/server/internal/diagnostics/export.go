@@ -128,9 +128,7 @@ func (s *Store) Export(out io.Writer, library string, environment, settings any)
 				manifest.Missing = append(manifest.Missing, "legacy/translation-failures/"+e.Name()+"/: unsafe directory")
 				continue
 			}
-			{
-				addDir(filepath.Join(cache, e.Name(), "translation-failures"), "legacy/translation-failures/"+e.Name()+"/", true)
-			}
+			addDir(filepath.Join(cache, e.Name(), "translation-failures"), "legacy/translation-failures/"+e.Name()+"/", true)
 		}
 	} else if info, err := os.Lstat(cache); err == nil || !os.IsNotExist(err) {
 		_ = info

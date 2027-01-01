@@ -34,10 +34,6 @@ func TestDocumentChatChecksMissingToolCapabilityOnce(t *testing.T) {
 			writeConversationReply(w, "NO_TOOLS", "")
 			return
 		}
-		if p.Messages[len(p.Messages)-1].Content == "再解释一次" {
-			writeConversationReply(w, "说明 [S2]", "")
-			return
-		}
 		if len(p.Messages[len(p.Messages)-1].PageImages) == 0 && !strings.Contains(jsonText(p.Messages), "image_url") {
 			reads++
 			writeToolReply(w, "read_pdf_pages", `{"pages":[2]}`)

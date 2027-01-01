@@ -493,12 +493,6 @@ func parseTranslation(raw, source string) ([]TranslationSentence, error) {
 func parseTranslationSource(raw string, paragraph translationParagraph, repairPDF bool) ([]TranslationSentence, error) {
 	source := paragraph.Source
 	raw = strings.TrimSpace(raw)
-	if strings.HasPrefix(raw, "```") {
-		if i := strings.IndexByte(raw, '\n'); i >= 0 {
-			raw = strings.TrimSpace(raw[i+1:])
-			raw = strings.TrimSpace(strings.TrimSuffix(raw, "```"))
-		}
-	}
 	var out struct {
 		Sentences []TranslationSentence `json:"sentences"`
 	}

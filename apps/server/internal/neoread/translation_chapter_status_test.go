@@ -37,7 +37,6 @@ func TestEPUBChapterStatusFollowsTheLocationChapter(t *testing.T) {
 	if code != 200 || got.Key != blocks[2].ID || got.Title != "Two" || got.Total != 2 || got.Complete != 1 || got.Failed != 1 || got.Idle != 0 {
 		t.Fatalf("%d %+v", code, got)
 	}
-	// Requesting a finished chapter queues nothing and the status stays done.
 	if code, res := requestEPUBChapter(t, s, EPUBReadingLocation{Type: "epub", Href: "a.xhtml#two"}); code != 202 || res.Queued != 1 {
 		t.Fatalf("failed paragraph not retried: %d %+v", code, res)
 	}

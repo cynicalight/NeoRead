@@ -100,7 +100,7 @@ func TestSearchOnlyCitationsPersistWithoutReadCoverage(t *testing.T) {
 		t.Fatalf("unreturned corpus paragraph acquired a target: %s %v", refs, err)
 	}
 	ev := a.Searched[block]
-	if len(a.Evidence) != 0 || len(a.turnRead) != 0 || a.bytes != 0 || a.evidenceTokens != 0 {
+	if len(a.Evidence) != 0 || len(a.turnRead) != 0 || a.evidenceTokens != 0 {
 		t.Fatal("search counted as reading", a.readingCoverage())
 	}
 	for _, text := range []string{"[" + block + "]", "【" + block + "】", "cite" + block + "", "filecite" + block + "", "[S1] " + block + "\n正文 [S1]"} {

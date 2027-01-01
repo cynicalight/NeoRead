@@ -135,6 +135,3 @@ func CommandContext(ctx context.Context, name string, args ...string) *exec.Cmd 
 	}
 	return cmd
 }
-func Command(name string, args ...string) *exec.Cmd {
-	return CommandContext(context.Background(), name, args...)
-}

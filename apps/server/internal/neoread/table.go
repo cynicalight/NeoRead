@@ -141,7 +141,6 @@ func tableMarkdown(response string) (string, error) {
 			}
 			continue
 		}
-		// The first row of each table must be a header over a matching delimiter.
 		if i+1 == len(lines) {
 			return "", invalid
 		}

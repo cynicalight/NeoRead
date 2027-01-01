@@ -68,18 +68,17 @@ func TestDeleteChatSessionRemovesTranscriptAndKeepsOthers(t *testing.T) {
 		t.Fatal("cross-document transcript, evidence or dangling annotation survived deletion")
 	}
 	checks := map[string]int{
-		"SELECT count(*) FROM chat_sessions WHERE id='" + gone.ID + "'":                                                                          0,
-		"SELECT count(*) FROM chat_sessions WHERE id='" + kept.ID + "'":                                                                          1,
-		"SELECT count(*) FROM messages WHERE id IN ('gone-q','gone-a')":                                                                          0,
-		"SELECT count(*) FROM messages WHERE id='kept-a'":                                                                                        1,
-		"SELECT count(*) FROM chat_agent_runs WHERE id='agent-gone'":                                                                             0,
-		"SELECT count(*) FROM chat_agent_runs WHERE id='agent-kept'":                                                                             1,
-		"SELECT count(*) FROM chat_runs WHERE id='run-gone'":                                                                                     0,
-		"SELECT count(*) FROM document_conversations WHERE provider LIKE 'session:" + gone.ID + ":%'":                                            0,
-		"SELECT count(*) FROM document_conversations WHERE provider LIKE 'session:" + kept.ID + ":%'":                                            1,
-		"SELECT count(*) FROM annotations WHERE id='note-gone' AND json_extract(body,'$.answerId')='' AND json_extract(body,'$.text')='keep me'": 1,
-		"SELECT count(*) FROM annotations WHERE id='note-kept' AND json_extract(body,'$.answerId')='kept-a'":                                     1,
-		// Appended answers of the deleted session drop out; the note text stays.
+		"SELECT count(*) FROM chat_sessions WHERE id='" + gone.ID + "'":                                                                                    0,
+		"SELECT count(*) FROM chat_sessions WHERE id='" + kept.ID + "'":                                                                                    1,
+		"SELECT count(*) FROM messages WHERE id IN ('gone-q','gone-a')":                                                                                    0,
+		"SELECT count(*) FROM messages WHERE id='kept-a'":                                                                                                  1,
+		"SELECT count(*) FROM chat_agent_runs WHERE id='agent-gone'":                                                                                       0,
+		"SELECT count(*) FROM chat_agent_runs WHERE id='agent-kept'":                                                                                       1,
+		"SELECT count(*) FROM chat_runs WHERE id='run-gone'":                                                                                               0,
+		"SELECT count(*) FROM document_conversations WHERE provider LIKE 'session:" + gone.ID + ":%'":                                                      0,
+		"SELECT count(*) FROM document_conversations WHERE provider LIKE 'session:" + kept.ID + ":%'":                                                      1,
+		"SELECT count(*) FROM annotations WHERE id='note-gone' AND json_extract(body,'$.answerId')='' AND json_extract(body,'$.text')='keep me'":           1,
+		"SELECT count(*) FROM annotations WHERE id='note-kept' AND json_extract(body,'$.answerId')='kept-a'":                                               1,
 		"SELECT count(*) FROM annotations WHERE id='mark-mixed' AND json_extract(body,'$.answerIds')='[\"kept-a\"]' AND json_extract(body,'$.note')='Q/A'": 1,
 	}
 	for q, want := range checks {

@@ -246,8 +246,6 @@ func (s *Server) requestTranslationRange(w http.ResponseWriter, r *http.Request)
 			fail(w, 500, "无法读取译文")
 			return
 		}
-	}
-	if known != nil {
 		visible, readErr := s.visibleTranslations(d.ID, m)
 		if readErr != nil {
 			fail(w, 500, "无法读取译文")

@@ -71,7 +71,7 @@ type documentAgent struct {
 	Traces                []documentToolTrace         `json:"tools"`
 	Evidence              []documentEvidence          `json:"evidence"`
 	Searched              map[string]documentEvidence `json:"searchedEvidence,omitempty"`
-	calls, bytes          int
+	calls                 int
 	fatal                 error
 	readingStop           string
 	readingRounds         int
@@ -107,7 +107,6 @@ func (a *documentAgent) resetAttempt(provider string) {
 	a.Evidence = nil
 	a.Searched = nil
 	a.historicalEvidence = nil
-	a.bytes = 0
 	a.calls = 0
 	a.fatal = nil
 	a.readingStop = ""
@@ -370,7 +369,6 @@ func (a *documentAgent) call(ctx context.Context, tool string, args json.RawMess
 			}
 			candidate := append(items, modelDocumentEvidence(ev))
 			if !exists {
-				a.bytes += len(ev.Text)
 				a.evidenceTokens += estimateDocumentTokens(jsonText(modelDocumentEvidence(ev)))
 				a.Evidence = append(a.Evidence, ev)
 			}
@@ -381,13 +379,10 @@ func (a *documentAgent) call(ctx context.Context, tool string, args json.RawMess
 				a.turnRead[ev.SourceID] = true
 			}
 			items = candidate
-			start = min(start, i)
 			returned = max(returned, i+1)
 		}
-		if len(items) > 0 {
-			if err := activity(documentReadActivity(a.corpus, q, indices[:len(items)])); err != nil {
-				return nil, err
-			}
+		if err := activity(documentReadActivity(a.corpus, q, indices[:len(items)])); err != nil {
+			return nil, err
 		}
 		if start > 0 {
 			result["prevBlockId"] = a.corpus.Passages[start-1].ID

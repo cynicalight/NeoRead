@@ -57,7 +57,6 @@ func TestQuestionAnnotationsTrackAnswers(t *testing.T) {
 	if got, _ := s.Store.Document(d.ID); got.OpenQuestionCount != 0 {
 		t.Fatal("resolved question counted as open")
 	}
-	// Underline compaction re-encodes every annotation of the document.
 	for _, x := range []string{"0.1", "0.15"} {
 		request(t, s, "POST", "/api/documents/"+d.ID+"/annotations", strings.NewReader(`{"kind":"underline","location":{"type":"pdf","page":1,"rects":[{"x":`+x+`,"y":0.1,"width":0.2,"height":0.02}]},"quote":"a","note":"","color":"#e6b94c"}`))
 	}

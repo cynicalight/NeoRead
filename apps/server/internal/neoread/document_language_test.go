@@ -63,7 +63,6 @@ func TestPDFLanguageCacheRefreshesAfterParseAndLanguageChange(t *testing.T) {
 	if read().SameLanguage {
 		t.Fatal("short text must remain uncertain")
 	}
-	// Every sampled page must carry body text; a one-page layout samples once.
 	m.Pages = 1
 	m.Blocks = m.Blocks[:1]
 	m.Blocks[0].Text = strings.Repeat("这是足够长的中文正文，用来说明文档的主要语言以及抽样判断结果。", 25)

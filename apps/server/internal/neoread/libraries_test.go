@@ -13,7 +13,6 @@ import (
 	"testing"
 )
 
-// testPDF builds a minimal valid PDF with blank pages and a correct xref table.
 // lowerLargePaperBytes lets small test PDFs count as large by size, so page
 // counts decide.
 func lowerLargePaperBytes(t *testing.T) {

@@ -666,15 +666,6 @@ func (s *Server) generate(ctx context.Context, in AIInput, delta func(string), f
 func (s *Server) generateWithConfig(ctx context.Context, c AIConfig, in AIInput, delta func(string), fallback func(string)) (AIResult, error) {
 	return s.generationService(c).generate(ctx, in, false, delta != nil, legacyEmitter(delta, fallback))
 }
-func (s *Server) invoke(ctx context.Context, c AIConfig, p string, in AIInput, delta func(string)) (string, error) {
-	service := s.generationService(c)
-	conn, ok := service.connections[p]
-	if !ok {
-		return "", generationError(ErrorConfiguration, "未知连接")
-	}
-	result, err := conn.Adapter.Stream(ctx, GenerateRequest{Input: in}, legacyEmitter(delta, nil))
-	return result.Text, err
-}
 
 func validEffort(provider, effort string) bool {
 	return validAgent(provider) && (effort == "low" || effort == "medium" || effort == "high" || effort == "max")

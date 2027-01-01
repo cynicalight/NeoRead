@@ -151,10 +151,6 @@ func (s *Server) connectorSession(w http.ResponseWriter, r *http.Request) {
 	s.connectorMu.Lock()
 	defer s.connectorMu.Unlock()
 	secret := randomHex(32)
-	if secret == "" {
-		fail(w, 500, "无法生成凭据")
-		return
-	}
 	if err := connectorSet(s.Store.DB, "secret", connectorHash(secret)); err != nil {
 		fail(w, 500, "无法保存本机访问凭据")
 		return

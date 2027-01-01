@@ -15,19 +15,15 @@ import (
 // Hard cap on explicit source context; reading-context.ts mirrors it.
 const chatContextBytes = 256000
 
-// Legacy Codex session rotation threshold; source history is retained in full.
-const chatSourceBytes = 320000
-
 type chatSource struct {
 	ID   string `json:"id"`
 	Text string `json:"text"`
 }
 type chatEntry struct {
-	Role          string                `json:"role"`
-	Text          string                `json:"text"`
-	Source        string                `json:"source,omitempty"`
-	SourceOmitted bool                  `json:"sourceOmitted,omitempty"`
-	ReportDraft   *workbenchReportDraft `json:"reportDraft,omitempty"`
+	Role        string                `json:"role"`
+	Text        string                `json:"text"`
+	Source      string                `json:"source,omitempty"`
+	ReportDraft *workbenchReportDraft `json:"reportDraft,omitempty"`
 }
 
 // Private request metadata: never accepted from HTTP clients or documents.
@@ -73,8 +69,8 @@ type chatInput struct {
 
 	DocumentID, Title, Question string
 	// Populated only for the legacy text/image adapters.
-	PriorID, CurrentSource, SummarySource string
-	Sources                               []chatSource
+	CurrentSource, SummarySource string
+	Sources                      []chatSource
 }
 
 func sourceKey(text string) string {
@@ -210,9 +206,6 @@ func (chat *chatInput) legacyPrompt() string {
 	messages := chat.replayHistory(chat.History)
 	chat.Sources = nil
 	chat.CurrentSource, chat.SummarySource = "", ""
-	if len(messages) > 0 {
-		chat.PriorID = messages[len(messages)-1].ID
-	}
 	// Ignore a leading answer whose question fell outside the message window.
 	for len(messages) > 0 && messages[0].Role != "user" {
 		messages = messages[1:]
@@ -325,9 +318,4 @@ func readingLocationSelector(raw json.RawMessage) json.RawMessage {
 		return json.RawMessage(jsonText(map[string]any{"sectionId": strings.Split(location.Href, "#")[0]}))
 	}
 	return nil
-}
-func (s *Store) lastChatMessageID(documentID string) (string, error) {
-	var id string
-	err := s.DB.QueryRow("SELECT id FROM messages WHERE document_id=? ORDER BY rowid DESC LIMIT 1", documentID).Scan(&id)
-	return id, err
 }

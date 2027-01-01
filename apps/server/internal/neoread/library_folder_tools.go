@@ -88,9 +88,6 @@ func (c *chatInput) libraryFolders(ctx context.Context, raw json.RawMessage, rep
 	if err != nil {
 		return nil, libraryFailure("load_folders", "folder_list_read_failed", "无法读取书库目录。")
 	}
-	if folders == nil {
-		folders = []libraryFolderSummary{}
-	}
 	page, next := libraryPage(folders, in.Offset, limit)
 	report.target = c.libraryToolTarget(in.Library)
 	report.detail = fmt.Sprintf("共 %d 个分类，本次返回 %d 个。", len(folders), len(page))

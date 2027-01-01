@@ -28,13 +28,11 @@ type piFrame struct {
 	Method string `json:"method,omitempty"`
 	Params any    `json:"params,omitempty"`
 	Result any    `json:"result,omitempty"`
-	Error  any    `json:"error,omitempty"`
 }
 type piReply struct {
 	piRoute
 	Content  []any  `json:"content,omitempty"`
 	Decision string `json:"decision,omitempty"`
-	Code     string `json:"code,omitempty"`
 }
 type piHint struct {
 	binding, revision string

@@ -25,25 +25,25 @@ type zoteroScan struct {
 	expires   time.Time
 }
 type zoteroEntry struct {
-	ID                                      string   `json:"id"`
-	Title                                   string   `json:"title"`
-	Filename                                string   `json:"filename"`
-	Collections                             []string `json:"collections"`
-	Tags                                    []string `json:"tags"`
-	Notes                                   int      `json:"notes"`
-	Annotations                             int      `json:"annotations"`
-	Size                                    int64    `json:"size"`
-	Issue                                   string   `json:"issue,omitempty"`
-	Warnings                                []string `json:"warnings"`
-	sourceInfo                              os.FileInfo
-	path                                    string
-	root                                    string
-	library                                 int
-	itemKey, attachmentKey, itemType, added string
-	fields                                  map[string]string
-	creators                                []Creator
-	notes                                   []zoteroNote
-	annotations                             []zoteroAnnotation
+	ID                       string   `json:"id"`
+	Title                    string   `json:"title"`
+	Filename                 string   `json:"filename"`
+	Collections              []string `json:"collections"`
+	Tags                     []string `json:"tags"`
+	Notes                    int      `json:"notes"`
+	Annotations              int      `json:"annotations"`
+	Size                     int64    `json:"size"`
+	Issue                    string   `json:"issue,omitempty"`
+	Warnings                 []string `json:"warnings"`
+	sourceInfo               os.FileInfo
+	path                     string
+	root                     string
+	library                  int
+	itemKey, itemType, added string
+	fields                   map[string]string
+	creators                 []Creator
+	notes                    []zoteroNote
+	annotations              []zoteroAnnotation
 }
 type zoteroNote struct{ Key, HTML string }
 type zoteroAnnotation struct {
@@ -245,7 +245,6 @@ func readZoteroWithBaseResolver(ctx context.Context, directory, linkedBase strin
 		for _, a := range attachments {
 			entry := base
 			entry.ID = fmt.Sprintf("%d/%s", v.library, a.key)
-			entry.attachmentKey = a.key
 			entry.Warnings = append([]string{}, base.Warnings...)
 			entry.notes = append([]zoteroNote{}, base.notes...)
 			notes, e := zoteroNotes(ctx, tx, a.id)

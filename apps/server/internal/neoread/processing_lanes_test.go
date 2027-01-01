@@ -35,7 +35,6 @@ sleep 0.3; rm -f "$FAKE_RUNNING/$$"; exit 1
 	t.Setenv("FAKE_RUNNING", running)
 	t.Setenv("FAKE_OVERLAP", overlap)
 	s := testServer(t)
-	s.Token = "test-secret"
 	docs := []Document{paperDoc(t, s, testPDF(2)), paperDoc(t, s, testPDF(3))}
 	ctx, cancel := context.WithCancel(context.Background())
 	stop := s.StartProcessing(ctx)

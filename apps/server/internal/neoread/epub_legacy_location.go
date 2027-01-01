@@ -79,7 +79,6 @@ func legacyEPUBLocation(raw json.RawMessage, blocks epubTranslationDocument, sou
 	}
 	if offsets != nil {
 		copy := *offsets
-		offsets = &copy
 		if sub := old.Locations.SourceSlice; sub != nil {
 			offsets = &annotationTextRange{copy.Start + sub.Start, copy.Start + sub.End}
 			if offsets.End > copy.End {

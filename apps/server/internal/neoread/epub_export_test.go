@@ -188,7 +188,6 @@ type genChapter struct {
 	ids        []string
 }
 
-// book generates a publication and returns its archive.
 func (g *genEPUB) book() []byte {
 	opfDir := g.pick("", "OPS", "a b/OEBPS")
 	textDir := path.Join(opfDir, g.pick("", "text", "Text 2"))
@@ -632,8 +631,6 @@ func TestEPUBExportRejectsInvalidRequests(t *testing.T) {
 		t.Fatalf("PDF document: got %d", reply.Code)
 	}
 }
-
-// Helpers shared by the tests above.
 
 type epubFile struct{ name, body string }
 

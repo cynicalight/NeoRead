@@ -205,7 +205,6 @@ func pdfLanguageSamples(m layoutManifest) [][]string {
 	return samples
 }
 
-// sameLanguagePDF reports whether a parsed PDF is written in the first language.
 func (s *Server) sameLanguagePDF(metadata string, m layoutManifest) bool {
 	return estimateLanguage(pdfLanguageSamples(m), metadata, s.primaryLanguage()).SameLanguage
 }

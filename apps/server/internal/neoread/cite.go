@@ -163,7 +163,6 @@ func readCiteBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	return body, true
 }
 
-// awaitCiteOperation answers the word processor with the next operation.
 func writeCiteOperation(w http.ResponseWriter, op []byte) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_, _ = w.Write(op)
@@ -470,7 +469,6 @@ func (s *Server) citeWPSFile(w http.ResponseWriter, r *http.Request) {
 		contentType = "application/octet-stream"
 	}
 	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Frame-Options", "DENY")
 	_, _ = w.Write(data)
 }

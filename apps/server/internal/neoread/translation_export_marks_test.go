@@ -33,7 +33,6 @@ func TestTranslationExportPlacesTranslatedMarks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Inline highlight with a note.
 	mark("a1", "note", "重点", "包含", "[0]", 3, 5, first.SourceHash)
 	// Spans the sentence boundary; marked in both sentences, no note text.
 	mark("a2", "underline", "", "公式。第二", "[0,1]", 11, 16, first.SourceHash)

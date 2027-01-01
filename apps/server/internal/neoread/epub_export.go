@@ -14,7 +14,6 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -426,7 +425,6 @@ func anchorEPUBElements(source []byte, paths map[string]string) ([]byte, map[str
 	if len(inserts) == 0 {
 		return source, ids
 	}
-	sort.Slice(inserts, func(i, j int) bool { return inserts[i].at < inserts[j].at })
 	var out bytes.Buffer
 	last := 0
 	for _, in := range inserts {

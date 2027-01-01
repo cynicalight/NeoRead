@@ -189,7 +189,6 @@ func importedProcessing(id, library, value string) Processing {
 		AutoTranslateMaxPages *int `json:"autoTranslateMaxPages"`
 	}
 	if library == "books" {
-		// Book chapters are parsed and translated when the reader asks.
 		p.Enabled = true
 		p.Translating = &ProcessingStage{Status: "complete", Detail: "可按章节翻译"}
 		aggregateProcessing(&p)
@@ -712,9 +711,6 @@ func (s *Server) learnPDF(ctx context.Context, p *Processing) error {
 		p.Translating = &ProcessingStage{Status: "complete", Detail: "可按章节翻译"}
 		aggregateProcessing(p)
 		return s.Store.saveProcessing(*p)
-	}
-	if e != nil {
-		return e
 	}
 	// Publish searchable original passages as part of parsing, before the
 	// translation lane. Index failure must not invalidate a successful parse.

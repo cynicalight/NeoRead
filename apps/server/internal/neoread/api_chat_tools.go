@@ -76,9 +76,6 @@ func readToolCompletionWithConnection(ctx context.Context, r io.Reader, c APICon
 		return result, generationError(ErrorProtocol, "API 工具流无效或缺少成功终态")
 	}
 	dispatch := func(data string) (bool, error) {
-		if data == "" {
-			return false, nil
-		}
 		if data == "[DONE]" {
 			if finish == "" {
 				return false, generationError(ErrorProtocol, "API 工具流缺少结束原因")
