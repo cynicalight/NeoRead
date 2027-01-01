@@ -4315,3 +4315,30 @@ it("reloads server rules on rename even if preferences failed to load", async ()
   );
   expect(useReaderStore.getState().libraryPreferences).toEqual(latestRules);
 });
+
+it.each([200, 409])(
+  "keeps the active library and its trash after a tag rename returns %i",
+  async (status) => {
+    const persisted = { mode: "books", primaryMode: "papers" } as const;
+    vi.mocked(api.libraryPreferences)
+      .mockResolvedValueOnce({ ...draftRule, ...persisted })
+      .mockResolvedValueOnce({ ...latestRules, ...persisted });
+    vi.mocked(api.trash).mockResolvedValueOnce([docs[1]]);
+    if (status === 409)
+      vi.mocked(api.changeLibraryTag).mockRejectedValueOnce(
+        Object.assign(new Error("conflict"), { status }),
+      );
+    await act(async () => {
+      await loadLibraryPreferences();
+      const rename = changePaperLibraryTag("Draft", "Final", ["a"]);
+      if (status === 409) await expect(rename).rejects.toThrow("conflict");
+      else await rename;
+    });
+    expect(api.trash).toHaveBeenCalledWith("papers");
+    expect(useReaderStore.getState()).toMatchObject({
+      libraryPreferences: { ...latestRules, primaryMode: "papers" },
+      trash: [docs[1]],
+      trashStatus: { library: "papers" },
+    });
+  },
+);

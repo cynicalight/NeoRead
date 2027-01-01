@@ -5,6 +5,7 @@ import {
   libraryMode,
   loadLibraryPreferences,
   primaryLibraryMode,
+  reloadTagPreferences,
   updateLibraryPreferences,
   useReaderStore,
 } from "./store";
@@ -80,5 +81,23 @@ it("keeps temporary mode changes separate from the primary library", async () =>
     primaryMode: "books",
     mode: "papers",
     papers: { autoLookup: false },
+  });
+});
+
+it("keeps a switch and the new trash while a tag refresh is pending", async () => {
+  let finish!: () => void;
+  vi.mocked(api.libraryPreferences).mockImplementationOnce(
+    () => new Promise((resolve) => {
+      finish = () => resolve({ mode: "papers", primaryMode: "papers" });
+    }),
+  );
+  const refresh = reloadTagPreferences();
+  useReaderStore.getState().setLibraryPreferences({ mode: "books" });
+  useReaderStore.setState({ trashStatus: { library: "books" } });
+  finish();
+  await refresh;
+  expect(useReaderStore.getState()).toMatchObject({
+    libraryPreferences: { mode: "books", primaryMode: "papers" },
+    trashStatus: { library: "books" },
   });
 });

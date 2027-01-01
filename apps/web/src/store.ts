@@ -364,7 +364,13 @@ export function guardTagRename<T>(task: Promise<T>) {
 export async function reloadTagPreferences() {
   unverifiedPreferences = true;
   const persisted = await api.libraryPreferences();
-  useReaderStore.getState().setLibraryPreferences(persisted);
+  // Only startup selects the primary library. A refresh must keep the active
+  // session (and its trash), including a switch made while the read was pending.
+  const state = useReaderStore.getState();
+  const mode = libraryMode(state.libraryPreferences);
+  state.setLibraryPreferences(
+    libraryMode(persisted) === mode ? persisted : { ...persisted, mode },
+  );
   unverifiedPreferences = false;
 }
 
