@@ -144,6 +144,7 @@ import { useAnnotationDeletion } from "./useAnnotationDeletion";
 import {
   activeAnnotation,
   annotationRequests,
+  pdfNoteSelection,
   applySavedAnnotation,
   chatAnswerNote,
   quotedSelection,
@@ -861,11 +862,9 @@ export function Workspace({
         source && kind !== "bookmark" && !editingAnnotation
           ? ((await adapter?.prepareAnnotation?.(source)) ?? source)
           : source;
-      // PDF notes keep their single positioned side; highlights and EPUB
-      // mixed selections retain independent parts with partial-save recovery.
       const selected =
         doc.type === "pdf" && written && prepared
-          ? { ...prepared, parts: undefined }
+          ? pdfNoteSelection(prepared)
           : prepared;
       const a =
         written && editingAnnotation

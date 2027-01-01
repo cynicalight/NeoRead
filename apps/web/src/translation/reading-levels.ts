@@ -33,10 +33,8 @@ export function paperSentences(text: string) {
   return parts;
 }
 
-// Metric cutoffs such as mAP@0.5 are body text, not email domains.
-const email = /@\s*[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b/i;
-
 export function levelParagraphs(blocks: PDFBlock[]) {
+  const extras = paperExtras(blocks);
   const paragraphs = new Map<string, ReadingLevelParagraph>();
   for (const b of blocks) {
     if (
@@ -45,7 +43,7 @@ export function levelParagraphs(blocks: PDFBlock[]) {
       isPDFPageDecoration(b) ||
       !b.text.trim() ||
       b.text.length > 12000 ||
-      email.test(b.text)
+      extras.has(b.id)
     )
       continue;
     const sentences = paperSentences(b.text);
@@ -55,18 +53,108 @@ export function levelParagraphs(blocks: PDFBlock[]) {
   return paragraphs;
 }
 
+// Keep unspaced prose out of the mailbox and metric cutoffs out of the domain.
+const contactLine =
+  /^(?:(?:contact|e-?mail):?\s+)?(?:[\w.+%-]+|\{[^}]+\})\s*@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}$/i;
+
+function bylineLine(
+  line: string,
+  afterTitle: boolean,
+  beforeAbstract: boolean,
+) {
+  // A short request can look like a name followed by a contact address.
+  if (/^(?:请|請|please\b)/i.test(line)) return;
+  if (contactLine.test(line)) return "confirmed";
+  const words = line.split(/\s+/);
+  let mailbox = "";
+  while (words.length && contactLine.test(words.at(-1)!))
+    mailbox = words.pop()!.split("@")[0].toLowerCase();
+  if (words.length === 1 && /^\p{Script=Han}{2,4}$/u.test(words[0])) {
+    if (beforeAbstract || (afterTitle && mailbox)) return "confirmed";
+    return mailbox ? undefined : "candidate";
+  }
+
+  // Check individual tokens to keep long, nearly matching lines linear.
+  if (
+    !words.length ||
+    !/^\p{Lu}/u.test(words[0]) ||
+    !words.every((word) =>
+      /^(?:\p{Lu}[\p{L}’'-]*[⁰¹²³⁴⁵⁶⁷⁸⁹]*,?|\p{Lu}\.|of|and|[∗*†‡])$/u.test(
+        word,
+      ),
+    )
+  )
+    return;
+  if (!mailbox) {
+    if (words.length < 2) return;
+    return beforeAbstract ? "confirmed" : "candidate";
+  }
+  // A two-part name immediately below the title can use a shared mailbox.
+  // Elsewhere require stronger evidence than capitalization alone.
+  if (
+    (beforeAbstract && words.length === 1) ||
+    (afterTitle &&
+      words.length === 2 &&
+      words.every((word) => /^\p{Lu}\p{Ll}+$/u.test(word))) ||
+    words.some((word) => /[.,∗*†‡]$/.test(word)) ||
+    words.some((word) => {
+      const name = word.toLowerCase();
+      return (
+        /\p{Ll}/u.test(word) &&
+        (mailbox.startsWith(name) || mailbox.endsWith(name))
+      );
+    })
+  )
+    return "confirmed";
+}
+
 // Keep the original block ids even when a run of credits is collapsed.
 export function paperExtras(blocks: PDFBlock[]) {
   const extras = new Map<
     string,
     { first: string; kind: "authors" | "footnotes" }
   >();
+  const title = blocks.findIndex((b) => b.label === "doc_title");
+  const page = blocks[title]?.page ?? 1;
+  let bylineEnd = title;
+  // A mailbox or an adjacent abstract confirms a run of name and affiliation
+  // lines. Never extend that run across a body paragraph.
+  for (let i = title + 1; i < blocks.length; i++) {
+    const block = blocks[i];
+    if (
+      block.page !== page ||
+      block.label === "abstract" ||
+      block.label === "paragraph_title"
+    )
+      break;
+    if (block.label !== "text") continue;
+    const next = blocks[i + 1];
+    const line = bylineLine(
+      block.text.trim(),
+      title >= 0 && i === title + 1,
+      next?.page === page &&
+        (next.label === "abstract" ||
+          (next.label === "paragraph_title" &&
+            /^(abstract\b|摘要)/i.test(next.text.trim()))),
+    );
+    if (!line) break;
+    if (line === "confirmed") bylineEnd = i;
+  }
+  const unstructured =
+    title < 0 &&
+    !blocks.some(
+      (b) => b.label === "abstract" || b.label === "paragraph_title",
+    );
   let previous: ReturnType<typeof extras.get>;
-  for (const block of blocks) {
+  for (const [i, block] of blocks.entries()) {
     const kind =
       block.label === "footnote"
         ? "footnotes"
-        : block.label === "text" && email.test(block.text)
+        : block.label === "text" &&
+            ((i > title && i <= bylineEnd) ||
+              (unstructured &&
+                block.page === 1 &&
+                contactLine.test(block.text.trim())))
           ? "authors"
           : undefined;
     if (!kind) {
