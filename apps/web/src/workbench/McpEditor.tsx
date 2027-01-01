@@ -89,9 +89,12 @@ export function McpEditor({
   }
   return (
     <ScrollArea className="min-h-0 flex-1">
-      <form onSubmit={submit} className="grid gap-5 px-1 pb-10 text-sm">
+      <form
+        onSubmit={submit}
+        className="grid gap-6 px-1 pb-10 text-[0.9375rem] leading-relaxed [&_input]:min-h-10 [&_input]:rounded-xl [&_input]:border-foreground/10 [&_input]:bg-foreground/4 [&_input]:px-3 [&_input]:text-[0.9375rem] [&_input]:shadow-none [&_input]:dark:bg-foreground/6 [&_legend]:font-medium"
+      >
         <Button
-          className="-ml-2 justify-self-start text-muted-foreground"
+          className="-ml-2 justify-self-start text-sm text-foreground/70"
           type="button"
           size="sm"
           variant="ghost"
@@ -101,11 +104,11 @@ export function McpEditor({
           <ArrowLeft />
           {t("返回")}
         </Button>
-        <h2 className="break-all text-lg font-medium">{title}</h2>
+        <h2 className="text-2xl font-semibold tracking-tight break-all">
+          {title}
+        </h2>
         {server?.target && (
-          <p className="-mt-3 break-all text-muted-foreground">
-            {server.target}
-          </p>
+          <p className="-mt-4 break-all text-foreground/70">{server.target}</p>
         )}
         {!enable && (
           <>
@@ -154,7 +157,7 @@ export function McpEditor({
               />
             </label>
             <details key={String(http)} open={!!server}>
-              <summary className="cursor-pointer text-muted-foreground">
+              <summary className="cursor-pointer text-foreground/75">
                 {t("高级设置")}
               </summary>
               {http ? (
@@ -181,7 +184,7 @@ export function McpEditor({
                 </div>
               ) : (
                 <>
-                  <fieldset className="mt-4 grid gap-2">
+                  <fieldset className="mt-5 grid min-w-0 gap-2.5">
                     <legend className="mb-2">{t("参数")}</legend>
                     {args.map(({ id, savedIndex }, index) => (
                       <div className="flex items-center gap-2" key={id}>
@@ -213,6 +216,7 @@ export function McpEditor({
                     ))}
                     <Button
                       type="button"
+                      className="min-h-9 rounded-xl"
                       variant="secondary"
                       onClick={() => setArgs([...args, { id: next.current++ }])}
                     >
@@ -220,7 +224,7 @@ export function McpEditor({
                       {t("添加参数")}
                     </Button>
                   </fieldset>
-                  <fieldset className="mt-5 grid gap-2">
+                  <fieldset className="mt-6 grid min-w-0 gap-2.5">
                     <legend className="mb-2">{t("环境变量")}</legend>
                     {env.map(({ id, savedKey }, index) => (
                       <div className="flex items-center gap-2" key={id}>
@@ -265,6 +269,7 @@ export function McpEditor({
                     ))}
                     <Button
                       type="button"
+                      className="min-h-9 rounded-xl"
                       variant="secondary"
                       onClick={() => setEnv([...env, { id: next.current++ }])}
                     >
@@ -278,7 +283,7 @@ export function McpEditor({
           </>
         )}
         {enabled && (
-          <p>
+          <p className="text-sm leading-relaxed text-foreground/75">
             {t(
               "完全访问并信任扩展的工作会话会自动连接此服务器，可能执行命令或向外部服务发送数据。请仅启用你信任的服务器。",
             )}
@@ -289,7 +294,11 @@ export function McpEditor({
             {problem || error}
           </p>
         )}
-        <Button className="justify-self-end" type="submit" disabled={saving}>
+        <Button
+          className="min-h-9 justify-self-end rounded-xl px-4"
+          type="submit"
+          disabled={saving}
+        >
           {enable ? t("信任并启用") : enabled ? t("信任并保存") : t("保存")}
         </Button>
       </form>

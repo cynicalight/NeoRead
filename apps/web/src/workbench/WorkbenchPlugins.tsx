@@ -41,6 +41,24 @@ import { t } from "../i18n";
 import { WorkbenchMarkdownPreview } from "./WorkbenchArtifacts";
 import { McpEditor } from "./McpEditor";
 
+const toggleStyle =
+  "scale-110 data-unchecked:bg-foreground/25 dark:data-unchecked:bg-foreground/30";
+
+function sourceName(source: string) {
+  switch (source) {
+    case "agents":
+      return t("通用");
+    case "claude":
+      return "Claude Code";
+    case "codex":
+      return "Codex";
+    case "pi":
+      return "Pi";
+    default:
+      return source;
+  }
+}
+
 function message(error: unknown) {
   return error instanceof Error ? error.message : t("无法加载设置");
 }
@@ -153,13 +171,13 @@ export function WorkbenchPlugins({ onTry }: { onTry: (name: string) => void }) {
         <div
           className={`@container min-w-0 flex-1 ${preview && selected ? "hidden @min-[52rem]:flex" : "flex"}`}
         >
-          <div className="mx-auto flex min-h-0 w-full max-w-[58rem] flex-1 flex-col px-[clamp(1rem,7cqw,4rem)] pt-[clamp(1.5rem,7cqh,4.5rem)]">
+          <div className="mx-auto flex min-h-0 w-full max-w-[56rem] flex-1 flex-col px-[clamp(1rem,5cqi,4rem)] pt-[clamp(1.75rem,7cqh,5rem)]">
             <header className="flex items-start justify-between gap-2">
               <div>
-                <h1 className="text-2xl font-medium tracking-tight">
+                <h1 className="text-[clamp(1.625rem,3cqi,2rem)] leading-tight font-semibold tracking-tight">
                   {t("插件")}
                 </h1>
-                <p className="mt-1.5 text-sm text-muted-foreground">
+                <p className="mt-2 text-base text-foreground/70">
                   {t("管理技能和 MCP")}
                 </p>
               </div>
@@ -170,7 +188,7 @@ export function WorkbenchPlugins({ onTry }: { onTry: (name: string) => void }) {
                       <Button
                         ref={add}
                         disabled={saving || !!editor}
-                        className="rounded-lg"
+                        className="min-h-9 rounded-xl px-4 text-[0.9375rem]"
                       />
                     }
                   >
@@ -208,20 +226,20 @@ export function WorkbenchPlugins({ onTry }: { onTry: (name: string) => void }) {
                 if (!saving) select(String(value));
               }}
             >
-              <div className="mb-6 flex flex-col items-start justify-between gap-3 @min-[34rem]:flex-row @min-[34rem]:items-center">
+              <div className="mb-5 flex flex-col items-start justify-between gap-3 @min-[34rem]:flex-row @min-[34rem]:items-center">
                 <TabsList
-                  className="gap-1 bg-transparent p-0 dark:bg-transparent [&_[data-slot=tabs-indicator]]:border-none [&_[data-slot=tabs-indicator]]:bg-foreground/7 [&_[data-slot=tabs-indicator]]:shadow-none"
+                  className="min-h-9 gap-1 bg-transparent! p-0 [&_[data-slot=tabs-indicator]]:rounded-xl [&_[data-slot=tabs-indicator]]:border-none [&_[data-slot=tabs-indicator]]:bg-foreground/8! [&_[data-slot=tabs-indicator]]:shadow-none [&_[data-slot=tabs-trigger]]:rounded-xl [&_[data-slot=tabs-trigger]]:px-3.5 [&_[data-slot=tabs-trigger]]:text-[0.9375rem]"
                   aria-label={t("插件")}
                 >
-                  <TabsTrigger className="px-3" value="skills">
+                  <TabsTrigger value="skills">
                     {t("技能")}{" "}
-                    <span className="font-normal text-muted-foreground">
+                    <span className="text-sm font-normal text-foreground/60 tabular-nums">
                       {skills.value?.length}
                     </span>
                   </TabsTrigger>
-                  <TabsTrigger className="px-3" value="mcp">
+                  <TabsTrigger value="mcp">
                     MCP{" "}
-                    <span className="font-normal text-muted-foreground">
+                    <span className="text-sm font-normal text-foreground/60 tabular-nums">
                       {mcp.value?.servers.length}
                     </span>
                   </TabsTrigger>
@@ -230,7 +248,8 @@ export function WorkbenchPlugins({ onTry }: { onTry: (name: string) => void }) {
                   <div className="flex w-full items-center gap-1 @min-[34rem]:w-auto">
                     <SearchInput
                       icon
-                      wrapperClassName="flex-1 @min-[34rem]:w-56"
+                      wrapperClassName="flex-1 @min-[34rem]:w-60"
+                      className="min-h-9 rounded-xl border-foreground/10 bg-foreground/3 text-sm shadow-none dark:bg-foreground/5"
                       aria-label={search}
                       placeholder={search}
                       value={query}
@@ -291,7 +310,7 @@ export function WorkbenchPlugins({ onTry }: { onTry: (name: string) => void }) {
                       </p>
                     )}
                     <ScrollArea key={query} className="min-h-0 flex-1">
-                      <ul className="divide-y divide-border/70 pb-6">
+                      <ul className="divide-y divide-foreground/7 pb-6">
                         {rows?.map((item) => {
                           const skill = "source" in item;
                           const description = skill
@@ -311,7 +330,7 @@ export function WorkbenchPlugins({ onTry }: { onTry: (name: string) => void }) {
                             >
                               <Button
                                 variant="ghost"
-                                className="h-auto min-w-0 flex-1 justify-start gap-3 rounded-none py-3.5 pr-1 pl-0 text-left font-normal focus-visible:ring-inset"
+                                className="h-auto min-w-0 flex-1 justify-start gap-3 rounded-xl py-4 pr-1 pl-0 text-left font-normal hover:bg-foreground/3 focus-visible:ring-inset @min-[34rem]:gap-4 @min-[34rem]:py-5 dark:hover:bg-foreground/4"
                                 disabled={saving}
                                 aria-label={t("管理 {{name}}", {
                                   name: item.name,
@@ -326,32 +345,32 @@ export function WorkbenchPlugins({ onTry }: { onTry: (name: string) => void }) {
                                   }
                                 }}
                               >
-                                <span className="grid size-9 shrink-0 place-items-center rounded-xl border text-muted-foreground">
-                                  <Icon className="size-4.5" />
+                                <span className="grid size-10 shrink-0 place-items-center rounded-full bg-foreground/5 text-foreground/75 @min-[34rem]:size-11">
+                                  <Icon className="size-5" strokeWidth={1.65} />
                                 </span>
                                 <span className="min-w-0 flex-1">
                                   <span
-                                    className="block truncate font-medium"
+                                    className="block truncate text-base leading-snug font-semibold"
                                     title={item.name}
                                   >
                                     {item.name}
                                   </span>
                                   <span
                                     title={description}
-                                    className="mt-0.5 block truncate text-[13px] text-muted-foreground"
+                                    className="mt-1 block truncate text-sm leading-normal text-foreground/70 @min-[34rem]:text-[0.9375rem]"
                                   >
                                     {description}
                                   </span>
                                 </span>
                                 {skill && (
-                                  <span className="text-xs text-muted-foreground">
-                                    .{item.source}
+                                  <span className="hidden text-sm text-foreground/60 @min-[26rem]:inline">
+                                    {sourceName(item.source)}
                                   </span>
                                 )}
-                                <ChevronRight className="ml-12 text-muted-foreground" />
+                                <ChevronRight className="ml-14 size-4.5 text-foreground/50" />
                               </Button>
                               <Switch
-                                className="absolute right-9"
+                                className={`absolute right-10 ${toggleStyle}`}
                                 checked={item.enabled}
                                 disabled={saving}
                                 aria-label={item.name}
@@ -474,7 +493,7 @@ function SkillPreview({
             <X />
           </Button>
         </header>
-        <ScrollArea className="min-h-0 flex-1 text-sm">
+        <ScrollArea className="min-h-0 flex-1 text-[0.9375rem] leading-relaxed">
           {source ? (
             <pre className="whitespace-pre-wrap break-all">{content}</pre>
           ) : (
@@ -484,7 +503,7 @@ function SkillPreview({
                   <h3 className="mb-2 text-xs text-muted-foreground">
                     {t("元数据")}
                   </h3>
-                  <pre className="whitespace-pre-wrap break-all text-xs">
+                  <pre className="text-sm leading-relaxed whitespace-pre-wrap break-all">
                     {metadata[1]}
                   </pre>
                 </div>
@@ -502,12 +521,13 @@ function SkillPreview({
         if (!open) close();
       }}
     >
-      <DialogContent className="flex max-h-[85dvh] flex-col gap-4 sm:max-w-[38rem]">
+      <DialogContent className="flex max-h-[88dvh] flex-col gap-5 rounded-2xl p-5 sm:max-w-[42rem] sm:p-6">
         <div className="flex items-center justify-between pr-9">
-          <span className="grid size-10 place-items-center rounded-full border">
-            <Box className="size-5" />
+          <span className="grid size-11 place-items-center rounded-full bg-foreground/5 text-foreground/75">
+            <Box className="size-5" strokeWidth={1.65} />
           </span>
           <Switch
+            className={toggleStyle}
             aria-label={skill.name}
             checked={skill.enabled}
             disabled={saving}
@@ -515,9 +535,14 @@ function SkillPreview({
           />
         </div>
         <div>
-          <DialogTitle className="break-all text-lg">{skill.name}</DialogTitle>
+          <DialogTitle className="flex flex-wrap items-baseline gap-x-3 text-2xl font-semibold break-all">
+            {skill.name}
+            <span className="font-mono text-sm font-normal text-foreground/60">
+              .{skill.source}/skills
+            </span>
+          </DialogTitle>
           <p
-            className="mt-1 line-clamp-3 text-sm text-muted-foreground"
+            className="mt-2 line-clamp-3 text-base text-foreground/70"
             title={skill.description}
           >
             {skill.description}
@@ -527,14 +552,16 @@ function SkillPreview({
           className="min-h-0 rounded-xl bg-foreground/4"
           viewportProps={{ style: { maxHeight: "44dvh" } }}
         >
-          <div className="p-4 text-sm break-words">{markdown}</div>
+          <div className="p-5 text-[0.9375rem] leading-relaxed break-words">
+            {markdown}
+          </div>
         </ScrollArea>
         {(error || failure) && (
           <p role="alert" className="text-sm text-destructive">
             {error || failure}
           </p>
         )}
-        <div className="flex justify-between gap-2">
+        <div className="flex justify-between gap-2 [&_button]:min-h-9 [&_button]:rounded-xl [&_button]:px-3">
           <Button
             disabled={content === undefined}
             variant="outline"

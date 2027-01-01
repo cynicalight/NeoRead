@@ -1,6 +1,7 @@
 {
   "技能": "Skills",
   "插件": "Plugins",
+  "通用": "General",
   "管理技能和 MCP": "Manage skills and MCP",
   "搜索技能": "Search skills",
   "搜索 MCP": "Search MCP",
@@ -27,7 +28,6 @@
   "高级设置": "Advanced",
   "访问令牌": "Access token",
   "令牌将保存在本地 MCP 配置文件中。": "The token will be saved in the local MCP configuration file.",
-  "参数": "Arguments",
   "添加参数": "Add argument",
   "参数 {{index}}": "Argument {{index}}",
   "移除参数 {{index}}": "Remove argument {{index}}",
