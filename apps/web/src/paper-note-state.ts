@@ -192,7 +192,10 @@ class PaperNoteState {
         this.pending = body !== remote.body;
         this.update({
           body,
-          canCreate: false,
+          canCreate:
+            this.snapshot.canCreate === true &&
+            remote.body === "" &&
+            remote.updatedAt === undefined,
           status: this.pending ? "dirty" : "saved",
           error: "",
         });

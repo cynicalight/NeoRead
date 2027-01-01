@@ -16,6 +16,7 @@ import {
   getPaperNote,
   flushPaperNote,
   flushPaperNotes,
+  importWithPaperNotes,
 } from "./paper-note-state";
 vi.mock("@neoread/api", () => ({
   api: {
@@ -417,6 +418,53 @@ it("appends a reader citation to the end and saves it when the note is closed", 
     "original\n\n> reader\n",
     "v1",
   );
+});
+
+it("keeps explicit creation available after importing unrelated papers", async () => {
+  vi.mocked(api.documentNote)
+    .mockResolvedValueOnce({ body: "" })
+    .mockResolvedValueOnce({ body: "" });
+  await mount();
+  await waitForRich();
+  expect(button("新建笔记")).toBeDefined();
+  await act(async () => {
+    await importWithPaperNotes(async () => ({ documentId: "other" }));
+  });
+  await waitForRich();
+  expect(value()).toBe("");
+  expect(api.saveDocumentNote).not.toHaveBeenCalled();
+  expect(button("新建笔记")).toBeDefined();
+  await act(async () => button("新建笔记").click());
+  expect(api.saveDocumentNote).toHaveBeenCalledExactlyOnceWith(
+    `editor-${id}`, "## 摘要  \n", "",
+  );
+  expect(button("新建笔记")).toBeUndefined();
+});
+
+it.each([
+  { name: "a previously cleared note", initial: { body: "", updatedAt: "v1" }, remote: { body: "" } },
+  { name: "a newly saved empty note", initial: { body: "" }, remote: { body: "", updatedAt: "v1" } },
+  { name: "new remote text", initial: { body: "" }, remote: { body: "Agent" } },
+  { name: "a local edit undone during import", initial: { body: "" }, remote: { body: "" }, edit: true },
+])("does not offer creation after import for $name", async ({ initial, remote, edit }) => {
+  vi.mocked(api.documentNote)
+    .mockResolvedValueOnce(initial)
+    .mockResolvedValueOnce(remote);
+  await mount();
+  await waitForRich();
+  await act(async () => {
+    await importWithPaperNotes(async () => {
+      if (edit) {
+        const note = getPaperNote(`editor-${id}`);
+        note.edit("typed");
+        note.edit("");
+      }
+    });
+  });
+  await waitForRich();
+  expect(value()).toBe(remote.body);
+  expect(button("新建笔记")).toBeUndefined();
+  expect(api.saveDocumentNote).not.toHaveBeenCalled();
 });
 
 it("creates on request only once and keeps an undone note empty on reopen", async () => {
