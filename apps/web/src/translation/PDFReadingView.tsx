@@ -1798,7 +1798,15 @@ export const PDFReadingView = memo(function PDFReadingView({
       scrollFrame.current = 0;
       pendingRestore.current = true;
       reflowRestored.current = false;
-      if (reading.current) {
+      // Typography changes rewrap the same sentence. Keep its anchor identity
+      // so followTranslation can verify the row and the rendered translation.
+      const keepSentence =
+        layered &&
+        previous?.readingMode === readingMode &&
+        previous.docId === doc.id &&
+        previous.typographyKey !== typographyKey &&
+        levelSentence.current?.anchor === reading.current;
+      if (reading.current && !keepSentence) {
         const label = blocks.find(
           (b) => b.id === reading.current?.blockId,
         )?.label;
