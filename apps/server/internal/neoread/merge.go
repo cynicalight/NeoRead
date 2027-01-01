@@ -106,6 +106,24 @@ func (s *Server) mergeDocuments(w http.ResponseWriter, r *http.Request) {
 		others = append(others, d)
 	}
 
+	// Keep the exact stored JSON for the optimistic check, including legacy formatting.
+	var beforeFolders string
+	var masterNote sql.NullString
+	err = s.Store.DB.QueryRow(`SELECT folders, (SELECT body FROM document_notes WHERE document_id=documents.id)
+		FROM documents WHERE id=?`, id).Scan(&beforeFolders, &masterNote)
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, 409, "文档刚被修改，请重试")
+		return
+	}
+	if err != nil || json.Unmarshal([]byte(beforeFolders), &master.Folders) != nil {
+		fail(w, 500, "无法读取文档")
+		return
+	}
+	s.mergeSnapshot(w, r, master, others, seen, beforeFolders, masterNote)
+}
+
+func (s *Server) mergeSnapshot(w http.ResponseWriter, r *http.Request, master Document, others []Document, seen map[string]bool, beforeFolders string, masterNote sql.NullString) {
+	id := master.ID
 	beforeMeta, _ := json.Marshal(master.Metadata)
 	beforeTags, _ := json.Marshal(master.Tags)
 	tags := append([]string{}, master.Tags...)
@@ -139,16 +157,13 @@ func (s *Server) mergeDocuments(w http.ResponseWriter, r *http.Request) {
 		author = CreatorNames(meta.Creators)
 	}
 
-	note, masterNote := "", ""
-	for i, d := range append([]Document{master}, others...) {
+	note := masterNote.String
+	for _, d := range others {
 		var body string
 		err := s.Store.DB.QueryRow("SELECT body FROM document_notes WHERE document_id=?", d.ID).Scan(&body)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			fail(w, 500, "无法读取笔记")
 			return
-		}
-		if i == 0 {
-			masterNote = body
 		}
 		if utf8.RuneCountInString(body) > utf8.RuneCountInString(note) {
 			note = body
@@ -172,8 +187,12 @@ func (s *Server) mergeDocuments(w http.ResponseWriter, r *http.Request) {
 	if favorite {
 		fav = 1
 	}
-	result, err := tx.Exec("UPDATE documents SET tags=?,folders=?,favorite=?,reading_status=?,metadata=?,author=? WHERE id=? AND deleted_at='' AND metadata=? AND tags=?",
-		string(tagsJSON), string(foldersJSON), fav, status, string(metaJSON), author, id, string(beforeMeta), string(beforeTags))
+	// This first write also excludes other writers until the note is saved and we commit.
+	result, err := tx.Exec(`UPDATE documents SET tags=?,folders=?,favorite=?,reading_status=?,metadata=?,author=?
+		WHERE id=? AND deleted_at='' AND metadata=? AND tags=? AND folders=? AND favorite=? AND reading_status=?
+		AND (SELECT body FROM document_notes WHERE document_id=documents.id) IS ?`,
+		string(tagsJSON), string(foldersJSON), fav, status, string(metaJSON), author, id,
+		string(beforeMeta), string(beforeTags), beforeFolders, master.Favorite, master.ReadingStatus, masterNote)
 	if err != nil {
 		fail(w, 500, "合并失败")
 		return
@@ -182,7 +201,7 @@ func (s *Server) mergeDocuments(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "文档刚被修改，请重试")
 		return
 	}
-	if note != masterNote {
+	if note != masterNote.String {
 		if _, err = tx.Exec("INSERT INTO document_notes VALUES(?,?,?) ON CONFLICT(document_id) DO UPDATE SET body=excluded.body,updated_at=excluded.updated_at", id, note, now()); err != nil {
 			fail(w, 500, "合并失败")
 			return
