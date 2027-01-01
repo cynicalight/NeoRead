@@ -335,3 +335,49 @@ it("uses email as a byline clue without hiding paragraphs that mention an addres
   expect([...levelParagraphs([title, author, body]).keys()]).toEqual(["body"]);
   expect([...levelParagraphs([body, later]).keys()]).toEqual(["body", "later"]);
 });
+
+it.each([
+  [true, ""],
+  [false, ""],
+  [true, "."],
+  [false, "."],
+] as const)(
+  "keeps body emails outside the byline (heading=%s, punctuation='%s')",
+  (heading, punctuation) => {
+    const row = (id: string, text: string, label = "text") => ({
+      ...example.blocks[2],
+      id,
+      label,
+      text,
+    });
+    const title = row("title", "A study", "doc_title");
+    const author = row("author", "A. Chen, Lab a@lab.example.edu");
+    const findings = row("findings", "These findings are important.");
+    const results = row(
+      "results",
+      "We collected 500 samples. Participants sent all results to study@example.org" +
+        punctuation,
+    );
+    const end = heading
+      ? [row("intro", "Introduction", "paragraph_title")]
+      : [];
+    const paper = [title, author, findings, results, ...end];
+    expect
+      .soft([...paperExtras(paper)])
+      .toEqual([["author", { first: "author", kind: "authors" }]]);
+    expect
+      .soft([...levelParagraphs(paper).keys()])
+      .toEqual(["findings", "results"]);
+
+    const body = [
+      title,
+      row(
+        "p",
+        "Participants sent all results to study@example.org" + punctuation,
+      ),
+      ...end,
+    ];
+    expect.soft(paperExtras(body).size).toBe(0);
+    expect.soft([...levelParagraphs(body).keys()]).toEqual(["p"]);
+  },
+);

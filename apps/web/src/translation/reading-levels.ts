@@ -79,8 +79,11 @@ export function paperExtras(blocks: PDFBlock[]) {
   const start = blocks.findIndex(
     (b) => b.label === "abstract" || b.label === "paragraph_title",
   );
-  // Without an abstract, end the byline at the last contact line before
-  // the first section. Addresses in the body do not identify authors.
+  // Without an abstract, only follow consecutive name, affiliation or
+  // contact lines. A later address cannot pull prose into the byline.
+  const nameOrAffiliation = /^\p{Lu}[\p{L}’'-]*\.?\s+(?:of\s+)?\p{Lu}/u;
+  const contactLine =
+    /^(?:(?:contact|e-?mail):?\s+)?(?:[^\s@]+|\{[^}]+\})\s*@\S+$/i;
   let bylineEnd = title;
   if (title >= 0) {
     if (
@@ -93,8 +96,10 @@ export function paperExtras(blocks: PDFBlock[]) {
     } else {
       for (let i = title + 1; i < blocks.length; i++) {
         if (i === start || blocks[i].page !== blocks[title].page) break;
-        if (blocks[i].label === "text" && email.test(blocks[i].text))
-          bylineEnd = i;
+        if (blocks[i].label !== "text") continue;
+        const line = blocks[i].text.trim();
+        if (!nameOrAffiliation.test(line) && !contactLine.test(line)) break;
+        if (email.test(line)) bylineEnd = i;
       }
     }
   }
@@ -119,7 +124,7 @@ export function paperExtras(blocks: PDFBlock[]) {
               (title < 0 &&
                 start < 0 &&
                 block.page === 1 &&
-                /^(?:contact\s+)?[^\s@]+@\S+$/i.test(block.text.trim()) &&
+                contactLine.test(block.text.trim()) &&
                 email.test(block.text)))
           ? "authors"
           : block.label === "text" &&
