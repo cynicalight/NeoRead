@@ -105,6 +105,51 @@ func configureReadingProvider(t *testing.T, s *Server, url string) {
 	}
 }
 
+func TestReadingLevelsInputDiagnostics(t *testing.T) {
+	s, _, m := translationFixture(t)
+	logs, err := diagnostics.New(filepath.Join(s.Store.Root, "logs"), "session", "test-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetDiagnostics(logs)
+	b := m.Blocks[0]
+	valid := levelParagraph{b.ID, []string{b.Text}}
+	want := map[string]string{}
+	for _, tc := range []struct {
+		batch  []levelParagraph
+		reason string
+	}{
+		{[]levelParagraph{{"private-id", []string{b.Text}}}, "source_changed"},
+		{[]levelParagraph{{b.ID, []string{"private text"}}}, "source_changed"},
+		{[]levelParagraph{valid, valid}, "invalid_sentences"},
+		{[]levelParagraph{{b.ID, nil}}, "invalid_sentences"},
+		{[]levelParagraph{{b.ID, []string{b.Text, ""}}}, "invalid_sentences"},
+		{[]levelParagraph{{b.ID, slices.Repeat([]string{"x"}, 257)}}, "invalid_sentences"},
+	} {
+		res := request(t, s, "POST", "/api/documents/doc/reading-levels?lang=zh", strings.NewReader(jsonText(tc.batch)))
+		rid := res.Header().Get("X-NeoRead-Request-ID")
+		if rid == "" || res.Code != 409 || !strings.Contains(res.Body.String(), "原文或分句已变更，请重新打开论文") {
+			t.Fatal(res.Code, res.Body.String())
+		}
+		want[rid] = tc.reason
+	}
+	events := exportedDiagnosticEvents(t, logs, s.Store.Root)
+	rejected := events["reading_levels.rejected"]
+	if len(rejected) != len(want) || len(events["reading_levels.save"]) != 0 {
+		t.Fatalf("expected %d input rejections and no saves, got %d rejections and %d saves", len(want), len(rejected), len(events["reading_levels.save"]))
+	}
+	for _, e := range rejected {
+		rid, _ := e["requestId"].(string)
+		if want[rid] == "" || e["level"] != "error" || e["phase"] != "input_validation" || e["errorCode"] != "protocol" || e["reasonCode"] != want[rid] {
+			t.Error("unexpected input diagnostic", e)
+		}
+		delete(want, rid)
+	}
+	if data := jsonText(rejected); strings.Contains(data, "private") || strings.Contains(data, b.Text) {
+		t.Error("input leaked into diagnostics")
+	}
+}
+
 func TestReadingLevelsProviderRoundTrip(t *testing.T) {
 	s, _, _ := translationFixture(t)
 	logs, err := diagnostics.New(filepath.Join(s.Store.Root, "logs"), "session", "test-secret")

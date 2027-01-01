@@ -106,7 +106,16 @@ func (s *Server) readingLevels(w http.ResponseWriter, r *http.Request) {
 	}
 	seen := map[string]bool{}
 	for _, p := range batch {
-		if seen[p.BlockID] || sources[p.BlockID] == "" || strings.Join(p.Sentences, "") != sources[p.BlockID] || len(p.Sentences) > 256 || slices.ContainsFunc(p.Sentences, func(s string) bool { return strings.TrimSpace(s) == "" }) {
+		var reason string
+		switch {
+		case seen[p.BlockID] || len(p.Sentences) == 0 || len(p.Sentences) > 256 ||
+			slices.ContainsFunc(p.Sentences, func(s string) bool { return strings.TrimSpace(s) == "" }):
+			reason = "invalid_sentences"
+		case sources[p.BlockID] == "" || strings.Join(p.Sentences, "") != sources[p.BlockID]:
+			reason = "source_changed"
+		}
+		if reason != "" {
+			s.diagnosticEvent(slog.LevelError, "reading_levels.rejected", "requestId", requestID(ctx), "phase", "input_validation", "errorCode", "protocol", "reasonCode", reason)
 			fail(w, 409, "原文或分句已变更，请重新打开论文")
 			return
 		}
