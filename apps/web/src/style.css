@@ -5105,8 +5105,17 @@ textarea.citation-preview {
 }
 .settings-nav [data-slot="tabs-trigger"] {
   height: 32px;
-  gap: 8px;
-  padding-inline: 10px;
+  gap: 6px;
+  padding-inline: 6px;
+}
+@media (max-width: 740px) {
+  .settings-nav [data-slot="tabs-trigger"] svg {
+    display: none;
+  }
+  .settings-nav.settings-nav {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
 }
 .settings-panel {
   min-height: 0;

@@ -18,10 +18,11 @@ import (
 // only while those entries continue it. Only a successful, settled result is
 // returned for the caller's message + continuation transaction.
 type piWorkspace struct {
-	Permission string `json:"permission"`
-	Extensions bool   `json:"extensions,omitempty"`
-	Directory  string `json:"directory"`
-	AgentDir   string `json:"agentDir"`
+	mcpRevision string
+	Permission  string `json:"permission"`
+	Extensions  bool   `json:"extensions,omitempty"`
+	Directory   string `json:"directory"`
+	AgentDir    string `json:"agentDir"`
 }
 type piRequest struct {
 	translation        bool
@@ -40,6 +41,7 @@ type piRequest struct {
 	Skill              string              `json:"skill,omitempty"`
 	SkillFiles         *[]piSkillFile      `json:"skillFiles,omitempty"`
 	SkillRevision      string              `json:"skillRevision,omitempty"`
+	DisabledSkills     []string            `json:"disabledSkills,omitempty"`
 	System             string              `json:"system"`
 	Model              map[string]any      `json:"model"`
 	Key                string              `json:"key"`
@@ -60,6 +62,7 @@ type piCatalogModel struct {
 }
 
 type piEvent struct {
+	MCP     []mcpStatus     `json:"mcp,omitempty"`
 	Skills  []skillMetadata `json:"skills"`
 	Skipped int             `json:"skipped"`
 	piLoginFailure
@@ -609,7 +612,14 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			}
 		}
 		request.SkillFiles = &files
-		request.SkillRevision = sourceKey(jsonText(files))
+		request.DisabledSkills, err = in.Chat.server.disabledSkills(ctx)
+		if err != nil {
+			return GenerateResult{}, generationError(ErrorConfiguration, "无法读取技能设置")
+		}
+		request.SkillRevision = sourceKey(jsonText(struct {
+			Files    []piSkillFile
+			Disabled []string
+		}{files, request.DisabledSkills}))
 	}
 	if workDirectory != "" {
 		agentDir := filepath.Join(in.Chat.server.Store.Root, "pi-work")

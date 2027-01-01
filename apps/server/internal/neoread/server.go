@@ -68,6 +68,7 @@ type Server struct {
 	piLogins               sync.Map
 	piWorker               piResidentWorker
 	workWorkers            piWorkWorkers
+	mcp                    mcpSettings
 	workbenchAutomation    workbenchAutomationRuntime
 	translationMu          sync.Mutex
 	translationSubscribers map[string]map[chan translationEvent]struct{}
@@ -255,6 +256,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/documents/{id}/library-passage", s.resolveLibraryPassage)
 	mux.HandleFunc("GET /api/search", s.librarySearch)
 	mux.HandleFunc("GET /api/skills", s.listSkills)
+	mux.HandleFunc("GET /api/skills/installed", s.installedSkills)
+	mux.HandleFunc("POST /api/skills/enabled", s.setSkillEnabled)
+	mux.HandleFunc("GET /api/mcp", s.manageMCP)
+	mux.HandleFunc("POST /api/mcp", s.manageMCP)
 	mux.HandleFunc("POST /api/skills", s.saveSkill)
 	mux.HandleFunc("POST /api/skills/draft", s.draftSkill)
 	mux.HandleFunc("GET /api/documents/{id}/messages", s.messages)

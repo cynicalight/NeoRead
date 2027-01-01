@@ -443,9 +443,8 @@ test("Work exposes native tools, project resources and MCP alongside reading", a
     expect(stderr).toMatch(
       /\[pi extension\] turn_end failed .*PRIVATE_EXTENSION_HOOK/,
     );
-    expect(stderr).toMatch(
-      /\[pi warning\] MCP servers need attention:\n\s+missing: failed/,
-    );
+    expect(stderr).toContain("MCP connection needs attention");
+    expect(stderr).not.toContain("missing-mcp-server");
     expect(await readFile(join(directory, "mcp-closed.txt"), "utf8")).toBe(
       "closed",
     );

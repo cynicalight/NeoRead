@@ -94,7 +94,7 @@ func (s *Server) saveSkill(w http.ResponseWriter, r *http.Request) {
 	respond(w, 201, skillMetadata{Name: in.Name, Description: strings.TrimSpace(in.Description), Source: "agents"})
 }
 
-func createSkillDirectory(parent *os.Root, name string) (*os.Root, error) {
+func createLocalDirectory(parent *os.Root, name string) (*os.Root, error) {
 	if err := parent.Mkdir(name, 0755); err != nil && !errors.Is(err, os.ErrExist) {
 		return nil, err
 	}
@@ -129,17 +129,17 @@ func writeLocalSkill(name string, header []byte, body string, overwrite bool) er
 		return err
 	}
 	defer home.Close()
-	agents, err := createSkillDirectory(home, ".agents")
+	agents, err := createLocalDirectory(home, ".agents")
 	if err != nil {
 		return err
 	}
 	defer agents.Close()
-	skills, err := createSkillDirectory(agents, "skills")
+	skills, err := createLocalDirectory(agents, "skills")
 	if err != nil {
 		return err
 	}
 	defer skills.Close()
-	dir, err := createSkillDirectory(skills, name)
+	dir, err := createLocalDirectory(skills, name)
 	if err != nil {
 		return err
 	}

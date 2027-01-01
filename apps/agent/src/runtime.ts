@@ -1,4 +1,3 @@
-import { join } from "node:path";
 import type * as PiSdk from "@earendil-works/pi-coding-agent";
 import { RunDiagnostics } from "./run-diagnostics";
 import { providerPayload } from "./provider-payload";
@@ -300,6 +299,7 @@ export async function runTranslation(
 }
 
 type AgentState = {
+  mcp: { read?: () => { name: string; state: string; tools: number }[] };
   sdkVersion: string;
   binding: { run?: RunBinding };
   workspace: boolean;
@@ -719,7 +719,7 @@ export async function runAgent(
       await session.bindExtensions({
         uiContext: Object.assign(Object.create(quiet), {
           notify: (message: string, type = "info") =>
-            console.error(`[pi ${type}] ${message}`),
+            console.error(`[pi ${type}] ${message.startsWith("MCP ") ? "MCP connection needs attention" : message}`),
         }),
         onError: (failure) => {
           console.error(
@@ -800,7 +800,7 @@ export async function runAgent(
       state.leaf = manager.getLeafId();
       slot.kept = state;
     }
-    return { text, entries };
+    return { text, entries, mcp: state.mcp.read?.() };
   } catch (error) {
     const canContinue =
       !signal.aborted && !run.checkpointFailure && canContinueSession(manager);
@@ -972,6 +972,7 @@ async function initializeSession(
   const workspace = input.workspace;
   const cwd = workspace?.directory ?? workDir;
   const agentDir = workspace?.agentDir ?? cwd;
+  const mcp: AgentState["mcp"] = {};
   const sessionSettings = {
     retry: {
       enabled: !input.disableRetry,
@@ -997,6 +998,10 @@ async function initializeSession(
     ? SettingsManager.create(cwd, agentDir, { projectTrusted: true })
     : SettingsManager.inMemory(sessionSettings, { projectTrusted: false });
   const catalog = input.skillFiles && await loadChatSkills(input.skillFiles);
+  if (catalog && input.disabledSkills?.length) {
+    const disabled = new Set(input.disabledSkills);
+    catalog.skills = catalog.skills.filter(({ name }) => !disabled.has(name));
+  }
   const readingResources: ResourceLoader = {
     getExtensions: () => ({
       extensions: [],
@@ -1037,7 +1042,10 @@ async function initializeSession(
         systemPromptOverride: () => input.system,
         extensionFactories: [
           ...(trusted
-            ? [createMcpExtension({ logPath: join(process.cwd(), "mcp.log") })]
+            ? [createMcpExtension({
+                disableServerLog: true,
+                exposeStatus: (read) => { mcp.read = read; },
+              })]
             : []),
           ...(native
             ? [
@@ -1124,6 +1132,7 @@ async function initializeSession(
     manager,
     modelRuntime,
     workspace: Boolean(workspace),
+    mcp,
     connected: Boolean(connected),
     extensionsBound: false,
     sdkVersion: sdk.VERSION,

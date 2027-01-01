@@ -2744,6 +2744,33 @@
                 ],
             },
         },
+      "/api/skills/installed": {
+        "get": {
+          "summary": "Installed skills including disabled names",
+          "responses": { "200": { "description": "Installed skills", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/InstalledSkill" } } } } } }
+        }
+      },
+      "/api/skills/enabled": {
+        "post": {
+          "summary": "Enable or disable a skill name in this library",
+          "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["name", "enabled"], "properties": { "name": { "type": "string" }, "enabled": { "type": "boolean" } } } } } },
+          "responses": { "204": { "description": "Saved" } }
+        }
+      },
+      "/api/mcp": {
+        "get": {
+          "summary": "Library servers and their last trusted Work snapshot, without credentials",
+          "responses": { "200": { "description": "MCP settings", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/McpSettings" } } } } }
+        },
+        "post": {
+          "summary": "Update a library server without starting it",
+          "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/McpChange" } } } },
+          "responses": {
+            "200": { "description": "Saved", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/McpSettings" } } } },
+            "409": { "description": "Stale revision" }
+          }
+        }
+      },
       "/api/skills": {
         "get": {
           "summary": "List local skills available for chat",
@@ -9595,6 +9622,37 @@
                 },
               "required": ["id", "excerpt", "location"],
             },
+          "InstalledSkill": {
+            "allOf": [
+              { "$ref": "#/components/schemas/SkillSummary" },
+              { "type": "object", "properties": { "enabled": { "type": "boolean" } }, "required": ["enabled"] }
+            ]
+          },
+          "McpSettings": {
+            "type": "object",
+            "required": ["revision", "servers"],
+            "properties": {
+              "revision": { "type": "string" },
+              "servers": { "type": "array", "items": {
+                "type": "object", "required": ["name", "enabled", "http", "state", "tools"],
+                "properties": {
+                  "name": { "type": "string" }, "enabled": { "type": "boolean" }, "http": { "type": "boolean" },
+                  "target": { "type": "string" },
+                  "state": { "type": "string", "enum": ["disabled", "disconnected", "connected", "failed", "needs-auth"] },
+                  "tools": { "type": "integer" }
+                }
+              } }
+            }
+          },
+          "McpChange": {
+            "type": "object", "required": ["name", "enabled", "revision"],
+            "properties": {
+              "name": { "type": "string" }, "enabled": { "type": "boolean" }, "revision": { "type": "string" },
+              "create": { "type": "boolean" }, "confirmed": { "type": "boolean" },
+              "command": { "type": "string" }, "args": { "type": "array", "items": { "type": "string" } },
+              "url": { "type": "string" }, "bearer": { "type": "string", "writeOnly": true }, "clearBearer": { "type": "boolean" }
+            }
+          },
           "SkillSummary": {
             "type": "object",
             "properties": {
