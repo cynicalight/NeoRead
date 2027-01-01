@@ -18,6 +18,7 @@ import (
 const maxMCPBytes = 1 << 20
 
 var mcpName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+var mcpEnvKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 type mcpSettings struct {
 	mu       sync.Mutex
@@ -31,21 +32,25 @@ type mcpStatus struct {
 }
 type mcpSummary struct {
 	mcpStatus
-	Enabled bool   `json:"enabled"`
-	HTTP    bool   `json:"http"`
-	Target  string `json:"target,omitempty"`
+	Enabled  bool     `json:"enabled"`
+	HTTP     bool     `json:"http"`
+	Target   string   `json:"target,omitempty"`
+	ArgCount int      `json:"argCount,omitempty"`
+	EnvKeys  []string `json:"envKeys,omitempty"`
 }
 type mcpChange struct {
-	Name        string    `json:"name"`
-	Revision    string    `json:"revision"`
-	Create      bool      `json:"create"`
-	Enabled     bool      `json:"enabled"`
-	Confirmed   bool      `json:"confirmed"`
-	Command     string    `json:"command"`
-	Args        *[]string `json:"args"`
-	URL         string    `json:"url"`
-	Bearer      string    `json:"bearer"`
-	ClearBearer bool      `json:"clearBearer"`
+	Name        string             `json:"name"`
+	Revision    string             `json:"revision"`
+	Create      bool               `json:"create"`
+	Enabled     bool               `json:"enabled"`
+	Confirmed   bool               `json:"confirmed"`
+	Command     string             `json:"command"`
+	Args        *[]string          `json:"args"`
+	KeepArgs    map[int]int        `json:"keepArgs"`
+	Env         map[string]*string `json:"env"`
+	URL         string             `json:"url"`
+	Bearer      string             `json:"bearer"`
+	ClearBearer bool               `json:"clearBearer"`
 }
 
 // Open the same agent directory as Pi, without following a redirected directory or file.
@@ -144,9 +149,12 @@ func (c mcpChange) apply(servers map[string]map[string]any) string {
 	if entry == nil {
 		return "服务器配置无效"
 	}
-	if c.URL != "" || c.Command != "" || c.Args != nil {
-		// Never redirect stored credentials, working directories or private arguments to another executable or endpoint.
-		for _, key := range []string{"auth", "oauth", "env", "headers", "cwd"} {
+	changed := c.Command != "" && entry["command"] != c.Command || c.URL != "" && entry["url"] != c.URL
+	if changed {
+		if len(c.KeepArgs) != 0 || entry["env"] != nil && c.Env == nil {
+			return "更换命令时请重新填写参数和环境变量"
+		}
+		for _, key := range []string{"auth", "oauth", "headers", "cwd"} {
 			if _, ok := entry[key]; ok {
 				return "请先移除原有认证或高级配置，再修改目标"
 			}
@@ -157,13 +165,61 @@ func (c mcpChange) apply(servers map[string]map[string]any) string {
 			return "无效的启动命令"
 		}
 		entry["command"] = c.Command
-		delete(entry, "args")
+		if changed {
+			delete(entry, "args")
+		}
 	}
 	if c.Args != nil {
 		if entry["command"] == nil {
 			return "参数仅适用于本地命令"
 		}
-		entry["args"] = *c.Args
+		args := *c.Args
+		original, _ := entry["args"].([]any)
+		for i, old := range c.KeepArgs {
+			if i < 0 || i >= len(args) || args[i] != "" || old < 0 || old >= len(original) {
+				return "无效的参数引用"
+			}
+			value, ok := original[old].(string)
+			if !ok {
+				return "无效的参数引用"
+			}
+			args[i] = value
+		}
+		entry["args"] = args
+	}
+	if c.Env != nil {
+		if entry["command"] == nil {
+			return "环境变量仅适用于本地命令"
+		}
+		original, _ := entry["env"].(map[string]any)
+		env := make(map[string]string, len(c.Env))
+		for key, value := range c.Env {
+			if !mcpEnvKey.MatchString(key) || key == "__proto__" {
+				return "环境变量名无效"
+			}
+			if value == nil {
+				saved, ok := original[key].(string)
+				if !ok || changed {
+					return "更换命令时请重新填写参数和环境变量"
+				}
+				env[key] = saved
+			} else {
+				if strings.ContainsRune(*value, 0) {
+					return "环境变量值无效"
+				}
+				// Pi treats ! as a shell command and $ as an environment reference.
+				literal := strings.ReplaceAll(*value, "$", "$$")
+				if strings.HasPrefix(literal, "!") {
+					literal = "$" + literal
+				}
+				env[key] = literal
+			}
+		}
+		if len(env) == 0 {
+			delete(entry, "env")
+		} else {
+			entry["env"] = env
+		}
 	}
 	if c.URL != "" {
 		u, err := url.Parse(c.URL)
@@ -252,6 +308,18 @@ func (s *Server) manageMCP(w http.ResponseWriter, r *http.Request) {
 				item.Target = u.Host
 			}
 		} else if command, ok := entry["command"].(string); ok {
+			switch args := entry["args"].(type) {
+			case []any:
+				item.ArgCount = len(args)
+			case []string:
+				item.ArgCount = len(args)
+			}
+			switch env := entry["env"].(type) {
+			case map[string]any:
+				item.EnvKeys = slices.Sorted(maps.Keys(env))
+			case map[string]string:
+				item.EnvKeys = slices.Sorted(maps.Keys(env))
+			}
 			if executable := filepath.Base(command); mcpName.MatchString(strings.TrimSuffix(executable, ".exe")) {
 				item.Target = executable
 			}

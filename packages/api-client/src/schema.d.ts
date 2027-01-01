@@ -2610,6 +2610,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/skills/installed/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the installed SKILL.md snapshot selected by Pi */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Bounded skill source */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            content: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/skills/enabled": {
         parameters: {
             query?: never;
@@ -8495,6 +8535,8 @@ export interface components {
                 enabled: boolean;
                 http: boolean;
                 target?: string;
+                argCount?: number;
+                envKeys?: string[];
                 /** @enum {string} */
                 state: "disabled" | "disconnected" | "connected" | "failed" | "needs-auth";
                 tools: number;
@@ -8508,6 +8550,14 @@ export interface components {
             confirmed?: boolean;
             command?: string;
             args?: string[];
+            /** @description New index to saved argument index at this revision */
+            keepArgs?: {
+                [key: string]: number;
+            };
+            /** @description Null retains the saved value for the same key */
+            env?: {
+                [key: string]: string | null;
+            };
             url?: string;
             bearer?: string;
             clearBearer?: boolean;

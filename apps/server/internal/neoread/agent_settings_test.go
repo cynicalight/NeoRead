@@ -20,6 +20,8 @@ func TestInstalledSkillToggle(t *testing.T) {
 	s, _ := prepareConversationFixture(t)
 	content := "---\nname: review\ndescription: private-review\ndisable-model-invocation: true\nmetadata:\n  owner: fixture\n---\nPRIVATE-SKILL"
 	path := writeLocalSkillTestFile(t, filepath.Join(home, ".claude", "skills", "review", skillFilename), content)
+	writeLocalSkillTestFile(t, filepath.Join(home, ".codex", "skills", "other", skillFilename), "---\nname: review\ndescription: shadowed\n---\nSHADOWED")
+	workspaceRequest(t, s, "GET", "/api/skills/installed/unknown", "", 404)
 	for _, enabled := range []bool{false, true} {
 		workspaceRequest(t, s, "POST", "/api/skills/enabled", fmt.Sprintf(`{"name":"review","enabled":%t}`, enabled), 204)
 		list := decodeBody[[]struct {
@@ -28,6 +30,10 @@ func TestInstalledSkillToggle(t *testing.T) {
 		}](t, workspaceRequest(t, s, "GET", "/api/skills/installed", "", 200))
 		if len(list) != 1 || list[0].Name != "review" || list[0].Enabled != enabled || (len(listLocalSkillsForTest(t, s)) == 1) != enabled {
 			t.Fatalf("inconsistent catalogs: %+v", list)
+		}
+		file := decodeBody[struct{ Content string }](t, workspaceRequest(t, s, "GET", "/api/skills/installed/review", "", 200))
+		if file.Content != content {
+			t.Fatal("preview must match the winning skill, including metadata")
 		}
 		if !enabled {
 			workspaceRequest(t, s, "POST", "/api/documents/doc/chat", `{"provider":"api","context":"","prompt":"review","skill":"review"}`, 400)
@@ -109,6 +115,32 @@ func TestMCPSettingsSecretsAndConflicts(t *testing.T) {
 	}
 }
 
+func TestMCPSettingsKeepPrivateRows(t *testing.T) {
+	s := testServer(t)
+	save := func(body string, status int) string {
+		t.Helper()
+		body = fmt.Sprintf(`{"name":"demo","revision":%q,`+body+`}`, s.mcpRevision())
+		out := string(workspaceRequest(t, s, "POST", "/api/mcp", body, status))
+		if strings.Contains(out, "secret") {
+			t.Fatal("returned private value")
+		}
+		return out
+	}
+	out := save(`"command":"node","create":true,"args":["first","secret-arg"],"env":{"TOKEN":"secret-env","REMOVE":"secret"}`, 200)
+	if !strings.Contains(out, `"argCount":2`) || !strings.Contains(out, `"envKeys":["REMOVE","TOKEN"]`) {
+		t.Fatal(out)
+	}
+	save(`"command":"other","env":{"TOKEN":null}`, 400)
+	save(`"command":"other","args":[""],"keepArgs":{"0":1}`, 400)
+	save(`"args":[""],"keepArgs":{"0":7}`, 400)
+	save(`"env":{"CHANGED":null}`, 400)
+	save(`"args":["","new"],"keepArgs":{"0":1},"env":{"TOKEN":null}`, 200)
+	data, err := s.readMCP()
+	if err != nil || !strings.Contains(string(data), "secret-env") || !strings.Contains(string(data), "secret-arg") || strings.Contains(string(data), "REMOVE") || strings.Contains(string(data), "first") {
+		t.Fatal("saved wrong rows")
+	}
+}
+
 func TestMCPSettingsTrustedWork(t *testing.T) {
 	piTestRuntime(t)
 	localSkillTestHome(t)
@@ -117,10 +149,12 @@ func TestMCPSettingsTrustedWork(t *testing.T) {
 	directory := t.TempDir()
 	marker := filepath.Join(directory, "started")
 	script := writeLocalSkillTestFile(t, filepath.Join(directory, "fixture.mjs"), fmt.Sprintf(`import {writeFileSync} from 'node:fs'; import {createInterface} from 'node:readline';
+ if(process.env.TEST_LITERAL!=="!literal-$HOME")process.exit(1);
  writeFileSync(%q,'yes');createInterface({input:process.stdin}).on('line',line=>{const {id,method,params}=JSON.parse(line);if(id===undefined)return;
  const result=method==='initialize'?{protocolVersion:params.protocolVersion,serverInfo:{name:'fixture',version:'1'},capabilities:{tools:{}}}:method==='tools/list'?{tools:[{name:'ping',description:'Ping',inputSchema:{type:'object',properties:{}}}]}:{content:[{type:'text',text:'controlled-pong'}]};console.log(JSON.stringify({jsonrpc:'2.0',id,result}));});`, marker))
 	args := []string{script}
-	change := mcpChange{Name: "sample", Create: true, Command: os.Getenv("NEOREAD_NODE"), Args: &args, Enabled: true, Confirmed: true, Revision: s.mcpRevision()}
+	literal := "!literal-$HOME"
+	change := mcpChange{Name: "sample", Create: true, Command: os.Getenv("NEOREAD_NODE"), Args: &args, Env: map[string]*string{"TEST_LITERAL": &literal}, Enabled: true, Confirmed: true, Revision: s.mcpRevision()}
 	workspaceRequest(t, s, "POST", "/api/mcp", jsonText(change), 200)
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatal("saving started a process")
@@ -174,7 +208,7 @@ func TestMCPSettingsTrustedWork(t *testing.T) {
 	if !strings.Contains(string(out), `"state":"connected"`) || !strings.Contains(string(out), `"tools":1`) {
 		t.Fatal(string(out))
 	}
-	change = mcpChange{Name: "sample", Enabled: true, Confirmed: true, Command: filepath.Join(directory, "missing"), Revision: s.mcpRevision()}
+	change = mcpChange{Name: "sample", Enabled: true, Confirmed: true, Command: filepath.Join(directory, "missing"), Env: map[string]*string{}, Revision: s.mcpRevision()}
 	workspaceRequest(t, s, "POST", "/api/mcp", jsonText(change), 200)
 	run(true, false)
 	out = workspaceRequest(t, s, "GET", "/api/mcp", "", 200)

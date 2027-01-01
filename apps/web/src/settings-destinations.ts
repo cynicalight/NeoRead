@@ -2,8 +2,6 @@ import { t } from "./i18n";
 /** Settings tabs. Announcements may link a tab by name (`neoread:settings/<tab>`). */
 export const settingsTabs = [
   "agent",
-  "skills",
-  "mcp",
   "display",
   "reading",
   "diagnostics",
@@ -24,8 +22,6 @@ export type SettingsTarget = {
 
 export const settingsTabLabels: Record<SettingsTab, string> = {
   agent: "Agent",
-  get skills() { return t("技能"); },
-  mcp: "MCP",
   get display() {
     return t("显示");
   },
@@ -57,8 +53,6 @@ export type SettingsDestination = {
 };
 
 export const settingsDestinations: SettingsDestination[] = [
-  { id: "settings-skills", tab: "skills", get title() { return t("技能"); }, keywords: "skills 已安装" },
-  { id: "settings-mcp", tab: "mcp", get title() { return t("MCP 服务器"); }, keywords: "mcp servers stdio http" },
   {
     id: "settings-agent-connection",
     tab: "agent",

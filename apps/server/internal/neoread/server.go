@@ -257,6 +257,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/search", s.librarySearch)
 	mux.HandleFunc("GET /api/skills", s.listSkills)
 	mux.HandleFunc("GET /api/skills/installed", s.installedSkills)
+	mux.HandleFunc("GET /api/skills/installed/{name}", s.installedSkills)
 	mux.HandleFunc("POST /api/skills/enabled", s.setSkillEnabled)
 	mux.HandleFunc("GET /api/mcp", s.manageMCP)
 	mux.HandleFunc("POST /api/mcp", s.manageMCP)

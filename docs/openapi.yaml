@@ -2750,6 +2750,13 @@
           "responses": { "200": { "description": "Installed skills", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/InstalledSkill" } } } } } }
         }
       },
+      "/api/skills/installed/{name}": {
+        "get": {
+          "summary": "Read the installed SKILL.md snapshot selected by Pi",
+          "parameters": [{ "in": "path", "name": "name", "required": true, "schema": { "type": "string" } }],
+          "responses": { "200": { "description": "Bounded skill source", "content": { "application/json": { "schema": { "type": "object", "required": ["content"], "properties": { "content": { "type": "string" } } } } } } }
+        }
+      },
       "/api/skills/enabled": {
         "post": {
           "summary": "Enable or disable a skill name in this library",
@@ -9638,6 +9645,8 @@
                 "properties": {
                   "name": { "type": "string" }, "enabled": { "type": "boolean" }, "http": { "type": "boolean" },
                   "target": { "type": "string" },
+                  "argCount": { "type": "integer" },
+                  "envKeys": { "type": "array", "items": { "type": "string" } },
                   "state": { "type": "string", "enum": ["disabled", "disconnected", "connected", "failed", "needs-auth"] },
                   "tools": { "type": "integer" }
                 }
@@ -9650,6 +9659,8 @@
               "name": { "type": "string" }, "enabled": { "type": "boolean" }, "revision": { "type": "string" },
               "create": { "type": "boolean" }, "confirmed": { "type": "boolean" },
               "command": { "type": "string" }, "args": { "type": "array", "items": { "type": "string" } },
+              "keepArgs": { "type": "object", "description": "New index to saved argument index at this revision", "additionalProperties": { "type": "integer" } },
+              "env": { "type": "object", "description": "Null retains the saved value for the same key", "additionalProperties": { "type": "string", "nullable": true } },
               "url": { "type": "string" }, "bearer": { "type": "string", "writeOnly": true }, "clearBearer": { "type": "boolean" }
             }
           },

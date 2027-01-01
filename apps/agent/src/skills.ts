@@ -23,10 +23,15 @@ export async function loadChatSkills(files: NonNullable<AgentRequest["skillFiles
 export async function listChatSkills(files: NonNullable<AgentRequest["skillFiles"]>, channel: Channel) {
   try {
     const { skills, diagnostics } = await loadChatSkills(files);
-    const sources = new Map(files.map((file) => [file.path, file.source]));
-    channel.send({ type: "complete", skills: skills.map(({ name, description, filePath }) => ({
-      name, description, source: sources.get(filePath),
-    })), skipped: diagnostics.length });
+    const indexes = new Map(files.map((file, index) => [file.path, index]));
+    const skillIndexes: number[] = [];
+    const summaries = skills.map(({ name, description, filePath }) => {
+      const index = indexes.get(filePath);
+      if (index === undefined) throw new Error("Missing skill snapshot");
+      skillIndexes.push(index);
+      return { name, description, source: files[index]?.source };
+    });
+    channel.send({ type: "complete", skills: summaries, skillIndexes, skipped: diagnostics.length });
   } catch {
     channel.send({ type: "error", code: "skills_unavailable" });
   }

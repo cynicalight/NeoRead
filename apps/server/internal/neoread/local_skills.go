@@ -41,6 +41,7 @@ type chatSkill struct {
 	name      string
 	directory string
 	files     []piSkillFile
+	indexes   []int
 }
 
 func (s *Server) skillFiles(ctx context.Context, directory, permission string) ([]piSkillFile, error) {
@@ -174,6 +175,7 @@ func (s *Server) skillCatalog(w http.ResponseWriter, r *http.Request, sessionID,
 	if result.Skipped > 0 {
 		s.diagnosticEvent(slog.LevelWarn, "skills.scan.skipped", "reasonCode", "skill_diagnostics", "count", result.Skipped)
 	}
+	selection.indexes = result.SkillIndexes
 	return result.Skills, selection
 }
 
@@ -217,7 +219,7 @@ func (s *Server) setSkillEnabled(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) installedSkills(w http.ResponseWriter, r *http.Request) {
-	// Opening settings must not create a workspace or require a system Documents folder.
+	// Browsing plugins must not create a workspace or require a system Documents folder.
 	var workspaceID string
 	err := s.Store.DB.QueryRowContext(r.Context(), "SELECT id FROM chat_workspace_registry WHERE is_default=1").Scan(&workspaceID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -226,6 +228,21 @@ func (s *Server) installedSkills(w http.ResponseWriter, r *http.Request) {
 	}
 	skills, selection := s.skillCatalog(w, r, "", workspaceID, false)
 	if selection == nil {
+		return
+	}
+	// Resolve only Pi's winning snapshot. Never accept a filename or reopen it.
+	if name := r.PathValue("name"); name != "" {
+		for i, skill := range skills {
+			if skill.Name == name && i < len(selection.indexes) {
+				index := selection.indexes[i]
+				if index >= 0 && index < len(selection.files) {
+					w.Header().Set("Cache-Control", "no-store")
+					respond(w, 200, map[string]string{"content": selection.files[index].Content})
+					return
+				}
+			}
+		}
+		fail(w, 404, "技能不存在")
 		return
 	}
 	disabled, err := s.disabledSkills(r.Context())

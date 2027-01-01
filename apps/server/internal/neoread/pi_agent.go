@@ -62,9 +62,10 @@ type piCatalogModel struct {
 }
 
 type piEvent struct {
-	MCP     []mcpStatus     `json:"mcp,omitempty"`
-	Skills  []skillMetadata `json:"skills"`
-	Skipped int             `json:"skipped"`
+	MCP          []mcpStatus     `json:"mcp,omitempty"`
+	Skills       []skillMetadata `json:"skills"`
+	SkillIndexes []int           `json:"skillIndexes"`
+	Skipped      int             `json:"skipped"`
 	piLoginFailure
 	Diagnostics     *piFailureDiagnostics `json:"diagnostics,omitempty"`
 	Diagnostic      *piLoginDiagnostic    `json:"diagnostic,omitempty"`

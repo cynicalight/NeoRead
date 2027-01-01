@@ -56,6 +56,9 @@ vi.mock("@neoread/api", async (importOriginal) => {
       dismissWorkbenchActivity: vi.fn(),
       workbenchArtifacts: vi.fn(async () => []),
       workbenchArtifact: vi.fn(),
+      installedSkills: vi.fn(async () => [{ name: "review", source: "agents", description: "Review", enabled: true }]),
+      skillFile: vi.fn(async () => ({ content: "---\nname: review\n---\nReview notes" })),
+      mcpSettings: vi.fn(async () => ({ revision: "initial", servers: [] })),
       workbenchArtifactFile: vi.fn(),
       saveWorkbenchArtifact: vi.fn(),
       deleteWorkbenchReport: vi.fn(),
@@ -491,6 +494,20 @@ it("mentions a document without limiting tools or changing sessions when filteri
     expect(input.documentIds).toBeUndefined();
   }
   expect(api.createChatSession).not.toHaveBeenCalled();
+});
+
+it("tries an installed skill on the existing draft without sending it", async () => {
+  const store = createWorkbenchComposerStore();
+  const { mount, click, composerInput, typeMessage } = workbenchScenario("create", store);
+  await mount();
+  await typeMessage("整理批注");
+  await click("插件");
+  await click("管理 review");
+  await click("立即试用");
+  expect(composerInput().value).toBe("整理批注");
+  expect(store.getState().drafts["new:"]?.skill).toBe("review");
+  expect(api.createChatSession).not.toHaveBeenCalled();
+  expect(api.startChatRun).not.toHaveBeenCalled();
 });
 
 it("keeps independent unsent drafts when opening a search from another view", async () => {

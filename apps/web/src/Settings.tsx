@@ -8,7 +8,6 @@ import { AutoTranslationSettings } from "./papers/AutoTranslationSettings";
 import { TranslationPromptSettings } from "./TranslationPromptSettings";
 import { CustomPromptSettings } from "./CustomPromptSettings";
 import { WebSearchSettings } from "./WebSearchSettings";
-import { SkillSettings, McpServerSettings } from "./AgentToolSettings";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SettingsTarget } from "./settings-destinations";
 import { DisplaySettings } from "./DisplaySettings";
@@ -18,8 +17,6 @@ import {
   CloudDownload,
   FileText,
   Bot,
-  Puzzle,
-  Plug,
   CircleCheck,
   CircleMinus,
   Highlighter,
@@ -811,8 +808,6 @@ export function Settings({
               <Bot />
               Agent
             </TabsTrigger>
-            <TabsTrigger value="skills"><Puzzle />{t("技能")}</TabsTrigger>
-            <TabsTrigger value="mcp"><Plug />MCP</TabsTrigger>
             <TabsTrigger value="display">
               <Monitor />
               {t("显示")}
@@ -830,12 +825,6 @@ export function Settings({
               {libraryModes[currentLibrary].label}
             </TabsTrigger>
           </TabsList>
-          <TabsContent value="skills" className="settings-panel">
-            <SkillSettings />
-          </TabsContent>
-          <TabsContent value="mcp" className="settings-panel">
-            <McpServerSettings />
-          </TabsContent>
           <TabsContent
             value="diagnostics"
             className="settings-panel"

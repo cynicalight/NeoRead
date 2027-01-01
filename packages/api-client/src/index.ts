@@ -973,6 +973,8 @@ export const api = {
     ),
   installedSkills: (signal?: AbortSignal) =>
     request<InstalledSkill[]>("/api/skills/installed", { signal }),
+  skillFile: (name: string, signal?: AbortSignal) =>
+    request<{content: string}>(`/api/skills/installed/${encodeURIComponent(name)}`, { signal }),
   setSkillEnabled: (name: string, enabled: boolean) =>
     request<undefined>("/api/skills/enabled", { method: "POST", body: JSON.stringify({ name, enabled }) }),
   mcpSettings: (signal?: AbortSignal) =>
