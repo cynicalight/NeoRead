@@ -76,6 +76,7 @@ it("saves edits made while settings are saving, including another document edite
   expect(api.saveDocumentNote).toHaveBeenCalledWith(
     a.id,
     "typed during settings save",
+    "",
   );
   b.edit("another document edited during note save");
   finishA({ body: "typed during settings save", updatedAt: "" });
@@ -83,6 +84,7 @@ it("saves edits made while settings are saving, including another document edite
   expect(api.saveDocumentNote).toHaveBeenCalledWith(
     b.id,
     "another document edited during note save",
+    "",
   );
   expect(hasPendingPaperNotes()).toBe(false);
   releaseA();
@@ -135,4 +137,31 @@ it("discards a failed note, waits for other writes, and acknowledges close with 
   releaseA();
   releaseB();
   uninstall();
+});
+
+it("blocks desktop close while a conflict needs a decision", async () => {
+  let close!: () => Promise<unknown>;
+  Object.defineProperty(window, "neoreadDesktop", {
+    configurable: true,
+    value: {
+      onBeforeClose: (callback: typeof close) => {
+        close = callback;
+      },
+    },
+  });
+  const uninstall = installCloseFlush();
+  const note = getPaperNote("close-conflict");
+  const release = note.subscribe(() => {});
+  try {
+    await note.load();
+    note.edit("handwritten");
+    vi.mocked(api.saveDocumentNote).mockRejectedValueOnce({ status: 409 });
+    await expect(close()).resolves.toEqual({ noteConflict: true });
+    expect(note.getSnapshot().body).toBe("handwritten");
+    expect(api.saveDocumentNote).toHaveBeenCalledTimes(1);
+    await note.resolveConflict("remote");
+  } finally {
+    release();
+    uninstall();
+  }
 });

@@ -154,6 +154,14 @@ export const settingsDestinations: SettingsDestination[] = [
       "annotation selection 右键 选中 浮窗 批注 透明度 划词 工具 tools 提问 复制 copy",
   },
   {
+    id: "settings-note-templates",
+    tab: "reading",
+    get title() {
+      return t("论文笔记模板");
+    },
+    keywords: "paper note templates Markdown 默认",
+  },
+  {
     id: "settings-highlight-colors",
     tab: "reading",
     get title() {

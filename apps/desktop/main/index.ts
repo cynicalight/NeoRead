@@ -154,6 +154,7 @@ autoUpdater.on("before-quit-for-update", () => {
 let quitting = false;
 let closing = false;
 let flushed = false;
+let closeRequestId = 0;
 let restartRequested = false;
 let proxyReady: Promise<ProxySettingsService>;
 const runtimeController = new AbortController();
@@ -781,53 +782,95 @@ app
         // Close the visible UI immediately, but keep its renderer and local
         // server alive until the final save acknowledges completion.
         if (!pendingLibraryMove) window!.hide();
-        window!.webContents.send("neoread:flush");
-        const timer = setTimeout(() => {
+        const target = window!;
+        const requestId = ++closeRequestId;
+        let deciding = false;
+        let noteConflict = false;
+        const frame = target.webContents.mainFrame;
+        const matches = (event: Electron.IpcMainEvent, id: number) =>
+          id === requestId &&
+          target === window &&
+          event.sender === target.webContents &&
+          event.senderFrame === frame &&
+          frame === target.webContents.mainFrame;
+        let timer = setTimeout(() => {
           void finish("保存超时，请重试。");
         }, 10000);
-        const handler = (
+        let confirmExit: ((allowed: boolean) => void) | undefined;
+        const checked = (
           event: Electron.IpcMainEvent,
-          error: string | null,
-          noteSaveDiscarded?: boolean,
+          id: number,
+          conflict: boolean,
         ) => {
-          if (
-            event.sender !== window?.webContents ||
-            event.senderFrame !== window.webContents.mainFrame
-          )
-            return;
-          void finish(error, noteSaveDiscarded === true);
+          if (matches(event, id)) confirmExit?.(conflict === false);
         };
-        let finished = false;
-        const finish = async (
-          error: string | null,
-          noteSaveDiscarded = false,
-        ) => {
-          if (finished) return;
-          finished = true;
+        const cleanup = () => {
           clearTimeout(timer);
           ipcMain.removeListener("neoread:flushed", handler);
-          if (error) {
+          ipcMain.removeListener("neoread:note-conflict-checked", checked);
+          target.removeListener("closed", cleanup);
+          confirmExit?.(false);
+        };
+        // The renderer may already hold a conflict whose flush reply is still
+        // queued. Require a fresh, read-only answer before honoring force quit.
+        const checkBeforeExit = () =>
+          new Promise<boolean>((resolve, reject) => {
+            confirmExit = resolve;
+            timer = setTimeout(() => reject(new Error("笔记冲突确认超时")), 3000);
+            ipcMain.on("neoread:note-conflict-checked", checked);
+            target.webContents.send("neoread:check-note-conflict", requestId);
+          });
+        const handler = (
+          event: Electron.IpcMainEvent,
+          id: number,
+          error: string | null,
+          noteSaveDiscarded?: boolean,
+          conflict?: boolean,
+        ) => {
+          if (!matches(event, id)) return;
+          noteConflict ||= conflict === true;
+          if (noteConflict) confirmExit?.(false);
+          void finish(error, noteSaveDiscarded === true);
+        };
+        const finish = async (error: string | null, noteSaveDiscarded = false) => {
+          if (deciding) return;
+          deciding = true;
+          clearTimeout(timer);
+          if (error || noteConflict) {
             // A failed flush must never produce a migrated, stale snapshot.
             pendingLibraryMove?.resolve(false);
             pendingLibraryMove = undefined;
-            diagnostics?.record("reading.flush_failed", new Error(error));
+            if (error)
+              diagnostics?.record("reading.flush_failed", new Error(error));
             window?.show();
-            const result = await dialog.showMessageBox(window!, {
-              type: "warning",
-              message: "阅读数据尚未保存",
-              detail: error,
-              buttons: ["返回阅读", "仍然退出"],
-              defaultId: 0,
-              cancelId: 0,
-            });
-            if (result.response === 0) {
+            let allowed = false;
+            try {
+              const result = await dialog.showMessageBox(target, {
+                type: "warning",
+                message: noteConflict ? "论文笔记存在保存冲突" : "阅读数据尚未保存",
+                detail: noteConflict
+                  ? "草稿尚未保存。请返回论文笔记处理冲突后再关闭。"
+                  : error ?? "",
+                buttons: noteConflict ? ["返回阅读"] : ["返回阅读", "仍然退出"],
+                defaultId: 0,
+                cancelId: 0,
+              });
+              if (result.response === 1 && !noteConflict && target === window)
+                allowed = await checkBeforeExit();
+            } catch (failure) {
+              diagnostics?.record("reading.flush_failed", failure);
+            } finally {
+              cleanup();
+            }
+            if (target !== window) return;
+            if (noteConflict || !allowed) {
               closing = false;
               restartRequested = false;
               quitRequested = false;
               showMainWindow();
               return;
             }
-          }
+          } else cleanup();
           if (noteSaveDiscarded) {
             window?.show();
             await dialog.showMessageBox(window!, {
@@ -882,7 +925,9 @@ app
             app.quit();
           else window?.close();
         };
+        target.once("closed", cleanup);
         ipcMain.on("neoread:flushed", handler);
+        target.webContents.send("neoread:flush", requestId);
       });
       // Let the renderer handle reading shortcuts; editable fields keep native undo.
       window.webContents.on("before-input-event", (_event, input) => {

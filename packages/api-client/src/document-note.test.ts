@@ -50,3 +50,15 @@ it("bounds total concurrent keepalive bytes and releases the budget after failur
   await api.saveDocumentNote("three", "c".repeat(40000));
   expect(fetch.mock.calls[2][1].keepalive).toBe(true);
 });
+
+it("keeps the create-only precondition distinct from an ordinary save", async () => {
+  const fetch = vi.fn(async () => response());
+  vi.stubGlobal("fetch", fetch);
+  await api.saveDocumentNote("paper", "## 摘要", "");
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/documents/paper/note",
+    expect.objectContaining({
+      body: JSON.stringify({ body: "## 摘要", expectedUpdatedAt: "" }),
+    }),
+  );
+});

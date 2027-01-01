@@ -73,7 +73,7 @@ it("automatically saves the latest text every five seconds", async () => {
   await vi.advanceTimersByTimeAsync(4999);
   expect(api.saveDocumentNote).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
-  expect(api.saveDocumentNote).toHaveBeenCalledExactlyOnceWith(entry.id, "two");
+  expect(api.saveDocumentNote).toHaveBeenCalledExactlyOnceWith(entry.id, "two", "");
   expect(entry.getSnapshot()).toMatchObject({ body: "two", status: "saved" });
   release();
 });
@@ -92,7 +92,7 @@ it("serializes writes and persists a revert made while an earlier write is in fl
   expect(api.saveDocumentNote).toHaveBeenCalledTimes(1);
   first.resolve("first");
   await Promise.resolve();
-  expect(api.saveDocumentNote).toHaveBeenLastCalledWith(entry.id, "original");
+  expect(api.saveDocumentNote).toHaveBeenLastCalledWith(entry.id, "original", "");
   expect(entry.getSnapshot().status).toBe("saving");
   second.resolve("original");
   await Promise.all([saving, concurrent]);
@@ -128,10 +128,11 @@ it("saves during continuous typing without restarting the five-second deadline",
   expect(api.saveDocumentNote).toHaveBeenLastCalledWith(
     entry.id,
     "still typing",
+    "",
   );
   entry.edit("next batch");
   await vi.advanceTimersByTimeAsync(5000);
-  expect(api.saveDocumentNote).toHaveBeenLastCalledWith(entry.id, "next batch");
+  expect(api.saveDocumentNote).toHaveBeenLastCalledWith(entry.id, "next batch", "");
   release();
 });
 it("does not write an empty note after a failed initial read", async () => {
@@ -176,6 +177,7 @@ it("discards rejected oversized edits and allows fresh edits", async () => {
   expect(api.saveDocumentNote).toHaveBeenCalledWith(
     entry.id,
     "😀".repeat(100001),
+    "",
   );
   expect(entry.getSnapshot().error).toBe("");
   entry.edit("😀".repeat(100000));
@@ -218,7 +220,7 @@ it("keeps document queues separate and restores the same draft on re-entry durin
   expect(returned.getSnapshot().status).toBe("saving");
   request.resolve("A");
   await saving;
-  expect(api.saveDocumentNote).toHaveBeenLastCalledWith(a.entry.id, "A latest");
+  expect(api.saveDocumentNote).toHaveBeenLastCalledWith(a.entry.id, "A latest", "");
   release();
   b.release();
 });
@@ -236,6 +238,7 @@ it("flushes documents that become dirty while an earlier flush batch is awaiting
   expect(api.saveDocumentNote).toHaveBeenCalledWith(
     b.entry.id,
     "late second document",
+    "",
   );
   expect(hasPendingPaperNotes()).toBe(false);
   a.release();
@@ -260,6 +263,7 @@ it("refreshes a cached master after merging so later edits do not overwrite the 
   expect(api.saveDocumentNote).toHaveBeenLastCalledWith(
     entry.id,
     "longer merged note edited",
+    "",
   );
   release();
 });
@@ -272,10 +276,12 @@ it("saves participating drafts before the merge request", async () => {
     expect(api.saveDocumentNote).toHaveBeenCalledWith(
       a.entry.id,
       "master draft",
+      "",
     );
     expect(api.saveDocumentNote).toHaveBeenCalledWith(
       b.entry.id,
       "longer duplicate draft",
+      "",
     );
     return {} as Awaited<ReturnType<typeof api.mergeDocuments>>;
   });
@@ -336,6 +342,7 @@ it("waits for merge reconciliation before saving a longer concurrent draft", asy
   expect(api.saveDocumentNote).toHaveBeenLastCalledWith(
     entry.id,
     "a much longer local draft typed while merging",
+    "",
   );
   release();
 });
@@ -454,4 +461,67 @@ it("refreshes an open note after import and holds autosave during import", async
   expect(await note.flush()).toBe("long imported note from Zotero");
   expect(api.saveDocumentNote).not.toHaveBeenCalled();
   release();
+});
+
+it("retains a conflicting autosave across failed reads, timer ticks and remount", async () => {
+  vi.mocked(api.documentNote).mockResolvedValueOnce({
+    body: "A",
+    updatedAt: "v1",
+  });
+  const { entry, release } = await note();
+  vi.mocked(api.saveDocumentNote).mockRejectedValueOnce({ status: 409 });
+  vi.mocked(api.documentNote).mockRejectedValueOnce(new Error("offline"));
+  entry.edit("A|local");
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(entry.getSnapshot()).toMatchObject({
+    body: "A|local",
+    status: "conflict",
+  });
+  expect(api.saveDocumentNote).toHaveBeenCalledExactlyOnceWith(
+    entry.id,
+    "A|local",
+    "v1",
+  );
+  expect(hasPendingPaperNotes()).toBe(true);
+  release();
+  await vi.advanceTimersByTimeAsync(20000);
+  expect(getPaperNote(entry.id)).toBe(entry);
+  const again = entry.subscribe(() => {});
+  await entry.load();
+  await expect(flushPaperNotes()).rejects.toThrow();
+  await expect(mergePaperNotes(entry.id, ["other"])).rejects.toThrow();
+  expect(api.mergeDocuments).not.toHaveBeenCalled();
+  expect(api.saveDocumentNote).toHaveBeenCalledTimes(1);
+  vi.mocked(api.documentNote).mockResolvedValueOnce({
+    body: "Agent",
+    updatedAt: "v2",
+  });
+  await entry.readConflict();
+  expect(entry.getSnapshot()).toMatchObject({
+    body: "A|local",
+    remote: { body: "Agent" },
+  });
+  entry.edit("A|local|more");
+  await vi.advanceTimersByTimeAsync(20000);
+  expect(api.saveDocumentNote).toHaveBeenCalledTimes(1);
+  vi.mocked(api.saveDocumentNote).mockRejectedValueOnce({ status: 409 });
+  vi.mocked(api.documentNote).mockResolvedValueOnce({
+    body: "Agent2",
+    updatedAt: "v3",
+  });
+  await expect(entry.resolveConflict("local")).rejects.toMatchObject({
+    status: 409,
+  });
+  expect(entry.getSnapshot()).toMatchObject({
+    body: "A|local|more",
+    status: "conflict",
+    remote: { body: "Agent2" },
+  });
+  await entry.resolveConflict("remote");
+  expect(entry.getSnapshot()).toMatchObject({
+    body: "Agent2",
+    status: "saved",
+  });
+  expect(hasPendingPaperNotes()).toBe(false);
+  again();
 });

@@ -100,7 +100,8 @@ interface Window {
       }) => void,
     ) => () => void;
     onBeforeClose: (
-      callback: () => Promise<void | { noteSaveDiscarded: boolean }>,
+      callback: () => Promise<void | { noteSaveDiscarded?: boolean; noteConflict?: boolean }>,
+      hasNoteConflict: () => boolean,
     ) => () => void;
     setDocumentTabActive?: (active: boolean) => Promise<void>;
     onLibraryChanged: (callback: () => void) => () => void;

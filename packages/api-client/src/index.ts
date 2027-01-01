@@ -74,6 +74,12 @@ import type {
   JournalRankResult,
 } from "@neoread/core";
 let sessionToken = "";
+export type NoteTemplate = { name: string; body: string };
+export type NoteTemplatePreferences = {
+  revision?: string;
+  templates: NoteTemplate[];
+  defaultName: string;
+};
 export type CustomPrompt = { id: string; description: string; prompt: string };
 export type FootnoteTemplate = { name: string; pattern: string };
 export type WorkbenchActivity = components["schemas"]["WorkbenchActivity"];
@@ -201,8 +207,12 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 // Fetch keepalive has a shared 64 KiB in-flight body budget. Leave headroom,
 // and retain ordinary saving for large notes / concurrent requests.
 let noteKeepaliveBytes = 0;
-async function saveDocumentNote(id: string, body: string) {
-  const payload = JSON.stringify({ body });
+async function saveDocumentNote(
+  id: string,
+  body: string,
+  expectedUpdatedAt?: string,
+) {
+  const payload = JSON.stringify({ body, expectedUpdatedAt });
   const bytes = new TextEncoder().encode(payload).byteLength;
   const keepalive = noteKeepaliveBytes + bytes <= 60 * 1024;
   if (keepalive) noteKeepaliveBytes += bytes;
@@ -1381,6 +1391,13 @@ export const api = {
         body: JSON.stringify({ templates }),
       },
     ),
+  noteTemplates: () =>
+    request<Partial<NoteTemplatePreferences>>("/api/preferences/note-templates"),
+  saveNoteTemplates: (value: NoteTemplatePreferences) =>
+    request<NoteTemplatePreferences>("/api/preferences/note-templates", {
+      method: "PUT",
+      body: JSON.stringify(value),
+    }),
   customPromptPreferences: () =>
     request<{ prompts?: CustomPrompt[] }>("/api/preferences/chat-prompts"),
   saveCustomPromptPreferences: (prompts: CustomPrompt[]) =>
