@@ -189,7 +189,8 @@ export function LiveWorkbench({
   ) => void;
 }) {
   const documents = useReaderStore((s) => s.documents);
-  const library = useReaderStore((s) => libraryMode(s.libraryPreferences));
+  const preferences = useReaderStore((s) => s.libraryPreferences);
+  const library = libraryMode(preferences);
   const [documentFilter, setDocumentFilter] = useState<string>();
   const aiConfig = useReaderStore((s) => s.aiConfig);
   const aiModelSaving = useReaderStore((s) => s.aiModelSaving);
@@ -377,7 +378,7 @@ export function LiveWorkbench({
           if (documentFilter && !s.relatedDocumentIds?.includes(documentFilter) && s.documentId !== documentFilter) return false;
           if (s.hasMessages !== false || s.latestRun?.status === "running" || s.id === activeTurnId) return true;
           const draft = drafts[s.id];
-          return draft?.prompt || draft?.files?.length || draft?.skill;
+          return draft?.prompt || draft?.files?.length || draft?.documentIds?.length || draft?.skill;
         })
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
     [sessions, documentFilter, activeTurnId, drafts],
@@ -456,6 +457,7 @@ export function LiveWorkbench({
     const prompt = draft.prompt.trim() || previous?.content || "";
     setNewAutomation({
       ...defaults,
+      documentIds: draft.documentIds ?? defaults.documentIds,
       name: (draft.prompt.trim() || !current
         ? (prompt.trim().split("\n", 1)[0] ?? "")
         : current.title
@@ -580,6 +582,10 @@ export function LiveWorkbench({
   const fileInput = chatFileInput(draft.files ?? [], files => changeDraft({ ...draft, files }), busy);
   const send = (trustedDirectory?: string, workExtensions = false) => {
     if (!canSend) return;
+    if (draft.documentIds?.some((id) => !documents.some((doc) => doc.id === id && !doc.deletedAt))) {
+      toast.error(t("所选文档已移动或不可用，请检查本轮范围。"));
+      return;
+    }
     void withPreparation(async () => {
       const pendingId = pendingSessions[draftKey];
       const pending = pendingId
@@ -786,6 +792,7 @@ export function LiveWorkbench({
         await Promise.all([refresh(), refreshWorkspaces(AbortSignal.timeout(15_000))]);
       }}
       documents={documents}
+      workbenchPreferences={preferences}
       draft={draft}
       onChange={changeDraft}
       placeholder={placeholder}
@@ -1307,7 +1314,7 @@ function OtherDrafts({ store, current, onSelect }: {
   const drafts = useStore(store, (state) => state.drafts);
   const others = Object.entries(drafts).filter(([key, draft]) =>
     key !== current && (key === "new:" || key.startsWith("draft:")) &&
-    (draft?.prompt || draft?.files?.length || draft?.skill),
+    (draft?.prompt || draft?.files?.length || draft?.documentIds?.length || draft?.skill),
   );
   if (!others.length) return null;
   return (
