@@ -853,6 +853,7 @@ export const api = {
       folders?: string[];
       expectedTags?: string[];
       expectedLibrary?: LibraryMode;
+      expectedCreatedAt?: string;
       expectedFolders?: string[];
       favorite?: boolean;
       progress?: DocumentLocation;

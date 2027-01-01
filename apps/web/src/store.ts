@@ -302,7 +302,7 @@ export function invalidateDocumentTags(ids: string[]) {
   for (const id of ids) unverifiedTagIds.add(id);
 }
 
-export async function verifyDocumentTags(ids: ReadonlyMap<string, LibraryMode>) {
+export async function verifyDocumentTags(ids: ReadonlyMap<string, Document>) {
   const needsReload = () =>
     [...unverifiedTagIds].some((id) => ids.has(id));
   if (!needsReload()) return true;

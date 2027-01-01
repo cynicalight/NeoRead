@@ -1952,6 +1952,8 @@ export interface paths {
                          * @enum {unknown}
                          */
                         expectedLibrary?: "books" | "papers";
+                        /** @description When replacing tags, reject a reimport with a different createdAt with HTTP 409. */
+                        expectedCreatedAt?: string;
                         /** @description When replacing folders, reject a stale membership snapshot with HTTP 409. */
                         expectedFolders?: string[];
                         folders?: string[];

@@ -813,20 +813,21 @@ func validLocation(data json.RawMessage, kind string) bool {
 }
 func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 	var v struct {
-		Title           json.RawMessage            `json:"title"`
-		Author          json.RawMessage            `json:"author"`
-		Category        json.RawMessage            `json:"category"`
-		Tags            json.RawMessage            `json:"tags"`
-		Folders         json.RawMessage            `json:"folders"`
-		ExpectedTags    []string                   `json:"expectedTags"`
-		ExpectedLibrary *string                    `json:"expectedLibrary"`
-		ExpectedFolders []string                   `json:"expectedFolders"`
-		Favorite        *bool                      `json:"favorite"`
-		Progress        json.RawMessage            `json:"progress"`
-		Percentage      *float64                   `json:"percentage"`
-		Library         *string                    `json:"library"`
-		Metadata        map[string]json.RawMessage `json:"metadata"`
-		Status          *string                    `json:"readingStatus"`
+		Title             json.RawMessage            `json:"title"`
+		Author            json.RawMessage            `json:"author"`
+		Category          json.RawMessage            `json:"category"`
+		Tags              json.RawMessage            `json:"tags"`
+		Folders           json.RawMessage            `json:"folders"`
+		ExpectedTags      []string                   `json:"expectedTags"`
+		ExpectedLibrary   *string                    `json:"expectedLibrary"`
+		ExpectedCreatedAt *string                    `json:"expectedCreatedAt"`
+		ExpectedFolders   []string                   `json:"expectedFolders"`
+		Favorite          *bool                      `json:"favorite"`
+		Progress          json.RawMessage            `json:"progress"`
+		Percentage        *float64                   `json:"percentage"`
+		Library           *string                    `json:"library"`
+		Metadata          map[string]json.RawMessage `json:"metadata"`
+		Status            *string                    `json:"readingStatus"`
 	}
 	if !decode(w, r, &v) {
 		return
@@ -970,7 +971,7 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 		reading_status=COALESCE(?,CASE WHEN reading_status='unread' AND ?>0 THEN 'reading' ELSE reading_status END),
 		category_source=CASE WHEN ? IS NOT NULL THEN 'manual' ELSE category_source END,classification_status=CASE WHEN ? IS NOT NULL THEN 'done' ELSE classification_status END,classification_error=CASE WHEN ? IS NOT NULL THEN '' ELSE classification_error END WHERE id=?`
 	args := []any{title, author, v.Favorite, progress, v.Percentage, openedAt, category, tags, folders, library, metadata, v.Status, v.Percentage, category, category, category, d.ID}
-	checkTags := v.ExpectedTags != nil || v.ExpectedLibrary != nil
+	checkTags := v.ExpectedTags != nil || v.ExpectedLibrary != nil || v.ExpectedCreatedAt != nil
 	if checkTags && v.Tags == nil {
 		fail(w, 400, "须同时指定标签")
 		return
@@ -987,6 +988,10 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 		}
 		query += " AND library=?"
 		args = append(args, *v.ExpectedLibrary)
+	}
+	if v.ExpectedCreatedAt != nil {
+		query += " AND created_at=?"
+		args = append(args, *v.ExpectedCreatedAt)
 	}
 	if v.ExpectedFolders != nil {
 		if v.Folders == nil {
@@ -1011,7 +1016,7 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if changed == 0 && checkTags {
-			fail(w, 409, "标签或所属书库已变更，请刷新后重试")
+			fail(w, 409, "文档、标签或所属书库已变更，请刷新后重试")
 			return
 		}
 		if changed == 0 {

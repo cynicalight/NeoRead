@@ -282,6 +282,7 @@ it("keeps a selected tag removable after its last paper loses the tag", async ()
     tags: [],
     expectedTags: ["Draft"],
     expectedLibrary: "papers",
+    expectedCreatedAt: docs[0].createdAt,
   });
 
   await act(async () => button("按标签筛选").click());
@@ -333,6 +334,7 @@ it("reloads tags after losing the acknowledgement of a library-wide removal", as
     tags: ["Keep"],
     expectedTags: [],
     expectedLibrary: "papers",
+    expectedCreatedAt: docs[0].createdAt,
   });
 });
 
@@ -1181,6 +1183,7 @@ it("offers existing tags when adding one from the detail panel", async () => {
     tags: ["Transformer"],
     expectedTags: [],
     expectedLibrary: "papers",
+    expectedCreatedAt: docs[0].createdAt,
   });
 });
 
@@ -1222,6 +1225,7 @@ it("tags a paper and collects it in a smart tag category", async () => {
     tags: ["GNN"],
     expectedTags: [],
     expectedLibrary: "papers",
+    expectedCreatedAt: docs[0].createdAt,
   });
   await act(async () =>
     useReaderStore.setState({
@@ -4029,6 +4033,7 @@ it("protects per-paper tag edits after a rename response and both document reloa
     tags: ["Final", "Keep"],
     expectedTags: ["Final"],
     expectedLibrary: "papers",
+    expectedCreatedAt: docs[0].createdAt,
   });
 });
 
@@ -4232,6 +4237,7 @@ it("verifies tags after a successful rename and failed document refresh", async 
     tags: ["Final", "Keep", "Next"],
     expectedTags: ["Final", "Keep"],
     expectedLibrary: "papers",
+    expectedCreatedAt: docs[0].createdAt,
   });
 });
 
@@ -4266,6 +4272,7 @@ it("guards tag and library snapshots when a concurrent write beats the PATCH", a
     tags: ["Final", "Next"],
     expectedTags: ["Final"],
     expectedLibrary: "papers",
+    expectedCreatedAt: docs[0].createdAt,
   });
   expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("conflict"));
   expect(useReaderStore.getState().documents[0].tags).toEqual([
@@ -4342,3 +4349,21 @@ it.each([200, 409])(
     });
   },
 );
+
+it("does not replay an offline tag edit on a reimport of the same PDF", async () => {
+  const stale = { ...docs[0], tags: ["Draft"] };
+  const reimport = { ...stale, createdAt: "2026-12-01T00:00:00Z", tags: [] };
+  await act(async () => useReaderStore.setState({ documents: [stale] }));
+  vi.mocked(api.changeLibraryTag).mockRejectedValueOnce(new TypeError("lost"));
+  vi.mocked(api.documents)
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce([reimport]);
+  await act(async () => {
+    const rename = changePaperLibraryTag("Draft", "Final", ["a"]);
+    const edit = addTags([stale], ["Next"]);
+    await expect(rename).rejects.toThrow("lost");
+    expect(await edit).toBe(0);
+  });
+  expect(api.update).not.toHaveBeenCalled();
+  expect(useReaderStore.getState().documents).toEqual([reimport]);
+});

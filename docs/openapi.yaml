@@ -1943,6 +1943,7 @@
                                     },
                                   "expectedTags": { "type": "array", "items": { "type": "string" }, "description": "When replacing tags, reject a stale tag snapshot with HTTP 409." },
                                   "expectedLibrary": { "enum": ["books", "papers"], "description": "When replacing tags, reject a change of library with HTTP 409." },
+                                  "expectedCreatedAt": { "type": "string", "description": "When replacing tags, reject a reimport with a different createdAt with HTTP 409." },
                                   "expectedFolders": { "type": "array", "items": { "type": "string" }, "description": "When replacing folders, reject a stale membership snapshot with HTTP 409." },
                                   "folders":
                                     {

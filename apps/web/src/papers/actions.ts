@@ -91,6 +91,7 @@ export async function patchPapers(changes: [Document, Patch][]) {
         ...(patch.tags && {
           expectedTags: doc.tags,
           expectedLibrary: doc.library,
+          expectedCreatedAt: doc.createdAt,
         }),
       });
     } catch (e) {
@@ -148,16 +149,21 @@ function queueTagWrite<T>(write: () => Promise<T>): Promise<T> {
 
 /** Each queued write reads the latest tags, not the snapshot from the click. */
 function writePaperTags(docs: Document[], edit: (tags: string[]) => string[]) {
-  const libraries = new Map(docs.map((doc) => [doc.id, doc.library]));
+  const originals = new Map(docs.map((doc) => [doc.id, doc]));
   return queueTagWrite(async () => {
-    if (!(await verifyDocumentTags(libraries))) {
+    if (!(await verifyDocumentTags(originals))) {
       toast.error(t("无法重新载入标签，请重试"));
       return 0;
     }
     const changes: [Document, Patch][] = [];
     for (const doc of useReaderStore.getState().documents) {
-      if (!libraries.has(doc.id)) continue;
-      if (libraries.get(doc.id) !== doc.library) {
+      const original = originals.get(doc.id);
+      if (!original) continue;
+      if (original.createdAt !== doc.createdAt) {
+        toast.error(t("文档已重新导入，未修改标签"));
+        continue;
+      }
+      if (original.library !== doc.library) {
         toast.error(t("文档已移至其他书库，未修改标签"));
         continue;
       }

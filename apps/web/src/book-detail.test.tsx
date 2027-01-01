@@ -319,6 +319,7 @@ it("shows only real tags and edits them directly from book details", async () =>
     tags: [],
     expectedTags: ["系统"],
     expectedLibrary: "books",
+    expectedCreatedAt: book().createdAt,
   });
   await act(async () =>
     root.render(
@@ -350,6 +351,7 @@ it("shows only real tags and edits them directly from book details", async () =>
     tags: ["阅读"],
     expectedTags: [],
     expectedLibrary: "books",
+    expectedCreatedAt: book().createdAt,
   });
 });
 

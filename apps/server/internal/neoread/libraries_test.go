@@ -689,3 +689,37 @@ func TestTagPatchAcceptsCurrentAndLegacyClients(t *testing.T) {
 		}
 	}
 }
+
+func TestTagPatchRejectsReimportAfterRead(t *testing.T) {
+	s := testServer(t)
+	pdf := testPDF(2)
+	importPaper := func() Document {
+		var doc Document
+		w := uploadTo(t, s, "papers", "paper.pdf", pdf)
+		if json.Unmarshal(w.Body.Bytes(), &doc) != nil || doc.ID == "" {
+			t.Fatal(w.Body.String())
+		}
+		return doc
+	}
+	old := importPaper()
+	path := "/api/documents/" + old.ID
+	if w := request(t, s, "POST", path+"/trash", nil); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	if w := request(t, s, "DELETE", "/api/trash/"+old.ID, nil); w.Code != 204 {
+		t.Fatal(w.Body.String())
+	}
+	current := importPaper()
+	if old.ID != current.ID || old.CreatedAt == current.CreatedAt {
+		t.Fatal("expected same ID and different creation times")
+	}
+	patch := func(created string, want int) {
+		t.Helper()
+		body := fmt.Sprintf(`{"expectedLibrary":"papers","expectedTags":[],"expectedCreatedAt":%q,"tags":["Next"]}`, created)
+		if w := request(t, s, "PATCH", path, strings.NewReader(body)); w.Code != want {
+			t.Fatalf("PATCH status=%d, want %d: %s", w.Code, want, w.Body.String())
+		}
+	}
+	patch(old.CreatedAt, 409)
+	patch(current.CreatedAt, 200)
+}
