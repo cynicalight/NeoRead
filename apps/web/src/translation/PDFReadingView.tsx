@@ -210,6 +210,7 @@ export const PDFReadingView = memo(function PDFReadingView({
     detail: LevelMark["detail"] | "full";
     side: LevelMark["side"];
     blockIds: Set<string>;
+    expanded?: Set<string>;
   }>();
   useEffect(() => {
     if (!layered) setLevelJump(undefined);
@@ -1377,16 +1378,18 @@ export const PDFReadingView = memo(function PDFReadingView({
             location.rects?.length ||
             location.translation)))
     ) {
-      const blockIds = new Set([block.id]);
-      for (const range of location.level?.ranges ?? [])
-        blockIds.add(range.blockId);
+      const expanded = new Set<string>();
       for (const anchor of location.sourceAnchors ?? [])
-        blockIds.add(anchor.blockId);
-      if (location.translation) blockIds.add(location.translation.blockId);
+        expanded.add(anchor.blockId);
+      if (location.translation) expanded.add(location.translation.blockId);
       for (const range of location.translation?.ranges ?? [])
+        expanded.add(range.blockId);
+      const blockIds = new Set([block.id, ...expanded]);
+      for (const range of location.level?.ranges ?? [])
         blockIds.add(range.blockId);
       const reveal = () =>
         setLevelJump({
+          expanded: location.level ? expanded : undefined,
           detail: location.level?.detail ?? "full",
           side:
             location.level?.side ??

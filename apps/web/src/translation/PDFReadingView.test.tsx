@@ -1,5 +1,10 @@
 // @vitest-environment jsdom
 import { api, type ReadingLevel } from "@neoread/api";
+import {
+  annotationRequests,
+  pdfNoteSelection,
+  saveAnnotationParts,
+} from "../annotations";
 import { copyText } from "../chat/clipboard";
 import { blockActionsHold } from "../BlockActions";
 import { useReaderStore } from "../store";
@@ -5103,6 +5108,87 @@ async function renderBilingualPaper() {
     }),
   );
 }
+
+it.each([
+  ["note", "source"],
+  ["question", "source"],
+  ["note", "translation"],
+  ["question", "translation"],
+] as const)(
+  "restores both highlights of one mixed level %s on the %s side",
+  async (kind, side) => {
+    await renderBilingualPaper();
+    const source = side === "source";
+    if (source) await click("切换到原文");
+    await click("要点");
+    await click("展开此段");
+    const expanded = host.querySelector(
+      source ? "[data-reflow-source]" : "[data-translation-block]",
+    )!;
+    const folded = host.querySelector("[data-level-excerpt]")!;
+    const selection = await selectPaper(expanded, folded);
+    const prepared = await fixture.ready!.prepareAnnotation!(selection);
+    const saved: Annotation[] = [];
+    // Workspace saves a single written annotation, unlike independent highlights.
+    await saveAnnotationParts(
+      pdfNoteSelection(prepared),
+      async (part) => {
+        const [input] = annotationRequests(
+          kind,
+          part,
+          selection.location,
+          "Comment",
+          "#e6b94c",
+        );
+        return JSON.parse(
+          JSON.stringify({
+            ...input,
+            id: "saved",
+            documentId: "doc",
+            createdAt: "now",
+          }),
+        ) as Annotation;
+      },
+      (row) => saved.push(row),
+      () => {},
+    );
+    const quote = expanded.textContent!.trim();
+    const excerpt = folded.textContent!.trim();
+    expect(saved).toHaveLength(1);
+    const [row] = saved;
+    expect(row).toMatchObject({
+      kind,
+      note: "Comment",
+      quote: [quote, excerpt].join("\n\n"),
+    });
+    expect(row.location).toMatchObject({
+      level: { ranges: [{ blockId: "p1-b2" }] },
+      ...(source
+        ? { sourceAnchors: [{ blockId: "p1-b1" }] }
+        : { translation: { ranges: [{ blockId: "p1-b1" }] } }),
+    });
+    await click("全文");
+    await click(source ? "切换到译文" : "切换到原文");
+    await renderFoldablePaper([], "levels", 0, saved);
+    await act(async () => fixture.ready!.jumpToAnnotation!(row.location));
+    expect(
+      levelAnnotationRanges(host, saved).map(({ range }) =>
+        range.toString().trim(),
+      ),
+    ).toEqual([excerpt]);
+    const marks = source
+      ? pdfSourceMarkRanges(
+          host,
+          row,
+          [{ id: "p1-b1", page: 1, text: levelExample.source } as PDFBlock],
+          adapter,
+        )
+      : translatedAnnotationRanges(host, saved, fixture.translations).map(
+          ({ range }) => range,
+        );
+    expect(marks.map((range) => range.toString().trim()).join("")).toBe(quote);
+  },
+);
 
 it.each(["source", "translation"])(
   "restores all paragraphs of a %s mark over hits on the other side",
