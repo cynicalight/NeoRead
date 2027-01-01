@@ -10,7 +10,9 @@
 
 > The name NeoRead is inspired entirely by NeoVim — a tribute to the classic editor slowly drifting further away from me.
 
-A local-first EPUB / PDF reader for long-form books and short-form articles & literature, combining native layout fidelity, side-by-side translation, and source-grounded AI assistance.
+The best local-first EPUB and PDF reader for everything from short research papers to full-length books.
+
+NeoRead puts reading first. For **bilingual** reading, you can keep the original layout, switch to reflowed text, or read the original and translation side by side. The built-in Agent cites passages from the text so you can check its answers and follow the author’s train of thought.
 
 <p align="center">
   <img src="website/assets/screenshots/bilingual-reading-ai.webp" alt="NeoRead bilingual reading interface: multi-document tabs and view switcher on top, synced side-by-side original and translation in the center, and source-grounded Agent Q&A on the right" />
