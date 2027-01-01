@@ -131,7 +131,10 @@ export function loginFailure(error: unknown): LoginFailure {
       reasonCode = "network_timeout";
     else if (
       systemCode.includes("CERT") ||
+      systemCode.startsWith("ERR_TLS") ||
       systemCode.startsWith("ERR_SSL") ||
+      systemCode.startsWith("DEPTH_") ||
+      systemCode.startsWith("SELF_SIGNED") ||
       systemCode.startsWith("UNABLE_")
     )
       reasonCode = "tls_failed";

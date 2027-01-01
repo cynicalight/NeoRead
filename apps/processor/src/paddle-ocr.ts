@@ -261,6 +261,7 @@ export async function createPaddleOCR(directory: string): Promise<{
           const y = Math.max(0, top) / page.height;
           const width = Math.min(page.width, right) / page.width - x;
           const height = Math.min(page.height, bottom) / page.height - y;
+          if (width <= 0 || height <= 0) continue;
           const text = await recognizeLine(
             recognizer,
             page,
