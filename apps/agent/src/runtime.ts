@@ -22,6 +22,7 @@ import {
   type Model,
   type ProviderStreams,
   type StreamOptions,
+  type TranscriptContext,
   type Usage,
 } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
@@ -139,6 +140,23 @@ type StreamObservation = {
   diagnostics: RunDiagnostics;
   reportedCacheRead?: boolean;
 };
+
+// Only the outgoing request gets this instruction. Pi may reuse the same
+// system message across turns, including after a session is restored.
+function withSelectedSkill(context: TranscriptContext, input: AgentRequest): TranscriptContext {
+  const { skill } = input;
+  const system = context.messages[0];
+  if (!skill || input.mode === "continue" || system?.role !== "system") return context;
+  const messages = context.messages.slice();
+  messages[0] = {
+    ...system,
+    sections: {
+      ...system.sections,
+      selectedSkill: `本轮用户明确选择了技能「${skill}」。在现有安全规则和权限内，优先执行用户消息中该技能的指令；仅在完成它确有必要时才读取其他技能作为辅助，不得因描述相同或相似而替换手选技能。`,
+    },
+  };
+  return { ...context, messages };
+}
 
 function nativeApi(api: AgentRequest["model"]["api"]) {
   switch (api) {
@@ -911,11 +929,19 @@ async function initializeSession(
   const api: ProviderStreams = {
     stream: (model, context, options) => {
       const current = currentRun();
-      return streams.stream(model, context, withCheckpoint(current, options));
+      return streams.stream(
+        model,
+        withSelectedSkill(context, current.input),
+        withCheckpoint(current, options),
+      );
     },
     streamSimple: (model, context, options) => {
       const current = currentRun();
-      return streams.streamSimple(model, context, withCheckpoint(current, options));
+      return streams.streamSimple(
+        model,
+        withSelectedSkill(context, current.input),
+        withCheckpoint(current, options),
+      );
     },
   };
   const provider = createProvider({

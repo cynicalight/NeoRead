@@ -435,7 +435,17 @@ func TestAgentCLIWorkbenchInputs(t *testing.T) {
 	var sent atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
-		sent.Add(1)
+		first := sent.Add(1) == 1
+		var payload struct{ Messages []toolCompletionMessage }
+		if err := json.Unmarshal(raw, &payload); err != nil || len(payload.Messages) == 0 || payload.Messages[0].Role != "system" {
+			t.Error("missing system message", err)
+		} else {
+			system := jsonText(payload.Messages[0].Content)
+			if strings.Contains(system, "本轮用户明确选择了技能「sample」") != first ||
+				!strings.Contains(system, "For samples") || strings.Contains(system, "skill-proof") {
+				t.Error("skill priority escaped its turn, hid the catalog or promoted the skill body")
+			}
+		}
 		if bytes.Count(raw, []byte("skill-proof")) != 1 || !bytes.Contains(raw, []byte("/skill:sample attachment-proof")) {
 			t.Error("skill expansion duplicated, lost history or interpreted attachment")
 		}
