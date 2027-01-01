@@ -205,10 +205,14 @@ func (s *Server) documentNote(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, note)
 }
 func (s *Server) saveDocumentNote(w http.ResponseWriter, r *http.Request) {
-	var note documentNote
-	if !decode(w, r, &note) {
+	var input struct {
+		documentNote
+		ExpectedUpdatedAt *string `json:"expectedUpdatedAt"`
+	}
+	if !decode(w, r, &input) {
 		return
 	}
+	note := input.documentNote
 	if utf8.RuneCountInString(note.Body) > 100000 {
 		fail(w, 400, "笔记最多 100000 个字符")
 		return
@@ -218,8 +222,27 @@ func (s *Server) saveDocumentNote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	note.UpdatedAt = now()
-	if _, err := s.Store.DB.Exec("INSERT INTO document_notes VALUES(?,?,?) ON CONFLICT(document_id) DO UPDATE SET body=excluded.body,updated_at=excluded.updated_at", r.PathValue("id"), note.Body, note.UpdatedAt); err != nil {
+	// Check and write in a single statement. Even a cleared note has a row.
+	id := r.PathValue("id")
+	var result sql.Result
+	var err error
+	switch expected := input.ExpectedUpdatedAt; {
+	case expected == nil:
+		result, err = s.Store.DB.Exec("INSERT INTO document_notes VALUES(?,?,?) ON CONFLICT(document_id) DO UPDATE SET body=excluded.body,updated_at=excluded.updated_at", id, note.Body, note.UpdatedAt)
+	case *expected == "":
+		result, err = s.Store.DB.Exec("INSERT INTO document_notes VALUES(?,?,?) ON CONFLICT(document_id) DO NOTHING", id, note.Body, note.UpdatedAt)
+	default:
+		result, err = s.Store.DB.Exec("UPDATE document_notes SET body=?,updated_at=? WHERE document_id=? AND updated_at=?", note.Body, note.UpdatedAt, id, *expected)
+	}
+	if err != nil {
 		fail(w, 500, "笔记保存失败")
+		return
+	}
+	if rows, err := result.RowsAffected(); err != nil {
+		fail(w, 500, "笔记保存失败")
+		return
+	} else if rows == 0 {
+		fail(w, 409, "论文笔记已更新，请重新读取")
 		return
 	}
 	respond(w, 200, note)

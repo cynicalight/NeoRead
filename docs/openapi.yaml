@@ -4949,7 +4949,7 @@
                     "in": "path",
                     "name": "key",
                     "required": true,
-                    "schema": { "enum": ["library", "guide", "shortcuts", "fonts", "chat-prompts", "footnote-templates"] },
+                    "schema": { "enum": ["library", "guide", "shortcuts", "fonts", "chat-prompts", "footnote-templates", "note-templates"] },
                   },
                 ],
               "responses":
@@ -4991,7 +4991,7 @@
                     "in": "path",
                     "name": "key",
                     "required": true,
-                    "schema": { "enum": ["library", "guide", "shortcuts", "fonts", "chat-prompts", "footnote-templates"] },
+                    "schema": { "enum": ["library", "guide", "shortcuts", "fonts", "chat-prompts", "footnote-templates", "note-templates"] },
                   },
                 ],
               "requestBody":
@@ -5837,6 +5837,11 @@
                               "type": "object",
                               "properties":
                                 {
+                                  "expectedUpdatedAt":
+                                    {
+                                      "type": "string",
+                                      "description": "If supplied, update only this revision. Empty means create only if no note exists.",
+                                    },
                                   "body":
                                     { "type": "string", "maxLength": 100000 },
                                 },
@@ -5868,6 +5873,18 @@
                                     },
                                   "required": ["body"],
                                 },
+                            },
+                        },
+                    },
+                  "409":
+                    {
+                      "description": "Note already created or changed",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Error" },
                             },
                         },
                     },

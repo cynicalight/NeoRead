@@ -4645,7 +4645,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    key: "library" | "guide" | "shortcuts" | "fonts" | "chat-prompts" | "footnote-templates";
+                    key: "library" | "guide" | "shortcuts" | "fonts" | "chat-prompts" | "footnote-templates" | "note-templates";
                 };
                 cookie?: never;
             };
@@ -4678,7 +4678,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    key: "library" | "guide" | "shortcuts" | "fonts" | "chat-prompts" | "footnote-templates";
+                    key: "library" | "guide" | "shortcuts" | "fonts" | "chat-prompts" | "footnote-templates" | "note-templates";
                 };
                 cookie?: never;
             };
@@ -5436,6 +5436,8 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
+                        /** @description If supplied, update only this revision. Empty means create only if no note exists. */
+                        expectedUpdatedAt?: string;
                         body: string;
                     };
                 };
@@ -5451,6 +5453,15 @@ export interface paths {
                             body: string;
                             updatedAt?: string;
                         };
+                    };
+                };
+                /** @description Note already created or changed */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
                     };
                 };
                 /** @description Error */
