@@ -5,6 +5,7 @@ import { reportDiagnostic } from "../diagnostics";
 import { t } from "../i18n";
 
 type Choice = Pick<DocumentChatSession, "workDirectory" | "workPermission" | "workExtensions"> & {
+  expectedWorkDirectory?: string;
   previousPermission: DocumentChatSession["workPermission"];
   previousExtensions: boolean;
 };
@@ -22,13 +23,14 @@ export function clearNextPermission(id: string) {
 export function reconcileNextPermissions(items: DocumentChatSession[], complete: boolean) {
   for (const [id, choice] of Object.entries(useNextPermission.getState())) {
     const item = items.find((entry) => entry.id === id);
-    if (item ? item.workDirectory !== choice.workDirectory || item.automation : complete)
+    if (item ? item.workDirectory !== choice.expectedWorkDirectory || item.automation : complete)
       clearNextPermission(id);
   }
 }
 
 export function selectNextPermission(session: DocumentChatSession, patch: ChatSessionPatch) {
-  const workPermission = patch.workPermission ?? useNextPermission.getState()[session.id]?.workPermission ?? session.workPermission;
+  const previous = useNextPermission.getState()[session.id];
+  const workPermission = patch.workPermission ?? previous?.workPermission ?? session.workPermission;
   const workExtensions = workPermission === "full-access" && !!patch.workExtensions;
   if (workPermission === session.workPermission && workExtensions === !!session.workExtensions) {
     clearNextPermission(session.id);
@@ -36,7 +38,11 @@ export function selectNextPermission(session: DocumentChatSession, patch: ChatSe
   }
   useNextPermission.setState({
     [session.id]: {
-      workDirectory: session.workDirectory, workPermission, workExtensions,
+      expectedWorkDirectory: session.workDirectory,
+      workDirectory: workPermission === "full-access"
+        ? patch.trustedDirectory ?? previous?.workDirectory ?? session.workDirectory
+        : session.workDirectory,
+      workPermission, workExtensions,
       previousPermission: session.workPermission, previousExtensions: !!session.workExtensions,
     },
   });
@@ -45,7 +51,7 @@ export function selectNextPermission(session: DocumentChatSession, patch: ChatSe
 export async function applyNextPermission(id: string, choice: Choice, signal: AbortSignal) {
   const session = await api.chatSession(id, signal);
   signal.throwIfAborted();
-  if (session.workDirectory !== choice.workDirectory || session.automation ||
+  if (session.workDirectory !== choice.expectedWorkDirectory || session.automation ||
       session.workPermission !== choice.previousPermission || !!session.workExtensions !== choice.previousExtensions ||
       useNextPermission.getState()[id] !== choice) {
     if (useNextPermission.getState()[id] === choice) clearNextPermission(id);
@@ -55,6 +61,7 @@ export async function applyNextPermission(id: string, choice: Choice, signal: Ab
   await api.updateChatSession("", id, {
     workPermission: choice.workPermission,
     workExtensions: choice.workExtensions,
+    ...(!choice.expectedWorkDirectory && choice.workDirectory && { workDirectory: choice.workDirectory }),
     trustedDirectory: choice.workDirectory,
   });
   if (useNextPermission.getState()[id] === choice) clearNextPermission(id);

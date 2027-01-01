@@ -2,11 +2,13 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { ChatRun, ChatRunInstruction, Message } from "@neoread/core";
 import { api, watchChatRun } from "@neoread/api";
 import { startChatTurn } from "./send-turn";
+import { clearNextPermission, selectNextPermission, useNextPermission } from "./next-permission";
 import {
   getChatSession,
   notifyChatSessionsChanged,
   subscribeChatSessions,
 } from "./session-registry";
+vi.mock("../diagnostics", () => ({ reportDiagnostic: vi.fn() }));
 vi.mock("../store", () => ({
   refreshAIConfig: vi.fn().mockResolvedValue(undefined),
 }));
@@ -17,6 +19,7 @@ vi.mock("@neoread/api", async (importOriginal) => {
     api: {
       ...original.api,
       startChatRun: vi.fn(),
+      updateChatSession: vi.fn(),
       continueChatRun: vi.fn(),
       chatSession: vi.fn(),
       sessionMessages: vi.fn(),
@@ -274,7 +277,13 @@ it("reconnects one run automatically, then continues its checkpoint through the 
   expect(watchChatRun).toHaveBeenCalledTimes(2);
   expect(session.getSnapshot().pending?.content).toBe("partial");
   expect(session.getSnapshot().pending?.resumable).toBe(true);
+  selectNextPermission(await api.chatSession("session"), {
+    workPermission: "full-access", workDirectory: "/books", trustedDirectory: "/books",
+  });
   await session.continueRun();
+  expect(api.updateChatSession).not.toHaveBeenCalled();
+  expect(useNextPermission.getState().session?.workPermission).toBe("full-access");
+  clearNextPermission("session");
   expect(api.startChatRun).toHaveBeenCalledOnce();
   expect(api.continueChatRun).toHaveBeenCalledWith(
     "",
@@ -286,6 +295,41 @@ it("reconnects one run automatically, then continues its checkpoint through the 
   expect(session.getSnapshot().pending?.content).toBe("continued");
   session.dispose();
 });
+
+it.each(["unassigned", "changed", "reverted", "save-failed"])(
+  "checks deferred workspace consent before an independent send: %s",
+  async (scenario) => {
+    const id = `consent-${scenario}`;
+    const record = {
+      id, documentId: "", title: "", provider: "api", createdAt: "", updatedAt: "",
+      workPermission: "default" as const,
+    };
+    vi.mocked(api.sessionMessages).mockResolvedValue([]);
+    vi.mocked(api.chatSession).mockResolvedValue(record);
+    const session = getChatSession(id);
+    await session.load();
+    selectNextPermission(record, {
+      workPermission: "full-access", workDirectory: "/books", trustedDirectory: "/books",
+    });
+    if (scenario === "changed") vi.mocked(api.chatSession).mockResolvedValue({ ...record, workDirectory: "/other" });
+    if (scenario === "reverted") selectNextPermission(record, { workPermission: "default" });
+    if (scenario === "save-failed") vi.mocked(api.updateChatSession).mockRejectedValueOnce(new Error("permission denied"));
+    else vi.mocked(api.updateChatSession).mockResolvedValue(record);
+    vi.mocked(api.startChatRun).mockRejectedValue(new Error("offline"));
+    await session.send({ provider: "api", prompt: "next", context: "", references: [], attachments: [] });
+    if (scenario === "changed" || scenario === "save-failed") expect(api.startChatRun).not.toHaveBeenCalled();
+    else expect(api.startChatRun).toHaveBeenCalledOnce();
+    if (scenario === "unassigned" || scenario === "save-failed") {
+      expect(api.updateChatSession).toHaveBeenCalledExactlyOnceWith("", id, {
+        workPermission: "full-access", workExtensions: false,
+        workDirectory: "/books", trustedDirectory: "/books",
+      });
+    } else expect(api.updateChatSession).not.toHaveBeenCalled();
+    expect(!!useNextPermission.getState()[id]).toBe(scenario === "save-failed");
+    clearNextPermission(id);
+    session.dispose();
+  },
+);
 
 it.each(["steer-document", ""])(
   "keeps a supplement in the active turn with one run and stream (%j)",
