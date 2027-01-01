@@ -87,6 +87,8 @@
   "正在读取会话…": "Loading chats…",
   "暂无对话": "No chats yet",
   "导出格式": "Export format",
+  "双语对照": "Bilingual",
+  "原文和译文合为一份双语对照 Markdown": "Combine original and translation in one Markdown file",
   "原文 PDF 包含批注": "Include annotations in the original PDF",
   "复制 Markdown": "Copy Markdown",
   "高亮颜色": "Highlight colors",

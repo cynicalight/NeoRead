@@ -34,19 +34,26 @@ export interface ExportStep {
   doc: Document;
   target: ExportTarget;
   format: ExportChoice;
+  bilingual?: boolean;
 }
 
 /**
  * The files one export produces, in order: each document's selected contents
  * in each selected format. An original exports only as its own format or as
  * Markdown, so EPUB applies to EPUB originals alone; a ZIP holds a document's
- * whole selection once.
+ * whole selection once. A bilingual step replaces just the two source
+ * Markdown files for that document.
  */
 export function exportPlan(
   documents: Document[],
   targets: ExportTarget[],
   formats: ExportChoice[],
+  combineMarkdown = false,
 ): ExportStep[] {
+  const bilingual =
+    combineMarkdown &&
+    targets.includes("original") &&
+    targets.includes("translation");
   const steps: ExportStep[] = [];
   for (const doc of documents)
     for (const target of targets)
@@ -58,6 +65,13 @@ export function exportPlan(
             : format === "pdf" && target === "original" && doc.type !== "pdf"
         )
           continue;
+        if (bilingual && format === "markdown") {
+          if (target === "original") continue;
+          if (target === "translation") {
+            steps.push({ doc, target, format, bilingual: true });
+            continue;
+          }
+        }
         steps.push({ doc, target, format });
       }
   return steps;

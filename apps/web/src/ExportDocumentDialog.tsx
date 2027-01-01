@@ -104,7 +104,8 @@ export function ExportDocumentDialog({
   const [kinds, setKinds] = useState(savedKinds);
   const [targets, setTargets] = useState<ExportTarget[]>(["original"]);
   const [formats, setFormats] = useState<DialogFormat[]>(["markdown"]);
-  const plan = exportPlan(documents, targets, formats);
+  const [combineMarkdown, setCombineMarkdown] = useState(false);
+  const plan = exportPlan(documents, targets, formats, combineMarkdown);
   const [originalAnnotations, setOriginalAnnotations] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -302,7 +303,7 @@ export function ExportDocumentDialog({
       for (const doc of documents) {
         const notesFor = notesLoader(doc, controller.signal);
         for (const selection of targets) {
-          for (const { format } of plan.filter(
+          for (const { format, bilingual } of plan.filter(
             (step) => step.doc === doc && step.target === selection,
           )) {
             if (controller.signal.aborted) return;
@@ -314,7 +315,7 @@ export function ExportDocumentDialog({
                 event: `document.export.${stage}`,
                 requestId,
                 durationMs: Math.round(performance.now() - started),
-                detail: `target=${format === "zip" ? "combined" : selection} format=${format}${batch ? ` batch=${documents.length}` : ""}`,
+                detail: `target=${format === "zip" ? "combined" : selection} format=${bilingual ? "bilingual" : format}${batch ? ` batch=${documents.length}` : ""}`,
               });
             report("start");
             try {
@@ -350,13 +351,13 @@ export function ExportDocumentDialog({
                 else {
                   const blob = await api.exportTranslation(
                     doc.id,
-                    "markdown",
+                    bilingual ? "bilingual" : "markdown",
                     controller.signal,
                   );
                   controller.signal.throwIfAborted();
                   await saveExportBlob(
                     blob,
-                    `${fileTitle(doc.title)}-${t("译文")}.md`,
+                    `${fileTitle(doc.title)}-${bilingual ? t("双语对照") : t("译文")}.md`,
                     controller.signal,
                   );
                 }
@@ -406,7 +407,7 @@ export function ExportDocumentDialog({
               failures.push(
                 t("《{{title}}》{{target}}：{{message}}", {
                   title: doc.title,
-                  target: targetLabels()[selection],
+                  target: bilingual ? t("双语对照") : targetLabels()[selection],
                   message,
                 }),
               );
@@ -589,6 +590,18 @@ export function ExportDocumentDialog({
             </Toggle>
           ))}
         </div>
+        {targets.includes("original") &&
+          targets.includes("translation") &&
+          formats.includes("markdown") && (
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox
+                checked={combineMarkdown}
+                disabled={busy}
+                onCheckedChange={(checked) => setCombineMarkdown(!!checked)}
+              />
+              {t("原文和译文合为一份双语对照 Markdown")}
+            </label>
+          )}
         {targets.includes("original") &&
           formats.includes("pdf") &&
           documents.some((d) => d.type === "pdf") && (
