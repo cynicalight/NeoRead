@@ -42,6 +42,7 @@ export function PaperNoteTemplates({
           size="xs"
           variant="ghost"
           disabled={disabled || status !== "ready"}
+          data-note-editor-popup=""
           title={initial.name}
           onClick={() => insert(initial.body, true)}
         >
@@ -51,6 +52,7 @@ export function PaperNoteTemplates({
       )}
       <DropdownMenu>
         <DropdownMenuTrigger
+          data-note-editor-popup=""
           disabled={disabled || status !== "ready"}
           render={
             <Button
@@ -63,7 +65,11 @@ export function PaperNoteTemplates({
         >
           <Files />
         </DropdownMenuTrigger>
-        <DropdownMenuContent side="top" className="w-auto max-w-64">
+        <DropdownMenuContent
+          data-note-editor-popup=""
+          side="top"
+          className="w-auto max-w-64"
+        >
           {value.templates.map((item) => (
             <DropdownMenuItem key={item.name} onClick={() => insert(item.body)}>
               <span className="truncate">{item.name}</span>

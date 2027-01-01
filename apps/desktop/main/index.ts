@@ -789,38 +789,43 @@ app
           event: Electron.IpcMainEvent,
           error: string | null,
           noteSaveDiscarded?: boolean,
+          noteConflict?: boolean,
         ) => {
           if (
             event.sender !== window?.webContents ||
             event.senderFrame !== window.webContents.mainFrame
           )
             return;
-          void finish(error, noteSaveDiscarded === true);
+          void finish(error, noteSaveDiscarded === true, noteConflict === true);
         };
         let finished = false;
         const finish = async (
           error: string | null,
           noteSaveDiscarded = false,
+          noteConflict = false,
         ) => {
           if (finished) return;
           finished = true;
           clearTimeout(timer);
           ipcMain.removeListener("neoread:flushed", handler);
-          if (error) {
+          if (error || noteConflict) {
             // A failed flush must never produce a migrated, stale snapshot.
             pendingLibraryMove?.resolve(false);
             pendingLibraryMove = undefined;
-            diagnostics?.record("reading.flush_failed", new Error(error));
+            if (error)
+              diagnostics?.record("reading.flush_failed", new Error(error));
             window?.show();
             const result = await dialog.showMessageBox(window!, {
               type: "warning",
-              message: "阅读数据尚未保存",
-              detail: error,
-              buttons: ["返回阅读", "仍然退出"],
+              message: noteConflict ? "论文笔记存在保存冲突" : "阅读数据尚未保存",
+              detail: noteConflict
+                ? "草稿尚未保存。请返回论文笔记处理冲突后再关闭。"
+                : error ?? "",
+              buttons: noteConflict ? ["返回阅读"] : ["返回阅读", "仍然退出"],
               defaultId: 0,
               cancelId: 0,
             });
-            if (result.response === 0) {
+            if (noteConflict || result.response === 0) {
               closing = false;
               restartRequested = false;
               quitRequested = false;

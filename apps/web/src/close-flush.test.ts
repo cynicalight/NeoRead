@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 const pending = vi.hoisted(() => ({ value: false }));
 vi.mock("./paper-note-state", () => ({
   flushPaperNotes: vi.fn(async () => void calls.push("notes")),
+  hasPaperNoteConflicts: () => false,
   hasPendingPaperNotes: () => pending.value,
   takePaperNoteSaveWarning: vi.fn(() => false),
 }));

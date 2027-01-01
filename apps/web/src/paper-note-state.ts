@@ -1,17 +1,20 @@
 import { t } from "./i18n";
 import { api } from "@neoread/api";
 import { toast } from "sonner";
+import { registerTabCloseGuard } from "./document-tab-guards";
 import { reportDiagnostic } from "./diagnostics";
 import { diagnosticError } from "../../../packages/neoread-core/src/diagnostics";
 
-type NoteStatus = "loading" | "load-error" | "dirty" | "saving" | "saved";
+type NoteStatus =
+  "loading" | "load-error" | "dirty" | "saving" | "saved" | "conflict";
 type NoteSnapshot = {
   body: string;
   status: NoteStatus;
   error: string;
   canCreate?: boolean;
+  remote?: { body: string; updatedAt?: string };
 };
-// One renderer session / library. Failed writes discard pending edits.
+// One renderer session / library. Conflicting drafts stay here even without a mounted editor.
 let saveWarning = false;
 export function takePaperNoteSaveWarning() {
   const warning = saveWarning;
@@ -28,7 +31,8 @@ class PaperNoteState {
   private listeners = new Set<() => void>();
   private saved: string | undefined;
   private updatedAt?: string;
-  private templateWrite = false;
+  private onlyDefault = false;
+  private removeConflictGuard?: () => void;
   private pending = false;
   private uncertain = false;
   private timer?: ReturnType<typeof setTimeout>;
@@ -111,6 +115,11 @@ class PaperNoteState {
   }
   edit = (body: string) => {
     if (this.discarded || this.saved === undefined) return;
+    this.onlyDefault = false;
+    if (this.snapshot.status === "conflict") {
+      this.update({ body });
+      return;
+    }
     // An in-flight PUT may replace the saved text; a concurrent revert must
     // still be written after that request finishes.
     this.pending = body !== this.saved || this.uncertain;
@@ -126,6 +135,8 @@ class PaperNoteState {
   flush = (): Promise<string> => {
     if (this.discarded) return Promise.resolve(this.snapshot.body);
     this.clearTimer();
+    if (this.snapshot.status === "conflict")
+      return Promise.reject(new Error(t("请先处理论文笔记冲突。")));
     if (this.merging) return this.merging.then(() => this.flush());
     if (this.needsRefresh) return this.refresh().then(() => this.flush());
     if (this.saving) return this.saving;
@@ -147,6 +158,7 @@ class PaperNoteState {
     // A fixed deadline from the first edit: continuous typing must not postpone it.
     if (
       this.discarded ||
+      this.snapshot.status === "conflict" ||
       this.timer !== undefined ||
       this.saving ||
       this.merging ||
@@ -201,6 +213,8 @@ class PaperNoteState {
   merge = (from: string[]): Promise<void> =>
     this.synchronize(() => api.mergeDocuments(this.id, from));
   synchronize = (change: () => Promise<unknown>): Promise<void> => {
+    if (this.snapshot.status === "conflict")
+      return Promise.reject(new Error(t("请先处理论文笔记冲突。")));
     if (this.merging) return this.merging;
     this.clearTimer();
     this.merging = Promise.resolve()
@@ -222,8 +236,8 @@ class PaperNoteState {
       });
     return this.merging;
   };
-  // The editor dispatches synchronously. Guard the entire resulting save,
-  // including edits queued while its first PUT is in flight.
+  // Only a pristine default creation can be discarded on conflict.
+  // Any subsequent edit or successful PUT clears this exception.
   insertTemplate(insert: () => boolean, create: boolean) {
     if (
       this.discarded ||
@@ -235,9 +249,56 @@ class PaperNoteState {
       !insert()
     )
       return false;
-    this.templateWrite = true;
+    this.onlyDefault = create;
     void this.flush().catch(() => {});
     return true;
+  }
+  // Never apply the merge/import length rule to a revision conflict.
+  readConflict = async () => {
+    if (this.discarded || this.snapshot.status !== "conflict") return;
+    if (this.loading) return this.loading;
+    this.update({ remote: undefined, error: "" });
+    this.loading = api
+      .documentNote(this.id)
+      .then((remote) => {
+        if (!this.discarded) this.update({ remote });
+      })
+      .catch(() => {
+        if (this.discarded) return;
+        this.update({ error: t("读取书库版本失败，草稿已保留。") });
+        reportDiagnostic({
+          level: "error",
+          event: "paper_note.conflict_read_failed",
+        });
+      })
+      .finally(() => {
+        this.loading = undefined;
+      });
+    return this.loading;
+  };
+  resolveConflict = async (choice: "remote" | "local") => {
+    const { remote, status, body } = this.snapshot;
+    if (this.discarded || status !== "conflict" || !remote) return;
+    this.saved = remote.body;
+    this.updatedAt = remote.updatedAt;
+    this.pending = choice === "local" && body !== remote.body;
+    if (!this.pending) {
+      this.clearConflictGuard();
+      this.update({
+        status: "saved",
+        body: remote.body,
+        remote: undefined,
+        error: "",
+      });
+      return;
+    }
+    // Keep the guard until the conditional replacement succeeds.
+    this.update({ status: "dirty", remote: undefined, error: "" });
+    await this.flush();
+  };
+  private clearConflictGuard() {
+    this.removeConflictGuard?.();
+    this.removeConflictGuard = undefined;
   }
   private async write() {
     try {
@@ -245,15 +306,19 @@ class PaperNoteState {
         const body = this.snapshot.body;
         this.update({ status: "saving", error: "" });
         this.uncertain = true;
-        const result = this.templateWrite
-          ? await api.saveDocumentNote(this.id, body, this.updatedAt ?? "")
-          : await api.saveDocumentNote(this.id, body);
+        const result = await api.saveDocumentNote(
+          this.id,
+          body,
+          this.updatedAt ?? "",
+        );
+        this.onlyDefault = false;
         if (this.discarded) return this.snapshot.body;
         this.uncertain = false;
         this.updatedAt = result.updatedAt;
         this.saved = body;
         this.pending = this.snapshot.body !== body;
       }
+      this.clearConflictGuard();
       this.update({ status: "saved", error: "" });
       return this.snapshot.body;
     } catch (error) {
@@ -262,12 +327,36 @@ class PaperNoteState {
       this.pending = false;
       this.uncertain = false;
       this.needsRefresh = false;
-      if (this.templateWrite && (error as { status?: number })?.status === 409) {
-        // Never fall back to an unconditional save or the merge length rule.
+      const conflict = (error as { status?: number })?.status === 409;
+      if (conflict && this.onlyDefault) {
         this.saved = undefined;
         void this.load().catch(() => {});
-        reportDiagnostic({ level: "warn", event: "paper_note.template_conflict" });
+        reportDiagnostic({
+          level: "warn",
+          event: "paper_note.template_conflict",
+        });
         toast.error(t("论文笔记已更新，未插入模板。"));
+        throw error;
+      }
+      if (conflict || this.removeConflictGuard) {
+        this.pending = true;
+        this.removeConflictGuard ??= registerTabCloseGuard(this.id, () => ({
+          blocked: true,
+          message: t("请先处理论文笔记冲突。"),
+        }));
+        this.update({ status: "conflict", remote: undefined, error: "" });
+        void this.readConflict();
+        reportDiagnostic({
+          level: conflict ? "warn" : "error",
+          event: conflict
+            ? "paper_note.save_conflict"
+            : "paper_note.resolve_failed",
+        });
+        toast.error(
+          conflict
+            ? t("论文笔记已更新，草稿已保留。")
+            : t("保存失败，草稿已保留。"),
+        );
         throw error;
       }
       this.update({ body: this.saved ?? "", status: "saved", error: "" });
@@ -284,11 +373,12 @@ class PaperNoteState {
       toast.error(t("论文笔记保存失败，本次未保存的修改已丢弃"));
       throw error;
     } finally {
-      this.templateWrite = false;
+      this.onlyDefault = false;
     }
   }
   discard = () => {
     this.discarded = true;
+    this.clearConflictGuard();
     this.clearTimer();
     this.pending = false;
     this.needsRefresh = false;
@@ -334,6 +424,8 @@ export async function flushPaperNotes() {
     if (failed?.status === "rejected") throw failed.reason;
   }
 }
+export const hasPaperNoteConflicts = () =>
+  [...notes.values()].some((note) => note.getSnapshot().status === "conflict");
 export const hasPendingPaperNotes = () =>
   [...notes.values()].some((note) => note.hasPending());
 

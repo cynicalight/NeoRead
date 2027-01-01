@@ -3,6 +3,7 @@ import { flushProgress } from "./progress";
 import {
   flushPaperNotes,
   hasPendingPaperNotes,
+  hasPaperNoteConflicts,
   takePaperNoteSaveWarning,
 } from "./paper-note-state";
 import { useReaderStore } from "./store";
@@ -27,19 +28,22 @@ export function installCloseFlush() {
   window.addEventListener("pagehide", flush);
   document.addEventListener("visibilitychange", visibility);
   const removeClose = window.neoreadDesktop?.onBeforeClose(async () => {
+    if (hasPaperNoteConflicts()) return { noteConflict: true };
     const results = await Promise.allSettled([
       flushProgress(),
       flushPaperNotes(),
       saveReaderSettings(useReaderStore.getState().theme),
     ]);
-    // Note write failures are already reported and discarded. Other reading
-    // state failures retain the existing close protection.
+    // A revision conflict keeps a recoverable draft. Never acknowledge a close
+    // or library switch as safe until the user has resolved it.
+    if (hasPaperNoteConflicts()) return { noteConflict: true };
     const failed = [results[0], results[2]].find(
       (result) => result.status === "rejected",
     );
     if (failed?.status === "rejected") throw failed.reason;
     // Editing can continue while progress/settings requests are in flight.
     await flushPaperNotes().catch(() => {});
+    if (hasPaperNoteConflicts()) return { noteConflict: true };
     if (takePaperNoteSaveWarning()) return { noteSaveDiscarded: true };
   });
   return () => {

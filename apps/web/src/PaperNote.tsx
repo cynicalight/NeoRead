@@ -24,6 +24,7 @@ import {
 import { annotationDigest } from "./notes-export";
 import { registerTabCloseGuard } from "./document-tab-guards";
 import { getPaperNote } from "./paper-note-state";
+import { PaperNoteConflict } from "./PaperNoteConflict";
 import { PaperNoteTemplates } from "./PaperNoteTemplates";
 import { NoteEditor } from "./NoteEditor";
 import { appendNoteMarkdown } from "./note-images";
@@ -125,7 +126,9 @@ export function PaperNote({
       );
   const feedback = (
     <div className="paper-note-status" aria-live="polite">
-      {error ? (
+      {status === "conflict" ? (
+        <PaperNoteConflict note={note} />
+      ) : error ? (
         <>
           <span role="alert">
             {t("{{status}}：{{error}}", {
@@ -154,7 +157,7 @@ export function PaperNote({
     <Button
       size="xs"
       variant="ghost"
-      disabled={unavailable || !digest}
+      disabled={unavailable || status === "conflict" || !digest}
       title={digest ? undefined : t("所有批注都已摘录")}
       onClick={() => {
         note.edit(
@@ -171,7 +174,7 @@ export function PaperNote({
     <div className="flex items-center gap-1">
       <PaperNoteTemplates
         documentId={documentId}
-        disabled={!ready}
+        disabled={!ready || status === "conflict"}
         canCreate={!!canCreate}
       />
       {excerpt}
@@ -217,7 +220,7 @@ export function PaperNote({
                   className="rounded-full"
                   aria-label={t("保存")}
                   title={t("保存")}
-                  disabled={unavailable}
+                  disabled={unavailable || status === "conflict"}
                   onClick={save}
                 >
                   <Check className="size-3.5" />
@@ -249,6 +252,7 @@ export function PaperNote({
                   className="rounded-full"
                   aria-label={t("保存并收起")}
                   title={t("保存并收起")}
+                  disabled={status === "conflict"}
                   onClick={() => {
                     save();
                     setExpanded(false);

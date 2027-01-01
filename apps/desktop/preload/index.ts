@@ -59,7 +59,7 @@ contextBridge.exposeInMainWorld("neoreadDesktop", {
   writeClipboardImage: (data: Uint8Array, text: string) =>
     ipcRenderer.invoke("neoread:clipboard-write-image", data, text),
   onBeforeClose: (
-    callback: () => Promise<void | { noteSaveDiscarded: boolean }>,
+    callback: () => Promise<void | { noteSaveDiscarded?: boolean; noteConflict?: boolean }>,
   ) => {
     const listener = () => {
       void callback().then(
@@ -68,6 +68,7 @@ contextBridge.exposeInMainWorld("neoreadDesktop", {
             "neoread:flushed",
             null,
             result?.noteSaveDiscarded === true,
+            result?.noteConflict === true,
           ),
         (error) => ipcRenderer.send("neoread:flushed", flushErrorDetail(error)),
       );
