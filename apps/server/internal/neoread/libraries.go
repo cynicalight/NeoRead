@@ -139,12 +139,13 @@ func (s *Server) preferences(w http.ResponseWriter, r *http.Request) {
 	var value string
 	err := s.Store.DB.QueryRow("SELECT value FROM settings WHERE key=?", "preferences:"+key).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
-		respond(w, 200, map[string]any{})
-		return
-	}
-	if err != nil {
+		value = "{}"
+	} else if err != nil {
 		fail(w, 500, "无法读取偏好")
 		return
+	}
+	if key == "library" {
+		w.Header().Set(libraryRevisionHeader, libraryRevision(value))
 	}
 	respond(w, 200, json.RawMessage(value))
 }
@@ -194,6 +195,10 @@ func (s *Server) savePreferences(w http.ResponseWriter, r *http.Request) {
 	b, _ := json.Marshal(v)
 	if len(b) > limit {
 		fail(w, 400, "偏好内容过大")
+		return
+	}
+	if key == "library" {
+		s.saveLibraryPreferences(w, r, b)
 		return
 	}
 	if _, err := s.Store.DB.Exec("INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", "preferences:"+key, string(b)); err != nil {
@@ -292,7 +297,7 @@ func renamedSmartCategories(tx *sql.Tx, fromKey, toKey, to string) (json.RawMess
 	return json.Marshal(rules)
 }
 
-func (s *Store) changeLabels(library, column, from, to string, preferences json.RawMessage, expectedDocumentIDs []string) (int, error) {
+func (s *Store) changeLabels(library, column, from, to string, preferences json.RawMessage, expectedDocumentIDs []string, revision *string) (int, error) {
 	nested := column == "folders"
 	paperTag := library == "papers" && !nested
 	// Paper tags match by the key normalizeTags de-duplicates with.
@@ -405,9 +410,10 @@ func (s *Store) changeLabels(library, column, from, to string, preferences json.
 		if len(value) > 64<<10 {
 			return 0, errFolderPreferencesTooLarge
 		}
-		if _, err = tx.Exec("INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", "preferences:library", value); err != nil {
+		if err = saveLibrarySnapshot(tx, value, *revision); err != nil {
 			return 0, err
 		}
+		*revision = libraryRevision(value)
 	}
 	return len(changes), tx.Commit()
 }
@@ -463,8 +469,12 @@ func (s *Server) changeLibraryLabel(w http.ResponseWriter, r *http.Request, colu
 		fail(w, 400, "无效的论文标签改名")
 		return
 	}
-	count, err := s.Store.changeLabels(library, column, from, to, v.Preferences, v.ExpectedDocumentIDs)
-	if errors.Is(err, errFolderCollision) {
+	var revision string
+	if column == "folders" && v.Preferences != nil {
+		revision = r.Header.Get(libraryRevisionHeader)
+	}
+	count, err := s.Store.changeLabels(library, column, from, to, v.Preferences, v.ExpectedDocumentIDs, &revision)
+	if errors.Is(err, errFolderCollision) || errors.Is(err, errLibraryPreferencesChanged) {
 		fail(w, 409, err.Error())
 		return
 	}
@@ -484,6 +494,9 @@ func (s *Server) changeLibraryLabel(w http.ResponseWriter, r *http.Request, colu
 	if err != nil {
 		fail(w, 500, "保存失败")
 		return
+	}
+	if column == "folders" && v.Preferences != nil {
+		w.Header().Set(libraryRevisionHeader, revision)
 	}
 	respond(w, 200, map[string]int{"changed": count})
 }

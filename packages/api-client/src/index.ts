@@ -176,7 +176,16 @@ const artifactPath = (id: string) =>
 const automationPath = (id: string) =>
   `${workbenchAutomationsPath}/${encodeURIComponent(id)}`;
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+// A revision belongs to one loaded snapshot and its serialized saves. Other
+// consumers can read partial preferences without advancing that snapshot.
+export type LibraryRevision = { value?: string };
+const libraryRevisionHeader = "X-NeoRead-Library-Revision";
+
+async function request<T>(
+  path: string,
+  init: RequestInit = {},
+  revision?: LibraryRevision,
+): Promise<T> {
   const response = await diagnosticFetch(path, {
     ...init,
     headers: {
@@ -184,6 +193,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       ...(init.body instanceof FormData
         ? {}
         : { "Content-Type": "application/json" }),
+      ...(revision && init.method && {
+        [libraryRevisionHeader]: revision.value || "unloaded",
+      }),
       ...init.headers,
     },
   });
@@ -196,7 +208,10 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       response.status,
     );
   }
-  return response.status === 204 ? (undefined as T) : response.json();
+  if (response.status === 204) return undefined as T;
+  const result = await response.json();
+  if (revision) revision.value = response.headers.get(libraryRevisionHeader) ?? undefined;
+  return result;
 }
 // Fetch keepalive has a shared 64 KiB in-flight body budget. Leave headroom,
 // and retain ordinary saving for large notes / concurrent requests.
@@ -1332,11 +1347,12 @@ export const api = {
     to?: string,
     /** The library's sidebar preferences, saved in the same transaction. */
     preferences?: LibraryPreferences[LibraryMode],
+    revision?: LibraryRevision,
   ) =>
     request<{ changed: number }>(`/api/libraries/${library}/folders`, {
       method: "POST",
       body: JSON.stringify({ from, to, preferences }),
-    }),
+    }, revision),
   changeLibraryTag: (
     library: LibraryMode,
     from: string,
@@ -1358,13 +1374,13 @@ export const api = {
       "/api/libraries/papers/title-translations",
       { method: "POST" },
     ),
-  libraryPreferences: () =>
-    request<LibraryPreferences>("/api/preferences/library"),
-  saveLibraryPreferences: (preferences: LibraryPreferences) =>
+  libraryPreferences: (revision?: LibraryRevision) =>
+    request<LibraryPreferences>("/api/preferences/library", {}, revision),
+  saveLibraryPreferences: (preferences: LibraryPreferences, revision?: LibraryRevision) =>
     request<LibraryPreferences>("/api/preferences/library", {
       method: "PUT",
       body: JSON.stringify(preferences),
-    }),
+    }, revision),
   shortcutPreferences: () =>
     request<Record<string, { key: string; shift: boolean }>>(
       "/api/preferences/shortcuts",

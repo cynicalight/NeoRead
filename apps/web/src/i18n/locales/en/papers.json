@@ -220,6 +220,8 @@
   "标签名需要 1 到 40 个字符，不能含有换行符等控制字符": "Use 1 to 40 characters without line breaks or other control characters.",
   "已经有这个标签了，请换个名字": "This tag already exists. Choose another name.",
   "标签正在改名，请稍后重试": "A tag is being renamed. Please try again shortly.",
+  "书库设置已更新，请重试": "Library settings have changed. Please try again.",
+  "文档已重新导入，未修改标签": "The document was reimported. Its tags were not changed.",
   "文档已移至其他书库，未修改标签": "The document moved to another library. Its tags were not changed.",
   "无法重新载入标签，请重试": "Could not reload tags. Try again.",
   "有 {{count}} 篇论文用了这个标签": "{{count}} papers use this tag",

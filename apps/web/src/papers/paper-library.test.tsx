@@ -981,6 +981,7 @@ it("renames a category everywhere through the library endpoint", async () => {
     "ML",
     "Machine learning",
     expect.anything(),
+    expect.any(Object),
   );
 });
 
@@ -1020,6 +1021,7 @@ it("shows subcategories under their parent and renames only the leaf", async () 
     "ML/Vision",
     "ML/CV",
     expect.objectContaining({ categories: ["ML", "ML/CV"] }),
+    expect.any(Object),
   );
   const twisty = host.querySelector<HTMLButtonElement>(
     '[aria-label="折叠“ML”"]',
@@ -1029,6 +1031,7 @@ it("shows subcategories under their parent and renames only the leaf", async () 
     expect.objectContaining({
       papers: expect.objectContaining({ collapsed: ["ML"] }),
     }),
+    expect.any(Object),
   );
 });
 
@@ -3731,6 +3734,7 @@ it("switches to the third graph view, leaves batch mode, and keeps paper selecti
     expect.objectContaining({
       papers: expect.objectContaining({ layout: "graph" }),
     }),
+    expect.any(Object),
   );
   expect(usePaperUI.getState().picking).toBe(false);
   expect(host.querySelector('[aria-label="排序"]')).toBeNull();
@@ -3859,6 +3863,7 @@ it("uses row edges to reorder categories and the middle to reparent a whole subt
       collapsed: [],
       pinned: ["folder:AI/ML/Vision"],
     }),
+    expect.any(Object),
   );
 });
 
@@ -3933,10 +3938,13 @@ it("renames smart category rules after earlier preference snapshots are saved", 
   await act(async () => {
     await savePaperPreferences((prefs) => ({ ...prefs, sort: "title" }));
   });
-  expect(api.saveLibraryPreferences).toHaveBeenLastCalledWith({
-    mode: "papers",
-    papers: { ...renamed, sort: "title" },
-  });
+  expect(api.saveLibraryPreferences).toHaveBeenLastCalledWith(
+    {
+      mode: "papers",
+      papers: { ...renamed, sort: "title" },
+    },
+    expect.any(Object),
+  );
 });
 
 it("reloads preferences instead of saving old rules after a rename with an unknown outcome", async () => {
@@ -3967,10 +3975,13 @@ it("reloads preferences instead of saving old rules after a rename with an unkno
   await act(async () => {
     await savePaperPreferences((prefs) => ({ ...prefs, layout: "table" }));
   });
-  expect(api.saveLibraryPreferences).toHaveBeenCalledExactlyOnceWith({
-    ...persisted,
-    papers: { ...persisted.papers, layout: "table" },
-  });
+  expect(api.saveLibraryPreferences).toHaveBeenCalledExactlyOnceWith(
+    {
+      ...persisted,
+      papers: { ...persisted.papers, layout: "table" },
+    },
+    expect.any(Object),
+  );
 });
 
 it("protects per-paper tag edits after a rename response and both document reloads fail", async () => {
@@ -4132,6 +4143,7 @@ it("saves book sidebar preferences when renaming a book category", async () => {
       categories: ["Finished"],
       pinned: ["folder:Finished"],
     }),
+    expect.any(Object),
   );
   expect(useReaderStore.getState().libraryPreferences.papers).toEqual(papers);
 });
@@ -4165,6 +4177,7 @@ it("queues a category rename behind a pending folder move", async () => {
     expect.objectContaining({
       categories: expect.arrayContaining(["AI", "AI/Renamed"]),
     }),
+    expect.any(Object),
   );
   expect(api.saveLibraryPreferences).not.toHaveBeenCalled();
 });
@@ -4181,6 +4194,7 @@ it("deletes a category and its tree in one folder request", async () => {
     "ML",
     undefined,
     expect.objectContaining({ categories: ["AI"] }),
+    expect.any(Object),
   );
   expect(api.saveLibraryPreferences).not.toHaveBeenCalled();
 });
@@ -4202,10 +4216,13 @@ it("uses the persisted rename rules for subsequent preference saves", async () =
     await changePaperLibraryTag("Draft", "Final", ["a"]);
     await savePaperPreferences((prefs) => ({ ...prefs, layout: "table" }));
   });
-  expect(api.saveLibraryPreferences).toHaveBeenCalledExactlyOnceWith({
-    ...latestRules,
-    papers: { ...latestRules.papers, layout: "table" },
-  });
+  expect(api.saveLibraryPreferences).toHaveBeenCalledExactlyOnceWith(
+    {
+      ...latestRules,
+      papers: { ...latestRules.papers, layout: "table" },
+    },
+    expect.any(Object),
+  );
 });
 
 it("recovers persisted rules after a failed smart category deletion", async () => {
@@ -4366,4 +4383,35 @@ it("does not replay an offline tag edit on a reimport of the same PDF", async ()
   });
   expect(api.update).not.toHaveBeenCalled();
   expect(useReaderStore.getState().documents).toEqual([reimport]);
+});
+
+it("discards queued stale saves after another client renames a tag", async () => {
+  const old = {
+    papers: {
+      smartCategories: [{ id: "s", name: "Drafts", tags: ["Draft", "Keep"] }],
+    },
+  };
+  vi.mocked(api.libraryPreferences)
+    .mockResolvedValueOnce(old)
+    .mockResolvedValueOnce(latestRules);
+  vi.mocked(api.saveLibraryPreferences).mockRejectedValueOnce(
+    Object.assign(new Error("书库设置已更新，请重试"), { status: 409 }),
+  );
+  await act(async () => {
+    await loadLibraryPreferences();
+    await Promise.all([
+      savePaperPreferences((prefs) => ({ ...prefs, sort: "title" })),
+      savePaperPreferences((prefs) => ({ ...prefs, layout: "table" })),
+    ]);
+  });
+  expect(api.saveLibraryPreferences).toHaveBeenCalledTimes(1);
+  expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("重试"));
+  expect(useReaderStore.getState().libraryPreferences).toEqual(latestRules);
+  await act(async () => {
+    await savePaperPreferences((prefs) => ({ ...prefs, sort: "title" }));
+  });
+  expect(vi.mocked(api.saveLibraryPreferences).mock.calls[1][0]).toEqual({
+    ...latestRules,
+    papers: { ...latestRules.papers, sort: "title" },
+  });
 });

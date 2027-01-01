@@ -9,7 +9,7 @@ import {
   type NeoReadLinkTarget,
   type DocumentLocation,
 } from "@neoread/core";
-import { api } from "@neoread/api";
+import { api, type LibraryRevision } from "@neoread/api";
 import { readingSession } from "./reading-session";
 import { forgetProgress } from "./progress";
 import { trayTransition } from "./tray-transition";
@@ -338,8 +338,12 @@ export const libraryMode = (preferences: LibraryPreferences): LibraryMode =>
   preferences.mode === "books" || preferences.mode === "papers"
     ? preferences.mode
     : primaryLibraryMode(preferences);
+let preferenceRevision: LibraryRevision = {};
+
 export async function loadLibraryPreferences() {
-  const preferences = await api.libraryPreferences();
+  const revision: LibraryRevision = {};
+  const preferences = await api.libraryPreferences(revision);
+  preferenceRevision = revision;
   useReaderStore.getState().setLibraryPreferences({
     ...preferences,
     mode: primaryLibraryMode(preferences),
@@ -363,7 +367,9 @@ export function guardTagRename<T>(task: Promise<T>) {
 
 export async function reloadTagPreferences() {
   unverifiedPreferences = true;
-  const persisted = await api.libraryPreferences();
+  const revision: LibraryRevision = {};
+  const persisted = await api.libraryPreferences(revision);
+  preferenceRevision = revision;
   // Only startup selects the primary library. A refresh must keep the active
   // session (and its trash), including a switch made while the read was pending.
   const state = useReaderStore.getState();
@@ -389,7 +395,10 @@ export function verifyLibraryPreferences(): Promise<void> {
  */
 export function updateLibraryPreferences(
   patch: Partial<LibraryPreferences>,
-  migrate?: (preferences: LibraryPreferences) => Promise<unknown>,
+  migrate?: (
+    preferences: LibraryPreferences,
+    revision: LibraryRevision,
+  ) => Promise<unknown>,
 ) {
   if (pendingTagRename)
     return Promise.reject(new Error(t("标签正在改名，请稍后重试")));
@@ -404,22 +413,35 @@ export function updateLibraryPreferences(
   // Later snapshots can contain the optimistic change. Only persist them if its
   // migration commits too.
   const dependency = pendingMigration;
+  const revision = preferenceRevision;
   preferenceWrite = preferenceWrite
     .catch(() => {})
     .then(async () => {
       await dependency;
-      if (migrate) await migrate(next);
-      else await api.saveLibraryPreferences(next);
+      // Never authorize queued optimistic snapshots with a newer read's revision.
+      if (revision !== preferenceRevision || unverifiedPreferences)
+        throw new Error(t("书库设置已更新，请重试"));
+      if (migrate) {
+        await migrate(next, revision);
+        return;
+      }
+      try {
+        await api.saveLibraryPreferences(next, revision);
+      } catch (error) {
+        if ((error as { status?: number })?.status === 409)
+          await reloadTagPreferences().catch(() => {});
+        throw error;
+      }
     });
   if (migrate) {
     const migration = preferenceWrite
       .catch(async (error) => {
-        state.setLibraryPreferences(state.libraryPreferences);
-        // A lost response may follow a successful commit.
-        const persisted = await api.libraryPreferences().catch(() => null);
-        unverifiedPreferences = !persisted;
-        if (persisted) state.setLibraryPreferences(persisted);
-        await refreshLibrary().catch(() => {});
+        if (revision === preferenceRevision) {
+          state.setLibraryPreferences(state.libraryPreferences);
+          // A lost response may follow a successful commit.
+          await reloadTagPreferences().catch(() => {});
+          await refreshLibrary().catch(() => {});
+        }
         throw error;
       })
       .finally(() => {

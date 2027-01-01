@@ -4671,6 +4671,8 @@ export interface paths {
                 /** @description Saved preferences, or an empty object */
                 200: {
                     headers: {
+                        /** @description Opaque revision of the library preferences when read or saved. */
+                        "X-NeoRead-Library-Revision"?: string;
                         [name: string]: unknown;
                     };
                     content: {
@@ -4693,7 +4695,10 @@ export interface paths {
         put: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /** @description When saving library preferences, require the revision from the latest read or successful write. A mismatch returns HTTP 409 without saving. */
+                    "X-NeoRead-Library-Revision"?: string;
+                };
                 path: {
                     key: "library" | "guide" | "shortcuts" | "fonts" | "chat-prompts" | "footnote-templates";
                 };
@@ -4710,6 +4715,8 @@ export interface paths {
                 /** @description Saved */
                 200: {
                     headers: {
+                        /** @description Opaque revision of the library preferences when read or saved. */
+                        "X-NeoRead-Library-Revision"?: string;
                         [name: string]: unknown;
                     };
                     content: {
@@ -5119,7 +5126,10 @@ export interface paths {
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /** @description When saving library preferences, require the revision from the latest read or successful write. A mismatch returns HTTP 409 without saving. */
+                    "X-NeoRead-Library-Revision"?: string;
+                };
                 path: {
                     library: "books" | "papers";
                 };
@@ -5141,6 +5151,8 @@ export interface paths {
                 /** @description Changed documents */
                 200: {
                     headers: {
+                        /** @description Opaque revision of the library preferences when read or saved. */
+                        "X-NeoRead-Library-Revision"?: string;
                         [name: string]: unknown;
                     };
                     content: {

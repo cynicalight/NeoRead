@@ -77,11 +77,14 @@ it("keeps temporary mode changes separate from the primary library", async () =>
   expect(primaryLibraryMode(useReaderStore.getState().libraryPreferences)).toBe(
     "books",
   );
-  expect(api.saveLibraryPreferences).toHaveBeenLastCalledWith({
-    primaryMode: "books",
-    mode: "papers",
-    papers: { autoLookup: false },
-  });
+  expect(api.saveLibraryPreferences).toHaveBeenLastCalledWith(
+    {
+      primaryMode: "books",
+      mode: "papers",
+      papers: { autoLookup: false },
+    },
+    expect.any(Object),
+  );
 });
 
 it("keeps a switch and the new trash while a tag refresh is pending", async () => {

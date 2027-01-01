@@ -1,5 +1,5 @@
 import { confirmLargePaper } from "../LargePaperDialog";
-import { api, reportDiagnostic, RequestError } from "@neoread/api";
+import { api, type LibraryRevision, reportDiagnostic, RequestError } from "@neoread/api";
 import type {
   Document,
   LibraryMode,
@@ -334,8 +334,8 @@ function followCategory(library: LibraryMode, from: string, to?: string) {
 
 const folderMigration =
   (library: LibraryMode, from: string, to?: string) =>
-  (prefs: LibraryPreferences) =>
-    api.changeLibraryFolder(library, from, to, prefs[library]);
+  (prefs: LibraryPreferences, revision: LibraryRevision) =>
+    api.changeLibraryFolder(library, from, to, prefs[library], revision);
 
 /** Rename a category; its subcategories move with it. */
 export async function renameCategory(

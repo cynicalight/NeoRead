@@ -5005,6 +5005,7 @@
                   "200":
                     {
                       "description": "Saved preferences, or an empty object",
+                      "headers": { "X-NeoRead-Library-Revision": { "description": "Opaque revision of the library preferences when read or saved.", "schema": { "type": "string" } } },
                       "content":
                         {
                           "application/json":
@@ -5041,6 +5042,12 @@
                     "required": true,
                     "schema": { "enum": ["library", "guide", "shortcuts", "fonts", "chat-prompts", "footnote-templates"] },
                   },
+                  {
+                    "in": "header",
+                    "name": "X-NeoRead-Library-Revision",
+                    "description": "When saving library preferences, require the revision from the latest read or successful write. A mismatch returns HTTP 409 without saving.",
+                    "schema": { "type": "string" },
+                  },
                 ],
               "requestBody":
                 {
@@ -5059,6 +5066,7 @@
                   "200":
                     {
                       "description": "Saved",
+                      "headers": { "X-NeoRead-Library-Revision": { "description": "Opaque revision of the library preferences when read or saved.", "schema": { "type": "string" } } },
                       "content":
                         {
                           "application/json":
@@ -5488,6 +5496,12 @@
                     "required": true,
                     "schema": { "enum": ["books", "papers"] },
                   },
+                  {
+                    "in": "header",
+                    "name": "X-NeoRead-Library-Revision",
+                    "description": "When saving library preferences, require the revision from the latest read or successful write. A mismatch returns HTTP 409 without saving.",
+                    "schema": { "type": "string" },
+                  },
                 ],
               "requestBody":
                 {
@@ -5520,6 +5534,7 @@
                   "200":
                     {
                       "description": "Changed documents",
+                      "headers": { "X-NeoRead-Library-Revision": { "description": "Opaque revision of the library preferences when read or saved.", "schema": { "type": "string" } } },
                       "content":
                         {
                           "application/json":

@@ -282,6 +282,7 @@ it("resizes the detail sheet and keeps the width", async () => {
   });
   expect(mocks.savePreferences).toHaveBeenCalledWith(
     expect.objectContaining({ books: { detailWidth: 416 } }),
+    expect.any(Object),
   );
   expect(sheet.style.getPropertyValue("--paper-detail-width")).toBe("416px");
 });
