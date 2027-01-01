@@ -21,6 +21,7 @@ import {
 import { Frame, type AgentRequest } from "./protocol";
 import { Channel, capabilities, writeFrame } from "./rpc";
 import { RunDiagnostics } from "./run-diagnostics";
+import { listChatSkills } from "./skills";
 
 function upstreamError(status: number) {
   switch (status) {
@@ -409,6 +410,16 @@ lines.on("line", (line) => {
   };
   if (!initialized) return fail("initialize_required");
   if (account || (!resident && active.size)) return fail("busy");
+  if (m.method === "skills/list") {
+    if (work) return fail("workspace_isolation_required");
+    void listChatSkills(m.params.input.skillFiles, channel).finally(() => {
+      if (!resident) {
+        lines.close();
+        process.stdin.destroy();
+      }
+    });
+    return;
+  }
   if (m.method !== "turn/start" && m.method !== "translation/start") {
     if (resident) return fail("account_isolation_required");
     account = new AbortController();

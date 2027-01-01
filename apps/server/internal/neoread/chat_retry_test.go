@@ -23,7 +23,7 @@ func chatMessages(t *testing.T, s *Server) []Message {
 func TestChatRegenerationReusesQuestionWithCurrentModel(t *testing.T) {
 	piTestRuntime(t)
 	home := localSkillTestHome(t)
-	skillPath := writeLocalSkillTestFile(t, filepath.Join(home, ".agents", "skills", "review", "SKILL.md"), "---\nname: review\n---\nORIGINAL-SKILL-BODY")
+	skillPath := writeLocalSkillTestFile(t, filepath.Join(home, ".agents", "skills", "review", "SKILL.md"), "---\nname: review\ndescription: Review\n---\nORIGINAL-SKILL-BODY")
 	s, _ := prepareConversationFixture(t)
 	models := []string{}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -74,7 +74,7 @@ func TestChatRegenerationReusesQuestionWithCurrentModel(t *testing.T) {
 	if out := request(t, s, "POST", "/api/documents/doc/chat", strings.NewReader(changedSkill)); out.Code != 409 {
 		t.Fatal("retry accepted a different skill selection", out.Code, out.Body.String())
 	}
-	writeLocalSkillTestFile(t, skillPath, "---\nname: review\n---\nUPDATED-SKILL-BODY")
+	writeLocalSkillTestFile(t, skillPath, "---\nname: review\ndescription: Review\n---\nUPDATED-SKILL-BODY")
 	config := s.aiConfig()
 	config.Models["api"] = "replacement-model"
 	config.APIModels = append(config.APIModels, "replacement-model")

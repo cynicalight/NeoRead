@@ -71,7 +71,7 @@ export class Channel {
       timer: NodeJS.Timeout;
     }
   >();
-  constructor(private readonly request: Start | Account) {
+  constructor(private readonly request: Start | Account | Extract<Frame, { method: "skills/list" }>) {
     const { threadId, turnId, input } = request.params;
     this.route = { threadId, turnId, attemptId: request.id };
     this.input = input;

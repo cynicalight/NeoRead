@@ -39,6 +39,7 @@
   "插入常用提示词": "Insert a saved prompt",
   "导入本地 PDF 或 EPUB": "Import a local PDF or EPUB",
   "创建技能": "Create skill",
+  "无法加载技能。": "Couldn't load skills.",
   "正在起草技能…": "Drafting skill…",
   "无法起草技能。": "Couldn't draft the skill.",
   "移除技能 {{skill}}": "Remove skill {{skill}}",

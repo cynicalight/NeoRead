@@ -774,6 +774,7 @@ export function LiveWorkbench({
     >
     <ChatComposer
       modelOutside={home}
+      workspaceId={workspaces.find((item) => item.directory === selectedWorkspace)?.id}
       suggestions={home ? suggestions(library) : undefined}
       onNew={() => startNew(selectedWorkspace)}
       onExit={() => {

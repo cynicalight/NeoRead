@@ -17,7 +17,6 @@ import (
 type agentRunKey struct{}
 type agentTurn struct {
 	config  AIConfig
-	skill   *chatSkill
 	catalog bool
 	tools   bool
 }
