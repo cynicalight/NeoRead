@@ -407,6 +407,35 @@ describe("paper bylines", () => {
       ["name"],
       [],
     ],
+    [
+      "delivery instruction",
+      [title, row("body", "发送至 study@example.org"), heading],
+      [],
+      ["body"],
+    ],
+    [
+      "submission instruction",
+      [title, row("body", "投稿请发 study@example.org"), heading],
+      [],
+      ["body"],
+    ],
+    [
+      "affiliation with a connector",
+      [
+        title,
+        row("name", "Alice Chen"),
+        row("lab", "Institute for Advanced Study"),
+        abstract,
+      ],
+      ["name", "lab"],
+      ["abstract"],
+    ],
+    [
+      "plain affiliation numbers",
+      [title, row("names", "Alice Chen1, Bob Jones2"), abstract],
+      ["names"],
+      ["abstract"],
+    ],
   ] as const)(
     "distinguishes credits from body text: %s",
     (_, rows, authors, body) => {
@@ -420,6 +449,32 @@ describe("paper bylines", () => {
           .toBe(paper.find((block) => block.id === id)!.text);
     },
   );
+
+  it.each(["陈明", "顾明", "欧阳明", "钱明", "陈发"])(
+    "uses the position of a Chinese name with a mailbox: %s",
+    (name) => {
+      const line = row("name", `${name} ming@lab.example.edu`);
+      const opening = [title, line, heading];
+      expect(paperExtras(opening).get("name")?.kind).toBe("authors");
+      expect(levelParagraphs(opening).has("name")).toBe(false);
+
+      const body = [title, heading, line];
+      expect(paperExtras(body).has("name")).toBe(false);
+      expect(levelParagraphs(body).has("name")).toBe(true);
+    },
+  );
+
+  it.each([
+    "寄给 study@example.org",
+    "研究数据 study@example.org",
+    "Results for Model Selection",
+    "Model F1",
+    "Model1, Model2",
+  ])("keeps ambiguous text before an abstract: %s", (text) => {
+    const paper = [title, row("body", text), abstract];
+    expect(paperExtras(paper).size).toBe(0);
+    expect([...levelParagraphs(paper).keys()]).toEqual(["body", "abstract"]);
+  });
 
   it("confines untitled credits to the opening run on page one", () => {
     const body = row("body", "We collected samples.");

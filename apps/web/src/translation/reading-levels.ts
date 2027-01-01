@@ -84,18 +84,43 @@ function bylineLine(
   while (words.length && contactLine.test(words.at(-1)!))
     mailbox = words.pop()!.split("@")[0].toLowerCase();
   if (words.length === 1 && /^\p{Script=Han}{2,4}$/u.test(words[0])) {
+    // Use the opening position as evidence for a name. Exclude requests
+    // and descriptive labels by matching whole phrases.
+    const prefix = words[0];
+    if (
+      mailbox &&
+      (/[请請][发發寄投交]|[发發寄送投交][给給至到]|联系|聯繫|联络|聯絡|投稿|[发發]送|提交|[邮郵]寄/.test(
+        prefix,
+      ) ||
+        /(?:数据|數據|资料|資料|结果|結果|[邮郵]箱|地址)$/.test(prefix))
+    )
+      return;
     if (beforeAbstract || (afterTitle && mailbox)) return "confirmed";
     return mailbox ? undefined : "candidate";
+  }
+
+  // Plain digits are ambiguous outside a list of independently numbered names.
+  if (beforeAbstract && !mailbox && /\d/.test(line)) {
+    const names = line.split(/,\s*/);
+    const numberedName =
+      /^(?:(?:\p{Lu}\p{Ll}[\p{L}’'-]*|\p{Lu}\.)\s+){1,3}\p{Lu}\p{Ll}[\p{L}’'-]*\d{1,2}$/u;
+    if (names.length > 1 && names.every((name) => numberedName.test(name)))
+      return "confirmed";
+    return;
   }
 
   // Check individual tokens to keep long, nearly matching lines linear.
   if (
     !words.length ||
     !/^\p{Lu}/u.test(words[0]) ||
-    !words.every((word) =>
-      /^(?:\p{Lu}[\p{L}’'-]*[⁰¹²³⁴⁵⁶⁷⁸⁹]*,?|\p{Lu}\.|of|and|[∗*†‡])$/u.test(
-        word,
-      ),
+    !words.every((word, i) =>
+      word === "for"
+        ? /^(?:Institute|Center|Centre|Laboratory|School|Foundation)$/.test(
+            words[i - 1],
+          ) && /^\p{Lu}/u.test(words[i + 1] ?? "")
+        : /^(?:\p{Lu}[\p{L}’'-]*[⁰¹²³⁴⁵⁶⁷⁸⁹]*,?|\p{Lu}\.|of|and|[∗*†‡])$/u.test(
+            word,
+          ),
     )
   )
     return;
