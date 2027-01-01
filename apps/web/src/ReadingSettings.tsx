@@ -16,6 +16,7 @@ import {
 import { ConcurrencySettings, OriginalImageSettings } from "./FormulaSettings";
 import { GPUSettings } from "./GPUSettings";
 import { HighlightColorsEditor } from "./HighlightColorsEditor";
+import { NoteTemplateSettings } from "./NoteTemplateSettings";
 import { OCRSettings } from "./OCRSettings";
 import { SelectionToolsSetting } from "./SelectionToolsSetting";
 import { useReaderStore } from "./store";
@@ -147,6 +148,7 @@ export function ReadingSettings({ open }: { open: boolean }) {
           />
         </div>
       </section>
+      <NoteTemplateSettings />
       <section id="settings-highlight-colors" data-settings-block>
         <HighlightColorsEditor />
       </section>
