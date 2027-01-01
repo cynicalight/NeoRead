@@ -5205,8 +5205,13 @@ export interface paths {
                         preferences?: {
                             [key: string]: unknown;
                         };
-                        /** @description For confirmed paper tag changes, return 409 if the affected document IDs differ from the preview or the new tag name is already in use. */
+                        /** @description Legacy ID-only confirmation for paper tags. Cannot detect a reimport with the same ID. Do not combine with expectedDocuments. */
                         expectedDocumentIds?: string[];
+                        /** @description Complete paper tag preview including trash. Supply each ID once with its original createdAt. Malformed or mixed confirmations return 400. Membership, creation time or destination tag conflicts return 409 without changing documents or smart rules. */
+                        expectedDocuments?: {
+                            id: string;
+                            createdAt: string;
+                        }[];
                         to?: string;
                     };
                 };

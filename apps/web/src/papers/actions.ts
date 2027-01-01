@@ -195,8 +195,11 @@ export function removeTag(docs: Document[], name: string) {
 export function changePaperLibraryTag(
   name: string,
   to: string | undefined,
-  expectedDocumentIds: string[],
+  expectedDocuments: Pick<Document, "id" | "createdAt">[],
 ) {
+  const confirmed = new Map(
+    expectedDocuments.map((doc) => [doc.id, doc.createdAt]),
+  );
   const task = queueTagWrite(async () => {
     let attempted = false;
     let failure:
@@ -207,15 +210,11 @@ export function changePaperLibraryTag(
     try {
       if (to) await verifyLibraryPreferences();
       attempted = true;
-      const result = await api.changeLibraryTag(
-        "papers",
-        name,
-        to,
-        expectedDocumentIds,
-      );
-      const ids = new Set(expectedDocumentIds);
+      const result = await api.changeLibraryTag("papers", name, to, {
+        expectedDocuments,
+      });
       const withChangedTag = (doc: Document) =>
-        doc.library === "papers" && ids.has(doc.id)
+        doc.library === "papers" && confirmed.get(doc.id) === doc.createdAt
           ? { ...doc, tags: replacePaperTag(doc.tags, name, to) }
           : doc;
       // Show the confirmed change, but the snapshot may lack concurrent edits.
@@ -232,7 +231,7 @@ export function changePaperLibraryTag(
       }
       throw error;
     } finally {
-      if (attempted) invalidateDocumentTags(expectedDocumentIds);
+      if (attempted) invalidateDocumentTags([...confirmed.keys()]);
       const refreshed = await Promise.allSettled([
         refreshLibrary(),
         refreshTrash(),

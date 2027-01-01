@@ -297,28 +297,28 @@ func renamedSmartCategories(tx *sql.Tx, fromKey, toKey, to string) (json.RawMess
 	return json.Marshal(rules)
 }
 
-func (s *Store) changeLabels(library, column, from, to string, preferences json.RawMessage, expectedDocumentIDs []string, revision *string) (int, error) {
+func (s *Store) changeLabels(library, column, from, to string, preferences json.RawMessage, expected map[string]string, revision *string) (int, error) {
 	nested := column == "folders"
 	paperTag := library == "papers" && !nested
 	// Paper tags match by the key normalizeTags de-duplicates with.
 	fromKey, toKey := strings.ToLower(from), strings.ToLower(to)
 	// A confirmed paper tag change keeps other labels verbatim and never merges tags.
-	confirmed := expectedDocumentIDs != nil
+	confirmed := expected != nil
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
-	rows, err := tx.Query("SELECT id,"+column+" FROM documents WHERE library=?", library)
+	rows, err := tx.Query("SELECT id,created_at,"+column+" FROM documents WHERE library=?", library)
 	if err != nil {
 		return 0, err
 	}
-	type change struct{ id, tags string }
+	type change struct{ id, createdAt, tags string }
 	changes := []change{}
 	for rows.Next() {
-		var id, raw string
+		var id, createdAt, raw string
 		var tags []string
-		if err = rows.Scan(&id, &raw); err != nil || json.Unmarshal([]byte(raw), &tags) != nil {
+		if err = rows.Scan(&id, &createdAt, &raw); err != nil || json.Unmarshal([]byte(raw), &tags) != nil {
 			rows.Close()
 			return 0, errors.New("标签数据损坏")
 		}
@@ -368,22 +368,19 @@ func (s *Store) changeLabels(library, column, from, to string, preferences json.
 			}
 			b, _ = json.Marshal(normalized)
 		}
-		changes = append(changes, change{id, string(b)})
+		changes = append(changes, change{id, createdAt, string(b)})
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
-	if expectedDocumentIDs != nil {
-		expected := make(map[string]bool, len(expectedDocumentIDs))
-		for _, id := range expectedDocumentIDs {
-			expected[id] = true
-		}
+	if confirmed {
 		if len(expected) != len(changes) {
 			return 0, errTagMembershipChanged
 		}
 		for _, c := range changes {
-			if !expected[c.id] {
+			createdAt, ok := expected[c.id]
+			if !ok || (createdAt != "" && createdAt != c.createdAt) {
 				return 0, errTagMembershipChanged
 			}
 		}
@@ -434,6 +431,7 @@ func (s *Server) changeLibraryLabel(w http.ResponseWriter, r *http.Request, colu
 		To                  *string         `json:"to"`
 		Preferences         json.RawMessage `json:"preferences"`
 		ExpectedDocumentIDs []string        `json:"expectedDocumentIds"`
+		ExpectedDocuments   json.RawMessage `json:"expectedDocuments"`
 	}
 	if !decode(w, r, &v) {
 		return
@@ -453,7 +451,34 @@ func (s *Server) changeLibraryLabel(w http.ResponseWriter, r *http.Request, colu
 		fail(w, 400, "请指定名称")
 		return
 	}
-	if v.ExpectedDocumentIDs != nil && (library != "papers" || column != "tags") {
+	var expected map[string]string
+	if v.ExpectedDocuments != nil {
+		// Explicit null, incomplete identities and mixed formats must never
+		// fall back to an ID-only or unconfirmed change.
+		var documents []struct {
+			ID        string `json:"id"`
+			CreatedAt string `json:"createdAt"`
+		}
+		if v.ExpectedDocumentIDs != nil || json.Unmarshal(v.ExpectedDocuments, &documents) != nil || len(documents) == 0 {
+			fail(w, 400, "无效的论文名单")
+			return
+		}
+		expected = make(map[string]string, len(documents))
+		for _, doc := range documents {
+			if doc.ID == "" || doc.CreatedAt == "" || expected[doc.ID] != "" {
+				fail(w, 400, "无效的论文名单")
+				return
+			}
+			expected[doc.ID] = doc.CreatedAt
+		}
+	} else if v.ExpectedDocumentIDs != nil {
+		// Only legacy confirmations may omit creation times.
+		expected = make(map[string]string, len(v.ExpectedDocumentIDs))
+		for _, id := range v.ExpectedDocumentIDs {
+			expected[id] = ""
+		}
+	}
+	if expected != nil && (library != "papers" || column != "tags") {
 		fail(w, 400, "无效的论文名单")
 		return
 	}
@@ -465,7 +490,7 @@ func (s *Server) changeLibraryLabel(w http.ResponseWriter, r *http.Request, colu
 		return
 	}
 	// Validate the legacy request shape, but never persist its client-side snapshot.
-	if v.Preferences != nil && column == "tags" && (v.ExpectedDocumentIDs == nil || to == "" || v.Preferences[0] != '{') {
+	if v.Preferences != nil && column == "tags" && (expected == nil || to == "" || v.Preferences[0] != '{') {
 		fail(w, 400, "无效的论文标签改名")
 		return
 	}
@@ -473,7 +498,7 @@ func (s *Server) changeLibraryLabel(w http.ResponseWriter, r *http.Request, colu
 	if column == "folders" && v.Preferences != nil {
 		revision = r.Header.Get(libraryRevisionHeader)
 	}
-	count, err := s.Store.changeLabels(library, column, from, to, v.Preferences, v.ExpectedDocumentIDs, &revision)
+	count, err := s.Store.changeLabels(library, column, from, to, v.Preferences, expected, &revision)
 	if errors.Is(err, errFolderCollision) || errors.Is(err, errLibraryPreferencesChanged) {
 		fail(w, 409, err.Error())
 		return

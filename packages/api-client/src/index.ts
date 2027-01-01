@@ -1357,7 +1357,9 @@ export const api = {
     library: LibraryMode,
     from: string,
     to?: string,
-    expectedDocumentIds?: string[],
+    confirmation?:
+      | string[]
+      | { expectedDocuments: Pick<Document, "id" | "createdAt">[] },
     preferences?: LibraryPreferences["papers"],
   ) =>
     request<{ changed: number }>(`/api/libraries/${library}/tags`, {
@@ -1365,7 +1367,9 @@ export const api = {
       body: JSON.stringify({
         from,
         to,
-        expectedDocumentIds,
+        ...(confirmation === undefined || Array.isArray(confirmation)
+          ? { expectedDocumentIds: confirmation }
+          : { expectedDocuments: confirmation?.expectedDocuments ?? null }),
         preferences,
       }),
     }),

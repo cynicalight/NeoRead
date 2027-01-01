@@ -48,8 +48,7 @@ export function PaperTagCleanup({
   );
   const active = tag ? documents.filter((doc) => hasTag(doc, tag)) : [];
   const trashed = tag ? trash.filter((doc) => hasTag(doc, tag)) : [];
-  const expectedDocumentIds = [...active, ...trashed].map((doc) => doc.id);
-  const count = expectedDocumentIds.length;
+  const count = active.length + trashed.length;
   const referenced = tag
     ? (smart?.filter((category) => hasTag(category, tag)) ?? [])
     : [];
@@ -88,7 +87,7 @@ export function PaperTagCleanup({
       const { changed } = await changePaperLibraryTag(
         tag,
         to,
-        expectedDocumentIds,
+        [...active, ...trashed].map(({ id, createdAt }) => ({ id, createdAt })),
       );
       const ui = usePaperUI.getState();
       if (hasTag(ui.tagFilter, tag)) {
