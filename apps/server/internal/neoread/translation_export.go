@@ -274,7 +274,7 @@ func (s *Server) exportTranslation(w http.ResponseWriter, r *http.Request) {
 	var markdown string
 	var assets exportSourceAssets
 	if translated {
-		items, err := s.visibleTranslations(d.ID, source)
+		items, err := s.readTranslationRecords(d.ID, source, translationReadOptions{visible: true, savedResults: bilingual})
 		if err != nil {
 			fail(w, 500, "无法读取译文")
 			return

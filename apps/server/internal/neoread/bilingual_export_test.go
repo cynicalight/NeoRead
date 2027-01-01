@@ -144,3 +144,87 @@ func TestBilingualExportEPUBNumericText(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }
+
+func TestBilingualExportFailedRetranslation(t *testing.T) {
+	s, _, m := completedTranslationFixture(t)
+	assistanceRequest(t, s, "retranslate")
+	// The second paragraph has changed since the snapshot. Its old row must
+	// not qualify a failed draft with the same block ID but a different hash.
+	writeLayout := func() {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), []byte(jsonText(m)), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.Blocks[1].Text = "New paragraph."
+	writeLayout()
+	for _, b := range m.Blocks {
+		item := newTranslation(b)
+		item.Status, item.Error = "failed", "对齐失败"
+		item.Sentences = []TranslationSentence{{Source: b.Text, Target: "失败草稿"}}
+		if err := s.saveTranslation("doc", item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want string) {
+		t.Helper()
+		w := request(t, s, "GET", bilingualRoute, nil)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), want) || strings.Count(w.Body.String(), "旧译文") != 1 || strings.Contains(w.Body.String(), "草稿") {
+			t.Errorf("want %q, got %d %s", want, w.Code, w.Body.String())
+		}
+	}
+	pair := m.Blocks[0].Text + "\n\n旧译文\n\n" + m.Blocks[1].Text
+	check(pair)
+	saveExportTranslation(t, s, m.Blocks[1], "新译文")
+	check(pair + "\n\n新译文")
+	visible, err := s.visibleTranslations("doc", m)
+	if err != nil || len(visible) != 2 || visible[0].Status != "failed" || len(visible[0].Sentences) != 1 || visible[0].Sentences[0].Target != "旧译文" {
+		t.Fatal("export changed the failed retry or its snapshot", visible, err)
+	}
+	for _, format := range []string{"markdown", "zip"} {
+		w := request(t, s, "GET", "/api/documents/doc/translations/export?format="+format, nil)
+		if w.Code != 200 {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		body := w.Body.String()
+		if format == "zip" {
+			body = unzipExport(t, w.Body.Bytes())["translation.md"]
+		}
+		if strings.Contains(body, "旧译文") || !strings.Contains(body, "此段翻译失败") || !strings.Contains(body, "新译文") {
+			t.Fatal(format, body)
+		}
+	}
+	m.Blocks[0].Text = "Changed source."
+	writeLayout()
+	w := request(t, s, "GET", bilingualRoute, nil)
+	if w.Code != 200 || strings.Contains(w.Body.String(), "旧译文") || !strings.Contains(w.Body.String(), "Changed source.\n\nNew paragraph.\n\n新译文") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+func TestBilingualExportRejectsDraftsWithoutHistory(t *testing.T) {
+	s, _, m := translationFixture(t)
+	checkDrafts := func(items []TranslationBlock) {
+		t.Helper()
+		for _, item := range items {
+			if err := s.saveTranslation("doc", item); err != nil {
+				t.Fatal(err)
+			}
+		}
+		w := request(t, s, "GET", bilingualRoute, nil)
+		if w.Code != 409 || strings.Contains(w.Body.String(), "草稿") {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	items := m.translationItems()
+	for i, status := range []string{"failed", "running"} {
+		items[i].Status = status
+		items[i].Sentences = []TranslationSentence{{Target: "草稿"}}
+	}
+	checkDrafts(items)
+	group := decodePDFParagraph(m.translationParagraphs(), []TranslationSentence{{Target: "合段草稿"}})
+	for i := range group {
+		group[i].Status = "failed"
+	}
+	checkDrafts(group)
+}
