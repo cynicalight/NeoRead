@@ -66,7 +66,7 @@ export function installCloseFlush() {
     } finally {
       if (interrupt === notify) interrupt = undefined;
     }
-  });
+  }, hasPaperNoteConflicts);
   return () => {
     interrupt = undefined;
     removeConflict?.();

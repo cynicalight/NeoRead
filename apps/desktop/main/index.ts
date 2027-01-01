@@ -786,14 +786,40 @@ app
         const requestId = ++closeRequestId;
         let deciding = false;
         let noteConflict = false;
-        const timer = setTimeout(() => {
+        const frame = target.webContents.mainFrame;
+        const matches = (event: Electron.IpcMainEvent, id: number) =>
+          id === requestId &&
+          target === window &&
+          event.sender === target.webContents &&
+          event.senderFrame === frame &&
+          frame === target.webContents.mainFrame;
+        let timer = setTimeout(() => {
           void finish("保存超时，请重试。");
         }, 10000);
+        let confirmExit: ((allowed: boolean) => void) | undefined;
+        const checked = (
+          event: Electron.IpcMainEvent,
+          id: number,
+          conflict: boolean,
+        ) => {
+          if (matches(event, id)) confirmExit?.(conflict === false);
+        };
         const cleanup = () => {
           clearTimeout(timer);
           ipcMain.removeListener("neoread:flushed", handler);
+          ipcMain.removeListener("neoread:note-conflict-checked", checked);
           target.removeListener("closed", cleanup);
+          confirmExit?.(false);
         };
+        // The renderer may already hold a conflict whose flush reply is still
+        // queued. Require a fresh, read-only answer before honoring force quit.
+        const checkBeforeExit = () =>
+          new Promise<boolean>((resolve, reject) => {
+            confirmExit = resolve;
+            timer = setTimeout(() => reject(new Error("笔记冲突确认超时")), 3000);
+            ipcMain.on("neoread:note-conflict-checked", checked);
+            target.webContents.send("neoread:check-note-conflict", requestId);
+          });
         const handler = (
           event: Electron.IpcMainEvent,
           id: number,
@@ -801,15 +827,9 @@ app
           noteSaveDiscarded?: boolean,
           conflict?: boolean,
         ) => {
-          if (
-            id !== requestId ||
-            target !== window ||
-            event.sender !== target.webContents ||
-            event.senderFrame !== target.webContents.mainFrame
-          )
-            return;
-          // A conflict received while the timeout dialog is open vetoes exit.
+          if (!matches(event, id)) return;
           noteConflict ||= conflict === true;
+          if (noteConflict) confirmExit?.(false);
           void finish(error, noteSaveDiscarded === true);
         };
         const finish = async (error: string | null, noteSaveDiscarded = false) => {
@@ -823,9 +843,9 @@ app
             if (error)
               diagnostics?.record("reading.flush_failed", new Error(error));
             window?.show();
-            let result: Electron.MessageBoxReturnValue;
+            let allowed = false;
             try {
-              result = await dialog.showMessageBox(window!, {
+              const result = await dialog.showMessageBox(target, {
                 type: "warning",
                 message: noteConflict ? "论文笔记存在保存冲突" : "阅读数据尚未保存",
                 detail: noteConflict
@@ -835,10 +855,15 @@ app
                 defaultId: 0,
                 cancelId: 0,
               });
+              if (result.response === 1 && !noteConflict && target === window)
+                allowed = await checkBeforeExit();
+            } catch (failure) {
+              diagnostics?.record("reading.flush_failed", failure);
             } finally {
               cleanup();
             }
-            if (noteConflict || result.response === 0) {
+            if (target !== window) return;
+            if (noteConflict || !allowed) {
               closing = false;
               restartRequested = false;
               quitRequested = false;

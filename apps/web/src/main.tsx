@@ -49,7 +49,7 @@ if (
   window.neoreadDesktop &&
   new URLSearchParams(location.search).has("libraryRecovery")
 ) {
-  window.neoreadDesktop.onBeforeClose(async () => {});
+  window.neoreadDesktop.onBeforeClose(async () => {}, () => false);
   void import("./LibraryRecoverySettings").then(({ LibraryRecoverySettings }) =>
     root.render(<LibraryRecoverySettings />),
   );

@@ -60,6 +60,7 @@ contextBridge.exposeInMainWorld("neoreadDesktop", {
     ipcRenderer.invoke("neoread:clipboard-write-image", data, text),
   onBeforeClose: (
     callback: () => Promise<void | { noteSaveDiscarded?: boolean; noteConflict?: boolean }>,
+    hasNoteConflict: () => boolean,
   ) => {
     const listener = (_event: unknown, requestId: number) => {
       void callback().then(
@@ -74,8 +75,14 @@ contextBridge.exposeInMainWorld("neoreadDesktop", {
         (error) => ipcRenderer.send("neoread:flushed", requestId, flushErrorDetail(error)),
       );
     };
+    const check = (_event: unknown, requestId: number) =>
+      ipcRenderer.send("neoread:note-conflict-checked", requestId, hasNoteConflict());
     ipcRenderer.on("neoread:flush", listener);
-    return () => ipcRenderer.removeListener("neoread:flush", listener);
+    ipcRenderer.on("neoread:check-note-conflict", check);
+    return () => {
+      ipcRenderer.removeListener("neoread:flush", listener);
+      ipcRenderer.removeListener("neoread:check-note-conflict", check);
+    };
   },
   setAppearance: (
     appearance: "light" | "sepia" | "dark" | "system",

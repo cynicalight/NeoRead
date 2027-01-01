@@ -1126,6 +1126,7 @@ async function connectNoteEditor() {
   const uninstall = () => {
     removeClose();
     expect(renderer.listenerCount("neoread:flush")).toBe(0);
+    expect(renderer.listenerCount("neoread:check-note-conflict")).toBe(0);
     releases.forEach((release) => release());
     vi.doUnmock("../../../packages/api-client/src/index");
     vi.doUnmock("../../web/src/store");
@@ -1138,7 +1139,7 @@ async function connectNoteEditor() {
     note.edit("draft " + id);
     return note;
   };
-  return { edit, save, uninstall };
+  return { edit, save, uninstall, renderer };
 }
 
 it("close conflict blocks exit before a second note takes over ten seconds", async () => {
@@ -1170,8 +1171,8 @@ it("close conflict blocks exit before a second note takes over ten seconds", asy
   uninstall();
 });
 
-it("close conflict during the timeout dialog vetoes exit after a replacement PUT", async () => {
-  const { edit, save, uninstall } = await connectNoteEditor();
+it.each(["during", "after"])("close conflict delivered %s the timeout dialog vetoes exit after a replacement PUT", async (delivery) => {
+  const { edit, save, uninstall, renderer } = await connectNoteEditor();
   const note = await edit("A");
   save.mockRejectedValueOnce({ status: 409 });
   await expect(note.flush()).rejects.toMatchObject({ status: 409 });
@@ -1188,11 +1189,29 @@ it("close conflict during the timeout dialog vetoes exit after a replacement PUT
   expect(showMessageBox).toHaveBeenCalledWith(
     window, expect.objectContaining({ buttons: ["返回阅读", "仍然退出"] }),
   );
+  // Electron queues sends. Hold the conflict until the native dialog has resolved.
+  const send = renderer.send;
+  const queued: unknown[][] = [];
+  const replies = vi.spyOn(renderer, "send").mockImplementation((channel, ...args) => {
+    if (channel !== "neoread:flushed" || delivery === "during") return send(channel, ...args);
+    queued.push(args);
+    return true;
+  });
   fail({ status: 409 });
   expect(await replacing).toMatchObject({ status: 409 });
   await vi.advanceTimersByTimeAsync(0);
+  expect(note.getSnapshot()).toMatchObject({ body: "draft A", status: "conflict" });
+  if (delivery === "after") expect(queued).toEqual([[flushId(), null, false, true]]);
   exit();
   await vi.advanceTimersByTimeAsync(0);
+  expect(stop.mock.calls).toHaveLength(0);
+  if (delivery === "after")
+    expect(replies).toHaveBeenCalledWith("neoread:note-conflict-checked", flushId(), true);
+  replies.mockRestore();
+  for (const args of queued) send("neoread:flushed", ...args);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(ipc.listenerCount("neoread:note-conflict-checked")).toBe(0);
+  expect(save).toHaveBeenCalledTimes(2);
   expect(note.getSnapshot()).toMatchObject({ body: "draft A", status: "conflict" });
   expect(window.isDestroyed()).toBe(false);
   expect(stop).not.toHaveBeenCalled();
@@ -1219,6 +1238,7 @@ it("ignores stale and foreign flush replies on a retry after timeout cancellatio
   window.close();
   const previous = flushId();
   await vi.advanceTimersByTimeAsync(10000);
+  expect(window.webContents.send).not.toHaveBeenCalledWith("neoread:check-note-conflict", previous);
   expect(stop).not.toHaveBeenCalled();
   expect(ipc.listenerCount("neoread:flushed")).toBe(0);
   expect(window.listenerCount("closed")).toBe(closedListeners);
@@ -1239,10 +1259,69 @@ it("ignores stale and foreign flush replies on a retry after timeout cancellatio
 });
 
 it("still allows exit after a plain timeout without a note conflict", async () => {
-  vi.useFakeTimers();
+  const { edit, save, uninstall } = await connectNoteEditor();
+  await edit("slow");
+  save.mockImplementationOnce(() => new Promise(() => {}));
   showMessageBox.mockResolvedValueOnce({ response: 1 });
   window.close();
   await vi.advanceTimersByTimeAsync(10000);
+  expect(window.webContents.send).toHaveBeenCalledWith("neoread:check-note-conflict", flushId());
   expect(stop).toHaveBeenCalledOnce();
+  expect(save).toHaveBeenCalledOnce();
   expect(ipc.listenerCount("neoread:flushed")).toBe(0);
+  expect(ipc.listenerCount("neoread:note-conflict-checked")).toBe(0);
+  uninstall();
+});
+
+it("returns to reading without a final reply and rejects stale confirmations on retry", async () => {
+  vi.useFakeTimers();
+  const closedListeners = window.listenerCount("closed");
+  const checked = "neoread:note-conflict-checked";
+  showMessageBox.mockResolvedValue({ response: 1 });
+  window.close();
+  const previous = flushId();
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(ipc.listenerCount(checked)).toBe(1);
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(window.isDestroyed()).toBe(false);
+  expect(stop).not.toHaveBeenCalled();
+  expect(ipc.listenerCount(checked)).toBe(0);
+  expect(ipc.listenerCount("neoread:flushed")).toBe(0);
+  expect(window.listenerCount("closed")).toBe(closedListeners);
+
+  window.close();
+  const current = flushId();
+  expect(current).not.toBe(previous);
+  await vi.advanceTimersByTimeAsync(10000);
+  ipc.emit(checked, event(), previous, false);
+  ipc.emit(checked, { ...event(), sender: {} }, current, false);
+  ipc.emit(checked, { ...event(), senderFrame: {} }, current, false);
+  replyToFlush(null);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(stop).not.toHaveBeenCalled();
+  expect(ipc.listenerCount(checked)).toBe(1);
+  ipc.emit("neoread:flushed", event(), current, null, false, true);
+  ipc.emit(checked, event(), current, false);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(stop).not.toHaveBeenCalled();
+  expect(ipc.listenerCount(checked)).toBe(0);
+  expect(ipc.listenerCount("neoread:flushed")).toBe(0);
+  window.close();
+  replyToFlush(null);
+  expect(stop).toHaveBeenCalledOnce();
+});
+
+it("can retry closing when sending the final conflict check fails", async () => {
+  vi.useFakeTimers();
+  showMessageBox.mockResolvedValueOnce({ response: 1 });
+  window.close();
+  window.webContents.send.mockImplementationOnce(() => {
+    throw new Error("lost renderer");
+  });
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(stop).not.toHaveBeenCalled();
+  expect(ipc.listenerCount("neoread:note-conflict-checked")).toBe(0);
+  window.close();
+  replyToFlush(null);
+  expect(stop).toHaveBeenCalledOnce();
 });
