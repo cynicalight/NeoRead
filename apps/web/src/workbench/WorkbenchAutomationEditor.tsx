@@ -40,11 +40,9 @@ import { t } from "../i18n";
 function WorkbenchScopePicker({
   value,
   onChange,
-  disabled,
 }: {
   value: LibraryMode[];
   onChange: (value: LibraryMode[]) => void;
-  disabled?: boolean;
 }) {
   return (
     <ToggleGroup
@@ -65,7 +63,6 @@ function WorkbenchScopePicker({
         <ToggleGroupItem
           key={library}
           value={library}
-          disabled={disabled}
           className={`${pickedStyle} rounded-full`}
           aria-label={libraryModes[library].label}
         >

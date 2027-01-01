@@ -37,7 +37,6 @@ export class PDFTextLayerScale {
     this.follow(layer);
   }
 
-  /** Follows a new viewer scale; called when the scale changes. */
   update() {
     for (const layer of this.host.querySelectorAll<HTMLElement>(
       ".textLayer[data-fixed-scale]",

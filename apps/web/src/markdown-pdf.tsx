@@ -106,7 +106,6 @@ sup { font-size: .7em; line-height: 0; color: #555; }
 table { border-collapse: collapse; width: 100%; table-layout: fixed; }
 th,td { border: 1px solid #ccc; padding: .4em; vertical-align: top; }
 thead { display: table-header-group; } tr { break-inside: avoid; }
-a { color: inherit; } math[display="block"] { margin: 1em 0; }
 </style></head><body>${body}</body></html>`;
 }
 

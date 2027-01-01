@@ -172,9 +172,6 @@ export interface PaperLibraryProps {
   onSettings?: () => void;
 }
 
-const busy = (job?: Processing) =>
-  !!job && !["complete", "failed"].includes(job.status);
-
 function PaperTableHeader({
   order,
   visible,
@@ -728,7 +725,6 @@ export function PaperLibrary({
           )
         ];
       if (next) {
-        if (!picking) ui.select(next);
         focusRow(next);
       }
     }

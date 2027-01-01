@@ -725,7 +725,6 @@ export function AgentDeck({
                     }
                     data-selected={item.selected || undefined}
                     data-center={d === 0 || undefined}
-                    aria-hidden={hidden || undefined}
                   >
                     <Button
                       variant="ghost"

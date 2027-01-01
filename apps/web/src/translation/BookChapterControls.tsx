@@ -16,10 +16,6 @@ import {
 } from "@neoread/ui/components/alert-dialog";
 import { t } from "../i18n";
 
-/**
- * Book translation controls bound to the reader's current chapter: translate,
- * pause, continue, or a completion check naming the chapter.
- */
 export function BookChapterControls({
   documentId,
   processing,

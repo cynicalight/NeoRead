@@ -58,7 +58,6 @@ export function ConcurrencySettings({ theme, setTheme }: ThemeSettingProps) {
   ));
 }
 
-/** Whether translated formulas and tables show the original image. */
 export function OriginalImageSettings({ theme, setTheme }: ThemeSettingProps) {
   return (
     <>

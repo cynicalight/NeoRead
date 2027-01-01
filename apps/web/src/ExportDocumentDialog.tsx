@@ -252,7 +252,6 @@ export function ExportDocumentDialog({
   const save = async (action: "download" | "copy") => {
     if (
       (action === "download" ? !plan.length : batch || !noteTargets.length) ||
-      !targets.length ||
       request.current ||
       annotationsUnavailable ||
       chatUnavailable
@@ -391,7 +390,6 @@ export function ExportDocumentDialog({
                 );
                 return;
               }
-              if (controller.signal.aborted) return;
               const message =
                 error instanceof Error ? error.message : t("导出失败，请重试");
               if (batch && error instanceof NothingToExport) {
@@ -621,7 +619,6 @@ export function ExportDocumentDialog({
           disabled={
             busy ||
             !plan.length ||
-            !targets.length ||
             annotationsUnavailable ||
             chatUnavailable
           }

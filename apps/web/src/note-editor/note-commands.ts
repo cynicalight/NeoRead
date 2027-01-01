@@ -281,14 +281,11 @@ export function setBlock(view: EditorView, format: BlockFormat) {
     return true;
   }
   const changes: ChangeSpec[] = [];
-  const seen = new Set<number>();
   let number = 1;
   for (const range of state.selection.ranges) {
     for (let pos = range.from; pos <= range.to; ) {
       const line = state.doc.lineAt(pos);
       pos = line.to + 1;
-      if (seen.has(line.from)) continue;
-      seen.add(line.from);
       const [whole = "", indent = ""] = blockPrefix.exec(line.text) ?? [];
       const prefix =
         format === "h1"

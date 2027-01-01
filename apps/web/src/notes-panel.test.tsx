@@ -12,8 +12,6 @@ import { clearPanelMemory } from "./panel-memory";
 vi.mock("@neoread/api", () => ({
   api: {
     epubBlocks: vi.fn(),
-    documentNote: vi.fn(async () => ({ body: "" })),
-    saveDocumentNote: vi.fn(async (_id: string, body: string) => ({ body })),
   },
   blockImageURL: (doc: string, block: string) => `/pub/${doc}/${block}.png`,
 }));

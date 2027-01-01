@@ -79,7 +79,6 @@ export const matchesFilter = (a: Annotation, filter: NotesFilter) =>
     ? a.kind === "highlight" || a.kind === "underline"
     : a.kind === filter;
 
-/** Colors used by more than one kind of mark are worth filtering by. */
 export function annotationFacets(annotations: Annotation[]) {
   const colors = new Map<string, string>();
   for (const a of annotations) {

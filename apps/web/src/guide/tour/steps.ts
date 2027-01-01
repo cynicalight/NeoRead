@@ -37,8 +37,6 @@ export interface TourState {
   sourceBlock?: boolean;
   blockFocused?: boolean;
   assistant: boolean;
-  /** Where the user runs CLI commands: 终端, or PowerShell on Windows. */
-  shell: string;
   /** How the user chose to connect an agent. */
   method?: string;
   /** Steps confirmed with their button. */
@@ -327,7 +325,6 @@ export const tourSteps: TourStep[] = [
           ? localAgents.includes(s.primary ?? "")
           : s.method === s.primary)) &&
       (!s.settings || (s.agentPanel && !s.detecting && !s.apiDetails)),
-    skip: (s) => !s.settings && s.acknowledged.has("settings"),
     back: (s) => (s.settings || s.primaryReady ? undefined : "settings"),
     view: (s) => ({ next: t("下一步"), ...agentView(s) }),
   },
@@ -335,7 +332,6 @@ export const tourSteps: TourStep[] = [
     id: "models",
     skip: (s) =>
       !s.settings || !s.taskModels || s.apiDetails || !s.primaryReady,
-    done: (s) => !s.settings,
     view: (s) =>
       s.deckOpen
         ? closeDeck()

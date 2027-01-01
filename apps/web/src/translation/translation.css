@@ -333,10 +333,6 @@
 .translation-sentence::after {
   content: " ";
 }
-.translation-sentence[data-linked] {
-  background: color-mix(in srgb, var(--primary) 13%, transparent);
-  border-radius: 3px;
-}
 .translation-document ::highlight(neoread-translation-selection) {
   background-color: rgba(59, 130, 246, 0.3);
   background-color: color-mix(in srgb, AccentColor 30%, transparent);
@@ -469,13 +465,6 @@
 .epub-reading[data-theme="sepia"] .translation-document {
   background: #f7f6f2;
   color: #1f1e1d;
-}
-::highlight(neoread-translation-marks) {
-  background: #e6b94c66;
-  color: inherit;
-}
-::highlight(neoread-translation-underlines) {
-  text-decoration: underline 2px #e6b94c;
 }
 
 .translation-document [data-translation-block][data-focused],

@@ -106,7 +106,6 @@ it("offers to save only answers to quoted questions, and marks saved ones", asyn
   const answer = buttons()[0]!.closest<HTMLElement>(".chat-message")!;
   expect(answer.dataset.messageId).toBe("a1");
   expect(buttons()[0]!.getAttribute("aria-label")).toBe("记为批注");
-  // The note button sits right after copy.
   expect(
     buttons()[0]!.previousElementSibling?.classList.contains("chat-copy-button"),
   ).toBe(true);

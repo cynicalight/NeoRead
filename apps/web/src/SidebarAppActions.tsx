@@ -3,7 +3,6 @@ import { BookOpenText, Info, Settings2 } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
 import { version } from "../../desktop/package.json";
 
-/** Settings, guide and 关于 NeoRead. */
 export function SidebarAppActions({
   onSettings,
   onAbout,

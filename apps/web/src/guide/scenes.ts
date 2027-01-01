@@ -66,7 +66,6 @@ function library(
         "Ho et al. · 2020",
         "Brown et al. · 2020",
         "He et al. · 2016",
-        "Devlin et al. · 2019",
       ][i % 5],
       { highlight: i === active ? 1 : 0 },
     ),
@@ -153,7 +152,6 @@ function checking(
   mark: string,
   delay: number,
 ): [CheckState, CheckState] {
-  if (!f.after(mark)) return ["passed", "passed"];
   const since = f.since(mark);
   return [
     since < delay ? "pending" : "passed",

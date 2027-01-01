@@ -6,7 +6,6 @@ import {
   type PrimaryLanguage,
 } from "./primary-language";
 
-/** The one-of-two choice of the reader's first language in the first-run dialog. */
 export function PrimaryLanguagePicker({
   value,
   onChange,

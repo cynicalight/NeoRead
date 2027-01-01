@@ -354,7 +354,6 @@ function TranslationContent({
   preview,
   documentId,
   paused = false,
-  linked = [],
   formulaNumber,
   onCitation,
   imageURL,
@@ -381,7 +380,6 @@ function TranslationContent({
   /** Redoes only a table's conversion, keeping its caption translation. */
   convertTable?: () => void;
   paused?: boolean;
-  linked?: number[];
   formulaNumber?: string;
   onCitation?: (blockId: string, label: string) => void;
   /** EPUB images come from the publication rather than the PDF asset store. */
@@ -547,7 +545,6 @@ function TranslationContent({
                   className="translation-sentence"
                   data-sentence={preview ? undefined : i}
                   data-paragraph-start={sentence.paragraphStart || undefined}
-                  data-linked={(!preview && linked.includes(i)) || undefined}
                 >
                   {renderSentence(
                     sentence.target,

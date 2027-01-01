@@ -35,7 +35,6 @@ export interface BookMenuActions {
   trash: (doc: Document) => void;
 }
 
-/** Menu items for one document in the book library. */
 export function BookMenuItems({
   kind,
   doc,

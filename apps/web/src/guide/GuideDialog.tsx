@@ -37,7 +37,6 @@ import {
 import type { ReleaseItem } from "./releases";
 import "./guide.css";
 
-/** One step: the demonstration, then its explanation. */
 function GuideStepView({ page }: { page: GuidePage }) {
   const { step, topic } = page;
   return (

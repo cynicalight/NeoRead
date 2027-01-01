@@ -101,7 +101,6 @@ function ToolButton({
   onClick,
   disabled,
   render,
-  pressed,
 }: {
   label: string;
   shortcut?: string[];
@@ -110,7 +109,6 @@ function ToolButton({
   disabled?: boolean;
   /** A trigger element (menu, popover) to compose with the button. */
   render?: (button: ReactElement) => ReactElement;
-  pressed?: boolean;
 }) {
   const button = (
     <Button
@@ -118,7 +116,6 @@ function ToolButton({
       size="icon-sm"
       className="note-tool rounded-full"
       aria-label={label}
-      aria-pressed={pressed}
       disabled={disabled}
       onMouseDown={keepFocus}
       onClick={onClick}

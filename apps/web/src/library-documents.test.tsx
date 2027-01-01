@@ -14,8 +14,6 @@ vi.mock("@neoread/api", () => ({
     restoreDocument: vi.fn(),
     trash: vi.fn(async () => []),
     documents: vi.fn(async () => []),
-    processingUsage: vi.fn(),
-    chatUsage: vi.fn(),
   },
   coverURL: (id: string) => `/cover/${id}`,
   publicationURL: (id: string, resource: string) => `/pub/${id}/${resource}`,
@@ -51,7 +49,6 @@ const docs: Document[] = ["Alpha", "Beta"].map((title, i) => ({
 let root: Root, host: HTMLDivElement;
 const openMany = vi.fn();
 const open = vi.fn(),
-  edit = vi.fn(),
   overview = vi.fn();
 let withDetail = false;
 function Harness() {
@@ -85,24 +82,6 @@ beforeEach(async () => {
     },
   );
   vi.clearAllMocks();
-  vi.mocked(api.chatUsage).mockResolvedValue({
-    historyComplete: true,
-    total: {
-      inputTokens: 0,
-      outputTokens: 0,
-      totalTokens: 0,
-      cachedInputTokens: null,
-      cacheWriteInputTokens: null,
-      reasoningOutputTokens: null,
-    },
-    calls: [],
-    groups: [],
-    stages: [{ stage: "chat", durationMs: 0 }],
-    unknownCalls: 0,
-    failedCalls: 0,
-    partialCalls: 0,
-    elapsedMs: 0,
-  });
   useReaderStore.setState({ documents: docs });
   host = document.createElement("div");
   document.body.append(host);

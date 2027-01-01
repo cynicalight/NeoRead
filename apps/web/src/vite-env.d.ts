@@ -45,7 +45,6 @@ interface Window {
         systemDarkContrast?: "high" | "soft";
       },
     ) => Promise<void>;
-    /** Resolves with long papers that need the reader's confirmation. */
     findEndNoteLibraries?: (id: string) => Promise<{
       candidates: { path: string; name: string }[];
       timedOut: boolean;

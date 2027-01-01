@@ -181,7 +181,6 @@
   width: max-content;
   min-width: 100%;
 }
-/* Fixed column widths clip each cell to one line with an ellipsis. */
 .resizable-table table[data-resized] th,
 .resizable-table table[data-resized] td {
   overflow: hidden;

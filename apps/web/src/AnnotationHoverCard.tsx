@@ -620,7 +620,6 @@ function NoteCard({
         style={{ zoom: scale, opacity, width: box?.w, height: box?.h }}
         // The popup's transition duration would otherwise animate `width`,
         // `height`, `zoom` and position, lagging behind resizes and PDF zoom.
-        // Pinned cards mount as their marker scrolls into view; an open
         className={`pointer-events-auto relative cursor-grab px-1 py-0.5 transition-none select-none active:cursor-grabbing ${element || topRight || block ? "data-open:animate-none" : ""} ${box ? "" : "max-h-[min(30rem,80vh)] w-max max-w-[min(18rem,calc(100vw-2rem))]"}`}
         data-annotation-preview=""
         onPointerDown={press}

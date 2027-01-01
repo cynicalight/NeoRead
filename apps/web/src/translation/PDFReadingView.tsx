@@ -1772,7 +1772,6 @@ export const PDFReadingView = memo(function PDFReadingView({
     }
     reflowRestored.current = true;
     if (anchor) {
-      reading.current = anchor;
       followTranslation(anchor);
       const block = blocks.find((block) => block.id === anchor.blockId);
       if (block) pinPage(block.page);

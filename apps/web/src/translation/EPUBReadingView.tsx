@@ -548,7 +548,6 @@ export function EPUBReadingView({
       location = resolved;
     updateLocation(location);
     pinAnchor(location);
-    setChapter(location.href.split("#")[0]);
     const block = epubBlocksAt(location, live.current.blocks)[0];
     if (!block) return;
     follow(block.id, 0.5, jump);

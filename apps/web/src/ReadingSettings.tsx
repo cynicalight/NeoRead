@@ -27,7 +27,6 @@ const positionLabels: Record<AnnotationToolbarPosition, () => string> = {
   right: () => t("右侧"),
 };
 
-/** The 阅读 tab of the settings dialog. */
 export function ReadingSettings({ open }: { open: boolean }) {
   const { theme, setTheme } = useReaderStore();
   return (

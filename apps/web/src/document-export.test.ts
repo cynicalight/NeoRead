@@ -188,7 +188,6 @@ it.each(Object.entries(mixes))(
         const plan = exportPlan(documents, targets, formats);
         const key = (s: (typeof plan)[number]) =>
           `${s.doc.id}/${s.format === "zip" ? "*" : s.target}/${s.format}`;
-        // No file is planned twice.
         expect(new Set(plan.map(key)).size).toBe(plan.length);
         for (const doc of documents) {
           const steps = plan.filter((s) => s.doc === doc);
@@ -210,7 +209,6 @@ it.each(Object.entries(mixes))(
                   : format !== "epub";
               expect(planned, `${doc.type} ${target} ${format}`).toBe(expected);
             }
-          // Nothing outside the selection.
           for (const s of steps) {
             expect(targets).toContain(s.target);
             expect(formats).toContain(s.format);

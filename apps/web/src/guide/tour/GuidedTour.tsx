@@ -120,7 +120,6 @@ function readState(
     sourceBlock: shown(q('[data-tour="source-block"]')),
     blockFocused: !!q('[data-tour="source-block"][data-demonstrated="true"]'),
     assistant: assistant?.dataset.open === "true",
-    shell: navigator.userAgent.includes("Windows") ? " PowerShell " : t("终端"),
     method,
     acknowledged,
   };

@@ -44,7 +44,6 @@ export class SentenceHover {
         const paint = `color-mix(in srgb, ${background} ${(level * 100) / levels}%, transparent)`;
         rules.push(
           `${scope}::highlight(${highlight}), ${scope} ::highlight(${highlight}) { background-color: ${paint}; }`,
-          `${scope} .textLayer ::highlight(${highlight}) { color: transparent; }`,
           ...formulaHighlightRules(highlight, { background: paint }, scope),
         );
       }

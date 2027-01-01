@@ -285,7 +285,6 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
   }
 
   private press = (event: PointerEvent) => {
-    this.pendingFocus.cancel();
     this.cancel();
     this.pressed = undefined;
     if ((event.target as Element | null)?.closest(blockActionTarget)) return;

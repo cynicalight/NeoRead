@@ -91,7 +91,6 @@ it("moves a selected parent without its selected descendants", () => {
     "a",
     "c",
   ]);
-  // Moving b along with its parent a under a would form a cycle.
   expect(moveNavigation(tree, ["a", "b"], "c")).toBeTruthy();
 });
 it("inserts bookmarks beside the preceding section and keeps their kind", () => {

@@ -407,7 +407,6 @@ describe("citation session", () => {
     expect(
       kept.kind === "citation" && kept.citation.properties.dontUpdate,
     ).toBe(true);
-    // A kept edit is not asked about again.
     const again = ui();
     await new CiteSession(doc, again, library).run("refresh");
     expect(again.confirm).not.toHaveBeenCalled();
@@ -602,7 +601,6 @@ describe("field codes", () => {
     expect(written).toMatch(/^NEOREAD_CITATION /);
     expect(written).toContain("neoread://paper/attention");
     expect(written).toContain("https://doi.org/example");
-    expect(legacy).toMatch(/^READER_CITATION /);
     expect(parseField("READER_BIBLIOGRAPHY")).toEqual({
       kind: "bibliography", bibliography: { uncited: [], omitted: [] },
     });

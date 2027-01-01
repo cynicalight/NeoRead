@@ -191,7 +191,6 @@
 }
 .paper-graph-node[data-dragging] {
   cursor: grabbing;
-  z-index: 3;
 }
 .paper-graph-node[data-selected],
 .paper-graph-node:focus-visible,

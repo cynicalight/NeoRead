@@ -65,7 +65,6 @@ beforeEach(async () => {
   ({ CustomPrompts } = await import("./CustomPrompts"));
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   localStorage.clear();
-  send.mockClear();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
