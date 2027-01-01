@@ -121,6 +121,7 @@ import { createDocumentChatSession } from "./chat/create-session";
 import { ChatFigures, ChatView } from "./chat/ChatView";
 import { ChatContext } from "./chat/ChatContext";
 import { ChatComposer } from "./chat/ChatComposer";
+import { reconcileNextPermissions } from "./chat/next-permission";
 import type { ChatDraft } from "./chat/chat-draft";
 import { ActivityContext, useViewedTask } from "./workbench/workbench-activity";
 import { useWorkbenchArtifacts, useWorkbenchSessionRuns, type WorkbenchThreadTarget } from "./workbench/workbench-delivery";
@@ -510,6 +511,7 @@ export function Workspace({
     const serial = ++sessionListSerial.current;
     const items = await api.chatSessions(loadAll ? "" : doc.id, AbortSignal.timeout(15_000));
     if (currentDocument.current !== doc.id || serial !== sessionListSerial.current) return;
+    reconcileNextPermissions(items, loadAll);
     setSessionCatalog(items);
     setSelectedId((previous) => {
       if (previous !== undefined && (!previous || items.some((item) => item.id === previous))) return previous;
@@ -1993,6 +1995,7 @@ export function Workspace({
         session={currentSession}
         canSend={!!sessionCatalog && (!selectedId || !!currentSession) && !instructionPending && !aiModelSaving && !!provider && !!adapter}
         busy={sending}
+        running={!preparing && !scheduledRun && (chat.pending?.run?.status === "running" || currentSession?.latestRun?.status === "running")}
         onSend={() => void send()}
         onSendInstruction={canSteer ? () => void sendInstruction() : undefined}
         onCancel={() => {

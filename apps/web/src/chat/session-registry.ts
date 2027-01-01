@@ -2,6 +2,7 @@ import { api, RequestError, watchChatRun } from "@neoread/api";
 import type { ChatRun } from "@neoread/core";
 import { ChatSession, type ChatTransport } from "./chat-session";
 import { refreshAIConfig } from "../store";
+import { applyNextPermission, useNextPermission } from "./next-permission";
 import { sameChatRun, watchRunWithReconnect } from "./run-stream";
 import { t } from "../i18n";
 
@@ -98,6 +99,12 @@ export function getChatSession(sessionId: string): ChatSession {
       }
     },
     stream: async (focusedDocumentId, input, signal, emit, accepted) => {
+      const choice = useNextPermission.getState()[sessionId];
+      if (choice) {
+        await applyNextPermission(sessionId, choice, signal);
+        notifyChatSessionsChanged();
+        signal.throwIfAborted();
+      }
       const files: File[] = [];
       const attachments: string[] = [];
       for (const item of input.attachments) {

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { api, type ChatSessionPatch, type ChatWorkspace } from "@neoread/api";
 import { SearchInput } from "../SearchInput";
 import { notifyChatSessionsChanged } from "./session-registry";
+import { clearNextPermission, selectNextPermission, useNextPermission } from "./next-permission";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -246,6 +247,7 @@ export function WorkspaceTrustDialog({
 export function WorkspacePicker({
   session,
   disabled,
+  editingNextTurn = false,
   onRefresh,
   onPrepare,
   onSaving,
@@ -253,6 +255,7 @@ export function WorkspacePicker({
   disabled: boolean;
   onRefresh: () => Promise<void>;
   onSaving?: (saving: boolean) => void;
+  editingNextTurn?: boolean;
 } & (
   | { session: DocumentChatSession; onPrepare?: never }
   | { session?: undefined; onPrepare: () => Promise<DocumentChatSession> }
@@ -275,6 +278,8 @@ export function WorkspacePicker({
     window.neoreadDesktop?.chooseChatWorkDirectory ??
     (async () => (await api.chooseChatWorkDirectory()).directory);
   const locked = disabled || busy;
+  const next = useNextPermission((choices) => session && choices[session.id]);
+  const permission = next ?? session ?? { workPermission: "default" as const };
 
   useEffect(() => {
     if (!directory) return;
@@ -308,6 +313,7 @@ export function WorkspacePicker({
           record.workDirectory !== patch.trustedDirectory)
         throw new Error(t("工作区或权限已变化，请重新确认。"));
       await api.updateChatSession("", record.id, patch);
+      clearNextPermission(record.id);
       setOpen(false);
       notifyChatSessionsChanged();
       await onRefresh();
@@ -361,10 +367,13 @@ export function WorkspacePicker({
           <Folder className="size-3.5" />
         </Button>
         <WorkspacePermissionPicker
-          key={`${session?.id ?? ""}:${directory ?? ""}:${session?.workPermission ?? ""}`}
-          session={session ?? { workPermission: "default" }}
-          disabled={locked}
-          onChange={(patch) => void perform(() => save(patch))}
+          key={`${session?.id ?? ""}:${directory ?? ""}:${permission.workPermission ?? ""}`}
+          session={permission}
+          disabled={busy || (disabled && !editingNextTurn)}
+          onChange={(patch) => {
+            if (session && (editingNextTurn || next)) selectNextPermission(session, patch);
+            else void perform(() => save(patch));
+          }}
         />
       </div>
       <Popover open={open} onOpenChange={(next) => !busy && setOpen(next)}>
