@@ -66,6 +66,10 @@ func (s *Server) skillFiles(ctx context.Context, directory, permission string) (
 			}
 			folder := parent + "/skills"
 			err = fs.WalkDir(root.FS(), folder, func(path string, entry fs.DirEntry, err error) error {
+				if errors.Is(err, fs.ErrPermission) {
+					s.diagnosticEvent(slog.LevelWarn, "skills.scan.skipped", "source", source, "reasonCode", "permission_denied", "count", 1)
+					return nil
+				}
 				if err != nil {
 					return err
 				}
@@ -193,6 +197,6 @@ func (s *Server) resolveRequestedSkill(w http.ResponseWriter, r *http.Request, n
 		}
 	}
 	s.diagnosticEvent(slog.LevelWarn, "chat.skill.missing", "requestId", requestID(r.Context()), "reasonCode", "skill_not_found")
-	fail(w, http.StatusBadRequest, "未找到技能 "+name)
+	fail(w, http.StatusBadRequest, "未找到技能 "+name+"，请检查名称、描述和读取权限")
 	return nil, false
 }

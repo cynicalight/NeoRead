@@ -237,6 +237,16 @@ func TestLocalSkillsScopedModelReads(t *testing.T) {
 	o := agentAPIOptions(t, upstream.URL)
 	o.Prompts = []string{"/skill:manual compare both reports"}
 	base := filepath.Join(o.Workspace, ".pi", "skills")
+	// An inaccessible sibling must neither interrupt ordinary chat nor
+	// prevent the model from reading the other skills.
+	blocked := filepath.Join(base, "blocked")
+	if err := os.MkdirAll(base, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(blocked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(blocked, 0700) })
 	for _, name := range []string{"first", "second"} {
 		upper := strings.ToUpper(name)
 		paths = append(paths, writeLocalSkillTestFile(t, filepath.Join(base, name, skillFilename), "---\nname: "+name+"\ndescription: AUTO-"+upper+"\n---\nBODY-"+upper))
@@ -259,7 +269,7 @@ func TestChatMissingSkillIsBadRequest(t *testing.T) {
 	body := `{"provider":"api","context":"","prompt":"Question","skill":"removed-skill"}`
 	out := request(t, s, "POST", "/api/documents/doc/chat", strings.NewReader(body))
 	var message map[string]string
-	if out.Code != http.StatusBadRequest || json.Unmarshal(out.Body.Bytes(), &message) != nil || message["error"] != "未找到技能 removed-skill" {
+	if out.Code != http.StatusBadRequest || json.Unmarshal(out.Body.Bytes(), &message) != nil || !strings.Contains(message["error"], "未找到技能 removed-skill") {
 		t.Fatalf("unexpected missing skill error: %d %s", out.Code, out.Body.String())
 	}
 	if got := chatMessages(t, s); len(got) != 0 {
