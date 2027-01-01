@@ -196,8 +196,7 @@ func (s *Server) readingMap(w http.ResponseWriter, ctx context.Context, id, lang
 		fail(w, 502, "导图格式或段落归属无效，请重试")
 		return
 	}
-	if !s.readingInputsCurrent(ctx, id, lang, hash) {
-		fail(w, 409, "段落提炼已变更，请重新打开论文")
+	if !s.checkReadingInputs(w, ctx, id, lang, hash) {
 		return
 	}
 	_, err = s.Store.DB.ExecContext(ctx, "INSERT OR REPLACE INTO reading_maps(document_id,language,source_hash,body) VALUES(?,?,?,?)", id, lang, hash, jsonText(branches))
@@ -208,11 +207,24 @@ func (s *Server) readingMap(w http.ResponseWriter, ctx context.Context, id, lang
 	respond(w, 200, branches)
 }
 
-func (s *Server) readingInputsCurrent(ctx context.Context, id, lang, hash string) bool {
+func (s *Server) checkReadingInputs(w http.ResponseWriter, ctx context.Context, id, lang, hash string) bool {
+	readFailed := func(reason string) {
+		s.diagnosticEvent(slog.LevelError, "reading_inputs.read_failed", "requestId", requestID(ctx), "phase", "validate", "errorCode", "read", "reasonCode", reason)
+		fail(w, 500, "无法读取论文提炼所需数据，请重试")
+	}
 	current, err := s.readLayout(id)
 	if err != nil {
+		readFailed("layout_unavailable")
 		return false
 	}
 	saved, err := s.savedReadingLevels(ctx, id, lang, levelSources(current))
-	return err == nil && sourceKey(jsonText(orderedInsights(current, saved))) == hash
+	if err != nil {
+		readFailed("database_unavailable")
+		return false
+	}
+	if sourceKey(jsonText(orderedInsights(current, saved))) != hash {
+		fail(w, 409, "段落提炼已变更，请重新打开论文")
+		return false
+	}
+	return true
 }

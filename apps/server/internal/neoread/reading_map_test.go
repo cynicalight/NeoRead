@@ -4,9 +4,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"neoread.local/server/internal/diagnostics"
 )
 
 const sampleMap = `[{"title":"效率","points":[{"title":"代价","summary":"训练代价下降","sources":[2,1]}]}]`
@@ -167,5 +171,72 @@ func TestReadingMapCacheAndSources(t *testing.T) {
 	save()
 	if !empty(path) {
 		t.Fatal("stale map after insight changed")
+	}
+}
+
+func TestReadingGenerationRechecksInputs(t *testing.T) {
+	for _, kind := range []string{"map", "links"} {
+		for _, change := range []string{"database", "layout", "revision"} {
+			t.Run(kind+"/"+change, func(t *testing.T) {
+				s, _, m := translationFixture(t)
+				logs, err := diagnostics.New(filepath.Join(s.Store.Root, "logs"), "session", "test-secret")
+				if err != nil {
+					t.Fatal(err)
+				}
+				s.SetDiagnostics(logs)
+				var levels []readingLevel
+				for _, b := range m.Blocks {
+					levels = append(levels, readingLevel{BlockID: b.ID, Source: b.Text, Evidence: []string{b.Text}, levelText: levelText{Topic: "Topic", Takeaway: "Finding"}})
+				}
+				if err := s.saveReadingLevels(t.Context(), "doc", "zh", levels); err != nil {
+					t.Fatal(err)
+				}
+				reply := sampleMap
+				if kind == "links" {
+					body := `[{"title":"Claims","points":[{"title":"A","sources":["p1-b1"]},{"title":"B","sources":["p1-b2"]}]}]`
+					if _, err := s.Store.DB.Exec("INSERT INTO reading_maps VALUES('doc','zh',?,?)", sourceKey(jsonText(orderedInsights(m, levels))), body); err != nil {
+						t.Fatal(err)
+					}
+					reply = "[]"
+				}
+				provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					var err error
+					switch change {
+					case "database":
+						_, err = s.Store.DB.Exec("ALTER TABLE reading_levels RENAME TO unavailable")
+					case "layout":
+						err = os.Remove(filepath.Join(s.analysisDir("doc"), "manifest.json"))
+					case "revision":
+						_, err = s.Store.DB.Exec("DELETE FROM reading_levels")
+					}
+					if err != nil {
+						t.Error(err)
+					}
+					writeAPIReply(w, reply)
+				}))
+				defer provider.Close()
+				configureReadingProvider(t, s, provider.URL)
+				res := request(t, s, "POST", "/api/documents/doc/reading-"+kind+"?lang=zh", nil)
+				events := exportedDiagnosticEvents(t, logs, s.Store.Root)["reading_inputs.read_failed"]
+				if change == "revision" {
+					if res.Code != 409 || !strings.Contains(res.Body.String(), "段落提炼已变更") || len(events) != 0 {
+						t.Fatal(res.Code, res.Body.String(), events)
+					}
+					return
+				}
+				if res.Code != 500 || strings.Contains(res.Body.String(), "已变更") {
+					t.Fatal(res.Code, res.Body.String())
+				}
+				rid := res.Header().Get("X-NeoRead-Request-ID")
+				if len(events) != 1 || rid == "" || events[0]["requestId"] != rid || events[0]["errorCode"] != "read" || events[0]["reasonCode"] != change+"_unavailable" {
+					t.Fatal(events)
+				}
+				for _, private := range []string{"no such table", s.Store.Root, m.Blocks[0].Text} {
+					if strings.Contains(jsonText(events)+res.Body.String(), private) {
+						t.Fatal("leaked input or storage details")
+					}
+				}
+			})
+		}
 	}
 }

@@ -197,8 +197,7 @@ func (s *Server) readingLinks(w http.ResponseWriter, ctx context.Context, id, la
 		fail(w, 502, "证据链或原句编号无效，请重试")
 		return
 	}
-	if !s.readingInputsCurrent(ctx, id, lang, hash) {
-		fail(w, 409, "段落提炼已变更，请重新打开论文")
+	if !s.checkReadingInputs(w, ctx, id, lang, hash) {
 		return
 	}
 	result, err := s.Store.DB.ExecContext(ctx, `INSERT OR REPLACE INTO reading_links(document_id,language,source_hash,body)
