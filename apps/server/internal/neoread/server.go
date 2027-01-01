@@ -601,9 +601,8 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 	if err := ctx.Err(); err != nil {
 		return Document{}, http.StatusRequestTimeout, err
 	}
-	tags, categoryErr := s.importCategoryTags(library, folder, smartCategory)
-	if categoryErr != nil {
-		return failure(400, "validate", "invalid_category", categoryErr.Error())
+	if _, err := importCategoryTags(s.Store.DB, library, folder, smartCategory); err != nil {
+		return failure(400, "validate", "invalid_category", err.Error())
 	}
 	f, err := os.Open(temp)
 	if err != nil {
@@ -665,7 +664,7 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 		}
 	}
 	d := Document{ID: docID, Type: kind, Title: strings.TrimSuffix(filepath.Base(filename), filepath.Ext(filename)), Size: size, CreatedAt: now(), LastOpenedAt: "", Library: library}
-	d.Category, d.CategorySource, d.ClassificationStatus, d.Tags, d.Folders = "article", "default", "pending", tags, []string{}
+	d.Category, d.CategorySource, d.ClassificationStatus, d.Folders = "article", "default", "pending", []string{}
 	if kind == "pdf" && library == "books" {
 		// Classification reads parsed text, which books gain chapter by chapter.
 		d.ClassificationStatus = "idle"
@@ -732,16 +731,21 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 			}
 		}
 	}
+	tx, err := s.Store.DB.Begin()
+	if err != nil {
+		return failure(500, "persist", "transaction_begin_failed", "无法写入书库")
+	}
+	defer tx.Rollback()
+	// A tag may have been renamed while we hashed or inspected the file.
+	// Resolve the current rule in the transaction that inserts the paper.
+	d.Tags, err = importCategoryTags(tx, library, folder, smartCategory)
+	if err != nil {
+		return failure(400, "validate", "invalid_category", err.Error())
+	}
 	dest := s.Store.File(d)
 	if err = os.Rename(temp, dest); err != nil {
 		return failure(500, "save_original", "original_rename_failed", "无法保存原文件")
 	}
-	tx, err := s.Store.DB.Begin()
-	if err != nil {
-		_ = os.Remove(dest)
-		return failure(500, "persist", "transaction_begin_failed", "无法写入书库")
-	}
-	defer tx.Rollback()
 	folders, _ := json.Marshal(d.Folders)
 	tagJSON, _ := json.Marshal(d.Tags)
 	persistReason := "document_insert_failed"
@@ -809,18 +813,21 @@ func validLocation(data json.RawMessage, kind string) bool {
 }
 func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 	var v struct {
-		Title           json.RawMessage            `json:"title"`
-		Author          json.RawMessage            `json:"author"`
-		Category        json.RawMessage            `json:"category"`
-		Tags            json.RawMessage            `json:"tags"`
-		Folders         json.RawMessage            `json:"folders"`
-		ExpectedFolders []string                   `json:"expectedFolders"`
-		Favorite        *bool                      `json:"favorite"`
-		Progress        json.RawMessage            `json:"progress"`
-		Percentage      *float64                   `json:"percentage"`
-		Library         *string                    `json:"library"`
-		Metadata        map[string]json.RawMessage `json:"metadata"`
-		Status          *string                    `json:"readingStatus"`
+		Title             json.RawMessage            `json:"title"`
+		Author            json.RawMessage            `json:"author"`
+		Category          json.RawMessage            `json:"category"`
+		Tags              json.RawMessage            `json:"tags"`
+		Folders           json.RawMessage            `json:"folders"`
+		ExpectedTags      []string                   `json:"expectedTags"`
+		ExpectedLibrary   *string                    `json:"expectedLibrary"`
+		ExpectedCreatedAt *string                    `json:"expectedCreatedAt"`
+		ExpectedFolders   []string                   `json:"expectedFolders"`
+		Favorite          *bool                      `json:"favorite"`
+		Progress          json.RawMessage            `json:"progress"`
+		Percentage        *float64                   `json:"percentage"`
+		Library           *string                    `json:"library"`
+		Metadata          map[string]json.RawMessage `json:"metadata"`
+		Status            *string                    `json:"readingStatus"`
 	}
 	if !decode(w, r, &v) {
 		return
@@ -964,6 +971,28 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 		reading_status=COALESCE(?,CASE WHEN reading_status='unread' AND ?>0 THEN 'reading' ELSE reading_status END),
 		category_source=CASE WHEN ? IS NOT NULL THEN 'manual' ELSE category_source END,classification_status=CASE WHEN ? IS NOT NULL THEN 'done' ELSE classification_status END,classification_error=CASE WHEN ? IS NOT NULL THEN '' ELSE classification_error END WHERE id=?`
 	args := []any{title, author, v.Favorite, progress, v.Percentage, openedAt, category, tags, folders, library, metadata, v.Status, v.Percentage, category, category, category, d.ID}
+	checkTags := v.ExpectedTags != nil || v.ExpectedLibrary != nil || v.ExpectedCreatedAt != nil
+	if checkTags && v.Tags == nil {
+		fail(w, 400, "须同时指定标签")
+		return
+	}
+	if v.ExpectedTags != nil {
+		expected, _ := json.Marshal(v.ExpectedTags)
+		query += " AND (SELECT json_group_array(value) FROM json_each(tags)) = (SELECT json_group_array(value) FROM json_each(?))"
+		args = append(args, string(expected))
+	}
+	if v.ExpectedLibrary != nil {
+		if !validLibrary(*v.ExpectedLibrary) {
+			fail(w, 400, "未知书库")
+			return
+		}
+		query += " AND library=?"
+		args = append(args, *v.ExpectedLibrary)
+	}
+	if v.ExpectedCreatedAt != nil {
+		query += " AND created_at=?"
+		args = append(args, *v.ExpectedCreatedAt)
+	}
 	if v.ExpectedFolders != nil {
 		if v.Folders == nil {
 			fail(w, 400, "须同时指定分类")
@@ -980,10 +1009,14 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "保存失败")
 		return
 	}
-	if v.ExpectedFolders != nil {
+	if checkTags || v.ExpectedFolders != nil {
 		changed, err := result.RowsAffected()
 		if err != nil {
-			fail(w, 500, "无法确认分类更新")
+			fail(w, 500, "无法确认文档更新")
+			return
+		}
+		if changed == 0 && checkTags {
+			fail(w, 409, "文档、标签或所属书库已变更，请刷新后重试")
 			return
 		}
 		if changed == 0 {

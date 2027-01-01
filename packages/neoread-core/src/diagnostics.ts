@@ -1,4 +1,11 @@
 import { safeProviderEvent } from "./provider-event";
+const refreshOutcomes = ["reloaded", "superseded", "failed"] as const;
+const tagChangeFields = {
+  operation: ["rename", "remove"],
+  reasonCode: ["invalid_response", "change_failed", "preferences_failed"],
+  documentsRefresh: refreshOutcomes,
+  trashRefresh: refreshOutcomes,
+} as const;
 
 /** Shared wire format; never attach request bodies, document text or credentials. */
 export type DiagnosticEvent = {
@@ -11,6 +18,8 @@ export type DiagnosticEvent = {
   method?: string;
   status?: number;
   durationMs?: number;
+} & {
+  [K in keyof typeof tagChangeFields]?: (typeof tagChangeFields)[K][number];
 };
 
 const privateKey =
@@ -140,6 +149,15 @@ export function validateDiagnosticEvent(
     "status",
     "durationMs",
   ]);
+  if (v.event === "paper.tag_change.failed") {
+    for (const [key, choices] of Object.entries(tagChangeFields)) {
+      allowed.add(key);
+      const field = v[key];
+      if (field === undefined) continue;
+      if (!choices.some((choice) => choice === field)) return null;
+      result[key] = field;
+    }
+  }
   if (Object.keys(v).some((key) => !allowed.has(key))) return null;
   return result as DiagnosticEvent;
 }

@@ -62,10 +62,16 @@ export function filterDocuments(
 export function matchTagBoard(
   documents: Document[],
   board: Pick<TagBoard, "tags" | "match">,
+  legacy?: ReadonlyMap<string, string>,
 ) {
   if (!board.tags.length) return documents;
   return documents.filter((document) => {
     const tags = new Set(document.tags.map(tagKey));
+    if (legacy?.size)
+      for (const tag of document.tags) {
+        const key = tag.toLowerCase();
+        if (legacy.has(key)) tags.add(key);
+      }
     const matches = (tag: string) => tags.has(tagKey(tag));
     return board.match === "any"
       ? board.tags.some(matches)

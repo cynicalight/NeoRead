@@ -48,9 +48,11 @@ func validImportFolder(folder string) bool {
 	return true
 }
 
-// Resolve smart category rules on the server so imports use the saved tags.
-// The returned tags are inserted in the same transaction as a new document.
-func (s *Server) importCategoryTags(library, folder, smartID string) ([]string, error) {
+type categoryReader interface {
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+func importCategoryTags(db categoryReader, library, folder, smartID string) ([]string, error) {
 	if smartID != "" && library != "papers" ||
 		folder != "" && (!validImportFolder(folder) || smartID != "") {
 		return nil, errors.New("目标分类无效")
@@ -59,7 +61,7 @@ func (s *Server) importCategoryTags(library, folder, smartID string) ([]string, 
 		return []string{}, nil
 	}
 	var raw string
-	if err := s.Store.DB.QueryRow("SELECT value FROM settings WHERE key='preferences:library'").Scan(&raw); err != nil {
+	if err := db.QueryRow("SELECT value FROM settings WHERE key='preferences:library'").Scan(&raw); err != nil {
 		return nil, errors.New("无法读取智能标签分类，请重新选择")
 	}
 	var prefs struct {
@@ -137,12 +139,13 @@ func (s *Server) preferences(w http.ResponseWriter, r *http.Request) {
 	var value string
 	err := s.Store.DB.QueryRow("SELECT value FROM settings WHERE key=?", "preferences:"+key).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
-		respond(w, 200, map[string]any{})
-		return
-	}
-	if err != nil {
+		value = "{}"
+	} else if err != nil {
 		fail(w, 500, "无法读取偏好")
 		return
+	}
+	if key == "library" {
+		w.Header().Set(libraryRevisionHeader, libraryRevision(value))
 	}
 	respond(w, 200, json.RawMessage(value))
 }
@@ -194,6 +197,10 @@ func (s *Server) savePreferences(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "偏好内容过大")
 		return
 	}
+	if key == "library" {
+		s.saveLibraryPreferences(w, r, b)
+		return
+	}
 	if _, err := s.Store.DB.Exec("INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", "preferences:"+key, string(b)); err != nil {
 		fail(w, 500, "偏好保存失败")
 		return
@@ -226,6 +233,7 @@ func validFontPreferences(v map[string]any) string {
 type errInvalidTag struct{ error }
 
 var errTagMembershipChanged = errors.New("使用这个标签的论文有变化，请核对列表后再确认")
+var errPaperTagCollision = errors.New("已经有这个标签了，请换个名字")
 var errFolderCollision = errors.New("目标位置已有同名分类")
 var errFolderPreferencesTooLarge = errors.New("偏好内容过大")
 
@@ -240,44 +248,106 @@ func tagSuffix(tag, name string) (string, bool) {
 	return "", false
 }
 
-func (s *Store) changeLabels(library, column, from, to string, preferences json.RawMessage, expectedDocumentIDs []string) (int, error) {
+// Read the rules inside the document transaction. An older client may send a
+// stale papers snapshot, or none at all. Preserve fields this version doesn't know.
+func renamedSmartCategories(tx *sql.Tx, fromKey, toKey, to string) (json.RawMessage, error) {
+	var raw sql.NullString
+	err := tx.QueryRow(`SELECT json_extract(value,'$.papers.smartCategories') FROM settings WHERE key='preferences:library'`).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil || !raw.Valid {
+		return nil, err
+	}
+	var rules []map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw.String), &rules); err != nil {
+		return nil, err
+	}
+	changed := false
+	for _, rule := range rules {
+		if rule["tags"] == nil {
+			continue
+		}
+		var tags []string
+		if err := json.Unmarshal(rule["tags"], &tags); err != nil {
+			return nil, err
+		}
+		next := tags[:0]
+		matched, replaced := false, false
+		for _, tag := range tags {
+			key := strings.ToLower(tag)
+			if key != fromKey && key != toKey {
+				next = append(next, tag)
+				continue
+			}
+			matched = matched || key == fromKey
+			if !replaced {
+				next = append(next, to)
+				replaced = true
+			}
+		}
+		if matched {
+			rule["tags"], _ = json.Marshal(next)
+			changed = true
+		}
+	}
+	if !changed {
+		return nil, nil
+	}
+	return json.Marshal(rules)
+}
+
+func (s *Store) changeLabels(library, column, from, to string, preferences json.RawMessage, expected map[string]string, revision *string) (int, error) {
 	nested := column == "folders"
-	removePaperTag := library == "papers" && !nested && to == ""
-	// Match the same key normalizeTags de-duplicates by.
-	tagKey := strings.ToLower(from)
+	paperTag := library == "papers" && !nested
+	// Paper tags match by the key normalizeTags de-duplicates with.
+	fromKey, toKey := strings.ToLower(from), strings.ToLower(to)
+	// A confirmed paper tag change keeps other labels verbatim and never merges tags.
+	confirmed := expected != nil
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
-	rows, err := tx.Query("SELECT id,"+column+" FROM documents WHERE library=?", library)
+	rows, err := tx.Query("SELECT id,created_at,"+column+" FROM documents WHERE library=?", library)
 	if err != nil {
 		return 0, err
 	}
-	type change struct{ id, tags string }
+	type change struct{ id, createdAt, tags string }
 	changes := []change{}
 	for rows.Next() {
-		var id, raw string
+		var id, createdAt, raw string
 		var tags []string
-		if err = rows.Scan(&id, &raw); err != nil || json.Unmarshal([]byte(raw), &tags) != nil {
+		if err = rows.Scan(&id, &createdAt, &raw); err != nil || json.Unmarshal([]byte(raw), &tags) != nil {
 			rows.Close()
 			return 0, errors.New("标签数据损坏")
 		}
 		next, hit := []string{}, false
 		for _, tag := range tags {
-			// Tags inside from are moving; any other tag at to is a collision.
+			if paperTag {
+				key := strings.ToLower(tag)
+				if confirmed && to != "" && key == toKey && toKey != fromKey {
+					rows.Close()
+					return 0, errPaperTagCollision
+				}
+				if key == fromKey {
+					if to != "" && !hit {
+						next = append(next, to)
+					}
+					hit = true
+					continue
+				}
+				next = append(next, tag)
+				continue
+			}
+			// Folders inside from are moving; any other tag at to is a collision.
 			if _, moving := tagSuffix(tag, from); preferences != nil && to != "" && !moving {
 				if _, occupied := tagSuffix(tag, to); occupied {
 					rows.Close()
 					return 0, errFolderCollision
 				}
 			}
-			if removePaperTag {
-				if strings.ToLower(tag) == tagKey {
-					hit = true
-					continue
-				}
-			} else if rest, ok := tagSuffix(tag, from); ok && (nested || rest == "") {
+			if rest, ok := tagSuffix(tag, from); ok && (nested || rest == "") {
 				hit = true
 				if to == "" {
 					continue
@@ -290,8 +360,7 @@ func (s *Store) changeLabels(library, column, from, to string, preferences json.
 			continue
 		}
 		b, _ := json.Marshal(next)
-		// Removing a paper tag must preserve all surviving labels verbatim.
-		if !removePaperTag {
+		if !confirmed && !(paperTag && to == "") {
 			normalized, e := normalizeTags(b)
 			if e != nil {
 				rows.Close()
@@ -299,22 +368,19 @@ func (s *Store) changeLabels(library, column, from, to string, preferences json.
 			}
 			b, _ = json.Marshal(normalized)
 		}
-		changes = append(changes, change{id, string(b)})
+		changes = append(changes, change{id, createdAt, string(b)})
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
-	if expectedDocumentIDs != nil {
-		expected := make(map[string]bool, len(expectedDocumentIDs))
-		for _, id := range expectedDocumentIDs {
-			expected[id] = true
-		}
+	if confirmed {
 		if len(expected) != len(changes) {
 			return 0, errTagMembershipChanged
 		}
 		for _, c := range changes {
-			if !expected[c.id] {
+			createdAt, ok := expected[c.id]
+			if !ok || (createdAt != "" && createdAt != c.createdAt) {
 				return 0, errTagMembershipChanged
 			}
 		}
@@ -324,19 +390,27 @@ func (s *Store) changeLabels(library, column, from, to string, preferences json.
 			return 0, err
 		}
 	}
+	path := "$." + library
+	if paperTag && to != "" {
+		path = "$.papers.smartCategories"
+		preferences, err = renamedSmartCategories(tx, fromKey, toKey, to)
+		if err != nil {
+			return 0, err
+		}
+	}
 	if preferences != nil {
-		// Store the moved tree (including empty folders) together with document memberships.
 		var value string
-		err = tx.QueryRow(`SELECT json_set(COALESCE((SELECT value FROM settings WHERE key='preferences:library'),'{}'),'$.'||?,json(?))`, library, string(preferences)).Scan(&value)
+		err = tx.QueryRow(`SELECT json_set(COALESCE((SELECT value FROM settings WHERE key='preferences:library'),'{}'),?,json(?))`, path, string(preferences)).Scan(&value)
 		if err != nil {
 			return 0, err
 		}
 		if len(value) > 64<<10 {
 			return 0, errFolderPreferencesTooLarge
 		}
-		if _, err = tx.Exec("INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", "preferences:library", value); err != nil {
+		if err = saveLibrarySnapshot(tx, value, *revision); err != nil {
 			return 0, err
 		}
+		*revision = libraryRevision(value)
 	}
 	return len(changes), tx.Commit()
 }
@@ -357,6 +431,7 @@ func (s *Server) changeLibraryLabel(w http.ResponseWriter, r *http.Request, colu
 		To                  *string         `json:"to"`
 		Preferences         json.RawMessage `json:"preferences"`
 		ExpectedDocumentIDs []string        `json:"expectedDocumentIds"`
+		ExpectedDocuments   json.RawMessage `json:"expectedDocuments"`
 	}
 	if !decode(w, r, &v) {
 		return
@@ -376,19 +451,55 @@ func (s *Server) changeLibraryLabel(w http.ResponseWriter, r *http.Request, colu
 		fail(w, 400, "请指定名称")
 		return
 	}
-	if v.ExpectedDocumentIDs != nil && (library != "papers" || column != "tags" || to != "") {
+	var expected map[string]string
+	if v.ExpectedDocuments != nil {
+		// Explicit null, incomplete identities and mixed formats must never
+		// fall back to an ID-only or unconfirmed change.
+		var documents []struct {
+			ID        string `json:"id"`
+			CreatedAt string `json:"createdAt"`
+		}
+		if v.ExpectedDocumentIDs != nil || json.Unmarshal(v.ExpectedDocuments, &documents) != nil || len(documents) == 0 {
+			fail(w, 400, "无效的论文名单")
+			return
+		}
+		expected = make(map[string]string, len(documents))
+		for _, doc := range documents {
+			if doc.ID == "" || doc.CreatedAt == "" || expected[doc.ID] != "" {
+				fail(w, 400, "无效的论文名单")
+				return
+			}
+			expected[doc.ID] = doc.CreatedAt
+		}
+	} else if v.ExpectedDocumentIDs != nil {
+		// Only legacy confirmations may omit creation times.
+		expected = make(map[string]string, len(v.ExpectedDocumentIDs))
+		for _, id := range v.ExpectedDocumentIDs {
+			expected[id] = ""
+		}
+	}
+	if expected != nil && (library != "papers" || column != "tags") {
 		fail(w, 400, "无效的论文名单")
 		return
 	}
 	// A move may only change case, but never nest a folder inside itself; an empty to deletes.
 	_, recursive := tagSuffix(to, from)
 	recursive = recursive && !strings.EqualFold(to, from)
-	if v.Preferences != nil && (recursive || !validImportFolder(from) || column != "folders" || (to != "" && !validImportFolder(to)) || v.Preferences[0] != '{') {
+	if v.Preferences != nil && column == "folders" && (recursive || !validImportFolder(from) || (to != "" && !validImportFolder(to)) || v.Preferences[0] != '{') {
 		fail(w, 400, "无效的分类移动")
 		return
 	}
-	count, err := s.Store.changeLabels(library, column, from, to, v.Preferences, v.ExpectedDocumentIDs)
-	if errors.Is(err, errFolderCollision) {
+	// Validate the legacy request shape, but never persist its client-side snapshot.
+	if v.Preferences != nil && column == "tags" && (expected == nil || to == "" || v.Preferences[0] != '{') {
+		fail(w, 400, "无效的论文标签改名")
+		return
+	}
+	var revision string
+	if column == "folders" && v.Preferences != nil {
+		revision = r.Header.Get(libraryRevisionHeader)
+	}
+	count, err := s.Store.changeLabels(library, column, from, to, v.Preferences, expected, &revision)
+	if errors.Is(err, errFolderCollision) || errors.Is(err, errLibraryPreferencesChanged) {
 		fail(w, 409, err.Error())
 		return
 	}
@@ -396,7 +507,7 @@ func (s *Server) changeLibraryLabel(w http.ResponseWriter, r *http.Request, colu
 		fail(w, 400, err.Error())
 		return
 	}
-	if errors.Is(err, errTagMembershipChanged) {
+	if errors.Is(err, errTagMembershipChanged) || errors.Is(err, errPaperTagCollision) {
 		fail(w, 409, err.Error())
 		return
 	}
@@ -408,6 +519,9 @@ func (s *Server) changeLibraryLabel(w http.ResponseWriter, r *http.Request, colu
 	if err != nil {
 		fail(w, 500, "保存失败")
 		return
+	}
+	if column == "folders" && v.Preferences != nil {
+		w.Header().Set(libraryRevisionHeader, revision)
 	}
 	respond(w, 200, map[string]int{"changed": count})
 }

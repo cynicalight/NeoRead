@@ -1046,6 +1046,33 @@
                                       "maxLength": 80,
                                       "pattern": "^[a-z][a-z0-9_.-]{0,79}$",
                                     },
+                                  "operation":
+                                    {
+                                      "type": "string",
+                                      "enum": ["rename", "remove"],
+                                    },
+                                  "reasonCode":
+                                    {
+                                      "type": "string",
+                                      "enum":
+                                        [
+                                          "invalid_response",
+                                          "change_failed",
+                                          "preferences_failed",
+                                        ],
+                                    },
+                                  "documentsRefresh":
+                                    {
+                                      "type": "string",
+                                      "enum":
+                                        ["reloaded", "superseded", "failed"],
+                                    },
+                                  "trashRefresh":
+                                    {
+                                      "type": "string",
+                                      "enum":
+                                        ["reloaded", "superseded", "failed"],
+                                    },
                                   "detail":
                                     { "type": "string", "maxLength": 512 },
                                   "stack":
@@ -1059,6 +1086,24 @@
                                   "status": { "type": "number", "minimum": 0 },
                                   "durationMs":
                                     { "type": "number", "minimum": 0 },
+                                },
+                              "if":
+                                {
+                                  "properties":
+                                    {
+                                      "event":
+                                        { "const": "paper.tag_change.failed" },
+                                    },
+                                },
+                              "else":
+                                {
+                                  "properties":
+                                    {
+                                      "operation": false,
+                                      "reasonCode": false,
+                                      "documentsRefresh": false,
+                                      "trashRefresh": false,
+                                    },
                                 },
                             },
                         },
@@ -1896,6 +1941,9 @@
                                           "maxLength": 40,
                                         },
                                     },
+                                  "expectedTags": { "type": "array", "items": { "type": "string" }, "description": "When replacing tags, reject a stale tag snapshot with HTTP 409." },
+                                  "expectedLibrary": { "enum": ["books", "papers"], "description": "When replacing tags, reject a change of library with HTTP 409." },
+                                  "expectedCreatedAt": { "type": "string", "description": "When replacing tags, reject a reimport with a different createdAt with HTTP 409." },
                                   "expectedFolders": { "type": "array", "items": { "type": "string" }, "description": "When replacing folders, reject a stale membership snapshot with HTTP 409." },
                                   "folders":
                                     {
@@ -4957,6 +5005,7 @@
                   "200":
                     {
                       "description": "Saved preferences, or an empty object",
+                      "headers": { "X-NeoRead-Library-Revision": { "description": "Opaque revision of the library preferences when read or saved.", "schema": { "type": "string" } } },
                       "content":
                         {
                           "application/json":
@@ -4993,6 +5042,12 @@
                     "required": true,
                     "schema": { "enum": ["library", "guide", "shortcuts", "fonts", "chat-prompts", "footnote-templates"] },
                   },
+                  {
+                    "in": "header",
+                    "name": "X-NeoRead-Library-Revision",
+                    "description": "When saving library preferences, require the revision from the latest read or successful write. A mismatch returns HTTP 409 without saving.",
+                    "schema": { "type": "string" },
+                  },
                 ],
               "requestBody":
                 {
@@ -5011,6 +5066,7 @@
                   "200":
                     {
                       "description": "Saved",
+                      "headers": { "X-NeoRead-Library-Revision": { "description": "Opaque revision of the library preferences when read or saved.", "schema": { "type": "string" } } },
                       "content":
                         {
                           "application/json":
@@ -5440,6 +5496,12 @@
                     "required": true,
                     "schema": { "enum": ["books", "papers"] },
                   },
+                  {
+                    "in": "header",
+                    "name": "X-NeoRead-Library-Revision",
+                    "description": "When saving library preferences, require the revision from the latest read or successful write. A mismatch returns HTTP 409 without saving.",
+                    "schema": { "type": "string" },
+                  },
                 ],
               "requestBody":
                 {
@@ -5472,6 +5534,7 @@
                   "200":
                     {
                       "description": "Changed documents",
+                      "headers": { "X-NeoRead-Library-Revision": { "description": "Opaque revision of the library preferences when read or saved.", "schema": { "type": "string" } } },
                       "content":
                         {
                           "application/json":
@@ -5528,11 +5591,28 @@
                               "properties":
                                 {
                                   "from": { "type": "string", "minLength": 1 },
+                                  "preferences": { "type": "object", "additionalProperties": true, "description": "Legacy paper rename snapshot, accepted but ignored. Paper renames update matching smart category rules from persisted preferences in the same transaction." },
                                   "expectedDocumentIds":
                                     {
                                       "type": "array",
                                       "items": { "type": "string" },
-                                      "description": "For paper tag removal, return 409 without changing any document if the affected document IDs differ from the preview.",
+                                      "description": "Legacy ID-only confirmation for paper tags. Cannot detect a reimport with the same ID. Do not combine with expectedDocuments.",
+                                    },
+                                  "expectedDocuments":
+                                    {
+                                      "type": "array",
+                                      "minItems": 1,
+                                      "description": "Complete paper tag preview including trash. Supply each ID once with its original createdAt. Malformed or mixed confirmations return 400. Membership, creation time or destination tag conflicts return 409 without changing documents or smart rules.",
+                                      "items":
+                                        {
+                                          "type": "object",
+                                          "required": ["id", "createdAt"],
+                                          "properties":
+                                            {
+                                              "id": { "type": "string", "minLength": 1 },
+                                              "createdAt": { "type": "string", "minLength": 1 },
+                                            },
+                                        },
                                     },
                                   "to":
                                     {

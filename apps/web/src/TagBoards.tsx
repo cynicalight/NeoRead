@@ -137,10 +137,22 @@ export function TagBoards({
       JSON.stringify(active.tags.map(tagKey).sort()) !==
         JSON.stringify([...tags].sort()));
   const options = libraryTags(documents);
+  // Older boards saved JavaScript lowercase keys. Only fall back when a
+  // saved key has no match under the current server case rules.
+  const missing = new Set(boards.flatMap((board) => board.tags.map(tagKey)));
+  for (const tag of options) missing.delete(tagKey(tag));
+  const legacy = new Map<string, string>();
+  if (missing.size) {
+    for (const doc of documents)
+      for (const tag of doc.tags) {
+        const key = tag.toLowerCase();
+        if (missing.has(key)) legacy.set(key, tag);
+      }
+  }
   for (const tag of [...tags, ...(editor?.tags ?? [])])
     if (!options.some((t) => sameTag(t, tag))) options.push(tag);
   const filtered = filterDocuments(
-    matchTagBoard(documents, { tags, match }),
+    matchTagBoard(documents, { tags, match }, legacy),
     query,
     initialFilters,
   );
@@ -270,7 +282,7 @@ export function TagBoards({
             {boards.length ? (
               <div className="tag-board-grid">
                 {boards.map((board) => {
-                  const matches = matchTagBoard(documents, board);
+                  const matches = matchTagBoard(documents, board, legacy);
                   return (
                     <ContextMenu key={board.id}>
                       <ContextMenuTrigger
@@ -469,7 +481,9 @@ export function TagBoards({
           <div className="document-badges my-3">
             {tags.map((tag) => (
               <Badge key={tag} variant="secondary">
-                {options.find((t) => tagKey(t) === tag) ?? tag}
+                {legacy.get(tag) ??
+                  options.find((t) => tagKey(t) === tag) ??
+                  tag}
               </Badge>
             ))}
           </div>
@@ -548,7 +562,7 @@ export function TagBoards({
               </div>
               <p className="text-sm text-muted-foreground">
                 {t("匹配 {{count}} 份文档", {
-                  count: matchTagBoard(documents, editor).length,
+                  count: matchTagBoard(documents, editor, legacy).length,
                 })}
               </p>
               <DialogFooter variant="action">

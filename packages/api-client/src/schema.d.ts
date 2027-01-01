@@ -1081,6 +1081,14 @@ export interface paths {
                         /** @enum {string} */
                         level: "info" | "warn" | "error";
                         event: string;
+                        /** @enum {string} */
+                        operation?: "rename" | "remove";
+                        /** @enum {string} */
+                        reasonCode?: "invalid_response" | "change_failed" | "preferences_failed";
+                        /** @enum {string} */
+                        documentsRefresh?: "reloaded" | "superseded" | "failed";
+                        /** @enum {string} */
+                        trashRefresh?: "reloaded" | "superseded" | "failed";
                         detail?: string;
                         stack?: string;
                         requestId?: string;
@@ -1937,6 +1945,15 @@ export interface paths {
                         /** @enum {unknown} */
                         category?: "book" | "article" | "paper";
                         tags?: string[];
+                        /** @description When replacing tags, reject a stale tag snapshot with HTTP 409. */
+                        expectedTags?: string[];
+                        /**
+                         * @description When replacing tags, reject a change of library with HTTP 409.
+                         * @enum {unknown}
+                         */
+                        expectedLibrary?: "books" | "papers";
+                        /** @description When replacing tags, reject a reimport with a different createdAt with HTTP 409. */
+                        expectedCreatedAt?: string;
                         /** @description When replacing folders, reject a stale membership snapshot with HTTP 409. */
                         expectedFolders?: string[];
                         folders?: string[];
@@ -4654,6 +4671,8 @@ export interface paths {
                 /** @description Saved preferences, or an empty object */
                 200: {
                     headers: {
+                        /** @description Opaque revision of the library preferences when read or saved. */
+                        "X-NeoRead-Library-Revision"?: string;
                         [name: string]: unknown;
                     };
                     content: {
@@ -4676,7 +4695,10 @@ export interface paths {
         put: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /** @description When saving library preferences, require the revision from the latest read or successful write. A mismatch returns HTTP 409 without saving. */
+                    "X-NeoRead-Library-Revision"?: string;
+                };
                 path: {
                     key: "library" | "guide" | "shortcuts" | "fonts" | "chat-prompts" | "footnote-templates";
                 };
@@ -4693,6 +4715,8 @@ export interface paths {
                 /** @description Saved */
                 200: {
                     headers: {
+                        /** @description Opaque revision of the library preferences when read or saved. */
+                        "X-NeoRead-Library-Revision"?: string;
                         [name: string]: unknown;
                     };
                     content: {
@@ -5102,7 +5126,10 @@ export interface paths {
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /** @description When saving library preferences, require the revision from the latest read or successful write. A mismatch returns HTTP 409 without saving. */
+                    "X-NeoRead-Library-Revision"?: string;
+                };
                 path: {
                     library: "books" | "papers";
                 };
@@ -5124,6 +5151,8 @@ export interface paths {
                 /** @description Changed documents */
                 200: {
                     headers: {
+                        /** @description Opaque revision of the library preferences when read or saved. */
+                        "X-NeoRead-Library-Revision"?: string;
                         [name: string]: unknown;
                     };
                     content: {
@@ -5172,8 +5201,17 @@ export interface paths {
                 content: {
                     "application/json": {
                         from: string;
-                        /** @description For paper tag removal, return 409 without changing any document if the affected document IDs differ from the preview. */
+                        /** @description Legacy paper rename snapshot, accepted but ignored. Paper renames update matching smart category rules from persisted preferences in the same transaction. */
+                        preferences?: {
+                            [key: string]: unknown;
+                        };
+                        /** @description Legacy ID-only confirmation for paper tags. Cannot detect a reimport with the same ID. Do not combine with expectedDocuments. */
                         expectedDocumentIds?: string[];
+                        /** @description Complete paper tag preview including trash. Supply each ID once with its original createdAt. Malformed or mixed confirmations return 400. Membership, creation time or destination tag conflicts return 409 without changing documents or smart rules. */
+                        expectedDocuments?: {
+                            id: string;
+                            createdAt: string;
+                        }[];
                         to?: string;
                     };
                 };
