@@ -968,8 +968,12 @@ export const api = {
     request<SearchResult[]>(
       `/api/documents/${id}/search?q=${encodeURIComponent(query)}`,
     ),
-  skills: (signal?: AbortSignal) =>
-    request<SkillSummary[]>("/api/skills", { signal }),
+  skills: (signal?: AbortSignal, sessionId?: string, workspaceId?: string) => {
+    const query = new URLSearchParams();
+    if (sessionId) query.set("sessionId", sessionId);
+    else if (workspaceId) query.set("workspaceId", workspaceId);
+    return request<SkillSummary[]>(`/api/skills${query.size ? `?${query}` : ""}`, { signal });
+  },
   draftSkill: (
     input: components["schemas"]["DraftSkillRequest"],
     signal?: AbortSignal,

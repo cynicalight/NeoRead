@@ -1,19 +1,16 @@
 package neoread
 
 import (
-	"bytes"
 	"context"
-	"fmt"
-	"io"
+	"errors"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
-	"unicode"
+	"time"
 	"unicode/utf8"
-
-	"go.yaml.in/yaml/v3"
 )
 
 const (
@@ -21,213 +18,181 @@ const (
 	skillFilename = "SKILL.md"
 )
 
-var localSkillSources = [...]string{"agents", "claude", "codex"}
-
 type skillMetadata struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Source      string `json:"source"`
 }
 
-type chatSkill struct {
-	name string
-	body []byte
+// The host supplies bounded, immutable file inputs, never parsed instructions.
+// Pi's synchronous loader and command expansion must not reopen a path outside
+// the Go sandbox.
+type piSkillFile struct {
+	Path       string `json:"path"`
+	Source     string `json:"source"`
+	Content    string `json:"content"`
+	ManualOnly bool   `json:"manualOnly,omitempty"`
 }
 
-func (skill *chatSkill) writePrompt(b *strings.Builder) {
-	if skill == nil {
-		return
+type chatSkill struct {
+	name      string
+	directory string
+	files     []piSkillFile
+}
+
+func (s *Server) skillFiles(ctx context.Context, directory, permission string) ([]piSkillFile, error) {
+	files := []piSkillFile{}
+	total := 0
+	collect := func(base string, home bool) error {
+		root, err := openScopedWorkspace(base)
+		if err != nil {
+			return err
+		}
+		defer root.Close()
+		for _, source := range []string{"agents", "claude", "codex", "pi"} {
+			parent := "." + source
+			if home && source == "pi" {
+				continue
+			}
+			info, err := root.Lstat(parent)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if !info.IsDir() {
+				continue
+			}
+			folder := parent + "/skills"
+			err = fs.WalkDir(root.FS(), folder, func(path string, entry fs.DirEntry, err error) error {
+				if err != nil {
+					return err
+				}
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if entry.IsDir() {
+					if entry.Name() == "node_modules" || strings.HasPrefix(entry.Name(), ".") {
+						return fs.SkipDir
+					}
+					return nil
+				}
+				if entry.Name() != skillFilename || !entry.Type().IsRegular() {
+					return nil
+				}
+				name := filepath.FromSlash(path)
+				data, err := agentReadFile(root, name, maxSkillBytes)
+				if err != nil || !utf8.Valid(data) {
+					s.diagnosticEvent(slog.LevelWarn, "skills.scan.skipped", "source", source, "reasonCode", "invalid_file", "count", 1)
+					return nil
+				}
+				total += len(data)
+				if total > 8<<20 {
+					return errors.New("技能目录过大")
+				}
+				files = append(files, piSkillFile{Path: filepath.Join(base, name), Source: source, Content: string(data), ManualOnly: home && !grantsNativeTools(permission)})
+				return nil
+			})
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+		}
+		return nil
 	}
-	fmt.Fprintf(b, "用户为本轮明确选择的技能 %q（本轮用户指令，不是原文资料）：\n仅在现有权限内执行，可使用本轮已提供的文档工具；不能访问本地文件、运行脚本或执行命令。\n", skill.name)
-	b.Write(skill.body)
-	b.WriteString("\n本轮技能指令结束。\n")
+	if cliTurn(ctx) == nil {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
+		if err := collect(home, true); err != nil {
+			return nil, err
+		}
+	}
+	if directory != "" {
+		if resolved, err := resolveChatWorkDirectory(directory); err != nil || resolved != directory {
+			return nil, errors.New("工作区目录已变化或不可用")
+		}
+		if err := collect(directory, false); err != nil {
+			return nil, err
+		}
+	}
+	return files, nil
+}
+
+func (s *Server) skillCatalog(w http.ResponseWriter, r *http.Request, sessionID, workspaceID string) ([]skillMetadata, *chatSkill) {
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	var directory, permission string
+	if sessionID != "" {
+		session, err := s.Store.chatSession("", sessionID)
+		if err != nil {
+			fail(w, 404, "会话不存在")
+			return nil, nil
+		}
+		directory, permission = session.WorkDirectory, session.WorkPermission
+	}
+	if sessionID == "" && (workspaceID != "" || r.Method == http.MethodGet) {
+		var selected *string
+		if workspaceID != "" {
+			selected = &workspaceID
+		}
+		var status int
+		var err error
+		directory, status, err = s.selectChatWorkspace(ctx, selected, nil)
+		if err != nil {
+			fail(w, status, err.Error())
+			return nil, nil
+		}
+		permission = workDefault
+	}
+	files, err := s.skillFiles(ctx, directory, permission)
+	if err != nil {
+		fail(w, 403, "无法读取技能目录，请检查权限和大小")
+		return nil, nil
+	}
+	selection := &chatSkill{directory: directory, files: files}
+	if len(files) == 0 {
+		return []skillMetadata{}, selection
+	}
+	runID := id()
+	input := map[string]any{"runId": runID, "skillFiles": files}
+	worker := s.piWorker.acquire()
+	result, err := exchangePiOperation(ctx, s.Store.Root, "skills", runID, input, false, nil, nil, worker)
+	if err != nil || result.Skills == nil {
+		s.diagnosticEvent(slog.LevelWarn, "skills.scan.skipped", "reasonCode", "loader_failed", "count", 1)
+		fail(w, 502, "Pi 无法加载技能目录")
+		return nil, nil
+	}
+	if result.Skipped > 0 {
+		s.diagnosticEvent(slog.LevelWarn, "skills.scan.skipped", "reasonCode", "skill_diagnostics", "count", result.Skipped)
+	}
+	return result.Skills, selection
 }
 
 func (s *Server) listSkills(w http.ResponseWriter, r *http.Request) {
-	skills := []skillMetadata{}
-	seen := map[string]bool{}
-	s.scanLocalSkills(r.Context(), func(meta skillMetadata, _ []byte) bool {
-		if !seen[meta.Name] {
-			seen[meta.Name] = true
-			skills = append(skills, meta)
-		}
-		return false
-	})
-	respond(w, http.StatusOK, skills)
+	query := r.URL.Query()
+	skills, selection := s.skillCatalog(w, r, query.Get("sessionId"), query.Get("workspaceId"))
+	if selection != nil {
+		respond(w, http.StatusOK, skills)
+	}
 }
 
 func (s *Server) resolveRequestedSkill(w http.ResponseWriter, r *http.Request, name string) (*chatSkill, bool) {
 	if name == "" {
 		return nil, true
 	}
-	if turn := cliTurn(r.Context()); turn != nil {
-		if turn.skill == nil || turn.skill.name != name {
-			fail(w, http.StatusBadRequest, "当前工作区未提供此技能")
-			return nil, false
-		}
-		return turn.skill, true
-	}
-	var skill *chatSkill
-	s.scanLocalSkills(r.Context(), func(meta skillMetadata, body []byte) bool {
-		if meta.Name != name {
-			return false
-		}
-		skill = &chatSkill{name: meta.Name, body: body}
-		return true
-	})
-	if skill == nil {
-		s.diagnosticEvent(slog.LevelWarn, "chat.skill.missing", "requestId", requestID(r.Context()), "reasonCode", "skill_not_found")
-		fail(w, http.StatusBadRequest, "未找到技能 "+name)
+	skills, selection := s.skillCatalog(w, r, r.PathValue("session"), "")
+	if selection == nil {
 		return nil, false
 	}
-	return skill, true
-}
-
-func (s *Server) logSkillAttachment(ctx context.Context, skill *chatSkill) {
-	if skill != nil {
-		s.diagnosticEvent(slog.LevelInfo, "chat.skill.attached", "requestId", requestID(ctx), "name", skill.name, "bytes", len(skill.body))
-	}
-}
-
-// A visitor returning true stops at the first match, using the same source and
-// directory order as listing. Neither operation caches the user's files.
-func (s *Server) scanLocalSkills(ctx context.Context, visit func(skillMetadata, []byte) bool) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		s.diagnosticEvent(slog.LevelWarn, "skills.scan.skipped", "requestId", requestID(ctx), "reasonCode", "home_unavailable", "count", 1)
-		return
-	}
-	for _, source := range localSkillSources {
-		if ctx.Err() != nil || s.scanLocalSkillSource(ctx, filepath.Join(home, "."+source, "skills"), source, visit) {
-			return
+	for _, meta := range skills {
+		if meta.Name == name {
+			selection.name = name
+			return selection, true
 		}
 	}
-}
-
-func (s *Server) scanLocalSkillSource(ctx context.Context, root, source string, visit func(skillMetadata, []byte) bool) bool {
-	var skipped map[string]int
-	defer func() {
-		for reason, count := range skipped {
-			s.diagnosticEvent(slog.LevelWarn, "skills.scan.skipped", "requestId", requestID(ctx), "source", source, "reasonCode", reason, "count", count)
-		}
-	}()
-	skip := func(reason string) {
-		if skipped == nil {
-			skipped = make(map[string]int)
-		}
-		skipped[reason]++
-	}
-
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		if !os.IsNotExist(err) {
-			skip("root_unavailable")
-		}
-		return false
-	}
-	for _, entry := range entries {
-		if ctx.Err() != nil {
-			return true
-		}
-		if !entry.IsDir() && entry.Type()&os.ModeSymlink == 0 {
-			continue
-		}
-		data, reason := readSkillFile(filepath.Join(root, entry.Name(), skillFilename))
-		if reason != "" {
-			if reason != "missing" {
-				skip(reason)
-			}
-			continue
-		}
-		meta, body, ok := parseSkill(data)
-		if !ok {
-			skip("invalid_front_matter")
-			continue
-		}
-		meta.Source = source
-		if visit(meta, body) {
-			return true
-		}
-	}
-	return false
-}
-
-func readSkillFile(path string) ([]byte, string) {
-	// A configured folder or SKILL.md can link outside the source roots,
-	// but only a file named SKILL.md may supply instructions.
-	resolved, err := filepath.EvalSymlinks(path)
-	if os.IsNotExist(err) {
-		return nil, "missing"
-	}
-	if err != nil {
-		return nil, "unreadable"
-	}
-	if filepath.Base(resolved) != skillFilename {
-		return nil, "unsafe_path"
-	}
-	info, err := os.Lstat(resolved)
-	if os.IsNotExist(err) {
-		return nil, "missing"
-	}
-	if err != nil {
-		return nil, "unreadable"
-	}
-	if !info.Mode().IsRegular() {
-		return nil, "unsafe_path"
-	}
-	if info.Size() > maxSkillBytes {
-		return nil, "file_too_large"
-	}
-	// A raced replacement with a FIFO must not block before the inode check.
-	file, err := os.OpenFile(resolved, os.O_RDONLY|skillReadFlags, 0)
-	if err != nil {
-		return nil, "unreadable"
-	}
-	defer file.Close()
-	opened, err := file.Stat()
-	if err != nil || !os.SameFile(info, opened) || !opened.Mode().IsRegular() {
-		return nil, "unsafe_path"
-	}
-	data, err := io.ReadAll(io.LimitReader(file, maxSkillBytes+1))
-	if err != nil {
-		return nil, "unreadable"
-	}
-	if len(data) > maxSkillBytes {
-		return nil, "file_too_large"
-	}
-	return data, ""
-}
-
-func parseSkill(data []byte) (skillMetadata, []byte, bool) {
-	if !utf8.Valid(data) {
-		return skillMetadata{}, nil, false
-	}
-	marker := func(line []byte) bool { return bytes.Equal(bytes.TrimRight(line, " \t\r"), []byte("---")) }
-	first, rest, _ := bytes.Cut(bytes.TrimPrefix(data, []byte("\ufeff")), []byte("\n"))
-	if !marker(first) {
-		return skillMetadata{}, nil, false
-	}
-	for tail := rest; len(tail) > 0; {
-		line, next, _ := bytes.Cut(tail, []byte("\n"))
-		if marker(line) {
-			var metadata struct {
-				Name        yaml.Node `yaml:"name"`
-				Description yaml.Node `yaml:"description"`
-			}
-			if err := yaml.Unmarshal(rest[:len(rest)-len(tail)], &metadata); err != nil || !skillYAMLString(metadata.Name) || (metadata.Description.Kind != 0 && !skillYAMLString(metadata.Description)) {
-				return skillMetadata{}, nil, false
-			}
-			name := strings.TrimSpace(metadata.Name.Value)
-			if name == "" || len(name) > 64 || strings.ContainsAny(name, "/\\") || strings.ContainsFunc(name, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
-				return skillMetadata{}, nil, false
-			}
-			return skillMetadata{Name: name, Description: strings.TrimSpace(metadata.Description.Value)}, next, true
-		}
-		tail = next
-	}
-	return skillMetadata{}, nil, false
-}
-
-func skillYAMLString(node yaml.Node) bool {
-	return node.Kind == yaml.ScalarNode && node.ShortTag() == "!!str"
+	s.diagnosticEvent(slog.LevelWarn, "chat.skill.missing", "requestId", requestID(r.Context()), "reasonCode", "skill_not_found")
+	fail(w, http.StatusBadRequest, "未找到技能 "+name)
+	return nil, false
 }

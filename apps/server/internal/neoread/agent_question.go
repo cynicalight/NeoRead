@@ -80,26 +80,6 @@ func (s *Server) prepareAgentInputs(ctx context.Context, turn *agentTurn, o Agen
 		return nil, err
 	}
 	defer root.Close()
-	if o.Skill != "" {
-		if filepath.Base(o.Skill) != o.Skill || o.Skill == "." || o.Skill == ".." {
-			return nil, errors.New("技能名称无效")
-		}
-		for _, source := range localSkillSources {
-			name := filepath.Join("."+source, "skills", o.Skill, skillFilename)
-			data, e := agentReadFile(root, name, maxSkillBytes)
-			if e != nil {
-				continue
-			}
-			meta, body, ok := parseSkill(data)
-			if ok && meta.Name == o.Skill {
-				turn.skill = &chatSkill{name: meta.Name, body: body}
-				break
-			}
-		}
-		if turn.skill == nil {
-			return nil, errors.New("工作区没有对应的有效 SKILL.md")
-		}
-	}
 	if err := s.agentDocuments(ctx, root, o, q); err != nil {
 		return nil, err
 	}

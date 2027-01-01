@@ -2747,6 +2747,10 @@
       "/api/skills": {
         "get": {
           "summary": "List local skills available for chat",
+          "parameters": [
+            { "in": "query", "name": "sessionId", "schema": { "type": "string" }, "description": "Resolve the session's current workspace." },
+            { "in": "query", "name": "workspaceId", "schema": { "type": "string" }, "description": "Registered workspace for an unsent draft." }
+          ],
           "responses": {
             "200": {
               "description": "Skill metadata only; an empty array if no skills are available",
@@ -9596,7 +9600,7 @@
             "properties": {
               "name": { "type": "string" },
               "description": { "type": "string" },
-              "source": { "type": "string", "enum": ["agents", "claude", "codex"] }
+              "source": { "type": "string", "enum": ["agents", "claude", "codex", "pi"] }
             },
             "required": ["name", "description", "source"]
           },

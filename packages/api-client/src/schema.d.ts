@@ -2584,7 +2584,12 @@ export interface paths {
         /** List local skills available for chat */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Resolve the session's current workspace. */
+                    sessionId?: string;
+                    /** @description Registered workspace for an unsent draft. */
+                    workspaceId?: string;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -8340,7 +8345,7 @@ export interface components {
             name: string;
             description: string;
             /** @enum {string} */
-            source: "agents" | "claude" | "codex";
+            source: "agents" | "claude" | "codex" | "pi";
         };
         DraftSkillRequest: {
             /** @description Empty string for no document focus. A nonempty ID must identify an available document. An explicit session is selected independently of the current document and includes turns from all documents. */

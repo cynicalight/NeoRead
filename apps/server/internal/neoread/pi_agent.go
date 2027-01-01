@@ -37,6 +37,9 @@ type piRequest struct {
 	thread, binding    string
 	RunID              string              `json:"runId"`
 	Prompt             string              `json:"prompt"`
+	Skill              string              `json:"skill,omitempty"`
+	SkillFiles         *[]piSkillFile      `json:"skillFiles,omitempty"`
+	SkillRevision      string              `json:"skillRevision,omitempty"`
 	System             string              `json:"system"`
 	Model              map[string]any      `json:"model"`
 	Key                string              `json:"key"`
@@ -57,6 +60,8 @@ type piCatalogModel struct {
 }
 
 type piEvent struct {
+	Skills  []skillMetadata `json:"skills"`
+	Skipped int             `json:"skipped"`
 	piLoginFailure
 	Diagnostics     *piFailureDiagnostics `json:"diagnostics,omitempty"`
 	Diagnostic      *piLoginDiagnostic    `json:"diagnostic,omitempty"`
@@ -164,6 +169,9 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 	}
 	params := map[string]any{"threadId": route.Thread, "turnId": route.Turn, "input": request}
 	method := "account/" + operation
+	if operation == "skills" {
+		method = "skills/list"
+	}
 	if operation == "start" {
 		method = "turn/start"
 		if req.translation {
@@ -177,7 +185,7 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 	base := req.Entries
 	incremental := false
 	if resident {
-		if !req.translation {
+		if operation == "start" && !req.translation {
 			work, err := os.MkdirTemp(process.work, "run-")
 			if err != nil {
 				return piEvent{}, generationError(ErrorConfiguration, "无法创建 pi 工作目录")
@@ -581,6 +589,28 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 	endpoint := resolveAPIEndpoint(c)
 	request, _, window := newPiRequest(c, req)
 	request.host = in.Chat.server
+	if !automation && in.Chat.server != nil {
+		var files []piSkillFile
+		if skill := in.Chat.Skill; skill != nil {
+			// An unbound session has only home snapshots. Admission may assign
+			// its first workspace after selection, but must never swap a bound one.
+			if skill.directory != "" && skill.directory != workDirectory {
+				return GenerateResult{}, generationError(ErrorPermission, "技能所属工作区已改变，请重新选择")
+			}
+			files = skill.files
+			if in.Chat.piResume == nil {
+				request.Skill = skill.name
+				in.Chat.server.diagnosticEvent(slog.LevelInfo, "chat.skill.attached", "requestId", requestID(ctx), "name", skill.name)
+			}
+		} else {
+			files, err = in.Chat.server.skillFiles(ctx, workDirectory, workPermission)
+			if err != nil {
+				return GenerateResult{}, generationError(ErrorPermission, "无法读取技能目录，请检查权限和大小")
+			}
+		}
+		request.SkillFiles = &files
+		request.SkillRevision = sourceKey(jsonText(files))
+	}
 	if workDirectory != "" {
 		agentDir := filepath.Join(in.Chat.server.Store.Root, "pi-work")
 		trusted := workPermission == workFullAccess && in.Chat.WorkExtensions

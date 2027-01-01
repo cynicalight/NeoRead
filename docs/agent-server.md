@@ -98,6 +98,8 @@ pnpm -s agent:run --api-url http://127.0.0.1:8080/v1 --model ID --api-tools --pe
 
 `--seed`、`--document` 和 `--focus-document` 只导入一次。多次 `--prompt`、终端和 RPC 追问沿用本次会话的当前文档及 `--page` 或 `--href` 位置，资料范围、工作区和权限不变。每轮的 `done` 只返回该轮回答的 `messageId` 和 `references`。`--attach`、`--skill`、`--steer` 只在第一轮提交。`--approval-answer` 按整段对话内的审批顺序消耗，换轮不重置。
 
+`--skill 名称` 由 Pi 展开一次。CLI 只在工作区的 `.agents/skills`、`.claude/skills`、`.codex/skills`、`.pi/skills` 中查找 `SKILL.md`，不跟随符号链接。文件需要在 YAML 头部提供非空 `description`。模型可按描述用 `read` 读取多个技能和参考文件；`disable-model-invocation: true` 会从自动选择目录中隐藏该技能，但仍可显式选择。技能不授予额外的文件或脚本权限。后续轮次沿用会话历史，不自动重发首轮指令。
+
 自配 API 的无密钥本地服务示例：
 
 ```sh

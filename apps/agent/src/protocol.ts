@@ -46,11 +46,21 @@ const ImageContent = z.strictObject({
   mimeType: z.string(),
 });
 
+const skillFiles = z.array(z.strictObject({
+  path: z.string().min(1),
+  source: z.enum(["agents", "claude", "codex", "pi"]),
+  content: z.string(),
+  manualOnly: z.boolean().optional(),
+}));
+
 export const AgentRequest = z
   .strictObject({
     approvalPolicy: z.literal("each").optional(),
     runId: z.string().min(1),
     prompt: z.string(),
+    skill: z.string().min(1).optional(),
+    skillFiles: skillFiles.optional(),
+    skillRevision: z.string().optional(),
     mode: z.enum(["prompt", "continue"]).optional(),
     durableCheckpoints: z.boolean().optional(),
     workspace: z
@@ -141,6 +151,11 @@ export const Account = z.discriminatedUnion("method", [
 export type Account = z.infer<typeof Account>;
 export const Frame = z.union([
   z.strictObject({
+    method: z.literal("skills/list"),
+    id: runId,
+    params: z.strictObject({ ...identity, input: z.strictObject({ runId, skillFiles }) }),
+  }),
+  z.strictObject({
     method: z.literal("initialize"),
     id: runId,
     params: z.strictObject({
@@ -175,6 +190,7 @@ export const Frame = z.union([
       input: AgentRequest.refine(
         (input) =>
           input.tools.length === 0 &&
+          !input.skill && !input.skillFiles && !input.skillRevision &&
           !input.workspace &&
           !input.workTrace &&
           !input.mode &&

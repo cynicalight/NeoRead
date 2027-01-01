@@ -35,6 +35,7 @@ import {
   type CallTool,
 } from "./neoread-extension";
 import { traceJSON, traceResult } from "./work-trace";
+import { loadChatSkills } from "./skills";
 
 import type { AgentRequest } from "./protocol";
 export interface AgentCheckpoint {
@@ -333,6 +334,7 @@ function reuseKey(input: AgentRequest) {
     input.disableRetry,
     input.workTrace,
     input.durableCheckpoints,
+    input.skillRevision,
   ]);
 }
 
@@ -724,9 +726,12 @@ export async function runAgent(
         { triggerTurn: true },
       );
     } else {
-      await session.prompt(input.prompt, {
+      const { skill } = input;
+      if (skill && !session.resourceLoader.getSkills().skills.some((entry) => entry.name === skill))
+        throw new Error("所选技能不可用");
+      await session.prompt(skill ? `/skill:${skill} ${input.prompt}` : input.prompt, {
         images: input.images,
-        expandPromptTemplates: workspace?.extensions === true,
+        expandPromptTemplates: !!skill,
       });
     }
     await session.waitForIdle();
@@ -965,13 +970,14 @@ async function initializeSession(
   const settings = trusted
     ? SettingsManager.create(cwd, agentDir, { projectTrusted: true })
     : SettingsManager.inMemory(sessionSettings, { projectTrusted: false });
+  const catalog = input.skillFiles && await loadChatSkills(input.skillFiles);
   const readingResources: ResourceLoader = {
     getExtensions: () => ({
       extensions: [],
       errors: [],
       runtime: createExtensionRuntime(),
     }),
-    getSkills: () => ({ skills: [], diagnostics: [] }),
+    getSkills: () => catalog ?? { skills: [], diagnostics: [] },
     getPrompts: () => ({ prompts: [], diagnostics: [] }),
     getThemes: () => ({ themes: [], diagnostics: [] }),
     getAgentsFiles: () => ({ agentsFiles: [] }),
@@ -1001,6 +1007,7 @@ async function initializeSession(
           noContextFiles: true,
           appendSystemPrompt: [],
         }),
+        ...(catalog && { noSkills: true, skillsOverride: () => catalog }),
         systemPromptOverride: () => input.system,
         extensionFactories: [
           ...(trusted
