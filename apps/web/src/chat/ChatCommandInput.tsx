@@ -1,6 +1,7 @@
-import { useEffect, useId, useImperativeHandle, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type RefObject } from "react";
 import { ChevronRight, X } from "lucide-react";
-import type { Document } from "@neoread/core";
+import type { Document, LibraryPreferences } from "@neoread/core";
+import { scopeOptions, workbenchDocumentLimit, type ScopeOption } from "../workbench/mentions";
 import { matchingDocuments } from "./chat-draft";
 import { api, type SkillDraft, type SkillSummary } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
@@ -29,14 +30,40 @@ type CommandOption =
   | { kind: "command"; command: ReturnType<typeof commands>[number] }
   | { kind: "skill"; skill: SkillSummary }
   | { kind: "prompt"; prompt: CustomPrompt }
-  | { kind: "document"; document: Document };
+  | { kind: "document"; document: Document }
+  | ScopeOption;
 
-type Mention = { start: number; end: number };
+type Mention = { start: number; end: number; hidden?: boolean };
+
+function editedMention(value: string, next: string, caret: number, range: Mention | null, workbench: boolean) {
+  if (workbench && (/^\/import\s/i.test(next) || createSkillRequest.test(next))) return;
+  const at = next.lastIndexOf("@", caret - 1);
+  const hash = workbench ? next.lastIndexOf("#", caret - 1) : -1;
+  const tag = hash > at && /(?:^|[\s\p{Script=Han}，。；：、])$/u.test(next.slice(0, hash));
+  const start = tag ? hash : at;
+  if (start < 0 || start >= caret) return;
+  const continuing = range?.start === start && next[start] === value[start];
+  let end = caret;
+  if (continuing && workbench) {
+    // A correction can leave part of the query to the right of the caret.
+    // Preserve the text that was already there before the mention started.
+    const suffix = value.slice(range.end);
+    if (!next.endsWith(suffix)) return;
+    end = next.length - suffix.length;
+    if (caret > end) return;
+  } else if (!continuing) {
+    if (value[start] === next[start] && value[start + 1] !== "《") return;
+    if (!tag && /[A-Za-z0-9._+-]/.test(next[start - 1] ?? "")) return;
+  }
+  const invalid = tag ? /[\s，。；：、]/ : /[\n《》]/;
+  if (!invalid.test(next.slice(start + 1, end))) return { start, end };
+}
 
 export function ChatCommandInput({
   inputRef,
   documents,
   mentionRef,
+  scope,
   documentId,
   sessionId,
   workspaceId,
@@ -56,6 +83,11 @@ export function ChatCommandInput({
   inputRef: RefObject<HTMLTextAreaElement | null>;
   documents: Document[];
   mentionRef?: RefObject<(() => void) | null>;
+  scope?: {
+    preferences: LibraryPreferences;
+    documentIds?: string[];
+    choose: (prompt: string, documentIds: string[]) => void;
+  };
   documentId: string;
   sessionId?: string;
   workspaceId?: string;
@@ -74,7 +106,7 @@ export function ChatCommandInput({
 }) {
   const compositionEndedAt = useRef(-Infinity);
   const listId = useId();
-  const [mode, setMode] = useState<"commands" | "prompts" | Mention | null>(null);
+  const [menu, setMode] = useState<"commands" | "prompts" | Mention | null>(null);
   const [active, setActive] = useState(0);
   const [skills, setSkills] = useState<SkillSummary[]>([]);
   const [skillDraft, setSkillDraft] = useState<SkillDraft>();
@@ -82,15 +114,20 @@ export function ChatCommandInput({
   const draftRequest = useRef<AbortController>(null);
   const { prompts, loading, error } = useCustomPrompts();
   const createRequest = createSkillRequest.exec(value)?.[1];
+  const range = menu && typeof menu === "object" ? menu : null;
+  const mode = range?.hidden ? null : menu;
   const commandMode =
     mode === "commands" &&
     (slashQuery.test(value) || createRequest !== undefined);
   const promptMode = mode === "prompts" && value.startsWith(promptPrefix);
-  const mention = mode && typeof mode === "object" && value[mode.start] === "@" ? mode : null;
-  const replaceText = (start: number, end: number, text: string) => {
+  const mention = mode && range &&
+    (value[range.start] === "@" || (scope && value[range.start] === "#")) ? range : null;
+  const mentionLabel = scope ? t("选择提及的资料") : t("提及文档");
+  const replaceText = (start: number, end: number, text: string, documentIds?: string[]) => {
     const input = inputRef.current;
     const next = value.slice(0, start) + text + value.slice(end);
-    onChange(next);
+    if (documentIds && scope) scope.choose(next, documentIds);
+    else onChange(next);
     input?.focus();
     requestAnimationFrame(() => {
       if (input?.value === next) input.setSelectionRange(start + text.length, start + text.length);
@@ -131,11 +168,22 @@ export function ChatCommandInput({
         ? "create-skill"
         : value.slice(1).toLowerCase()
       : "";
-  const options: CommandOption[] = [];
-  if (mention) {
-    for (const document of matchingDocuments(documents, value.slice(mention.start + 1, mention.end)))
-      options.push({ kind: "document", document });
-  } else if (promptMode) {
+  const mentionQuery = mention && value.slice(mention.start + 1, mention.end);
+  const tags = !!mention && value[mention.start] === "#";
+  const preferences = scope?.preferences;
+  const mentions = useMemo<CommandOption[]>(() => {
+    if (mentionQuery === null) return [];
+    const groups = preferences ? scopeOptions(documents, preferences, tags, mentionQuery) : [];
+    if (tags) return groups;
+    const matches = matchingDocuments(documents, mentionQuery).map((document) => ({
+      kind: "document" as const, document,
+    }));
+    // Keep the first document selected for a bare @ or the toolbar button.
+    if (!mentionQuery && matches.length) return [matches[0], ...groups, ...matches.slice(1)];
+    return [...groups, ...matches];
+  }, [documents, preferences, tags, mentionQuery]);
+  const options: CommandOption[] = mention ? mentions : [];
+  if (promptMode) {
     for (const prompt of prompts) {
       if (prompt.description.toLowerCase().includes(query))
         options.push({ kind: "prompt", prompt });
@@ -156,6 +204,9 @@ export function ChatCommandInput({
   const selected = Math.min(active, options.length - 1);
   const optionId = (index: number) => `${listId}-${index}`;
   const close = () => setMode(null);
+  const moveCaret = () => {
+    if (mention) setMode(scope ? { ...mention, hidden: true } : null);
+  };
   const createSkill = async () => {
     if (draftRequest.current) return;
     const request = createRequest?.trim();
@@ -190,7 +241,16 @@ export function ChatCommandInput({
       if (!controller.signal.aborted) setDrafting(false);
     }
   };
+  const exceedsLimit = (option: ScopeOption) =>
+    option.ids.size + (scope?.documentIds?.filter((id) => !option.ids.has(id)).length ?? 0) > workbenchDocumentLimit;
   const choose = (option: CommandOption) => {
+    if ("ids" in option) {
+      if (!scope || !mention || exceedsLimit(option)) return;
+      close();
+      const ids = new Set([...(scope.documentIds ?? []), ...option.ids]);
+      replaceText(mention.start, mention.end, "", [...ids]);
+      return;
+    }
     if (option.kind === "command" && option.command.name === "prompt") {
       onChange(promptPrefix);
       setMode("prompts");
@@ -256,7 +316,7 @@ export function ChatCommandInput({
       )}
       <div
         role={mode ? "combobox" : undefined}
-        aria-label={mention ? t("提及文档") : mode ? t("命令选择") : undefined}
+        aria-label={mention ? mentionLabel : mode ? t("命令选择") : undefined}
         aria-expanded={mode ? open : undefined}
         aria-controls={open ? listId : undefined}
       >
@@ -277,7 +337,12 @@ export function ChatCommandInput({
             close();
             onFocusChange?.(false);
           }}
-          onClick={() => { if (mention) close(); }}
+          onClick={moveCaret}
+          onSelect={({ currentTarget }) => {
+            if (!scope || !range) return;
+            if (currentTarget.selectionStart <= range.start || currentTarget.selectionEnd > range.end) close();
+            else if (currentTarget.selectionStart !== currentTarget.selectionEnd) moveCaret();
+          }}
           onCompositionEnd={(event) => {
             compositionEndedAt.current = event.timeStamp;
           }}
@@ -291,17 +356,9 @@ export function ChatCommandInput({
               !next.includes("\n")
             )
               return;
-            const end = event.currentTarget.selectionStart;
-            const start = next.lastIndexOf("@", end - 1);
-            const newMention = value[start] !== "@" || value[start + 1] === "《";
-            if (start >= 0 && start < end && !/[\n《》]/.test(next.slice(start + 1, end)) &&
-                (mention?.start === start || (newMention && !/[A-Za-z0-9._+-]/.test(next[start - 1] ?? "")))) {
-              setMode({ start, end });
-              return;
-            }
-            const isCommand =
-              slashQuery.test(next) || createSkillRequest.test(next);
-            setMode(isCommand ? "commands" : null);
+            const edited = editedMention(value, next, event.currentTarget.selectionStart, range, !!scope);
+            const isCommand = slashQuery.test(next) || createSkillRequest.test(next);
+            setMode(edited ?? (isCommand ? "commands" : null));
           }}
           onKeyDown={(event) => {
             const { key, shiftKey, altKey } = event;
@@ -325,7 +382,8 @@ export function ChatCommandInput({
               event.preventDefault();
               return;
             }
-            if (mention && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(key)) close();
+            if (mention && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(key))
+              moveCaret();
             if (key === "Escape" && mode) {
               event.preventDefault();
               event.stopPropagation();
@@ -351,6 +409,7 @@ export function ChatCommandInput({
             }
             if (enter) {
               event.preventDefault();
+              if (scope && mention) return;
               if (!event.repeat) {
                 close();
                 onSend();
@@ -364,7 +423,7 @@ export function ChatCommandInput({
         anchor={inputRef}
         side="top"
         align="start"
-        aria-label={mention ? t("提及文档") : promptMode ? t("常用提示词") : t("聊天命令")}
+        aria-label={mention ? mentionLabel : promptMode ? t("常用提示词") : t("聊天命令")}
         onMouseDown={(event) => event.preventDefault()}
       >
         {options.map((option, index) => {
@@ -375,7 +434,9 @@ export function ChatCommandInput({
                 ? option.skill
                 : option.kind === "document"
                   ? { id: option.document.id, description: option.document.title }
-                  : option.prompt;
+                  : option.kind === "prompt" ? option.prompt : option;
+          const group = "ids" in option ? option : undefined;
+          const disabled = group && exceedsLimit(group);
           const name = "name" in item ? item.name : undefined;
           return (
             <div
@@ -383,7 +444,8 @@ export function ChatCommandInput({
               key={`${option.kind}:${"id" in item ? item.id : item.name}`}
               role="option"
               aria-selected={selected === index}
-              className="flex min-h-7 cursor-default items-center gap-2 rounded-md px-2 py-1 text-xs aria-selected:bg-accent aria-selected:text-accent-foreground"
+              aria-disabled={disabled}
+              className="flex min-h-7 cursor-default items-center gap-2 rounded-md px-2 py-1 text-xs aria-selected:bg-accent aria-selected:text-accent-foreground aria-disabled:text-muted-foreground"
               onPointerMove={(event) => {
                 if (event.pointerType === "mouse") setActive(index);
               }}
@@ -403,10 +465,18 @@ export function ChatCommandInput({
                     ? "min-w-0 flex-1 truncate text-muted-foreground"
                     : "min-w-0 flex-1 truncate"
                 }
-                title={item.description}
+                title={group?.rule ?? item.description}
               >
                 {item.description}
+                {group?.rule && <span className="ml-2 text-muted-foreground">{group.rule}</span>}
               </span>
+              {group && (
+                <span className="shrink-0 text-muted-foreground">
+                  {group.kind === "tag" ? t("标签") : group.kind === "smart" ? t("智能分类") : t("分类")}
+                  {" · "}{t("{{count}} 份文档", { count: group.ids.size })}
+                  {disabled && " · " + t("最多选 {{limit}} 份", { limit: workbenchDocumentLimit })}
+                </span>
+              )}
               {option.kind === "document" && (
                 <span className="max-w-1/3 truncate text-muted-foreground">{option.document.author}</span>
               )}
@@ -428,7 +498,7 @@ export function ChatCommandInput({
             className="px-2 py-1 text-xs text-muted-foreground"
           >
             {mention
-              ? t("没有匹配的文档")
+              ? scope ? t("没有匹配的资料，按 Esc 继续输入") : t("没有匹配的文档")
               : loading
                 ? t("正在读取…")
                 : error || (query ? t("没有匹配的提示词") : t("还没有常用提示词"))}

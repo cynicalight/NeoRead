@@ -131,6 +131,13 @@ it("inserts a library mention at the caret without sending or overriding the que
   expect(input.hasAttribute("aria-controls")).toBe(false);
 });
 
+it("keeps hashtags as plain text in document chat", async () => {
+  await type("总结#索引");
+  expect(input.hasAttribute("aria-controls")).toBe(false);
+  await key("Enter");
+  expect(send).toHaveBeenCalledExactlyOnceWith({ prompt: "总结#索引", skill: undefined });
+});
+
 it("opens saved prompts and inserts the selected text without sending", async () => {
   await type("/prompt");
   await key("Enter");

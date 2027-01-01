@@ -56,6 +56,7 @@ export async function startChatTurn({
     provider, prompt, skill,
     webSearch: webSearchEnabled(provider, webSearch),
     focusedDocumentId: reading?.documentId,
+    documentIds: !reading && draft.documentIds?.length ? draft.documentIds : undefined,
     context: reading?.context ?? "",
     references: reading?.references ?? [],
     readingLocation: reading?.readingLocation,

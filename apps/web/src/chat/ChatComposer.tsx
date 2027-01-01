@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode, type RefObject } from "react";
-import { ArrowUp, AtSign, Square } from "lucide-react";
-import type { Document, DocumentChatSession, WorkPermission } from "@neoread/core";
+import { ArrowUp, AtSign, Square, X } from "lucide-react";
+import type { Document, DocumentChatSession, LibraryPreferences, WorkPermission } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { t } from "../i18n";
 import { ModelSelector } from "../ModelSelector";
@@ -15,9 +15,10 @@ export type WorkbenchSuggestion = { title: string };
 export function ChatComposer({
   documents, draft, onChange, canSend, busy, onSend, onSendInstruction, onCancel,
   session, workspaceId, draftPermission, onRefresh, onPrepare, onNew, onExit, onSettings, placeholder,
-  suggestions, modelOutside = false, reader,
+  suggestions, modelOutside = false, reader, workbenchPreferences,
 }: {
   documents: Document[];
+  workbenchPreferences?: LibraryPreferences;
   draft: ChatDraft;
   onChange: (draft: ChatDraft) => void;
   canSend: boolean;
@@ -50,6 +51,7 @@ export function ChatComposer({
   const suggestion = suggestions?.length ? suggestions[suggestionIndex % suggestions.length] : undefined;
   const mention = useRef<() => void>(null);
   const files = draft.files ?? [];
+  const selectedIds = draft.documentIds ?? [];
   const tooManyFiles = (reader?.figureCount ?? 0) + files.length > 4;
   const fileInput = chatFileInput(files, (next) => onChange({ ...draft, files: next }), busy, reader?.figureCount);
   const hasPrompt = !!draft.prompt.trim() || !!files.length || !!reader?.figureCount;
@@ -59,6 +61,25 @@ export function ChatComposer({
       <div className="max-h-[26vh] space-y-1 overflow-y-auto [scrollbar-width:none]">
         {tooManyFiles && <p role="alert" className="text-xs text-destructive">{t("每次最多添加 4 个附件。")}</p>}
         {reader?.selections}
+        {workbenchPreferences && !!selectedIds.length && (
+          <div className="quote-chips" role="group" aria-label={t("文档范围")}>
+            {selectedIds.map((id) => {
+              const title = documents.find((doc) => doc.id === id && !doc.deletedAt)?.title || t("已移除文档");
+              return (
+                <div key={id}>
+                  <span title={title}>{title}</span>
+                  <Button size="icon-xs" variant="ghost" aria-label={t("移除《{{title}}》", { title })}
+                    disabled={busy} onClick={() => {
+                      const ids = selectedIds.filter((item) => item !== id);
+                      onChange({ ...draft, documentIds: ids.length ? ids : undefined });
+                    }}>
+                    <X />
+                  </Button>
+                </div>
+              );
+            })}
+          </div>
+        )}
         <ChatFileList items={files} remove={busy ? undefined : (id) => onChange({
           ...draft, files: files.filter((item) => item.id !== id),
         })} />
@@ -70,6 +91,11 @@ export function ChatComposer({
           documentId={reader?.documentId ?? ""}
           documents={documents}
           mentionRef={mention}
+          scope={workbenchPreferences && !busy ? {
+            preferences: workbenchPreferences,
+            documentIds: draft.documentIds,
+            choose: (prompt, documentIds) => onChange({ ...draft, prompt, documentIds }),
+          } : undefined}
           sessionId={session?.id}
           workspaceId={workspaceId}
           value={draft.prompt}
@@ -108,7 +134,7 @@ export function ChatComposer({
         <div className="workbench-compose-tools flex min-w-0 flex-wrap items-center gap-0.5">
           <AddChatFiles add={fileInput.add} disabled={busy} />
           <Button type="button" variant="ghost" size="icon-sm" className="rounded-full"
-            aria-label={t("提及文档")} title={t("提及文档")} onClick={() => mention.current?.()}>
+            aria-label={t("提及文档")} title={workbenchPreferences ? t("输入 @ 提及文档或分类，输入 # 选择标签") : t("提及文档")} onClick={() => mention.current?.()}>
             <AtSign />
           </Button>
           {draftPermission && (

@@ -5,6 +5,8 @@ export interface ChatDraft {
   /** A selection only. Never persist trust in a draft. */
   workPermission?: WorkPermission;
   files?: ChatFile[];
+  /** Explicit workbench scope, independent of inline document mentions. */
+  documentIds?: string[];
   prompt: string;
   skill?: string;
 }

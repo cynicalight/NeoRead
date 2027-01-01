@@ -37,6 +37,7 @@ vi.mock("@neoread/api", async (importOriginal) => {
       chatSessions: vi.fn(),
       chatSession: vi.fn(),
       customPromptPreferences: vi.fn(async () => ({ prompts: [] })),
+      skills: vi.fn(async () => []),
       createChatSession: vi.fn(),
       forkChatSession: vi.fn(),
       updateChatSession: vi.fn(),
@@ -491,6 +492,179 @@ it("mentions a document without limiting tools or changing sessions when filteri
     expect(input.documentIds).toBeUndefined();
   }
   expect(api.createChatSession).not.toHaveBeenCalled();
+});
+
+it("keeps a deduplicated workbench scope across turns until its documents are removed", async () => {
+  const { mount, typeMessage, enter, composerInput, button, click, send, sessionId } = workbenchScenario("create");
+  useReaderStore.setState({
+    documents: [
+      paper({ id: "a", title: "甲", folders: ["方法/检索", "方法/排序"], tags: ["NLP"] }),
+      paper({ id: "b", title: "乙", library: "books", tags: ["nlp"] }),
+      paper({ id: "c", title: "丙", tags: ["NLP"], deletedAt: "now" }),
+    ],
+  });
+  await mount();
+  await typeMessage("总结@方法");
+  await enter();
+  expect(composerInput().value).toBe("总结");
+  expect(button("移除《甲》")).toBeDefined();
+  await typeMessage("总结#nlp");
+  await enter({ key: "Tab" });
+  expect(button("移除《乙》")).toBeDefined();
+  expect(api.startChatRun).not.toHaveBeenCalled();
+  await enter();
+  expect(api.startChatRun).toHaveBeenLastCalledWith("", sessionId,
+    expect.objectContaining({ prompt: "总结", documentIds: ["a", "b"] }));
+  await click("移除《甲》");
+  await send("再查一次");
+  expect(vi.mocked(api.startChatRun).mock.calls.at(-1)?.[2].documentIds).toEqual(["b"]);
+  await click("移除《乙》");
+  await send("查全部");
+  expect(vi.mocked(api.startChatRun).mock.calls.at(-1)?.[2].documentIds).toBeUndefined();
+});
+
+it("keeps the document query open when typing @C# and inserts the title", async () => {
+  const { mount, typeMessage, enter, composerInput } = workbenchScenario("create");
+  useReaderStore.setState({ documents: [paper({ title: "C# in Depth" })] });
+  await mount();
+  await typeMessage("查阅@C");
+  await typeMessage("查阅@C#");
+  expect(composerInput().hasAttribute("aria-controls")).toBe(true);
+  await enter();
+  expect(composerInput().value).toBe("查阅@《C# in Depth》 ");
+  expect(api.startChatRun).not.toHaveBeenCalled();
+});
+
+it("selects a C# category and still recognizes a later tag trigger", async () => {
+  const { mount, typeMessage, enter, composerInput, button } = workbenchScenario("create");
+  useReaderStore.setState({ documents: [
+    paper({ id: "a", title: "语言基础", folders: ["C#"] }),
+    paper({ id: "b", title: "开发实践", tags: ["编程"] }),
+  ] });
+  await mount();
+  await typeMessage("总结@C#");
+  expect(composerInput().hasAttribute("aria-controls")).toBe(true);
+  await enter();
+  expect(composerInput().value).toBe("总结");
+  expect(button("移除《语言基础》")).toBeDefined();
+  await typeMessage("总结@C# #编程");
+  await enter();
+  expect(composerInput().value).toBe("总结@C# ");
+  expect(button("移除《开发实践》")).toBeDefined();
+  expect(button("移除《语言基础》")).toBeDefined();
+});
+
+it.each(["@", "#"])("corrects a %s query in place without consuming the following text", async (prefix) => {
+  const { mount, composerInput, typeMessage, enter, button } = workbenchScenario("create");
+  useReaderStore.setState({ documents: [paper({ title: "甲", folders: ["检索实验"], tags: ["检索实验"] })] });
+  await mount();
+  const input = composerInput();
+  await act(async () => input.focus());
+  await typeMessage("总结的结果");
+  const edit = async (query: string, caret: number) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!
+        .set!.call(input, "总结" + prefix + query + "的结果");
+      input.setSelectionRange(caret, caret);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  await edit("检索试验", 7);
+  expect(input.hasAttribute("aria-controls")).toBe(true);
+  await enter();
+  expect(api.startChatRun).not.toHaveBeenCalled();
+  await enter({ key: "ArrowLeft" });
+  await act(async () => {
+    input.setSelectionRange(6, 6);
+    input.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowLeft", bubbles: true }));
+  });
+  expect(input.hasAttribute("aria-controls")).toBe(false);
+  await edit("检索验", 5);
+  await edit("检索实验", 6);
+  await enter({ isComposing: true });
+  expect(button("移除《甲》")).toBeUndefined();
+  await enter();
+  expect(input.value).toBe("总结的结果");
+  expect(button("移除《甲》")).toBeDefined();
+});
+
+it("distinguishes same-name smart categories by rule and respects each library's child setting", async () => {
+  const { mount, typeMessage, enter, button, composerInput } = workbenchScenario("create");
+  useReaderStore.setState({
+    libraryPreferences: {
+      papers: { subcategoryItems: false, smartCategories: [
+        { id: "first", name: "综述", tags: ["NLP"] },
+        { id: "second", name: "综述", tags: ["NLP", "RAG"] },
+      ] },
+      books: { subcategoryItems: true },
+    },
+    documents: [
+      paper({ id: "a", title: "甲", folders: ["专题/论文"], tags: ["nlp"] }),
+      paper({ id: "b", title: "乙", tags: ["NLP", "RAG"] }),
+      paper({ id: "c", title: "丙", library: "books", folders: ["专题/读物"], tags: ["NLP", "RAG"] }),
+    ],
+  });
+  await mount();
+  await typeMessage("对比@综述");
+  const selected = () => document.getElementById(composerInput().getAttribute("aria-activedescendant")!)!;
+  expect(selected().textContent).toContain("#NLP");
+  await enter({ key: "ArrowDown" });
+  expect(selected().textContent).toContain("#NLP #RAG");
+  await enter({ keyCode: 229 });
+  expect(button("移除《乙》")).toBeUndefined();
+  await enter();
+  expect(button("移除《甲》")).toBeUndefined();
+  expect(button("移除《乙》")).toBeDefined();
+  expect(button("移除《丙》")).toBeUndefined();
+  await typeMessage("对比@专题");
+  await act(async () => selected().click());
+  expect(button("移除《甲》")).toBeUndefined();
+  expect(button("移除《丙》")).toBeDefined();
+  await typeMessage("/im");
+  await enter();
+  expect(composerInput().value).toBe("/import ");
+  expect(button("移除《乙》")).toBeDefined();
+});
+
+it("allows 32 unique documents and rejects an oversized union intact", async () => {
+  const { mount, typeMessage, enter, composerInput, host, click } = workbenchScenario("create");
+  const documents = Array.from({ length: 33 }, (_, i) =>
+    paper({ id: String(i), title: String(i), tags: i === 0 ? ["甲"] : i === 32 ? ["乙"] : ["甲", "乙"] }),
+  );
+  useReaderStore.setState({ documents });
+  await mount();
+  await typeMessage("总结#甲");
+  await enter();
+  await typeMessage("总结#甲");
+  await enter();
+  expect(composerInput().value).toBe("总结");
+  await typeMessage("总结#乙");
+  const option = document.getElementById(composerInput().getAttribute("aria-activedescendant")!)!;
+  expect(option.getAttribute("aria-disabled")).toBe("true");
+  expect(option.textContent).toContain("最多选 32 份");
+  await act(async () => option.click());
+  await enter();
+  expect(composerInput().value).toBe("总结#乙");
+  expect(host.querySelectorAll('[aria-label="文档范围"] button')).toHaveLength(32);
+  await enter({ key: "Escape" });
+  await act(async () => useReaderStore.setState({ documents: documents.slice(1) }));
+  await click("发送");
+  expect(toast.error).toHaveBeenCalledWith("所选文档已移动或不可用，请检查本轮范围。");
+  expect(api.startChatRun).not.toHaveBeenCalled();
+});
+
+it("leaves headings, email, dismissed tags and command arguments as text", async () => {
+  const { mount, typeMessage, composerInput, enter } = workbenchScenario("create");
+  await mount();
+  for (const text of ["# 标题", "mail@host.com", "/import /tmp/#file.pdf"]) {
+    await typeMessage(text);
+    expect(composerInput().hasAttribute("aria-controls")).toBe(false);
+  }
+  await typeMessage("总结#未知");
+  expect(document.querySelector('[role="listbox"]')?.textContent).toContain("没有匹配的资料");
+  await enter({ key: "Escape" });
+  expect(composerInput().value).toBe("总结#未知");
+  expect(composerInput().hasAttribute("aria-controls")).toBe(false);
 });
 
 it("keeps independent unsent drafts when opening a search from another view", async () => {
