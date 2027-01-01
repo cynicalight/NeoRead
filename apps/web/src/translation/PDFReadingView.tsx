@@ -119,8 +119,8 @@ import {
 } from "./pdf-virtual-list";
 import { availableReadingModes, type ReadingMode } from "./reading-mode";
 import { ReadingModeTabs } from "./ReadingModeTabs";
-import { levelSelection, type LevelMark } from "./level-annotations";
-import { PaperLevelsView } from "./ReadingLevels";
+import { levelSelection } from "./level-annotations";
+import { PaperLevelsView, type LevelJump } from "./ReadingLevels";
 import { t } from "../i18n";
 /** Scroll settling after a pinned jump or click does not move the chapter. */
 const pinHold = 800;
@@ -206,11 +206,7 @@ export const PDFReadingView = memo(function PDFReadingView({
         : results,
     [layered, results],
   );
-  const [levelJump, setLevelJump] = useState<{
-    detail: LevelMark["detail"] | "full";
-    side: LevelMark["side"];
-    blockIds: Set<string>;
-  }>();
+  const [levelJump, setLevelJump] = useState<LevelJump>();
   useEffect(() => {
     if (!layered) setLevelJump(undefined);
   }, [layered]);
@@ -1377,16 +1373,27 @@ export const PDFReadingView = memo(function PDFReadingView({
             location.rects?.length ||
             location.translation)))
     ) {
-      const blockIds = new Set([block.id]);
-      for (const range of location.level?.ranges ?? [])
-        blockIds.add(range.blockId);
+      const expanded: LevelJump["expanded"] = new Map();
       for (const anchor of location.sourceAnchors ?? [])
-        blockIds.add(anchor.blockId);
-      if (location.translation) blockIds.add(location.translation.blockId);
+        expanded.set(anchor.blockId, "source");
+      if (location.translation)
+        expanded.set(location.translation.blockId, "target");
       for (const range of location.translation?.ranges ?? [])
+        expanded.set(range.blockId, "target");
+      const blockIds = new Set([block.id, ...expanded.keys()]);
+      for (const range of location.level?.ranges ?? []) {
         blockIds.add(range.blockId);
+        // The summary and its original sentences were visible together.
+        if (expanded.get(range.blockId) === "source")
+          expanded.set(range.blockId, "quotes");
+      }
       const reveal = () =>
         setLevelJump({
+          expanded:
+            location.level ||
+            (location.sourceAnchors?.length && location.translation)
+              ? expanded
+              : undefined,
           detail: location.level?.detail ?? "full",
           side:
             location.level?.side ??
@@ -2138,6 +2145,14 @@ export const PDFReadingView = memo(function PDFReadingView({
         source && target
           ? {
               ...source,
+              // A written note keeps the top-level location. In levels, the
+              // two languages occupy different rows, each with its own mark.
+              location: layered
+                ? {
+                    ...source.location,
+                    translation: target.location.translation,
+                  }
+                : source.location,
               parts: [
                 {
                   ...source,
