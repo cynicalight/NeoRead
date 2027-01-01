@@ -134,6 +134,7 @@
   "跳转目标：第 {{page}} 页": "Jump target: page {{page}}",
   "全部": "All",
   "划线": "Highlights",
+  "已移到「{{tab}}」": "Moved to {{tab}}",
   "问题": "Questions",
   "书签": "Bookmarks",
   "批注正在保存，请保存完成后再关闭。": "The note is still saving. Close after it finishes.",
