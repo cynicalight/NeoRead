@@ -94,6 +94,8 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
     private blocks: () => Block[] = () => [],
     private onAction: (block: Block, action: PDFBlockAction) => void = () => {},
     private tools: (block: Block) => BlockTool[] = () => [],
+    // In folded documents only a rendered image owns block actions.
+    private imageSelector?: string,
   ) {
     this.actions = createRoot(this.hover);
     this.focusBox.addEventListener("animationend", () => {
@@ -159,6 +161,11 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
    * to the toolbar above it.
    */
   private blockAt(event: MouseEvent) {
+    if (this.imageSelector)
+      return event.target instanceof Element &&
+        event.target.matches(this.imageSelector)
+        ? epubBlockId(event.target)
+        : undefined;
     const id = epubBlockId(event.target);
     if (id) return id;
     const current = this.hovered ?? this.pressed?.id;
@@ -301,6 +308,11 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
       !!pressed &&
       Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) <= 5 &&
       this.blockAt(event) === pressed.id;
+    if (this.imageSelector && !plain) {
+      this.clear();
+      this.claim();
+      return;
+    }
     const control =
       event.target instanceof Element && !!event.target.closest(controlTarget);
     const opened = control
@@ -317,6 +329,7 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
       return;
     }
     if (
+      this.imageSelector ||
       !pressed ||
       Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 5 ||
       window.getSelection()?.toString().trim() ||

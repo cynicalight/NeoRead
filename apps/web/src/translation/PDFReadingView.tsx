@@ -125,6 +125,7 @@ import { t } from "../i18n";
 const pinHold = 800;
 const noTranslations: TranslationBlock[] = [];
 const noOwners = new Map<string, string>();
+const levelImage = ".level-paper img.translation-image";
 
 function footnotePreview(note: PDFBlock, first?: string) {
   const text = note.text.trimStart();
@@ -1543,7 +1544,7 @@ export const PDFReadingView = memo(function PDFReadingView({
   const overlay = useRef<EPUBBlockOverlay<PDFBlock> | undefined>(undefined);
   useEffect(() => {
     const host = pane.current;
-    if (!reflow || layered || !host) return;
+    if (!reflow || !host) return;
     const value: EPUBBlockOverlay<PDFBlock> = new EPUBBlockOverlay<PDFBlock>(
       host,
       () => {},
@@ -1552,7 +1553,8 @@ export const PDFReadingView = memo(function PDFReadingView({
       },
       () => state.current.blocks,
       reflowAction,
-      paragraphToolsFor,
+      layered ? undefined : paragraphToolsFor,
+      layered ? levelImage : undefined,
     );
     overlay.current = value;
     return () => {
@@ -2940,10 +2942,14 @@ export const PDFReadingView = memo(function PDFReadingView({
               }}
               onPointerUp={translatedSelection}
               onDoubleClick={(event) => {
-                if (imageClicks.opens(event.nativeEvent)) return;
+                const target = event.target as Element;
+                if (
+                  imageClicks.opens(event.nativeEvent) ||
+                  (layered && target.matches(levelImage))
+                )
+                  return;
                 // Select the translated sentence; untranslated text falls
                 // back to the sentence around the word.
-                const target = event.target as Element;
                 const sentence = target.closest(
                   ".translation-sentence, .reflow-sentence",
                 );
