@@ -1,6 +1,7 @@
 package neoread
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	_ "modernc.org/sqlite"
@@ -93,6 +94,7 @@ type Message struct {
 type Store struct {
 	processingWriteMu sync.Mutex
 	corpusWake        chan struct{}
+	searchCache       librarySearchCache
 	epubBlocksMu      sync.Mutex
 	epubBlocksCache   map[string]epubChapterBlocksCache
 	DB                *sql.DB
@@ -151,6 +153,9 @@ func OpenStore(root string) (*Store, error) {
  CREATE TABLE IF NOT EXISTS book_layout_jobs(document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,status TEXT NOT NULL,pages_done INTEGER NOT NULL DEFAULT 0,pages_total INTEGER NOT NULL DEFAULT 0,priority TEXT NOT NULL DEFAULT '');
  CREATE VIRTUAL TABLE IF NOT EXISTS document_passages_fts USING fts5(document_id UNINDEXED,revision UNINDEXED,block_id UNINDEXED,content,tokenize='unicode61');
  CREATE TABLE IF NOT EXISTS document_overview_drafts(document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,job_id TEXT NOT NULL,body TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS reading_levels(document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,language TEXT NOT NULL,block_id TEXT NOT NULL,source_hash TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(document_id,language,block_id));
+ CREATE TABLE IF NOT EXISTS reading_maps(document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,language TEXT NOT NULL,source_hash TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(document_id,language));
+ CREATE TABLE IF NOT EXISTS reading_links(document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,language TEXT NOT NULL,source_hash TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(document_id,language));
  CREATE TABLE IF NOT EXISTS document_overviews(document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS document_overview_jobs(document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,job_id TEXT NOT NULL,status TEXT NOT NULL,error TEXT NOT NULL DEFAULT '');
  CREATE VIRTUAL TABLE IF NOT EXISTS document_overviews_fts USING fts5(document_id UNINDEXED,revision UNINDEXED,content,tokenize='unicode61');
@@ -257,7 +262,11 @@ func (s *Store) Documents() ([]Document, error) {
 	return docs, rows.Err()
 }
 func (s *Store) Document(id string) (Document, error) {
-	return scanDocument(s.DB.QueryRow(`SELECT `+documentColumns+` FROM documents WHERE id=?`, id))
+	return s.documentByID(context.Background(), id)
+}
+
+func (s *Store) documentByID(ctx context.Context, id string) (Document, error) {
+	return scanDocument(s.DB.QueryRowContext(ctx, `SELECT `+documentColumns+` FROM documents WHERE id=?`, id))
 }
 func (s *Store) File(d Document) string {
 	dir := "books"

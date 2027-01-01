@@ -953,6 +953,24 @@ body[data-resizing] .library-sidebar {
   width: calc(100% - 24px);
   margin: 8px 12px;
 }
+.panel-tabs[data-guide] {
+  container-type: inline-size;
+}
+.panel-tabs[data-guide] [data-slot="tabs-trigger"] {
+  flex: 1 0 auto;
+  padding-inline: 3px;
+}
+@container (max-width: 244px) {
+  .panel-tabs[data-guide] [data-slot="tabs-trigger"] svg {
+    display: none;
+  }
+}
+@container (max-width: 185px) {
+  .panel-tabs[data-guide] [data-slot="tabs-trigger"] {
+    padding-inline: 1px;
+    font-size: 12px;
+  }
+}
 .panel-tabs small {
   font-size: 11px;
   color: var(--muted-foreground);

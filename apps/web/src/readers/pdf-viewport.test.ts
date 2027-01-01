@@ -80,6 +80,16 @@ it("adapts source to parallel width and scales horizontal panning while preservi
   expect(s.host.scrollLeft).toBeCloseTo(320);
   expect(s.point().y).toBeCloseTo(before.y);
 });
+it("fits the first visible width after opening a paper with its PDF pane hidden", () => {
+  const { host, viewer, size } = setup(1);
+  const viewport = new PDFViewport(host, viewer);
+  host.setAttribute("inert", "");
+  viewport.reset();
+  host.removeAttribute("inert");
+  size.width = 480;
+  viewport.resize(true, () => {});
+  expect(viewer.currentScale).toBe(0.48);
+});
 it("does not accumulate rounding or clamp drift across repeated resizes", () => {
   const s = setup(4),
     before = s.point();
