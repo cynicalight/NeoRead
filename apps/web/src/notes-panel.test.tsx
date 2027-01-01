@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@neoread/api";
-import type { Annotation, Message } from "@neoread/core";
+import { toast } from "sonner";
+import { parseNeoReadLink, type Annotation, type Message } from "@neoread/core";
 import { NotesPanel, documentOrder } from "./NotesPanel";
 import { paper } from "./papers/fixtures";
 import { tabCloseWarning } from "./document-tab-guards";
@@ -516,4 +517,145 @@ it("ignores scroll positions reported while the panel is hidden", async () => {
   root = createRoot(host);
   await renderPanel("p");
   expect(viewport().scrollTop).toBe(80);
+});
+
+describe("copying a saved annotation's neoread:// link", () => {
+  const docId = "d".repeat(32);
+  const pdfMark = "a".repeat(32);
+  const epubMark = "b".repeat(32);
+  const writeText = vi.fn(async (_text: string) => {});
+  beforeEach(() => {
+    writeText.mockReset().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+  });
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, "clipboard");
+  });
+  const render = (doc: ReturnType<typeof paper>, list: Annotation[]) =>
+    act(async () =>
+      root.render(
+        <NotesPanel
+          document={doc}
+          annotations={list}
+          messages={[]}
+          deleting={new Set()}
+          answering={new Set()}
+          {...handlers}
+        />,
+      ),
+    );
+  const linkButton = () =>
+    host.querySelector<HTMLButtonElement>(
+      '.note-card button[aria-label="复制链接"]',
+    )!;
+
+  it.each([
+    { kind: "highlight" as const, tab: "划线", note: "" },
+    { kind: "underline" as const, tab: "划线", note: "" },
+    { kind: "note" as const, tab: "批注", note: "看这里" },
+    { kind: "question" as const, tab: "问题", note: "为什么？" },
+  ])(
+    "copies a PDF $kind link with its page",
+    async ({ kind, tab: name, note }) => {
+      await render(paper({ id: docId }), [
+        mark({
+          id: pdfMark,
+          documentId: docId,
+          kind,
+          note,
+          quote: "quoted",
+          location: { type: "pdf", page: 7 },
+        }),
+      ]);
+      await tab(name);
+      const copy = linkButton();
+      expect(copy.title).toBe("复制链接");
+      // The text copy stays next to it.
+      expect(
+        host.querySelector('.note-card button[aria-label="复制文本"]'),
+      ).not.toBeNull();
+      await act(async () => copy.click());
+      const link = writeText.mock.calls[0][0];
+      expect(link).toBe(
+        `neoread://open?id=${docId}&annotation=${pdfMark}&page=7`,
+      );
+      expect(parseNeoReadLink(link)).toEqual({
+        id: docId,
+        annotation: pdfMark,
+        page: 7,
+      });
+      expect(toast.success).toHaveBeenCalledWith("已复制批注链接", {
+        id: "neoread-clipboard",
+      });
+      expect(linkButton()).toBeNull();
+      expect(
+        host.querySelector('.note-card button[aria-label="已复制"]'),
+      ).not.toBeNull();
+    },
+  );
+
+  it("copies an EPUB link without a page, which never becomes a page number", async () => {
+    await render(paper({ id: docId, type: "epub" }), [
+      mark({
+        id: epubMark,
+        documentId: docId,
+        kind: "underline",
+        quote: "chapter text",
+        location: {
+          type: "epub",
+          href: "ch.xhtml",
+          blockId: "b1",
+          start: 0,
+          end: 4,
+        },
+      }),
+    ]);
+    await act(async () => linkButton().click());
+    expect(writeText).toHaveBeenCalledWith(
+      `neoread://open?id=${docId}&annotation=${epubMark}`,
+    );
+  });
+
+  it("copies a bookmark link", async () => {
+    await render(paper({ id: docId }), [
+      mark({
+        id: pdfMark,
+        documentId: docId,
+        kind: "bookmark",
+        location: { type: "pdf", page: 3 },
+      }),
+    ]);
+    await tab("书签");
+    await act(async () => linkButton().click());
+    expect(writeText).toHaveBeenCalledWith(
+      `neoread://open?id=${docId}&annotation=${pdfMark}&page=3`,
+    );
+  });
+
+  it("reports a failed copy and keeps the button's label", async () => {
+    writeText.mockRejectedValue(new Error("denied"));
+    await render(paper({ id: docId }), [
+      mark({ id: pdfMark, documentId: docId, quote: "q" }),
+    ]);
+    await act(async () => linkButton().click());
+    expect(toast.error).toHaveBeenCalledWith("复制失败，请选择文字后复制。", {
+      id: "neoread-clipboard",
+    });
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(linkButton()).not.toBeNull();
+  });
+
+  it("is a focusable button in the card's keyboard-revealed actions", async () => {
+    await render(paper({ id: docId }), [
+      mark({ id: pdfMark, documentId: docId, quote: "q" }),
+    ]);
+    const copy = linkButton();
+    expect(copy.tagName).toBe("BUTTON");
+    expect(copy.closest(".note-card-actions")).not.toBeNull();
+    copy.focus();
+    expect(document.activeElement).toBe(copy);
+  });
 });
