@@ -3590,6 +3590,7 @@ async function renderFoldablePaper(
   annotations: ComponentProps<typeof PDFReadingView>["annotations"] = [],
   source = levelExample.source,
   supplements: PDFBlock[] = [],
+  theme = defaultTheme,
 ) {
   const bounds = { x: 0.1, y: 0.25, width: 0.7, height: 0.2 };
   await act(async () =>
@@ -3597,7 +3598,7 @@ async function renderFoldablePaper(
       <ControlledPDFReadingView
         guideHost={host}
         document={{ id: "doc", type: "pdf", library: "papers" } as Document}
-        theme={defaultTheme}
+        theme={theme}
         annotations={annotations}
         blocks={[
           {
@@ -3960,7 +3961,7 @@ it("keeps physical level anchors when switching from a virtualized translation",
   expect(host.querySelector(".pdf-virtual-spacer")).toBeTruthy();
 });
 
-function joinedPaper() {
+function joinedPaper(target = "跨页译文。") {
   const later: PDFBlock = {
     id: "p2-b1",
     page: 2,
@@ -3972,7 +3973,7 @@ function joinedPaper() {
   owner.group = { generation: "joined", members: [owner.blockId, later.id] };
   owner.sentences.push({
     source: later.text,
-    target: "跨页译文。",
+    target,
     parts: [
       {
         blockId: later.id,
@@ -3990,19 +3991,30 @@ function joinedPaper() {
     sourceHash: "hash2",
     sentences: [],
   };
-  return async (hits: SearchResult[] = []) => {
-    await renderFoldablePaper(hits, "levels", 0, [], levelExample.source, [
-      later,
-    ]);
+  return async (hits: SearchResult[] = [], theme = defaultTheme) => {
+    await renderFoldablePaper(
+      hits,
+      "levels",
+      0,
+      [],
+      levelExample.source,
+      [later],
+      theme,
+    );
     await act(async () =>
       fixture.push!({ event: "snapshot", data: [owner, continuation] }),
     );
   };
 }
 
-it.each(["全文", "展开此段"])(
-  "tracks the physical page of the visible joined sentence in %s",
-  async (detail) => {
+it.each([
+  ["全文", "source"],
+  ["展开此段", "source"],
+  ["全文", "jump"],
+  ["展开此段", "update"],
+])(
+  "tracks the physical page of the visible joined sentence in %s until %s",
+  async (detail, action) => {
     const render = joinedPaper();
     await render();
     if (detail === "展开此段") await click("要点");
@@ -4067,7 +4079,24 @@ it.each(["全文", "展开此段"])(
     }
     expect(row.hasAttribute("data-compared")).toBe(true);
     expect(adapter.hoverBlock).toHaveBeenLastCalledWith("p2-b1");
-    await click("切换到原文");
+    const larger = { ...defaultTheme, translationFontSize: 1.3 };
+    for (const theme of [larger, { ...larger, lineHeight: 2 }]) {
+      pane.scrollTop = 0;
+      await render([], theme);
+      expect(pane.scrollTop).toBe(460);
+      expect(fixture.ready!.getLocation()).toMatchObject({
+        page: 2,
+        reflowBlockId: "p2-b1",
+      });
+    }
+    if (action === "source") {
+      await click("切换到原文");
+    } else if (action === "jump") {
+      // Even the same physical position now belongs to a new jump.
+      await act(async () => fixture.ready!.goTo(fixture.ready!.getLocation()));
+    } else {
+      await joinedPaper("更新的译文。")([], larger);
+    }
     await toggle("关闭原文对照");
     expect(pane.scrollTop).toBe(750);
   },
