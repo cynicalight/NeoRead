@@ -381,3 +381,48 @@ it.each([
     expect.soft([...levelParagraphs(body).keys()]).toEqual(["p"]);
   },
 );
+
+it.each([
+  "In June we collected 500 samples. Participants sent all results to study@example.org",
+  "The United States study asked participants to send their responses to study@example.org",
+])(
+  "retains prose starting with capitalized words after a byline: %s",
+  (text) => {
+    const row = (id: string, text: string, label = "text") => ({
+      ...example.blocks[2],
+      id,
+      label,
+      text,
+    });
+    const title = row("title", "A study", "doc_title");
+    const author = row("author", "A. Chen, Lab a@lab.example.edu");
+    const body = row("body", text);
+    const intro = row("intro", "Introduction", "paragraph_title");
+    for (const paper of [
+      [title, author, body, intro],
+      [title, author, body],
+    ]) {
+      expect
+        .soft([...paperExtras(paper)])
+        .toEqual([["author", { first: "author", kind: "authors" }]]);
+      expect.soft([...levelParagraphs(paper).keys()]).toEqual(["body"]);
+    }
+  },
+);
+
+it("recognizes complete name, affiliation and contact lines without an abstract", () => {
+  const paper = [
+    "A study",
+    "Alice Chen",
+    "University of Science",
+    "Contact alice@lab.example.edu",
+    "B. Jones, Research Lab bob@lab.example.edu",
+  ].map((text, i) => ({
+    ...example.blocks[2],
+    id: String(i),
+    label: i ? "text" : "doc_title",
+    text,
+  }));
+  expect([...paperExtras(paper).keys()]).toEqual(["1", "2", "3", "4"]);
+  expect(levelParagraphs(paper).size).toBe(0);
+});

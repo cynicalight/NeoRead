@@ -81,7 +81,10 @@ export function paperExtras(blocks: PDFBlock[]) {
   );
   // Without an abstract, only follow consecutive name, affiliation or
   // contact lines. A later address cannot pull prose into the byline.
-  const nameOrAffiliation = /^\p{Lu}[\p{L}’'-]*\.?\s+(?:of\s+)?\p{Lu}/u;
+  // Require the whole line to be names or an affiliation, optionally
+  // followed by a mailbox. Capitalized opening words also occur in prose.
+  const nameOrAffiliation =
+    /^\p{Lu}[\p{L}’'-]*\.?(?:,?\s+(?:of\s+)?\p{Lu}[\p{L}’'-]*\.?)+(?:\s+[^\s@]+@[^\s@]+)?$/u;
   const contactLine =
     /^(?:(?:contact|e-?mail):?\s+)?(?:[^\s@]+|\{[^}]+\})\s*@\S+$/i;
   let bylineEnd = title;
