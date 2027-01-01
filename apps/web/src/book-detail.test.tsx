@@ -315,7 +315,11 @@ it("shows only real tags and edits them directly from book details", async () =>
   );
   expect(selectTag).toHaveBeenCalledWith("系统");
   await act(async () => field("删除标签 系统").click());
-  expect(mocks.update).toHaveBeenCalledWith("b1", { tags: [] });
+  expect(mocks.update).toHaveBeenCalledWith("b1", {
+    tags: [],
+    expectedTags: ["系统"],
+    expectedLibrary: "books",
+  });
   await act(async () =>
     root.render(
       <BookDetail
@@ -342,7 +346,11 @@ it("shows only real tags and edits them directly from book details", async () =>
       .closest("form")!
       .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
   );
-  expect(mocks.update).toHaveBeenCalledWith("b1", { tags: ["阅读"] });
+  expect(mocks.update).toHaveBeenCalledWith("b1", {
+    tags: ["阅读"],
+    expectedTags: [],
+    expectedLibrary: "books",
+  });
 });
 
 it("shows PDF page counts in book information", async () => {

@@ -297,14 +297,14 @@ let libraryRevision = 0;
 const unverifiedTagIds = new Set<string>();
 
 export function invalidateDocumentTags(ids: string[]) {
-  // A read started before the failed write cannot confirm whether it committed.
+  // A read started before the write cannot confirm whether it committed.
   ++libraryRevision;
   for (const id of ids) unverifiedTagIds.add(id);
 }
 
-export async function verifyDocumentTags(ids: Set<string>) {
+export async function verifyDocumentTags(ids: ReadonlyMap<string, LibraryMode>) {
   const needsReload = () =>
-    unverifiedTagIds.size > 0 && [...ids].some((id) => unverifiedTagIds.has(id));
+    [...unverifiedTagIds].some((id) => ids.has(id));
   if (!needsReload()) return true;
   await refreshLibrary().catch(() => {});
   return !needsReload();
@@ -350,15 +350,29 @@ let pendingMigration: Promise<void> | undefined;
 // A failed migration may still have committed. If reloading failed too, older
 // snapshots must not be saved until the server's preferences are reloaded.
 let unverifiedPreferences = false;
+let pendingTagRename: Promise<unknown> | undefined;
+
+// A preference patch made during a rename is based on pre-rename rules.
+// Reserve the interval as soon as the rename joins the tag queue.
+export function guardTagRename<T>(task: Promise<T>) {
+  pendingTagRename = task;
+  return task.finally(() => {
+    if (pendingTagRename === task) pendingTagRename = undefined;
+  });
+}
+
+export async function reloadTagPreferences() {
+  unverifiedPreferences = true;
+  const persisted = await api.libraryPreferences();
+  useReaderStore.getState().setLibraryPreferences(persisted);
+  unverifiedPreferences = false;
+}
 
 /** Finish any migration and recover its server-side result before using the rules. */
 export function verifyLibraryPreferences(): Promise<void> {
-  if (!unverifiedPreferences) return pendingMigration ?? Promise.resolve();
+  // Wait for the tail, including saves queued after a folder migration.
   preferenceWrite = preferenceWrite.catch(() => {}).then(async () => {
-    if (!unverifiedPreferences) return;
-    const persisted = await api.libraryPreferences();
-    useReaderStore.getState().setLibraryPreferences(persisted);
-    unverifiedPreferences = false;
+    if (unverifiedPreferences) await reloadTagPreferences();
   });
   return preferenceWrite;
 }
@@ -371,6 +385,8 @@ export function updateLibraryPreferences(
   patch: Partial<LibraryPreferences>,
   migrate?: (preferences: LibraryPreferences) => Promise<unknown>,
 ) {
+  if (pendingTagRename)
+    return Promise.reject(new Error(t("标签正在改名，请稍后重试")));
   // The caller built this patch from stale preferences. Reload before accepting a retry.
   if (unverifiedPreferences)
     return verifyLibraryPreferences().then(() => {

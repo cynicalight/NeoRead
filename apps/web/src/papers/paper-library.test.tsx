@@ -6,6 +6,7 @@ import { api, reportDiagnostic } from "@neoread/api";
 import { toast } from "sonner";
 import type { Document, LibraryPreferences, Processing } from "@neoread/core";
 import {
+  loadLibraryPreferences,
   refreshLibrary,
   updateLibraryPreferences,
   useReaderStore,
@@ -277,7 +278,11 @@ it("keeps a selected tag removable after its last paper loses the tag", async ()
   });
   await act(async () => row(docs[0].title).click());
   await act(async () => button("删除标签 Draft").click());
-  expect(api.update).toHaveBeenCalledWith("a", { tags: [] });
+  expect(api.update).toHaveBeenCalledWith("a", {
+    tags: [],
+    expectedTags: ["Draft"],
+    expectedLibrary: "papers",
+  });
 
   await act(async () => button("按标签筛选").click());
   const popover = document.querySelector('[data-slot="popover-content"]')!;
@@ -326,6 +331,8 @@ it("reloads tags after losing the acknowledgement of a library-wide removal", as
   });
   expect(api.update).toHaveBeenCalledExactlyOnceWith(stale.id, {
     tags: ["Keep"],
+    expectedTags: [],
+    expectedLibrary: "papers",
   });
 });
 
@@ -598,6 +605,12 @@ it("renames a paper tag from its preview and keeps the active filter", async () 
   expect(dialog.textContent).toContain("已经有这个标签了，请换个名字");
   expect(api.changeLibraryTag).not.toHaveBeenCalled();
   await enterName("  Final  ");
+  vi.mocked(api.libraryPreferences).mockResolvedValueOnce({
+    papers: {
+      ...preferences.papers,
+      smartCategories: [{ id: "draft", name: "Draft papers", tags: ["Final"] }],
+    },
+  });
   vi.mocked(api.changeLibraryTag).mockResolvedValueOnce({ changed: 2 });
   vi.mocked(api.trash).mockResolvedValueOnce([{ ...trashed, tags: ["Final"] }]);
   await act(async () => confirm.click());
@@ -606,10 +619,6 @@ it("renames a paper tag from its preview and keeps the active filter", async () 
     "Draft",
     "Final",
     ["a", "trash"],
-    {
-      ...preferences.papers,
-      smartCategories: [{ id: "draft", name: "Draft papers", tags: ["Final"] }],
-    },
   );
   expect(api.saveLibraryPreferences).not.toHaveBeenCalled();
   expect(usePaperUI.getState().tagFilter.tags).toEqual(["Final"]);
@@ -654,6 +663,7 @@ it("keeps legacy preferences and filters when changing only tag case", async () 
     )!.set!.call(input, "DRAFT");
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
+  vi.mocked(api.libraryPreferences).mockResolvedValueOnce({ papers: prefs });
   await act(async () => input.form!.requestSubmit());
   expect(api.changeLibraryTag).toHaveBeenCalledExactlyOnceWith(
     "papers",
@@ -1167,7 +1177,11 @@ it("offers existing tags when adding one from the detail panel", async () => {
       .querySelector("form")!
       .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
   );
-  expect(api.update).toHaveBeenLastCalledWith("b", { tags: ["Transformer"] });
+  expect(api.update).toHaveBeenLastCalledWith("b", {
+    tags: ["Transformer"],
+    expectedTags: [],
+    expectedLibrary: "papers",
+  });
 });
 
 it("tags a paper and collects it in a smart tag category", async () => {
@@ -1204,7 +1218,11 @@ it("tags a paper and collects it in a smart tag category", async () => {
       .querySelector("form")!
       .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
   );
-  expect(api.update).toHaveBeenLastCalledWith("b", { tags: ["GNN"] });
+  expect(api.update).toHaveBeenLastCalledWith("b", {
+    tags: ["GNN"],
+    expectedTags: [],
+    expectedLibrary: "papers",
+  });
   await act(async () =>
     useReaderStore.setState({
       documents: [docs[0], { ...docs[1], tags: ["GNN"] }],
@@ -3890,20 +3908,23 @@ it("renames smart category rules after earlier preference snapshots are saved", 
     renaming = changePaperLibraryTag("Draft", "Final", ["a"]);
   });
   expect(api.changeLibraryTag).not.toHaveBeenCalled();
+  const renamed = {
+    layout: "table" as const,
+    smartCategories: [{ id: "s", name: "Drafts", tags: ["Final"] }],
+  };
+  vi.mocked(api.libraryPreferences).mockResolvedValueOnce({
+    mode: "papers",
+    papers: renamed,
+  });
   await act(async () => {
     finish();
     await renaming;
   });
-  const renamed = {
-    layout: "table",
-    smartCategories: [{ id: "s", name: "Drafts", tags: ["Final"] }],
-  };
   expect(api.changeLibraryTag).toHaveBeenCalledExactlyOnceWith(
     "papers",
     "Draft",
     "Final",
     ["a"],
-    renamed,
   );
   await act(async () => {
     await savePaperPreferences((prefs) => ({ ...prefs, sort: "title" }));
@@ -3976,6 +3997,11 @@ it("protects per-paper tag edits after a rename response and both document reloa
       .tags,
   ).toEqual(["Final"]);
 
+  await act(async () => {
+    expect(await addTags([stale], ["Keep"])).toBe(0);
+  });
+  expect(api.update).not.toHaveBeenCalled();
+
   // A newer library refresh supersedes this read, then fails itself.
   let release!: (value: Document[]) => void;
   vi.mocked(api.documents).mockImplementationOnce(
@@ -4001,6 +4027,8 @@ it("protects per-paper tag edits after a rename response and both document reloa
   });
   expect(api.update).toHaveBeenCalledExactlyOnceWith(stale.id, {
     tags: ["Final", "Keep"],
+    expectedTags: ["Final"],
+    expectedLibrary: "papers",
   });
 });
 
@@ -4045,6 +4073,10 @@ it("recovers the committed smart rules before a second tag rename", async () => 
     sort: "title" as const,
     smartCategories: [{ id: "s", name: "Drafts", tags: ["Final", "Keep"] }],
   };
+  const renamed = {
+    ...persisted,
+    smartCategories: [{ id: "s", name: "Drafts", tags: ["Published", "Keep"] }],
+  };
   let finishReload!: (value: LibraryPreferences) => void;
   vi.mocked(api.libraryPreferences).mockImplementationOnce(
     () =>
@@ -4052,6 +4084,10 @@ it("recovers the committed smart rules before a second tag rename", async () => 
         finishReload = resolve;
       }),
   );
+  vi.mocked(api.libraryPreferences).mockResolvedValueOnce({
+    mode: "papers",
+    papers: renamed,
+  });
   let renaming!: Promise<{ changed: number }>;
   await act(async () => {
     renaming = changePaperLibraryTag("Final", "Published", ["a"]);
@@ -4065,16 +4101,11 @@ it("recovers the committed smart rules before a second tag rename", async () => 
     await Promise.all([renaming, editing]);
   });
   expect(api.saveLibraryPreferences).not.toHaveBeenCalled();
-  const renamed = {
-    ...persisted,
-    smartCategories: [{ id: "s", name: "Drafts", tags: ["Published", "Keep"] }],
-  };
   expect(api.changeLibraryTag).toHaveBeenLastCalledWith(
     "papers",
     "Final",
     "Published",
     ["a"],
-    renamed,
   );
   expect(useReaderStore.getState().libraryPreferences.papers).toEqual(renamed);
 });
@@ -4147,4 +4178,140 @@ it("deletes a category and its tree in one folder request", async () => {
     expect.objectContaining({ categories: ["AI"] }),
   );
   expect(api.saveLibraryPreferences).not.toHaveBeenCalled();
+});
+
+const latestRules = {
+  mode: "papers",
+  papers: {
+    categories: ["NewFolder"],
+    smartCategories: [{ id: "s", name: "Drafts", tags: ["Final", "Keep"] }],
+  },
+} satisfies LibraryPreferences;
+
+it("uses the persisted rename rules for subsequent preference saves", async () => {
+  await act(async () =>
+    useReaderStore.setState({ libraryPreferences: draftRule }),
+  );
+  vi.mocked(api.libraryPreferences).mockResolvedValueOnce(latestRules);
+  await act(async () => {
+    await changePaperLibraryTag("Draft", "Final", ["a"]);
+    await savePaperPreferences((prefs) => ({ ...prefs, layout: "table" }));
+  });
+  expect(api.saveLibraryPreferences).toHaveBeenCalledExactlyOnceWith({
+    ...latestRules,
+    papers: { ...latestRules.papers, layout: "table" },
+  });
+});
+
+it("recovers persisted rules after a failed smart category deletion", async () => {
+  await act(async () =>
+    useReaderStore.setState({ libraryPreferences: draftRule }),
+  );
+  vi.mocked(api.saveLibraryPreferences).mockRejectedValueOnce(
+    new Error("offline"),
+  );
+  vi.mocked(api.libraryPreferences).mockResolvedValueOnce(latestRules);
+  await act(async () => {
+    await savePaperPreferences((prefs) => ({ ...prefs, smartCategories: [] }));
+    await changePaperLibraryTag("Draft", "Final", ["a"]);
+  });
+  expect(useReaderStore.getState().libraryPreferences).toEqual(latestRules);
+});
+
+it("verifies tags after a successful rename and failed document refresh", async () => {
+  const stale = { ...docs[0], tags: ["Draft"] };
+  await act(async () => useReaderStore.setState({ documents: [stale] }));
+  vi.mocked(api.documents)
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce([{ ...stale, tags: ["Final", "Keep"] }]);
+  await act(async () => {
+    await changePaperLibraryTag("Draft", "Final", ["a"]);
+    await addTags([stale], ["Next"]);
+  });
+  expect(api.update).toHaveBeenCalledExactlyOnceWith("a", {
+    tags: ["Final", "Keep", "Next"],
+    expectedTags: ["Final", "Keep"],
+    expectedLibrary: "papers",
+  });
+});
+
+it("does not replay an offline tag edit on a paper moved to books", async () => {
+  const stale = { ...docs[0], tags: ["Draft"] };
+  await act(async () => useReaderStore.setState({ documents: [stale] }));
+  vi.mocked(api.changeLibraryTag).mockRejectedValueOnce(new TypeError("lost"));
+  vi.mocked(api.documents)
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce([{ ...stale, library: "books", tags: ["Final"] }]);
+  await act(async () => {
+    const rename = changePaperLibraryTag("Draft", "Final", ["a"]);
+    const edit = addTags([stale], ["Next"]);
+    await expect(rename).rejects.toThrow("lost");
+    await edit;
+  });
+  expect(api.update).not.toHaveBeenCalled();
+  expect(useReaderStore.getState().documents[0].tags).toEqual(["Final"]);
+});
+
+it("guards tag and library snapshots when a concurrent write beats the PATCH", async () => {
+  const doc = { ...docs[0], tags: ["Final"] };
+  await act(async () => useReaderStore.setState({ documents: [doc] }));
+  vi.mocked(api.update).mockRejectedValueOnce(new Error("conflict"));
+  vi.mocked(api.documents).mockResolvedValueOnce([
+    { ...doc, library: "books", tags: ["Final", "Keep"] },
+  ]);
+  await act(async () => {
+    expect(await addTags([doc], ["Next"])).toBe(0);
+  });
+  expect(api.update).toHaveBeenCalledExactlyOnceWith("a", {
+    tags: ["Final", "Next"],
+    expectedTags: ["Final"],
+    expectedLibrary: "papers",
+  });
+  expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("conflict"));
+  expect(useReaderStore.getState().documents[0].tags).toEqual([
+    "Final",
+    "Keep",
+  ]);
+});
+
+it("blocks stale writes during a rename and after its preference reload fails", async () => {
+  await act(async () =>
+    useReaderStore.setState({ libraryPreferences: draftRule }),
+  );
+  vi.mocked(api.libraryPreferences)
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(latestRules);
+  await act(async () => {
+    const rename = changePaperLibraryTag("Draft", "Final", ["a"]);
+    await savePaperPreferences((prefs) => ({ ...prefs, sort: "title" }));
+    await expect(rename).resolves.toEqual({ changed: 1 });
+    await savePaperPreferences((prefs) => ({ ...prefs, sort: "title" }));
+  });
+  expect(api.saveLibraryPreferences).not.toHaveBeenCalled();
+  expect(useReaderStore.getState().libraryPreferences).toEqual(latestRules);
+  expect(reportDiagnostic).toHaveBeenCalledWith({
+    event: "paper.tag_change.failed",
+    level: "error",
+    operation: "rename",
+    reasonCode: "preferences_failed",
+    documentsRefresh: "reloaded",
+    trashRefresh: "reloaded",
+  });
+});
+
+it("reloads server rules on rename even if preferences failed to load", async () => {
+  vi.mocked(api.libraryPreferences)
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(latestRules);
+  await act(async () => {
+    await expect(loadLibraryPreferences()).rejects.toThrow("offline");
+    await changePaperLibraryTag("Draft", "Final", ["a"]);
+  });
+  expect(api.changeLibraryTag).toHaveBeenCalledExactlyOnceWith(
+    "papers",
+    "Draft",
+    "Final",
+    ["a"],
+  );
+  expect(useReaderStore.getState().libraryPreferences).toEqual(latestRules);
 });

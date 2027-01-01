@@ -11,7 +11,9 @@ import { toast } from "sonner";
 import { t } from "../i18n";
 import { sameTag } from "../library";
 import {
+  guardTagRename,
   invalidateDocumentTags,
+  reloadTagPreferences,
   refreshLibrary,
   refreshTrash,
   updateLibraryPreferences,
@@ -83,10 +85,14 @@ export async function patchPapers(changes: [Document, Patch][]) {
   let message = "";
   for (const [doc, patch] of changes) {
     try {
-      await api.update(
-        doc.id,
-        patch.folders ? { ...patch, expectedFolders: doc.folders } : patch,
-      );
+      await api.update(doc.id, {
+        ...patch,
+        ...(patch.folders && { expectedFolders: doc.folders }),
+        ...(patch.tags && {
+          expectedTags: doc.tags,
+          expectedLibrary: doc.library,
+        }),
+      });
     } catch (e) {
       if (patch.tags) invalidateDocumentTags([doc.id]);
       failed++;
@@ -142,15 +148,19 @@ function queueTagWrite<T>(write: () => Promise<T>): Promise<T> {
 
 /** Each queued write reads the latest tags, not the snapshot from the click. */
 function writePaperTags(docs: Document[], edit: (tags: string[]) => string[]) {
-  const ids = new Set(docs.map((doc) => doc.id));
+  const libraries = new Map(docs.map((doc) => [doc.id, doc.library]));
   return queueTagWrite(async () => {
-    if (!(await verifyDocumentTags(ids))) {
+    if (!(await verifyDocumentTags(libraries))) {
       toast.error(t("无法重新载入标签，请重试"));
       return 0;
     }
     const changes: [Document, Patch][] = [];
     for (const doc of useReaderStore.getState().documents) {
-      if (!ids.has(doc.id)) continue;
+      if (!libraries.has(doc.id)) continue;
+      if (libraries.get(doc.id) !== doc.library) {
+        toast.error(t("文档已移至其他书库，未修改标签"));
+        continue;
+      }
       const tags = edit(doc.tags);
       if (tags.length !== doc.tags.length) changes.push([doc, { tags }]);
     }
@@ -181,7 +191,7 @@ export function changePaperLibraryTag(
   to: string | undefined,
   expectedDocumentIds: string[],
 ) {
-  return queueTagWrite(async () => {
+  const task = queueTagWrite(async () => {
     let attempted = false;
     let failure:
       | "invalid_response"
@@ -189,69 +199,26 @@ export function changePaperLibraryTag(
       | "preferences_failed"
       | undefined;
     try {
-      let result = { changed: 0 };
       if (to) await verifyLibraryPreferences();
-      const prefs = sectionPrefs("papers");
-      // Smart categories follow the new name. Like a folder move, they are
-      // saved in the same transaction and queued with other preference writes.
-      if (
-        to &&
-        prefs.smartCategories?.some((category) => hasTag(category, name))
-      )
-        await updateLibraryPreferences(
-          {
-            papers: {
-              ...prefs,
-              smartCategories: prefs.smartCategories.map((category) =>
-                hasTag(category, name)
-                  ? {
-                      ...category,
-                      tags: replacePaperTag(
-                        // A rule already naming the target keeps it once.
-                        category.tags.map((tag) =>
-                          sameTag(tag, to) ? name : tag,
-                        ),
-                        name,
-                        to,
-                      ),
-                    }
-                  : category,
-              ),
-            },
-          },
-          async ({ papers }) => {
-            attempted = true;
-            result = await api.changeLibraryTag(
-              "papers",
-              name,
-              to,
-              expectedDocumentIds,
-              papers,
-            );
-          },
-        );
-      else {
-        attempted = true;
-        result = await api.changeLibraryTag(
-          "papers",
-          name,
-          to,
-          expectedDocumentIds,
-        );
-      }
+      attempted = true;
+      const result = await api.changeLibraryTag(
+        "papers",
+        name,
+        to,
+        expectedDocumentIds,
+      );
       const ids = new Set(expectedDocumentIds);
       const withChangedTag = (doc: Document) =>
-        ids.has(doc.id)
+        doc.library === "papers" && ids.has(doc.id)
           ? { ...doc, tags: replacePaperTag(doc.tags, name, to) }
           : doc;
-      // Queued edits need the committed tags even if refreshing fails.
+      // Show the confirmed change, but the snapshot may lack concurrent edits.
       const state = useReaderStore.getState();
       state.setDocuments(state.documents.map(withChangedTag));
       state.setTrash(state.trash.map(withChangedTag));
       return result;
     } catch (error) {
       if (attempted) {
-        invalidateDocumentTags(expectedDocumentIds);
         failure =
           error instanceof SyntaxError ? "invalid_response" : "change_failed";
       } else {
@@ -259,10 +226,13 @@ export function changePaperLibraryTag(
       }
       throw error;
     } finally {
+      if (attempted) invalidateDocumentTags(expectedDocumentIds);
       const refreshed = await Promise.allSettled([
         refreshLibrary(),
         refreshTrash(),
+        to && attempted ? reloadTagPreferences() : undefined,
       ]);
+      if (refreshed[2].status === "rejected") failure ??= "preferences_failed";
       if (failure) {
         const outcome = (read: PromiseSettledResult<boolean>) => {
           if (read.status === "rejected") return "failed";
@@ -281,6 +251,7 @@ export function changePaperLibraryTag(
         toast.error(t("无法刷新论文库"));
     }
   });
+  return to ? guardTagRename(task) : task;
 }
 
 /** Replace the matching labels once, preserving unrelated labels and their order. */
