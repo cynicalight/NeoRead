@@ -348,6 +348,7 @@ class PaperNoteState {
           message: t("请先处理论文笔记冲突。"),
         }));
         this.update({ status: "conflict", remote: undefined, error: "" });
+        conflictListeners.forEach((listener) => listener());
         void this.readConflict();
         reportDiagnostic({
           level: conflict ? "warn" : "error",
@@ -426,6 +427,12 @@ export async function flushPaperNotes() {
     const failed = results.find((result) => result.status === "rejected");
     if (failed?.status === "rejected") throw failed.reason;
   }
+}
+// A desktop close must hear about a conflict even if another PUT never settles.
+const conflictListeners = new Set<() => void>();
+export function onPaperNoteConflict(listener: () => void) {
+  conflictListeners.add(listener);
+  return () => conflictListeners.delete(listener);
 }
 export const hasPaperNoteConflicts = () =>
   [...notes.values()].some((note) => note.getSnapshot().status === "conflict");

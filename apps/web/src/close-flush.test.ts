@@ -5,6 +5,7 @@ const pending = vi.hoisted(() => ({ value: false }));
 vi.mock("./paper-note-state", () => ({
   flushPaperNotes: vi.fn(async () => void calls.push("notes")),
   hasPaperNoteConflicts: () => false,
+  onPaperNoteConflict: vi.fn(),
   hasPendingPaperNotes: () => pending.value,
   takePaperNoteSaveWarning: vi.fn(() => false),
 }));
@@ -138,4 +139,30 @@ it("starts saving when the browser becomes hidden and removes the listener", () 
     configurable: true,
     value: "visible",
   });
+});
+
+it("keeps a retried close in charge of the final flush and save warning", async () => {
+  const { flushPaperNotes, onPaperNoteConflict, takePaperNoteSaveWarning } =
+    await import("./paper-note-state");
+  let close!: () => Promise<unknown>;
+  Object.defineProperty(window, "neoreadDesktop", {
+    configurable: true,
+    value: { onBeforeClose: (callback: typeof close) => { close = callback; } },
+  });
+  const remove = vi.fn();
+  vi.mocked(onPaperNoteConflict).mockReturnValueOnce(remove);
+  const uninstall = installCloseFlush();
+  let finish!: () => void;
+  vi.mocked(flushPaperNotes).mockImplementationOnce(
+    () => new Promise<void>((resolve) => { finish = resolve; }),
+  );
+  const stale = close();
+  vi.mocked(takePaperNoteSaveWarning).mockReturnValueOnce(true);
+  const retry = close();
+  finish();
+  await stale;
+  await expect(retry).resolves.toEqual({ noteSaveDiscarded: true });
+  expect(calls.filter((call) => call === "notes")).toHaveLength(2);
+  uninstall();
+  expect(remove).toHaveBeenCalledOnce();
 });

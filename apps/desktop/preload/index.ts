@@ -61,16 +61,17 @@ contextBridge.exposeInMainWorld("neoreadDesktop", {
   onBeforeClose: (
     callback: () => Promise<void | { noteSaveDiscarded?: boolean; noteConflict?: boolean }>,
   ) => {
-    const listener = () => {
+    const listener = (_event: unknown, requestId: number) => {
       void callback().then(
         (result) =>
           ipcRenderer.send(
             "neoread:flushed",
+            requestId,
             null,
             result?.noteSaveDiscarded === true,
             result?.noteConflict === true,
           ),
-        (error) => ipcRenderer.send("neoread:flushed", flushErrorDetail(error)),
+        (error) => ipcRenderer.send("neoread:flushed", requestId, flushErrorDetail(error)),
       );
     };
     ipcRenderer.on("neoread:flush", listener);
