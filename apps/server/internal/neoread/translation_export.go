@@ -121,7 +121,11 @@ func translationExportMarkdown(title string, source translationInput, items []Tr
 				return
 			}
 			if bilingual {
-				original := translationSource(b)
+				// EPUB text has no PDF geometry for identifying margin numbers.
+				original := b.Text
+				if _, pdf := source.(layoutManifest); pdf {
+					original = translationSource(b)
+				}
 				if t.Group != nil {
 					parts := make([]string, 0, len(t.Group.Members))
 					for _, id := range t.Group.Members {

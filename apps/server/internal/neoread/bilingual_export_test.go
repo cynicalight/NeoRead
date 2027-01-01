@@ -61,6 +61,8 @@ func TestBilingualExportSample(t *testing.T) {
 	for i := range m.Blocks {
 		m.Blocks[i].Bounds = layout.Blocks[0].Bounds
 	}
+	m.Blocks = append(m.Blocks, PDFBlock{ID: "p2-b8", Page: 2, Label: "text", Text: "2024",
+		Bounds: pdfPageBounds{X: .5, Y: .95, Width: .04, Height: .02}})
 	dir := s.analysisDir("doc")
 	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(jsonText(m)), 0600); err != nil {
 		t.Fatal(err)
@@ -109,5 +111,36 @@ func TestBilingualExportSample(t *testing.T) {
 	after, err := s.Store.processing("doc")
 	if err != nil || jsonText(before) != jsonText(after) {
 		t.Fatal("export changed processing state")
+	}
+}
+
+func TestBilingualExportEPUBNumericText(t *testing.T) {
+	s, _ := epubRangeFixture(t, nil)
+	root := filepath.Join(s.Store.Root, "cache", "doc")
+	for name, body := range map[string]string{
+		"a.xhtml": "<h1>Results</h1><p>2024</p><p>IV</p><table><tr><td>42</td></tr></table>",
+		"b.xhtml": "<p>2025</p><p>VI</p>",
+	} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("<html><body>"+body+"</body></html>"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	blocks, err := s.readEPUBBlocks("doc")
+	if err != nil || len(blocks) != 6 {
+		t.Fatal(err, blocks)
+	}
+	items := blocks.translationItems()
+	for i, target := range []string{"结果", "二〇二四", "第四"} {
+		item := items[i]
+		item.Status = "complete"
+		item.Sentences = []TranslationSentence{{Source: "repaired", Target: target}}
+		if err := s.saveTranslation("doc", item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := request(t, s, "GET", bilingualRoute, nil)
+	want := "### Results\n\n### 结果\n\n2024\n\n二〇二四\n\nIV\n\n第四\n\n42\n\n2025\n\nVI"
+	if w.Code != 200 || !strings.HasSuffix(strings.TrimSpace(w.Body.String()), want) {
+		t.Fatal(w.Code, w.Body.String())
 	}
 }
