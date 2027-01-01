@@ -128,6 +128,17 @@ vi.mock("./NotesPanel", () => ({
     <button onClick={onExport}>导出</button>
   ),
 }));
+// Keep the real tabs, but skip the sliding indicator's layout reads in jsdom.
+vi.mock("@neoread/ui/components/tabs", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@neoread/ui/components/tabs")>();
+  return {
+    ...actual,
+    TabsList: (props: ComponentProps<typeof actual.TabsList>) => (
+      <actual.TabsList {...props} variant="line" />
+    ),
+  };
+});
 vi.mock("@neoread/ui/components/resizable", async () => {
   const { useRef } = await import("react");
   const Panel = ({ children }: { children?: ReactNode }) => (
@@ -193,6 +204,23 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
+});
+
+it("offers AI Guide only for PDF papers and keeps the current mode on tab changes", async () => {
+  await act(async () => render(0));
+  await act(async () => button("AI 导读").click());
+  expect(panels.reader!.guideHost?.closest(".neoread-sidebar")).toBeTruthy();
+  expect(panels.reader!.readingMode).toBe("source");
+  await act(async () => button("目录").click());
+  expect(panels.reader!.guideHost).toBeNull();
+  await act(async () =>
+    render(1, defaultTheme, { ...doc, id: "book", library: "books" }),
+  );
+  expect(button("AI 导读")).toBeUndefined();
+  await act(async () =>
+    render(2, defaultTheme, { ...doc, id: "epub", type: "epub" }),
+  );
+  expect(button("AI 导读")).toBeUndefined();
 });
 
 it.each([
@@ -327,7 +355,9 @@ it("restores user sidebar sizes and collapsed state without replacing expanded s
     assistant: 32,
   });
   await act(async () =>
-    host.querySelector<HTMLButtonElement>('[aria-label="目录与搜索"]')!.click(),
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="目录、搜索与 AI 导读"]')!
+      .click(),
   );
   await act(async () =>
     host

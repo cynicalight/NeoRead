@@ -118,6 +118,9 @@ export function searchPDFBlocks(
           location: {
             type: "pdf",
             page: physical.page,
+            ...(side === "source" && translation?.group
+              ? { reflowBlockId: physical.id }
+              : {}),
             quote: query.trim(),
             quoteContext: { text, start: index },
             // Several notes may share a page region. Source hits have no

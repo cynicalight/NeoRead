@@ -23,6 +23,12 @@ export type SentenceLink = {
 export type PDFLocation = {
   /** One stroke in displayed page fractions (alternating x,y), width in pt. */
   ink?: { points: number[]; width: number };
+  /** An excerpt or generated summary has no verbatim range in the PDF. */
+  level?: {
+    detail: "brief" | "key" | "point" | "topic";
+    side: "source" | "target";
+    ranges: { blockId: string; start: number; end: number; text: string }[];
+  };
   /** Independent source marks split from legacy translation-origin records. */
   sourceAnchors?: {
     blockId: string;
@@ -487,7 +493,7 @@ export interface ReaderTheme {
   /** Last reading mode for each PDF or EPUB, restored when reopened. */
   documentReadingModes?: Record<
     string,
-    "source" | "parallel" | "reflow" | "translation"
+    "source" | "parallel" | "reflow" | "translation" | "levels"
   >;
   /** Translated text size in rem; smaller than the source by default. */
   translationFontSize?: number;

@@ -924,6 +924,94 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/documents/{id}/reading-levels": {
+        parameters: {
+            query: {
+                lang: "zh" | "en";
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query: {
+                    lang: "zh" | "en";
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Cached levels for unchanged paragraphs */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReadingLevel"][];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query: {
+                    lang: "zh" | "en";
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ReadingLevelParagraph"][];
+                };
+            };
+            responses: {
+                /** @description Generate and save levels for one batch of verified PDF paragraphs */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReadingLevel"][];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/documents/{id}/overview": {
         parameters: {
             query?: never;
@@ -8055,6 +8143,22 @@ export interface components {
             kind: "file" | "link";
             size: number;
         };
+        ReadingLevelParagraph: {
+            blockId: string;
+            sentences: string[];
+        };
+        ReadingLevel: {
+            blockId: string;
+            source: string;
+            evidence: string[];
+            /** @description Zero-based source sentence indexes in evidence order. Absent on older saved results. */
+            evidenceIndexes?: number[];
+            /** @enum {string} */
+            role: "background" | "question" | "method" | "result" | "limitation" | "other";
+            topic: string;
+            takeaway: string;
+            reason: string;
+        };
         OverviewContent: {
             summary: string;
             findings: {
@@ -8180,6 +8284,18 @@ export interface components {
                 points: number[];
                 /** @description Stroke width in points. */
                 width: number;
+            };
+            level?: {
+                /** @enum {unknown} */
+                detail: "brief" | "key" | "point" | "topic";
+                /** @enum {unknown} */
+                side: "source" | "target";
+                ranges: {
+                    blockId: string;
+                    start: number;
+                    end: number;
+                    text: string;
+                }[];
             };
             sourceAnchors?: {
                 blockId: string;

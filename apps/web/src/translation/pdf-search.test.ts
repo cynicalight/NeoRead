@@ -98,7 +98,7 @@ it("locates a continuation after repaired inline math by its physical page", () 
   }));
   expect(
     searchPDFBlocks("output values", blocks, rows).map((r) => r.location),
-  ).toMatchObject([{ page: 3, y: 0.35 }]);
+  ).toMatchObject([{ page: 3, y: 0.35, reflowBlockId: "two" }]);
   expect(searchPDFBlocks("$x_i$", blocks, rows).at(0)?.location).toMatchObject({
     page: 3,
   });

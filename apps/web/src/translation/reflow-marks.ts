@@ -19,12 +19,19 @@ export function reflowQuoteRanges(
   host: HTMLElement,
   blockId: string,
   quote: string,
+  sourceOffset?: number,
 ): Range[] {
   const element = reflowSourceElement(host, blockId);
   const sentences = element ? sentenceNodes(element) : [];
   const texts = sentences.map((s) => compact(sentenceText(s)));
   const needle = compact(quote);
-  const at = needle ? texts.join("").indexOf(needle) : -1;
+  const text = texts.join("");
+  const at =
+    sourceOffset !== undefined && text.startsWith(needle, sourceOffset)
+      ? sourceOffset
+      : needle
+        ? text.indexOf(needle)
+        : -1;
   if (at >= 0) return spanRanges(sentences, texts, at, at + needle.length);
   return searchRanges(reflowSourceRanges(host, blockId), quote);
 }

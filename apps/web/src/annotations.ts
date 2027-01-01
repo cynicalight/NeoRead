@@ -8,6 +8,24 @@ import type {
   ReaderTheme,
 } from "@neoread/core";
 
+/** Written PDF annotations use one record. A folded selection can also
+ * span expanded paragraphs whose anchors live on the highlight parts. */
+export function pdfNoteSelection({
+  parts,
+  ...selection
+}: ReaderSelection): ReaderSelection {
+  const { location } = selection;
+  if (location.type !== "pdf" || !location.level || !parts) return selection;
+  const combined = { ...location };
+  for (const part of parts) {
+    const anchor = part.location;
+    if (anchor.type !== "pdf") continue;
+    if (anchor.sourceAnchors) combined.sourceAnchors = anchor.sourceAnchors;
+    if (anchor.translation) combined.translation = anchor.translation;
+  }
+  return { ...selection, location: combined };
+}
+
 export function annotationRequests(
   kind: Annotation["kind"],
   selection: ReaderSelection | null | undefined,
