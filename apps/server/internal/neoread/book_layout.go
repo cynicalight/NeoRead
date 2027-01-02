@@ -295,13 +295,13 @@ func parsedPage(m *layoutManifest, page int) bool {
 // chapterWindow returns the next pages of [from, to] that still need work:
 // it starts at the first unparsed page or the first page with untranslated
 // paragraphs and extends to the end of the requested chapter.
-func chapterWindow(m *layoutManifest, items []TranslationBlock, from, to int) (start, end int, ok bool) {
+func chapterWindow(m *layoutManifest, items []TranslationBlock, from, to int, settings conversionSettings) (start, end int, ok bool) {
 	open := map[int]bool{}
 	if m != nil {
 		to = min(to, m.Pages)
 		status := map[string]string{}
 		for _, t := range items {
-			status[t.BlockID] = t.Status
+			status[t.BlockID] = t.chapterStatus(settings)
 		}
 		for _, b := range m.Blocks {
 			if s := status[b.ID]; s == "idle" || s == "failed" || s == "pending" || s == "running" {
@@ -341,7 +341,7 @@ func (s *Server) learnBookChapter(ctx context.Context, d Document, p *Processing
 			return err
 		}
 	}
-	if start, end, ok := chapterWindow(known, items, p.Chapter.From, p.Chapter.To); ok {
+	if start, end, ok := chapterWindow(known, items, p.Chapter.From, p.Chapter.To, s.conversionSettings()); ok {
 		// The requested chapter goes ahead of background book parsing.
 		s.interruptBookLayout(d.ID)
 		lock := s.bookLayoutLock(d.ID)
@@ -384,7 +384,9 @@ func (s *Server) learnBookChapter(ctx context.Context, d Document, p *Processing
 		return err
 	}
 	s.processingMu.Lock()
-	_, err = s.queueTranslationRange(d, m, p.Chapter.From, p.Chapter.To)
+	if err = ctx.Err(); err == nil {
+		_, err = s.queueTranslationRange(d, m, p.Chapter.From, p.Chapter.To)
+	}
 	if err == nil {
 		*p, err = s.Store.processing(d.ID)
 	}

@@ -56,10 +56,11 @@ func (s *Server) queueTranslationInput(d Document, input translationInput) (tran
 		if settings.original(t.Conversion) || (t.Conversion != "" && t.Status == "failed") {
 			continue
 		}
-		if t.Status != "complete" {
+		status := t.chapterStatus(settings)
+		if status != "complete" {
 			scope = append(scope, t.BlockID)
 		}
-		pending = pending || t.Status == "pending" || t.Status == "running"
+		pending = pending || status == "pending" || status == "running"
 		if t.Status == "pending" {
 			inserted, err := s.Store.DB.Exec(`INSERT OR IGNORE INTO translations(document_id,block_id,source_hash,status,body) VALUES(?,?,?,?,?)`, d.ID, t.BlockID, t.SourceHash, t.Status, jsonText(t))
 			if err != nil {
@@ -302,7 +303,7 @@ func (s *Server) requestTranslationRange(w http.ResponseWriter, r *http.Request)
 		respond(w, 202, result)
 		return
 	}
-	start, end, ok := chapterWindow(known, items, req.FromPage, req.ToPage)
+	start, end, ok := chapterWindow(known, items, req.FromPage, req.ToPage, s.conversionSettings())
 	if !ok {
 		respond(w, 202, translationRange{})
 		return

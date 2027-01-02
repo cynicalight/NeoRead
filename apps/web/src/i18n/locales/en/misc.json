@@ -230,6 +230,7 @@
   "进入双栏对照": "Open parallel view",
   "继续翻译": "Resume translation",
   "暂停翻译": "Pause translation",
+  "暂停翻译第 {{pages}} 页": "Pause translation (p. {{pages}})",
   "翻译完成": "Translation complete",
   "开始识别": "Start recognition",
   "重试识别": "Retry recognition",

@@ -63,6 +63,7 @@ func mergeProcessing(current, update Processing) Processing {
 	}
 	if update.convertingUpdate {
 		current.Converting = update.Converting
+		current.AutomaticConversionBlock = update.AutomaticConversionBlock
 		current.ConversionsDone, current.ConversionsTotal = update.ConversionsDone, update.ConversionsTotal
 		// Judge against the current text stage: the update was read earlier.
 		if update.Converting != nil && update.Converting.Status == "waiting" {

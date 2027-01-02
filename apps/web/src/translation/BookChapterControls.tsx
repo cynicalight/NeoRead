@@ -24,6 +24,7 @@ export function BookChapterControls({
   documentId,
   processing,
   status,
+  activeChapter,
   stale = false,
   onRequest,
   onChange,
@@ -32,6 +33,7 @@ export function BookChapterControls({
   processing?: Processing;
   /** Counts of the current chapter; undefined while it is resolved. */
   status?: ChapterTranslationStatus;
+  activeChapter?: Processing["chapter"];
   /** The counts belong to an earlier anchor and are being refetched. */
   stale?: boolean;
   /** Queues unfinished paragraphs, or explicitly retranslates the chapter. */
@@ -75,9 +77,35 @@ export function BookChapterControls({
       onChange();
     }
   };
+  const paragraphTask =
+    !!job?.translationBlocks?.length && job.translationScopeKind !== "chapter";
+  const action = paragraphTask && phase ? "untranslated" : phase;
+  const working = action === "translating";
+  const documentWork =
+    job?.enabled &&
+    (job.translationScopeKind === "chapter" || !!job.automaticConversionBlock);
+  const pause = (documentWork || working) && (
+    <Button
+      variant="ghost"
+      size="sm"
+      disabled={busy || (!documentWork && stale)}
+      onClick={() => void act(() => api.setAssistance(documentId, "pause"))}
+    >
+      <Pause />
+      {documentWork && activeChapter && !working
+        ? t("暂停翻译第 {{pages}} 页", {
+            pages:
+              activeChapter.fromPage === activeChapter.toPage
+                ? String(activeChapter.fromPage)
+                : `${activeChapter.fromPage}–${activeChapter.toPage}`,
+          })
+        : t("暂停翻译")}
+    </Button>
+  );
   if (phase === "complete") {
     return (
       <div className="assistance-controls">
+        {pause}
         <AlertDialog open={confirming} onOpenChange={setConfirming}>
           <AlertDialogTrigger
             render={
@@ -117,31 +145,21 @@ export function BookChapterControls({
       </div>
     );
   }
-  // Saved scopes without a kind predate chapter scopes.
-  const paragraphTask =
-    !!job?.translationBlocks?.length && job.translationScopeKind !== "chapter";
-  const action = paragraphTask && phase ? "untranslated" : phase;
-  const working = action === "translating";
   return (
     <div className="assistance-controls">
-      <Button
-        variant="ghost"
-        size="sm"
-        disabled={busy || stale || !phase}
-        title={working ? undefined : t("翻译本章未译内容")}
-        onClick={() =>
-          void act(
-            working ? () => api.setAssistance(documentId, "pause") : onRequest,
-          )
-        }
-      >
-        {working ? <Pause /> : <Languages />}
-        {working
-          ? t("暂停翻译")
-          : action === "paused"
-            ? t("继续翻译")
-            : t("翻译本章")}
-      </Button>
+      {pause}
+      {!working && (
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={busy || stale || !phase}
+          title={t("翻译本章未译内容")}
+          onClick={() => void act(onRequest)}
+        >
+          <Languages />
+          {action === "paused" ? t("继续翻译") : t("翻译本章")}
+        </Button>
+      )}
     </div>
   );
 }

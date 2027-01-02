@@ -156,10 +156,10 @@ func TestConversionRequestKeepsCaptionTranslation(t *testing.T) {
 	}))
 	defer images.Close()
 	configureFormulaTest(t, s, images.URL, images.URL)
-	if err := s.requestConversion("doc", table, 1); err != nil {
+	if err := s.requestConversion("doc", table, manualConversionPriority); err != nil {
 		t.Fatal(err)
 	}
-	if row := conversionStatus(t, s, table); row.Status != "pending" || row.Priority != 1 {
+	if row := conversionStatus(t, s, table); row.Status != "pending" || row.Priority != manualConversionPriority {
 		t.Fatalf("%+v", row)
 	}
 	drainConversions(t, s, 1)
@@ -179,10 +179,10 @@ func TestConversionRequestRunsWhilePaused(t *testing.T) {
 		t.Fatal(err)
 	}
 	table := m.Blocks[1]
-	if err := s.requestConversion("doc", table, 1); err != nil {
+	if err := s.requestConversion("doc", table, manualConversionPriority); err != nil {
 		t.Fatal(err)
 	}
-	if row := conversionStatus(t, s, table); row.Status != "pending" || row.Priority != 1 {
+	if row := conversionStatus(t, s, table); row.Status != "pending" || row.Priority != manualConversionPriority {
 		t.Fatalf("%+v", row)
 	}
 }

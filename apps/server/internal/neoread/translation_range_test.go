@@ -193,17 +193,17 @@ func TestChapterWindowStartsAtUnfinishedPages(t *testing.T) {
 		m.Blocks = append(m.Blocks, PDFBlock{ID: fmt.Sprintf("p%d-b1", page), Page: page})
 	}
 	items := []TranslationBlock{{BlockID: "p1-b1", Status: "complete"}, {BlockID: "p2-b1", Status: "idle"}, {BlockID: "p3-b1", Status: "complete"}}
-	if start, end, ok := chapterWindow(&m, items, 1, 100); !ok || start != 2 || end != 100 {
+	if start, end, ok := chapterWindow(&m, items, 1, 100, conversionSettings{}); !ok || start != 2 || end != 100 {
 		t.Fatalf("window %d-%d %v", start, end, ok)
 	}
 	items[1].Status = "complete"
-	if start, end, ok := chapterWindow(&m, items, 1, 100); !ok || start != 4 || end != 100 {
+	if start, end, ok := chapterWindow(&m, items, 1, 100, conversionSettings{}); !ok || start != 4 || end != 100 {
 		t.Fatalf("window %d-%d %v", start, end, ok)
 	}
-	if _, _, ok := chapterWindow(&m, items, 1, 3); ok {
+	if _, _, ok := chapterWindow(&m, items, 1, 3, conversionSettings{}); ok {
 		t.Fatal("finished chapter still has work")
 	}
-	if start, end, ok := chapterWindow(nil, nil, 5, 9); !ok || start != 5 || end != 9 {
+	if start, end, ok := chapterWindow(nil, nil, 5, 9, conversionSettings{}); !ok || start != 5 || end != 9 {
 		t.Fatalf("unparsed book window %d-%d %v", start, end, ok)
 	}
 }

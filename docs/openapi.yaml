@@ -10216,6 +10216,23 @@
                   "manualTranslation": { "type": "boolean", "readOnly": true },
                   "retranslating": { "type": "boolean", "readOnly": true },
                   "reparsing": { "type": "boolean", "readOnly": true },
+                  "chapter":
+                    {
+                      "type": "object",
+                      "readOnly": true,
+                      "required": ["fromPage", "toPage"],
+                      "properties":
+                        {
+                          "fromPage": { "type": "integer" },
+                          "toPage": { "type": "integer" },
+                        },
+                    },
+                  "automaticConversionBlock":
+                    {
+                      "type": "string",
+                      "readOnly": true,
+                      "description": "First unfinished automatic image conversion, excluding independent single-image requests.",
+                    },
                   "translationScopeKind":
                     {
                       "type": "string",

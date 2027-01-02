@@ -968,6 +968,8 @@ export interface Processing {
   /** Persisted execution scope. A chapter request supersedes paragraph work. */
   translationBlocks?: string[];
   translationScopeKind?: "paragraph" | "chapter";
+  chapter?: { fromPage: number; toPage: number };
+  automaticConversionBlock?: string;
   translating?: ProcessingStage;
   /** Image conversions: formulas and tables, independent of text. */
   converting?: ProcessingStage;

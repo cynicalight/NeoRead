@@ -38,9 +38,10 @@ type Processing struct {
 	Translating *ProcessingStage `json:"translating,omitempty"`
 	// Converting is the image queue's stage: formulas and tables, independent
 	// of text translation.
-	Converting       *ProcessingStage `json:"converting,omitempty"`
-	ConversionsDone  int              `json:"conversionsDone,omitempty"`
-	ConversionsTotal int              `json:"conversionsTotal,omitempty"`
+	Converting               *ProcessingStage `json:"converting,omitempty"`
+	ConversionsDone          int              `json:"conversionsDone,omitempty"`
+	ConversionsTotal         int              `json:"conversionsTotal,omitempty"`
+	AutomaticConversionBlock string           `json:"automaticConversionBlock,omitempty"`
 	// convertingUpdate marks a save from the image queue: only these replace
 	// the conversion stage, so text lane saves never overwrite its progress.
 	convertingUpdate  bool

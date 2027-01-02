@@ -2052,6 +2052,7 @@ export const PDFReadingView = memo(function PDFReadingView({
   const book = doc.library === "books";
   const pageCount =
     engine?.getPageCount?.() || Math.max(1, ...blocks.map((b) => b.page));
+  const headings = useMemo(() => book ? headingPages(blocks) : undefined, [book, blocks]);
   const bookChapter = useMemo(
     () =>
       book
@@ -2059,12 +2060,24 @@ export const PDFReadingView = memo(function PDFReadingView({
             outline.current,
             chapterPage,
             pageCount,
-            headingPages(blocks),
+            headings,
           )
         : undefined,
     // The outline ref is filled when the engine becomes ready.
-    [book, chapterPage, pageCount, blocks, engine],
+    [book, chapterPage, pageCount, headings, engine],
   );
+  const activeChapter = useMemo(() => {
+    if (!book || !processing?.enabled) return;
+    if (processing.chapter && processing.phase === "learning")
+      return processing.chapter;
+    const id =
+      (processing.translationScopeKind === "chapter"
+        ? processing.translationBlocks?.[0]
+        : undefined) ?? processing.automaticConversionBlock;
+    const page = id && blocksById.get(id)?.page;
+    if (engine && page)
+      return chapterRange(outline.current, page, pageCount, headings);
+  }, [book, processing, blocksById, pageCount, headings, engine]);
   const chapterRevision = useMemo(() => {
     const counts: Record<string, number> = {};
     for (const t of translations)
@@ -2089,6 +2102,7 @@ export const PDFReadingView = memo(function PDFReadingView({
           documentId={doc.id}
           processing={processing}
           status={chapterStatus}
+          activeChapter={activeChapter}
           stale={chapterStale}
           onRequest={async (retranslate = false) => {
             if (!bookChapter) return;
