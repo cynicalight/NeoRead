@@ -92,16 +92,14 @@ export function BookChapterControls({
       onClick={() => void act(() => api.setAssistance(documentId, "pause"))}
     >
       <Pause />
-      {t("暂停翻译")}
-      {documentWork &&
-        activeChapter &&
-        !working &&
-        t("第 {{pages}} 页", {
-          pages:
-            activeChapter.fromPage === activeChapter.toPage
-              ? String(activeChapter.fromPage)
-              : `${activeChapter.fromPage}–${activeChapter.toPage}`,
-        })}
+      {documentWork && activeChapter && !working
+        ? t("暂停翻译第 {{pages}} 页", {
+            pages:
+              activeChapter.fromPage === activeChapter.toPage
+                ? String(activeChapter.fromPage)
+                : `${activeChapter.fromPage}–${activeChapter.toPage}`,
+          })
+        : t("暂停翻译")}
     </Button>
   );
   if (phase === "complete") {

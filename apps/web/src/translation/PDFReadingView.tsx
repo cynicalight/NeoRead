@@ -2075,9 +2075,9 @@ export const PDFReadingView = memo(function PDFReadingView({
         ? processing.translationBlocks?.[0]
         : undefined) ?? processing.automaticConversionBlock;
     const page = id && blocksById.get(id)?.page;
-    if (page)
+    if (engine && page)
       return chapterRange(outline.current, page, pageCount, headings);
-  }, [book, processing, blocksById, pageCount, headings]);
+  }, [book, processing, blocksById, pageCount, headings, engine]);
   const chapterRevision = useMemo(() => {
     const counts: Record<string, number> = {};
     for (const t of translations)
