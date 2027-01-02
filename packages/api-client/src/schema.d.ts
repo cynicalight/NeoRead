@@ -4083,12 +4083,12 @@ export interface paths {
         };
         /**
          * Export saved PDF or EPUB translations as Markdown or a ZIP with local images
-         * @description Uses completed visible translations, including previous results during retranslation. Marks untranslated or unparsed content. Does not start translation.
+         * @description Uses completed visible translations, including previous results during retranslation. Bilingual Markdown pairs each original paragraph with its saved translation and retains untranslated originals. Requires at least one translated paragraph or caption. Does not start translation.
          */
         get: {
             parameters: {
                 query?: {
-                    format?: "markdown" | "zip";
+                    format?: "markdown" | "bilingual" | "zip";
                 };
                 header?: never;
                 path: {
@@ -4098,7 +4098,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Download; Markdown excludes images, ZIP includes translation.md and assets/ */
+                /** @description Download; standalone Markdown embeds images, ZIP includes translation.md and assets/ */
                 200: {
                     headers: {
                         [name: string]: unknown;

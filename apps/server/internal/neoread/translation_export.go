@@ -45,7 +45,7 @@ func exportMarkdownLabel(text string) string {
 }
 
 // marks is nil when annotations are not requested.
-func translationExportMarkdown(title string, source translationInput, items []TranslationBlock, assets *exportSourceAssets, marks *translationExportMarks) (string, error) {
+func translationExportMarkdown(title string, source translationInput, items []TranslationBlock, assets *exportSourceAssets, marks *translationExportMarks, bilingual bool) (string, error) {
 	translations := map[string]TranslationBlock{}
 	complete := 0
 	for _, item := range items {
@@ -59,7 +59,34 @@ func translationExportMarkdown(title string, source translationInput, items []Tr
 		return "", errors.New("还没有可导出的已完成译文")
 	}
 	var out strings.Builder
-	fmt.Fprintf(&out, "# %s\n\n> 已完成 %d / %d 个翻译单元。导出内容为当前已保存的译文。\n\n", exportMarkdownLabel(title), complete, len(items))
+	hasPair := false
+	// Group owners hold all translated sentences. Use the actual source blocks,
+	// since a sentence's Source may have been repaired during translation.
+	groupText := map[string]string{}
+	if bilingual {
+		fmt.Fprintf(&out, "# %s\n\n", exportMarkdownLabel(title))
+	} else {
+		fmt.Fprintf(&out, "# %s\n\n> 已完成 %d / %d 个翻译单元。导出内容为当前已保存的译文。\n\n", exportMarkdownLabel(title), complete, len(items))
+	}
+	writeText := func(label, text string) {
+		text = strings.TrimSpace(text)
+		if text == "" {
+			return
+		}
+		switch label {
+		case "doc_title", "paragraph_title":
+			if !strings.HasPrefix(text, "#") {
+				text = "### " + text
+			}
+		case "algorithm":
+			fence := "```"
+			for strings.Contains(text, fence) {
+				fence += "`"
+			}
+			text = fence + "text\n" + text + "\n" + fence
+		}
+		out.WriteString(text + "\n\n")
+	}
 	writeImage := func(source, label string) {
 		fmt.Fprintf(&out, "![%s](%s)\n\n", exportMarkdownLabel(label), assets.add(source))
 	}
@@ -93,7 +120,25 @@ func translationExportMarkdown(title string, source translationInput, items []Tr
 			if t.Group != nil && t.Group.Members[0] != b.ID {
 				return
 			}
+			if bilingual {
+				// EPUB text has no PDF geometry for identifying margin numbers.
+				original := b.Text
+				if _, pdf := source.(layoutManifest); pdf {
+					original = translationSource(b)
+				}
+				if t.Group != nil {
+					parts := make([]string, 0, len(t.Group.Members))
+					for _, id := range t.Group.Members {
+						parts = append(parts, groupText[id])
+					}
+					original = strings.Join(parts, " ")
+				}
+				writeText(b.Label, original)
+			}
 			if (t.Status != "complete" && t.Group == nil) || len(t.Sentences) == 0 {
+				if bilingual {
+					return
+				}
 				status := "此段尚未翻译"
 				if isFormula(b) {
 					status = "此公式尚未完成转换"
@@ -115,26 +160,13 @@ func translationExportMarkdown(title string, source translationInput, items []Tr
 				}
 			}
 			text = strings.Join(parts, "\n")
+			if bilingual && strings.TrimSpace(text) != "" {
+				hasPair = true
+			}
 		} else if b.Image != "" {
 			return
 		}
-		text = strings.TrimSpace(text)
-		if text == "" {
-			return
-		}
-		switch b.Label {
-		case "doc_title", "paragraph_title":
-			if !strings.HasPrefix(text, "#") {
-				text = "### " + text
-			}
-		case "algorithm":
-			fence := "```"
-			for strings.Contains(text, fence) {
-				fence += "`"
-			}
-			text = fence + "text\n" + text + "\n" + fence
-		}
-		out.WriteString(text + "\n\n")
+		writeText(b.Label, text)
 	}
 	switch m := source.(type) {
 	case layoutManifest:
@@ -142,6 +174,9 @@ func translationExportMarkdown(title string, source translationInput, items []Tr
 		for _, b := range m.Blocks {
 			if !isPDFPageDecoration(b) {
 				pages[b.Page] = append(pages[b.Page], b)
+				if bilingual && translations[b.ID].Group != nil {
+					groupText[b.ID] = translationSource(b)
+				}
 			}
 		}
 		parsed := map[int]bool{}
@@ -162,6 +197,9 @@ func translationExportMarkdown(title string, source translationInput, items []Tr
 		for _, b := range m {
 			writeBlock(PDFBlock{ID: b.ID, Label: b.Label, Text: b.Text, Image: b.Image})
 		}
+	}
+	if bilingual && !hasPair {
+		return "", errors.New("还没有可导出的已完成译文")
 	}
 	if notes := marks.unplaced(); len(notes) > 0 {
 		out.WriteString("## 未定位的译文批注\n\n")
@@ -188,7 +226,8 @@ func (s *Server) exportTranslation(w http.ResponseWriter, r *http.Request) {
 	if format == "" {
 		format = "markdown"
 	}
-	if format != "markdown" && format != "zip" {
+	bilingual := format == "bilingual" && r.Method == http.MethodGet
+	if format != "markdown" && format != "zip" && !bilingual {
 		fail(w, 400, "不支持的导出格式")
 		return
 	}
@@ -235,7 +274,7 @@ func (s *Server) exportTranslation(w http.ResponseWriter, r *http.Request) {
 	var markdown string
 	var assets exportSourceAssets
 	if translated {
-		items, err := s.visibleTranslations(d.ID, source)
+		items, err := s.readTranslationRecords(d.ID, source, translationReadOptions{visible: true, savedResults: bilingual})
 		if err != nil {
 			fail(w, 500, "无法读取译文")
 			return
@@ -247,7 +286,7 @@ func (s *Server) exportTranslation(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		markdown, err = translationExportMarkdown(d.Title, source, items, &assets, marks)
+		markdown, err = translationExportMarkdown(d.Title, source, items, &assets, marks, bilingual)
 		if err != nil {
 			fail(w, 409, err.Error())
 			return
@@ -261,14 +300,18 @@ func (s *Server) exportTranslation(w http.ResponseWriter, r *http.Request) {
 	if d.Type == "pdf" {
 		rootPath = s.analysisDir(d.ID)
 	}
-	if format == "markdown" {
+	if format == "markdown" || bilingual {
 		markdown, err = inlineTranslationImages(rootPath, markdown, assets.files)
 		if err != nil {
 			fail(w, 500, "无法读取导出图片，请重试")
 			return
 		}
 		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": d.Title + "-译文.md"}))
+		filename := d.Title + "-译文.md"
+		if bilingual {
+			filename = d.Title + "-双语对照.md"
+		}
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
 		_, _ = io.WriteString(w, markdown)
 		return
 	}

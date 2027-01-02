@@ -408,6 +408,63 @@ it("cancels the batch without starting the remaining format", async () => {
   expect(close).toHaveBeenCalledOnce();
 });
 
+const bilingualOption = () =>
+  [...activeDialog().querySelectorAll("label")]
+    .find((el) => el.textContent?.includes("双语对照 Markdown"))
+    ?.querySelector<HTMLElement>('[role="checkbox"]');
+
+it("combines only the two Markdown files when requested", async () => {
+  await mount();
+  expect(bilingualOption()).toBeUndefined();
+  await act(async () => button("译文").click());
+  expect(bilingualOption()?.getAttribute("aria-checked")).toBe("false");
+  await act(async () => bilingualOption()!.click());
+  await act(async () => button("PDF").click());
+  await act(async () => button(archiveFormat).click());
+  await act(async () => button("导出").click());
+  const signal = expect.any(AbortSignal);
+  expect(api.exportTranslation).toHaveBeenCalledExactlyOnceWith(
+    doc.id,
+    "bilingual",
+    signal,
+  );
+  expect(exportOriginal).toHaveBeenCalledExactlyOnceWith(
+    doc,
+    "pdf",
+    signal,
+    true,
+  );
+  expect(exportTranslatedPDF).toHaveBeenCalledOnce();
+  expect(api.exportMarkdownArchive).toHaveBeenCalledExactlyOnceWith(
+    doc.id,
+    ["original", "translation"],
+    "",
+    signal,
+  );
+  expect(saveExportBlob).toHaveBeenCalledWith(
+    expect.any(Blob),
+    "论文-双语对照.md",
+    signal,
+  );
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it("keeps the dialog open without saving when there is no translation", async () => {
+  vi.mocked(api.exportTranslation).mockRejectedValueOnce(
+    new Error("还没有可导出的已完成译文"),
+  );
+  await mount();
+  await act(async () => button("译文").click());
+  await act(async () => bilingualOption()!.click());
+  await act(async () => button("导出").click());
+  expect(activeDialog().querySelector('[role="alert"]')?.textContent).toContain(
+    "还没有可导出的已完成译文",
+  );
+  expect(saveExportBlob).not.toHaveBeenCalled();
+  expect(exportOriginal).not.toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
+});
+
 it("exports all selected contents in both formats with one action", async () => {
   await mount(true);
   await act(async () => button("批注").click());

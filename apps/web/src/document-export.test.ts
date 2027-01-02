@@ -180,6 +180,22 @@ const mixes = {
     paper({ id: "c", type: "pdf" }),
   ],
 };
+it("combines a pair per document and ignores a hidden bilingual option", () => {
+  const targets = ["translation", "original", "paperNote"] as const;
+  const plan = exportPlan(mixes.mixed, [...targets], ["markdown"], true);
+  expect(plan).toEqual(
+    mixes.mixed.flatMap((doc) => [
+      { doc, target: "translation", format: "markdown", bilingual: true },
+      { doc, target: "paperNote", format: "markdown" },
+    ]),
+  );
+  for (const target of targets) {
+    expect(exportPlan([doc], [target], ["markdown"], true)).toEqual([
+      { doc, target, format: "markdown" },
+    ]);
+  }
+});
+
 it.each(Object.entries(mixes))(
   "plans the right files for every content and format choice (%s)",
   (_, documents) => {

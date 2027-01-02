@@ -85,15 +85,30 @@ func (s *Server) visibleTranslations(documentID string, m translationInput) ([]T
 }
 
 func (s *Server) translationRecords(documentID string, m translationInput, visible bool, scoped ...bool) ([]TranslationBlock, error) {
+	return s.readTranslationRecords(documentID, m, translationReadOptions{
+		visible: visible,
+		scoped:  len(scoped) > 0 && scoped[0],
+	})
+}
+
+type translationReadOptions struct {
+	visible, scoped bool
+	// Read the completed snapshot without overlaying a failed retry's status.
+	savedResults bool
+}
+
+func (s *Server) readTranslationRecords(documentID string, m translationInput, opts translationReadOptions) ([]TranslationBlock, error) {
 	d, err := s.Store.Document(documentID)
 	if err != nil {
 		return nil, err
 	}
-	projectHistory := visible || (len(scoped) > 0 && scoped[0])
+	projectHistory := opts.visible || opts.scoped
 	query := "SELECT body, status='complete', 1 FROM translations WHERE document_id=?"
 	if projectHistory {
 		body := "t.body"
-		if visible {
+		if opts.savedResults {
+			body = "COALESCE(previous.body,t.body)"
+		} else if opts.visible {
 			body = "CASE WHEN t.status='failed' AND previous.block_id IS NOT NULL THEN json_set(previous.body,'$.status','failed','$.error',json_extract(t.body,'$.error')) ELSE COALESCE(previous.body,t.body) END"
 		}
 		query = `SELECT body, translated, current FROM (
@@ -109,7 +124,7 @@ SELECT 1 FROM translations t WHERE t.document_id=previous.document_id AND t.bloc
 		args = append(args, documentID)
 	}
 	// Chapter-scoped subscriptions must not decode the entire book's saved prose.
-	if len(scoped) > 0 && scoped[0] {
+	if opts.scoped {
 		items := m.translationItems()
 		if len(items) == 0 {
 			return []TranslationBlock{}, nil
@@ -152,7 +167,12 @@ SELECT 1 FROM translations t WHERE t.document_id=previous.document_id AND t.bloc
 		if t.Sentences == nil {
 			t.Sentences = []TranslationSentence{}
 		}
-		if current || visible {
+		if opts.savedResults && !successful {
+			// A draft cannot own or suppress any member of a saved group.
+			t.Group = nil
+			t.Sentences = nil
+		}
+		if current || opts.visible {
 			saved[t.BlockID+":"+t.SourceHash] = t
 		}
 		// Equal prose under another block ID may be an untouched duplicate.
