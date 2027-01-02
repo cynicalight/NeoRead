@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   BookOpen,
@@ -93,6 +93,7 @@ export function LibraryDocuments({
     (state) => state.libraryPreferences.showBilingualTitles === true,
   );
   const overviewJobs = useOverviewJobs();
+  const selectionLabelId = useId();
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [mode, setMode] = useState(false);
   const [exportDocuments, setExportDocuments] = useState<Document[] | null>(
@@ -317,13 +318,16 @@ export function LibraryDocuments({
               }}
             >
               {selecting && (
-                <div className="book-select" data-document-action>
+                <label className="book-select" data-document-action>
+                  <span hidden id={`${selectionLabelId}-${doc.id}`}>
+                    {t("选择 {{title}}", { title: doc.title })}
+                  </span>
                   <Checkbox
                     checked={selected.has(doc.id)}
-                    aria-label={t("选择 {{title}}", { title: doc.title })}
+                    aria-labelledby={`${selectionLabelId}-${doc.id}`}
                     onCheckedChange={() => toggle(doc.id)}
                   />
-                </div>
+                </label>
               )}
               <div className="book-cover-frame">
                 <Button
