@@ -1225,23 +1225,30 @@ it("hides the annotation tool bar on request and selects text as usual", async (
   ).not.toBeNull();
 });
 
-const renderLive = (document = doc) => {
-  function LiveWorkspace() {
-    const theme = useReaderStore((state) => state.theme);
-    return (
-      <TooltipProvider>
-        <Workspace
-          key={document.id}
-          document={document}
-          theme={theme}
-          processing={processing}
-          onBack={() => {}}
-          onSettings={() => {}}
-        />
-      </TooltipProvider>
-    );
-  }
-  root.render(<LiveWorkspace />);
+function LiveWorkspace({
+  document = doc,
+  active = true,
+}: {
+  document?: typeof doc;
+  active?: boolean;
+}) {
+  const theme = useReaderStore((state) => state.theme);
+  return (
+    <TooltipProvider>
+      <Workspace
+        key={document.id}
+        document={document}
+        theme={theme}
+        processing={processing}
+        active={active}
+        onBack={() => {}}
+        onSettings={() => {}}
+      />
+    </TooltipProvider>
+  );
+}
+const renderLive = (document = doc, active = true) => {
+  root.render(<LiveWorkspace document={document} active={active} />);
 };
 const nextFrame = () =>
   new Promise<void>((resolve) => {
@@ -1823,4 +1830,241 @@ it("keeps an in-flight EPUB SVG attach on its originating draft without disturbi
   });
   await switchSession("原始对话");
   expect(host.querySelectorAll(".image-attachments img")).toHaveLength(4);
+});
+
+it("keeps an in-flight EPUB SVG attach quiet when the document tab becomes inactive", async () => {
+  const epubDoc = {
+    ...paper({ id: "epub-svg-inactive-doc" }),
+    type: "epub" as const,
+  };
+  vi.mocked(api.chatSessions).mockResolvedValue([]);
+  vi.mocked(api.sessionMessages).mockResolvedValue([]);
+  let resolveSvg!: () => void;
+  let resolveOverflow!: () => void;
+  const rasterSpy = vi
+    .spyOn(epubImageRaster, "prepareEPUBImage")
+    .mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSvg = resolve;
+        }),
+    );
+  const toastInfo = vi.spyOn(toast, "info").mockImplementation(() => "");
+  const outsideFocus = document.createElement("button");
+  document.body.append(outsideFocus);
+  onTestFinished(() => {
+    outsideFocus.remove();
+    rasterSpy.mockRestore();
+    toastInfo.mockRestore();
+    vi.mocked(api.chatSessions).mockResolvedValue([]);
+    vi.mocked(api.sessionMessages).mockResolvedValue([]);
+  });
+
+  await act(async () => renderLive(epubDoc, true));
+  await act(async () =>
+    panels.reader!.onReady(
+      {
+        getLocation: () => undefined,
+        clearSelection: () => {},
+      } as unknown as ReaderAdapter,
+      [],
+    ),
+  );
+
+  // Trigger SVG attach on active doc, then deactivate the tab and collapse shared right sidebar.
+  await act(async () => {
+    panels.reader!.events.epubBlockAction?.(
+      {
+        id: "inactive-svg-1",
+        chapterHref: "ch1.xhtml",
+        label: "image",
+        image: "images/inactive-1.svg",
+        text: "Inactive SVG",
+        location: { type: "epub", href: "ch1.xhtml", blockId: "inactive-svg-1" },
+      } as never,
+      "attach",
+    );
+  });
+  await act(async () => renderLive(epubDoc, false));
+  await act(async () => {
+    useReaderStore.setState((state) => ({
+      theme: {
+        ...state.theme,
+        readerLayout: { ...state.theme.readerLayout!, assistantOpen: false },
+      },
+    }));
+  });
+  const composerFocusSpy = vi.spyOn(host.querySelector("textarea")!, "focus");
+  outsideFocus.focus();
+  toastInfo.mockClear();
+
+  await act(async () => {
+    resolveSvg();
+    await Promise.resolve();
+    await Promise.resolve();
+    await nextFrame();
+  });
+  expect(useReaderStore.getState().theme.readerLayout?.assistantOpen).toBe(
+    false,
+  );
+  expect(document.activeElement).toBe(outsideFocus);
+  expect(composerFocusSpy).not.toHaveBeenCalled();
+  expect(toastInfo).not.toHaveBeenCalled();
+  // The image was still recorded on this document's draft.
+  expect(host.querySelectorAll(".image-attachments img")).toHaveLength(1);
+
+  // Reactivate, fill to 4 attachments, start a 5th SVG attach, deactivate again:
+  // overflow toast must stay quiet for the inactive document tab.
+  await act(async () => renderLive(epubDoc, true));
+  for (const idx of [2, 3, 4]) {
+    await act(async () => {
+      panels.reader!.events.epubBlockAction?.(
+        {
+          id: `inactive-img-${idx}`,
+          chapterHref: "ch1.xhtml",
+          label: "image",
+          image: `images/inactive-${idx}.png`,
+          text: `Inactive figure ${idx}`,
+          location: {
+            type: "epub",
+            href: "ch1.xhtml",
+            blockId: `inactive-img-${idx}`,
+          },
+        } as never,
+        "attach",
+      );
+      await Promise.resolve();
+    });
+  }
+  await vi.waitFor(() =>
+    expect(host.querySelectorAll(".image-attachments img")).toHaveLength(4),
+  );
+  rasterSpy.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        resolveOverflow = resolve;
+      }),
+  );
+  await act(async () => {
+    panels.reader!.events.epubBlockAction?.(
+      {
+        id: "inactive-svg-5",
+        chapterHref: "ch1.xhtml",
+        label: "image",
+        image: "images/inactive-5.svg",
+        text: "Inactive overflow SVG",
+        location: { type: "epub", href: "ch1.xhtml", blockId: "inactive-svg-5" },
+      } as never,
+      "attach",
+    );
+  });
+  await act(async () => renderLive(epubDoc, false));
+  toastInfo.mockClear();
+  await act(async () => {
+    resolveOverflow();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(toastInfo).not.toHaveBeenCalled();
+  expect(host.querySelectorAll(".image-attachments img")).toHaveLength(4);
+});
+
+it("warns when concurrent async EPUB SVG attaches exceed 4 attachments before re-render", async () => {
+  const epubDoc = {
+    ...paper({ id: "epub-svg-concurrent-limit-doc" }),
+    type: "epub" as const,
+  };
+  vi.mocked(api.chatSessions).mockResolvedValue([]);
+  vi.mocked(api.sessionMessages).mockResolvedValue([]);
+  const toastInfo = vi.spyOn(toast, "info").mockImplementation(() => "");
+  const resolvers: (() => void)[] = [];
+  const rasterSpy = vi
+    .spyOn(epubImageRaster, "prepareEPUBImage")
+    .mockImplementation(async (_docId, block) => {
+      if (block.image?.endsWith(".svg")) {
+        await new Promise<void>((resolve) => {
+          resolvers.push(resolve);
+        });
+      }
+    });
+  onTestFinished(() => {
+    rasterSpy.mockRestore();
+    toastInfo.mockRestore();
+    vi.mocked(api.chatSessions).mockResolvedValue([]);
+    vi.mocked(api.sessionMessages).mockResolvedValue([]);
+  });
+
+  await act(async () => renderLive(epubDoc, true));
+  await act(async () =>
+    panels.reader!.onReady(
+      {
+        getLocation: () => undefined,
+        clearSelection: () => {},
+      } as unknown as ReaderAdapter,
+      [],
+    ),
+  );
+
+  // Fill 3 PNG attachments first.
+  for (const idx of [1, 2, 3]) {
+    await act(async () => {
+      panels.reader!.events.epubBlockAction?.(
+        {
+          id: `conc-img-${idx}`,
+          chapterHref: "ch1.xhtml",
+          label: "image",
+          image: `images/conc-${idx}.png`,
+          text: `Conc figure ${idx}`,
+          location: {
+            type: "epub",
+            href: "ch1.xhtml",
+            blockId: `conc-img-${idx}`,
+          },
+        } as never,
+        "attach",
+      );
+      await Promise.resolve();
+    });
+  }
+  await vi.waitFor(() =>
+    expect(host.querySelectorAll(".image-attachments img")).toHaveLength(3),
+  );
+
+  // Start two SVG attaches concurrently and resolve both before React re-renders.
+  await act(async () => {
+    panels.reader!.events.epubBlockAction?.(
+      {
+        id: "conc-svg-4",
+        chapterHref: "ch1.xhtml",
+        label: "image",
+        image: "images/conc-4.svg",
+        text: "Conc SVG 4",
+        location: { type: "epub", href: "ch1.xhtml", blockId: "conc-svg-4" },
+      } as never,
+      "attach",
+    );
+    panels.reader!.events.epubBlockAction?.(
+      {
+        id: "conc-svg-5",
+        chapterHref: "ch1.xhtml",
+        label: "image",
+        image: "images/conc-5.svg",
+        text: "Conc SVG 5",
+        location: { type: "epub", href: "ch1.xhtml", blockId: "conc-svg-5" },
+      } as never,
+      "attach",
+    );
+  });
+  expect(resolvers).toHaveLength(2);
+  toastInfo.mockClear();
+
+  await act(async () => {
+    resolvers[0]!();
+    resolvers[1]!();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(host.querySelectorAll(".image-attachments img")).toHaveLength(4);
+  expect(toastInfo).toHaveBeenCalledTimes(1);
+  expect(toastInfo).toHaveBeenCalledWith("每次最多添加 4 个附件。");
 });

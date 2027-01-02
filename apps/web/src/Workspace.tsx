@@ -557,6 +557,8 @@ export function Workspace({
     };
   }, [active, refreshSessions]);
   const composerKey = currentSession?.id ?? "";
+  const activeRef = useRef(active);
+  activeRef.current = active;
   const composerKeyRef = useRef(composerKey);
   composerKeyRef.current = composerKey;
   const localDraftGen = useRef(0);
@@ -567,9 +569,19 @@ export function Workspace({
   const draft = drafts[composerKey] ?? initialDraft;
   const { prompt, quotes, images } = draft;
   const files = draft.files ?? [];
-  const changeDraft = (patch: Partial<ReaderDraft>) => setDrafts((previous) => ({
-    ...previous, [composerKey]: { ...(previous[composerKey] ?? initialDraft), ...patch },
-  }));
+  const changeDraft = (patch: Partial<ReaderDraft>) => {
+    draftsRef.current = {
+      ...draftsRef.current,
+      [composerKey]: {
+        ...(draftsRef.current[composerKey] ?? initialDraft),
+        ...patch,
+      },
+    };
+    setDrafts((previous) => ({
+      ...previous,
+      [composerKey]: { ...(previous[composerKey] ?? initialDraft), ...patch },
+    }));
+  };
   const instructionRequests = useRef(new Set<string>());
   const [pendingInstructions, setPendingInstructions] = useState<
     ReadonlySet<string>
@@ -1552,7 +1564,8 @@ export function Workspace({
         ? migratedLocalSessions.current.get(originGen)
         : undefined;
     const targetKey = migratedTarget ?? originKey;
-    const isCurrentTarget = targetKey === composerKeyRef.current;
+    const isCurrentTarget =
+      activeRef.current && targetKey === composerKeyRef.current;
     if (isCurrentTarget) {
       setRight(true);
       setRightTab("ai");
@@ -1569,6 +1582,10 @@ export function Workspace({
       if (isCurrentTarget) toast.info(t("每次最多添加 4 个附件。"));
       return;
     }
+    draftsRef.current = {
+      ...draftsRef.current,
+      [targetKey]: { ...live, images: [...live.images, image] },
+    };
     setDrafts((previous) => {
       const current = previous[targetKey] ?? initialDraft;
       if (
