@@ -18,7 +18,7 @@ import { WorkbenchFolderReview } from "../workbench/WorkbenchFolderReview";
 import { automationRunStatus, type useWorkbenchArtifacts, type useWorkbenchSessionRuns } from "../workbench/workbench-delivery";
 import { AssistantPanel } from "./AssistantPanel";
 import { ChatFileList } from "./ChatFiles";
-import { ChatMedia } from "./ChatMedia";
+import { AnswerImages, ChatMedia, ImagePlacements } from "./ChatMedia";
 import { LibraryResourceScope } from "./LibraryResourceLinks";
 import { LibraryResourceSession } from "./citations";
 import type { ChatSnapshot } from "./chat-session";
@@ -206,17 +206,22 @@ export function ChatView({
   };
   return (
     <LibraryResourceSession value={session.sessionId}>
+      <ImagePlacements>
       <AssistantPanel
         session={session}
         empty={empty}
         answerAnnotation={answerAnnotation}
         onRegenerate={onRegenerate}
         regenerateDisabled={regenerateDisabled}
-        renderAnswer={(message, content) => message.documentId ? (
-          <SourceReferences message={message} {...navigation(message.documentId)}>
-            {content}
-          </SourceReferences>
-        ) : content}
+        renderAnswer={(message, content) => (
+          <AnswerImages message={message} artifacts={threadArtifacts}>
+            {message.documentId ? (
+              <SourceReferences message={message} {...navigation(message.documentId)}>
+                {content}
+              </SourceReferences>
+            ) : content}
+          </AnswerImages>
+        )}
         renderPendingAnswer={(answer, content) => {
           const id = answer.input.focusedDocumentId;
           return id ? (
@@ -276,6 +281,7 @@ export function ChatView({
           );
         }}
       />
+      </ImagePlacements>
       {preview && (
         <ImagePreview key={preview.image.id} title={imageLabel(preview.image)}
           alt={preview.image.caption || imageLabel(preview.image)} src={blockImageURL(preview.id, preview.image.id)}

@@ -41,6 +41,7 @@ import { remarkDiagramFence } from "./mermaid-fence";
 import { useConversationCitations, remarkChatCitations } from "./citations";
 import { isNoteImagePath } from "@neoread/api";
 import { NoteImage } from "../NoteImage";
+import { AnswerImage } from "./ChatMedia";
 import { ResizableTable } from "./ResizableTable";
 import { t } from "../i18n";
 
@@ -63,15 +64,27 @@ export const safeMarkdownURL = (url: string) =>
     : parseNeoReadLink(url)
       ? url
       : "";
-// Notes may reference library-managed images; every other image stays inert.
-const NoteImages = createContext(false);
+// A basename is only a lookup key, never an image URL or a filesystem path.
+function imageName(url: string) {
+  try {
+    const name = decodeURIComponent(url);
+    return /^[\p{L}\p{N}_-][\p{L}\p{N}\p{M}_. ()-]*$/u.test(name) ? name : "";
+  } catch {
+    return "";
+  }
+}
+const ImageMode = createContext<"notes" | "answer" | "inert">("inert");
 function MarkdownImage({ src, alt, title }: ComponentProps<"img">) {
-  return useContext(NoteImages) && typeof src === "string" ? (
+  const mode = useContext(ImageMode);
+  return mode === "notes" && typeof src === "string" ? (
     <NoteImage src={src} alt={alt} title={title} />
   ) : (
-    <span className="markdown-image">
-      {t("[图片：{{alt}}]", { alt: alt || t("未加载") })}
-    </span>
+    <AnswerImage
+      filename={
+        mode === "answer" && typeof src === "string" ? imageName(src) : ""
+      }
+      alt={alt}
+    />
   );
 }
 // Converted PDF tables let readers adjust column widths.
@@ -93,7 +106,7 @@ function MarkdownLink({
   children?: ReactNode;
 }) {
   const navigate = useContext(ReadingLinkNavigation);
-  const noteContext = useContext(NoteImages);
+  const noteContext = useContext(ImageMode) === "notes";
   const evidence = useConversationCitations();
   const [previewOpen, setPreviewOpen] = useState(false);
   if (href && parseNeoReadLink(href)) {
@@ -327,7 +340,9 @@ const markdownOptions = {
   components,
   skipHtml: true,
   urlTransform: (url: string, key: string) =>
-    key === "src" && isNoteImagePath(url) ? url : safeMarkdownURL(url),
+    key === "src" && (isNoteImagePath(url) || imageName(url))
+      ? url
+      : safeMarkdownURL(url),
 };
 const StaticBlock = memo(function StaticBlock({
   text,
@@ -473,7 +488,9 @@ export const MessageMarkdown = memo(function MessageMarkdown({
       data-animated={animate}
       data-generating={generating}
     >
-      <NoteImages.Provider value={noteImages}>
+      <ImageMode.Provider
+        value={noteImages ? "notes" : generating ? "inert" : "answer"}
+      >
         <ResizableTables.Provider value={resizableTables}>
           {/* A Markdown failure falls back to the raw text of this message only. */}
           <ErrorBoundary
@@ -499,7 +516,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
             )}
           </ErrorBoundary>
         </ResizableTables.Provider>
-      </NoteImages.Provider>
+      </ImageMode.Provider>
     </div>
   );
 });

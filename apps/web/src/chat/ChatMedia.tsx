@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  use,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { Message, WorkbenchArtifact } from "@neoread/core";
 import { api } from "@neoread/api";
@@ -24,14 +32,19 @@ function Picture({ blob, title }: { blob: Blob; title: string }) {
     if (img.current) img.current.src = url;
     return () => URL.revokeObjectURL(url);
   }, [blob]);
-  if (failed) return <p role="status">{t("无法预览图片，可以导出文件。")}</p>;
+  if (failed)
+    return <span role="status">{t("无法预览图片，可以导出文件。")}</span>;
   return (
     <>
       <Button
         variant="ghost"
         className="block h-auto max-w-full overflow-hidden p-0"
         aria-label={t("查看附件：{{name}}", { name: title })}
-        onClick={() => setZoom(img.current?.src)}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          setZoom(img.current?.src);
+        }}
       >
         <img
           ref={img}
@@ -149,7 +162,7 @@ function MediaItem({
   media: string;
   title: string;
 }) {
-  const host = useRef<HTMLDivElement>(null);
+  const host = useRef<HTMLSpanElement>(null);
   const [value, setValue] = useState<Blob | null>();
   useEffect(() => {
     const controller = new AbortController();
@@ -179,24 +192,107 @@ function MediaItem({
     };
   }, [session, message, media]);
   return (
-    <div
+    <span
       ref={host}
-      className="my-2 min-w-0 max-w-full text-sm text-muted-foreground"
+      className="my-2 block min-w-0 max-w-full text-sm text-muted-foreground"
     >
       {value === undefined ? (
-        <div className="aspect-video max-h-80 rounded-md bg-muted/40" />
+        <span className="block aspect-video max-h-80 rounded-md bg-muted/40" />
       ) : value === null ? (
-        <p role="status">
+        <span role="status">
           {media.startsWith("artifact-")
             ? t("无法预览，请从产出查看或导出原文件。")
             : t("图片暂时无法加载，请稍后重试。")}
-        </p>
+        </span>
       ) : value.type === "image/png" ? (
         <Picture blob={value} title={title} />
       ) : (
         <Slides blob={value} title={title} />
       )}
-    </div>
+    </span>
+  );
+}
+
+const raster = /^image\/(png|jpeg|gif|webp)$/;
+const AnswerScopeContext = createContext<WorkbenchArtifact[]>([]);
+const PlacedContext = createContext<readonly string[]>([]);
+const RegisterContext = createContext<React.Dispatch<
+  React.SetStateAction<string[]>
+> | null>(null);
+
+// Only mounted Markdown image nodes suppress the matching tail preview.
+// Count repeated uses separately so removing one does not reveal a duplicate.
+export function ImagePlacements({ children }: { children: ReactNode }) {
+  const [ids, setIds] = useState<string[]>([]);
+  return (
+    <RegisterContext.Provider value={setIds}>
+      <PlacedContext.Provider value={ids}>{children}</PlacedContext.Provider>
+    </RegisterContext.Provider>
+  );
+}
+
+export function AnswerImages({
+  message,
+  artifacts,
+  children,
+}: {
+  message: Message;
+  artifacts?: WorkbenchArtifact[];
+  children: ReactNode;
+}) {
+  const images =
+    message.role === "assistant" &&
+    message.sessionId &&
+    artifacts?.filter(
+      (a) =>
+        a.sessionId === message.sessionId &&
+        a.messageId === message.id &&
+        a.kind === "file" &&
+        raster.test(a.mediaType ?? ""),
+    );
+  return images && images.length ? (
+    <AnswerScopeContext.Provider value={images}>
+      {children}
+    </AnswerScopeContext.Provider>
+  ) : (
+    children
+  );
+}
+
+export function AnswerImage({
+  filename,
+  alt,
+}: {
+  filename: string;
+  alt?: string;
+}) {
+  const images = use(AnswerScopeContext);
+  const register = use(RegisterContext);
+  const matches = filename ? images.filter((a) => a.filename === filename) : [];
+  const image = matches.length === 1 ? matches[0] : undefined;
+  const id = image?.id;
+  useLayoutEffect(() => {
+    if (!id || !register) return;
+    register((ids) => [...ids, id]);
+    return () =>
+      register((ids) => {
+        const next = ids.slice();
+        next.splice(next.indexOf(id), 1);
+        return next;
+      });
+  }, [register, id]);
+  return image?.messageId && register ? (
+    <MediaItem
+      key={image.id}
+      session={image.sessionId}
+      message={image.messageId}
+      media={`artifact-${image.id}`}
+      title={alt || image.title}
+    />
+  ) : (
+    <span className="markdown-image">
+      {t("[图片：{{alt}}]", { alt: alt || t("未加载") })}
+    </span>
   );
 }
 
@@ -207,6 +303,7 @@ export function ChatMedia({
   message: Message;
   artifacts: WorkbenchArtifact[];
 }) {
+  const placed = use(PlacedContext);
   const session = message.sessionId;
   if (!session) return null;
   const count = Math.min(message.imageCount ?? 0, 4);
@@ -224,7 +321,8 @@ export function ChatMedia({
       item.sessionId === session &&
       item.messageId === message.id &&
       item.kind === "file" &&
-      (/^image\/(png|jpeg|gif|webp)$/.test(item.mediaType ?? "") ||
+      !placed.includes(item.id) &&
+      (raster.test(item.mediaType ?? "") ||
         /\.pptx$/i.test(item.filename ?? ""))
     ) {
       items.push({ media: `artifact-${item.id}`, title: item.title });
