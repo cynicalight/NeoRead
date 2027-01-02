@@ -143,7 +143,7 @@ func (s *Server) importEndnoteEntry(ctx context.Context, e *endnoteEntry, librar
 		return result, err
 	}
 	if !info.Mode().IsRegular() || info.Size() > maxImportBytes {
-		return result, errors.New("PDF 不是普通文件或超过 512 MB")
+		return result, errors.New("PDF 不是普通文件或超过 2 GB")
 	}
 	if e.info == nil || !os.SameFile(info, e.info) || info.Size() != e.info.Size() || !info.ModTime().Equal(e.info.ModTime()) {
 		return result, errors.New("PDF 在扫描后变化，请重新扫描")
@@ -168,7 +168,7 @@ func (s *Server) importEndnoteEntry(ctx context.Context, e *endnoteEntry, librar
 		return result, closeErr
 	}
 	if size > maxImportBytes {
-		return result, errors.New("PDF 超过 512 MB")
+		return result, errors.New("PDF 超过 2 GB")
 	}
 	after, err := f.Stat()
 	if err != nil {

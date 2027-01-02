@@ -74,6 +74,7 @@ func TestAgentCLIWorkbenchParity(t *testing.T) {
 				o.WebSearch = &tc.web
 			}
 			fixtureWorkspaceCatalog(t, o.Workspace)
+			writeLocalSkillTestFile(t, filepath.Join(o.Workspace, ".pi", "skills", "example", skillFilename), "---\nname: example\ndescription: workspace-catalog-demo\n---\nnot-loaded-yet")
 			ws := registerWorkspaceTest(t, s, o.Workspace)
 			session := createWorkspaceSessionTest(t, s, workspaceGlobalChatsPath, ws.ID)
 			path := workspaceGlobalChatsPath + "/" + session.ID
@@ -110,6 +111,9 @@ func TestAgentCLIWorkbenchParity(t *testing.T) {
 				t.Fatal("missing outbound request")
 			}
 			desktop, cli := <-payloads, <-payloads
+			if wire := jsonText(cli); !strings.Contains(wire, "workspace-catalog-demo") || strings.Contains(wire, "not-loaded-yet") {
+				t.Fatal("expected Pi metadata without skill body")
+			}
 			if !reflect.DeepEqual(desktop, cli) {
 				for k, v := range desktop {
 					if !reflect.DeepEqual(v, cli[k]) {
@@ -431,8 +435,21 @@ func TestAgentCLIWorkbenchInputs(t *testing.T) {
 	var sent atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
-		sent.Add(1)
-		for _, expected := range []string{"skill-proof", "attachment-proof", "data:image/png;base64,", `"read"`, "library_status", "指定文档 ID"} {
+		first := sent.Add(1) == 1
+		var payload struct{ Messages []toolCompletionMessage }
+		if err := json.Unmarshal(raw, &payload); err != nil || len(payload.Messages) == 0 || payload.Messages[0].Role != "system" {
+			t.Error("missing system message", err)
+		} else {
+			system := jsonText(payload.Messages[0].Content)
+			if strings.Contains(system, "本轮用户明确选择了技能「sample」") != first ||
+				!strings.Contains(system, "For samples") || strings.Contains(system, "skill-proof") {
+				t.Error("skill priority escaped its turn, hid the catalog or promoted the skill body")
+			}
+		}
+		if bytes.Count(raw, []byte("skill-proof")) != 1 || !bytes.Contains(raw, []byte("/skill:sample attachment-proof")) {
+			t.Error("skill expansion duplicated, lost history or interpreted attachment")
+		}
+		for _, expected := range []string{"data:image/png;base64,", `"read"`, "library_status", "指定文档 ID"} {
 			if !bytes.Contains(raw, []byte(expected)) {
 				t.Errorf("missing %q", expected)
 			}
@@ -462,7 +479,7 @@ func TestAgentCLIWorkbenchInputs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for path, data := range map[string][]byte{filepath.Join(o.Workspace, "paper.pdf"): pdf, filepath.Join(o.Workspace, "note.md"): []byte("attachment-proof"), filepath.Join(skill, "SKILL.md"): []byte("---\nname: sample\n---\nskill-proof")} {
+	for path, data := range map[string][]byte{filepath.Join(o.Workspace, "paper.pdf"): pdf, filepath.Join(o.Workspace, "note.md"): []byte("/skill:sample attachment-proof"), filepath.Join(skill, "SKILL.md"): []byte("---\nname: sample\ndescription: For samples\n---\nskill-proof")} {
 		if err := os.WriteFile(path, data, 0600); err != nil {
 			t.Fatal(err)
 		}

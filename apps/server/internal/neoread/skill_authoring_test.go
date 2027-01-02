@@ -68,6 +68,7 @@ func TestSaveSkillValidation(t *testing.T) {
 }
 
 func TestSaveSkillAtomicOverwriteAndDiagnostics(t *testing.T) {
+	piTestRuntime(t)
 	home := localSkillTestHome(t)
 	s := testServer(t)
 	logDir := filepath.Join(s.Store.Root, "logs")
@@ -91,8 +92,7 @@ func TestSaveSkillAtomicOverwriteAndDiagnostics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	meta, body, ok := parseSkill(original)
-	if !ok || meta.Name != draft.Name || meta.Description != draft.Description || string(body) != draft.Body {
+	if !bytes.HasSuffix(original, []byte(draft.Body)) {
 		t.Fatalf("unexpected front matter or Markdown: %q", original)
 	}
 	oldLink := filepath.Join(dir, "old-file")

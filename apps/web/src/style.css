@@ -1478,6 +1478,12 @@ body[data-resizing] .library-sidebar {
 .neoread-annotation:has(.neoread-highlight[data-hovered]) {
   opacity: 0.48;
 }
+.neoread-stage[data-theme="dark"]
+  .page:not([data-light-paper])
+  > .neoread-annotation:has(> [data-kind="underline"]) {
+  mix-blend-mode: normal;
+  opacity: 1;
+}
 .neoread-highlight[data-kind="underline"][data-hovered] {
   background: color-mix(in srgb, var(--annotation-color) 30%, transparent);
 }

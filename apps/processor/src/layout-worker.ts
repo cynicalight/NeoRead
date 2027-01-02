@@ -1,7 +1,8 @@
 import { stage } from "./diagnostics";
 import { createCanvas, DOMMatrix, ImageData, Path2D } from "@napi-rs/canvas";
 import * as ort from "onnxruntime-node";
-import { readFile, writeFile, mkdir, rename, readdir } from "node:fs/promises";
+import { readPDF } from "./read-pdf";
+import { writeFile, mkdir, rename, readdir } from "node:fs/promises";
 import { resolve, join, dirname } from "node:path";
 import { createRequire } from "node:module";
 import { parseArgs } from "node:util";
@@ -87,8 +88,7 @@ const session = await createInferenceSession(modelPath, {
   logVerbosityLevel: 1,
 });
 stage("pdf_read");
-const file = await readFile(input);
-if (file.byteLength > 512 * 1024 * 1024) throw new Error("PDF 超过 512 MB");
+const file = await readPDF(input);
 stage("pdf_open");
 const loading = getDocument({
   data: new Uint8Array(file),

@@ -1,7 +1,8 @@
 // Fill only pages missing from NeoRead's existing parsed original text.
 // --outline reads only the bookmarks, which bound background book parsing.
 import { DOMMatrix, ImageData, Path2D } from "@napi-rs/canvas";
-import { readFile, writeFile } from "node:fs/promises";
+import { readPDF } from "./read-pdf";
+import { writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -20,10 +21,9 @@ if (!values.input || !values.output)
 const require = createRequire(import.meta.url);
 const assets = dirname(require.resolve("pdfjs-dist/package.json"));
 const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
-const data = await readFile(values.input);
-if (data.byteLength > 512 * 1024 * 1024) throw new Error("PDF exceeds 512 MB");
+const data = await readPDF(values.input);
 const task = getDocument({
-  data: new Uint8Array(data),
+  data,
   useSystemFonts: true,
   cMapUrl: join(assets, "cmaps") + "/",
   cMapPacked: true,

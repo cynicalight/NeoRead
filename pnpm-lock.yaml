@@ -8,6 +8,9 @@ patchedDependencies:
   '@earendil-works/pi-ai@1.11.0':
     hash: df21b41c712b9355aa8261fe3a14cdf61398400c7470e19a7b549b7f5128f8eb
     path: patches/@earendil-works__pi-ai@1.11.0.patch
+  '@earendil-works/pi-coding-agent@1.11.0':
+    hash: 752c8477d25760b1a8aead63aaa03252c668b1aa329aa61f132f3cc297b8e5b6
+    path: patches/@earendil-works__pi-coding-agent@1.11.0.patch
   pdfjs-dist@6.3.289:
     hash: 03e6c752d1fdc44d29859c087bf9c061360909f8f9ab6b6371cfaee0b139fed2
     path: patches/pdfjs-dist@6.3.289.patch
@@ -57,7 +60,7 @@ importers:
         version: 1.11.0(patch_hash=df21b41c712b9355aa8261fe3a14cdf61398400c7470e19a7b549b7f5128f8eb)(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.22.0)(zod@4.6.7)
       '@earendil-works/pi-coding-agent':
         specifier: 1.11.0
-        version: 1.11.0(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(ws@8.22.0)(zod@4.6.7)
+        version: 1.11.0(patch_hash=752c8477d25760b1a8aead63aaa03252c668b1aa329aa61f132f3cc297b8e5b6)(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(ws@8.22.0)(zod@4.6.7)
       ignore:
         specifier: 7.0.8
         version: 7.0.8
@@ -6404,7 +6407,7 @@ snapshots:
     dependencies:
       quickjs-wasi: 3.6.2
 
-  '@earendil-works/pi-coding-agent@1.11.0(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(ws@8.22.0)(zod@4.6.7)':
+  '@earendil-works/pi-coding-agent@1.11.0(patch_hash=752c8477d25760b1a8aead63aaa03252c668b1aa329aa61f132f3cc297b8e5b6)(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(ws@8.22.0)(zod@4.6.7)':
     dependencies:
       '@earendil-works/pi-agent-core': 1.11.0(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.22.0)(zod@4.6.7)
       '@earendil-works/pi-ai': 1.11.0(patch_hash=df21b41c712b9355aa8261fe3a14cdf61398400c7470e19a7b549b7f5128f8eb)(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.22.0)(zod@4.6.7)

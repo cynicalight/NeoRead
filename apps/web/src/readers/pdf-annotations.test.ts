@@ -95,19 +95,22 @@ it("opens all overlapping records at the clicked line and removes only deleted m
   layer.paint();
   expect(host.querySelectorAll(".neoread-highlight")).toHaveLength(2);
 });
+const css = readFileSync("apps/web/src/style.css", "utf8");
+const annotationStyles = css.slice(
+  css.indexOf(".neoread-annotation {"),
+  css.indexOf(".neoread-note-marker {"),
+);
 it("composites overlapping rectangles once per annotation, including on hover and repaint", () => {
-  // Use the production rules: per-rectangle opacity would darken this overlap.
+  // Use the production rules: per-rectangle opacity would darken the overlap.
   const style = document.createElement("style");
-  style.textContent = readFileSync("apps/web/src/style.css", "utf8")
-    .match(/\.neoread-(?:annotation|highlight)[^{]*\{[^}]*\}/g)!
-    .join("\n");
+  style.textContent = annotationStyles;
   document.head.append(style);
   const mark = annotation("overlap");
   if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
   mark.location.rects = [
     { x: 0.1, y: 0.1, width: 0.3, height: 0.05 },
-    { x: 0.2, y: 0.1, width: 0.3, height: 0.05 },
-    { x: 0.1, y: 0.1, width: 0.3, height: 0.05 },
+    { x: 0.1, y: 0.2, width: 0.3, height: 0.05 },
+    { x: 0.1, y: 0.3, width: 0.3, height: 0.05 },
   ];
   try {
     layer.setAnnotations([mark]);
@@ -139,29 +142,33 @@ it("composites overlapping rectangles once per annotation, including on hover an
   }
 });
 it("blends by each page's rendered paper in dark mode, not by the theme alone", () => {
-  // Production rules: the stage theme rule plus the per-page paper override.
-  const css = readFileSync("apps/web/src/style.css", "utf8");
   const style = document.createElement("style");
-  style.textContent = [
-    ...css.match(/\.neoread-annotation \{[^}]*\}/g)!,
-    ...css.match(
-      /\.neoread-stage\[data-theme="dark"\][^{]*neoread-annotation[^{]*\{[^}]*\}/g,
-    )!,
-  ].join("\n");
+  style.textContent = annotationStyles;
   document.head.append(style);
   const page = host.querySelector<HTMLElement>(".page")!;
   const group = () => page.querySelector<HTMLElement>(".neoread-annotation")!;
+  const underline = () =>
+    getComputedStyle(
+      page.querySelector('.neoread-annotation[data-annotation-id="underline"]')!,
+    );
   try {
     expect(getComputedStyle(group()).mixBlendMode).toBe("multiply");
     host.className = "neoread-stage";
     host.dataset.theme = "dark";
-    // Recolored dark paper: brighten.
+    // Brighten highlights, but keep thin strokes at their palette color.
     expect(getComputedStyle(group()).mixBlendMode).toBe("screen");
+    expect(underline().mixBlendMode).toBe("normal");
+    expect(underline().opacity).toBe("1");
+    pointer("pointermove");
+    expect(underline().opacity).toBe("1");
     // A scan keeps white paper in dark mode: darken, as in light mode.
     page.setAttribute("data-light-paper", "");
     expect(getComputedStyle(group()).mixBlendMode).toBe("multiply");
+    expect(underline().mixBlendMode).toBe("multiply");
+    page.removeAttribute("data-light-paper");
     host.dataset.theme = "light";
     expect(getComputedStyle(group()).mixBlendMode).toBe("multiply");
+    expect(underline().mixBlendMode).toBe("multiply");
   } finally {
     style.remove();
   }
@@ -371,7 +378,7 @@ it("updates in-place color, kind and geometry while leaving another page untouch
       rect.style.height,
     ]).toEqual(["25%", "30%", "40%", "10%"]);
     first.color = "";
-    first.location.rects!.push({ x: 0, y: 0, width: 1, height: 1 });
+    first.location.rects!.push({ x: 0.1, y: 0.6, width: 0.3, height: 0.1 });
     layer.paint();
     expect(group.style.getPropertyValue("--annotation-color")).toBe("#facc15");
     expect(group.children).toHaveLength(2);
@@ -591,4 +598,324 @@ it("shows a figure note as a corner badge, leaving the image untinted", () => {
   layer.setBlocks([]);
   expect(host.querySelector(".figure-note-marker")).toBeNull();
   expect(host.querySelectorAll(".neoread-highlight")).toHaveLength(1);
+});
+
+const formulaBlock: PDFBlock = {
+  id: "p1-f",
+  page: 1,
+  label: "display_formula",
+  text: "x+y",
+  bounds: { x: 0.2, y: 0.3, width: 0.25, height: 0.1 },
+};
+
+// "sum" then a tall ∑ with its upper limit "n" above and lower limit "i=1"
+// below, then "x": one visual line whose rects sit at several heights.
+const sumRects = [
+  { x: 0.2, y: 0.3, width: 0.1, height: 0.0166 },
+  { x: 0.32, y: 0.285, width: 0.02, height: 0.0103 },
+  { x: 0.31, y: 0.3, width: 0.05, height: 0.0332 },
+  { x: 0.31, y: 0.325, width: 0.05, height: 0.0103 },
+  { x: 0.37, y: 0.3, width: 0.05, height: 0.0166 },
+];
+
+it("merges inline subscripts into one continuous line box", () => {
+  // "x" at the baseline, its subscript "1" riding below it, then "y" back on
+  // the baseline: one visual line, one merged rectangle.
+  const mark = annotation("inline");
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [
+    { x: 0.2, y: 0.3, width: 0.05, height: 0.0166 },
+    { x: 0.22, y: 0.312, width: 0.02, height: 0.0103 },
+    { x: 0.26, y: 0.3, width: 0.05, height: 0.0166 },
+  ];
+  layer.setAnnotations([mark]);
+  const rects = host.querySelectorAll<HTMLElement>(".neoread-highlight");
+  expect(rects).toHaveLength(1);
+  expect(rects[0]!.dataset.kind).toBe("highlight");
+  expect(parseFloat(rects[0]!.style.left)).toBeCloseTo(20);
+  expect(parseFloat(rects[0]!.style.top)).toBeCloseTo(30);
+  expect(parseFloat(rects[0]!.style.width)).toBeCloseTo(11);
+  expect(parseFloat(rects[0]!.style.height)).toBeCloseTo(1.66);
+});
+
+it("joins a sequence when the subscript bridges its base and the next comma", () => {
+  const mark = annotation("sequence");
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [
+    { x: 0.6474, y: 0.6293, width: 0.0124, height: 0.0166 },
+    { x: 0.6605, y: 0.6369, width: 0.0077, height: 0.0103 },
+    { x: 0.6712, y: 0.6293, width: 0.0062, height: 0.0166 },
+  ];
+  layer.setAnnotations([mark]);
+  const rects = host.querySelectorAll<HTMLElement>(".neoread-highlight");
+  expect(rects).toHaveLength(1);
+  expect(parseFloat(rects[0]!.style.width)).toBeCloseTo(3);
+  expect(parseFloat(rects[0]!.style.top)).toBeCloseTo(62.93);
+  expect(parseFloat(rects[0]!.style.height)).toBeCloseTo(1.66);
+});
+
+it("uses the variable's baseline even when its subscript is longer and wider", () => {
+  const mark = annotation("long-subscript");
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [
+    { x: 0.2, y: 0.3, width: 0.01, height: 0.0166 },
+    ...[0.21, 0.216, 0.222].map((x) => ({ x, y: 0.31, width: 0.006, height: 0.0103 })),
+  ];
+  layer.setAnnotations([mark]);
+  const rects = host.querySelectorAll<HTMLElement>(".neoread-highlight");
+  expect(rects).toHaveLength(1);
+  expect(parseFloat(rects[0]!.style.top)).toBeCloseTo(30);
+  expect(parseFloat(rects[0]!.style.height)).toBeCloseTo(1.66);
+  expect(parseFloat(rects[0]!.style.width)).toBeCloseTo(2.8);
+});
+
+it("merges a summation's upper and lower limits into their line", () => {
+  const mark = annotation("sum");
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [...sumRects];
+  layer.setAnnotations([mark]);
+  const rects = host.querySelectorAll<HTMLElement>(".neoread-highlight");
+  expect(rects).toHaveLength(1);
+  expect(parseFloat(rects[0]!.style.left)).toBeCloseTo(20);
+  expect(parseFloat(rects[0]!.style.top)).toBeCloseTo(30);
+  expect(parseFloat(rects[0]!.style.width)).toBeCloseTo(22);
+  expect(parseFloat(rects[0]!.style.height)).toBeCloseTo(1.66);
+  expect(parseFloat(rects[0]!.style.top) + parseFloat(rects[0]!.style.height)).toBeCloseTo(31.66);
+});
+
+it("draws an underline as one line at the merged line's bottom", () => {
+  const mark = annotation("sum", "underline");
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [...sumRects];
+  layer.setAnnotations([mark]);
+  const rects = host.querySelectorAll<HTMLElement>(".neoread-highlight");
+  expect(rects).toHaveLength(1);
+  expect(rects[0]!.dataset.kind).toBe("underline");
+  expect(parseFloat(rects[0]!.style.height)).toBeCloseTo(1.66);
+  expect(parseFloat(rects[0]!.style.top) + parseFloat(rects[0]!.style.height)).toBeCloseTo(31.66);
+});
+
+it("keeps separate prose lines apart instead of merging them into one block", () => {
+  // Two full lines of body text with normal line spacing must stay two boxes.
+  const mark = annotation("prose");
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [
+    { x: 0.1, y: 0.3, width: 0.4, height: 0.0166 },
+    { x: 0.1, y: 0.321, width: 0.4, height: 0.0166 },
+  ];
+  layer.setAnnotations([mark]);
+  const rects = host.querySelectorAll<HTMLElement>(".neoread-highlight");
+  expect(rects).toHaveLength(2);
+  expect(parseFloat(rects[0]!.style.top)).toBeCloseTo(30);
+  expect(parseFloat(rects[1]!.style.top)).toBeCloseTo(32.1);
+});
+
+it("keeps same-height text in two columns apart", () => {
+  // Two columns at the same height, separated by a wide gutter: a highlight
+  // or underline must not span the blank middle, and clicking there must not
+  // hit the annotation.
+  const mark = annotation("columns");
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [
+    { x: 0.1, y: 0.3, width: 0.3, height: 0.0166 },
+    { x: 0.6, y: 0.3, width: 0.3, height: 0.0166 },
+  ];
+  layer.setAnnotations([mark]);
+  const rects = host.querySelectorAll<HTMLElement>(".neoread-highlight");
+  expect(rects).toHaveLength(2);
+  expect(parseFloat(rects[0]!.style.left)).toBeCloseTo(10);
+  expect(parseFloat(rects[1]!.style.left)).toBeCloseTo(60);
+});
+
+it("uses the display formula's baseline across its full block width", () => {
+  const mark = annotation("formula");
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [
+    { x: 0.2, y: 0.3, width: 0.05, height: 0.04 },
+    { x: 0.3, y: 0.3, width: 0.05, height: 0.04 },
+    { x: 0.26, y: 0.28, width: 0.02, height: 0.04 },
+    { x: 0.26, y: 0.33, width: 0.02, height: 0.04 },
+  ];
+  layer.setBlocks([formulaBlock]);
+  layer.setAnnotations([mark]);
+  const rects = host.querySelectorAll<HTMLElement>(".neoread-highlight");
+  expect(rects).toHaveLength(1);
+  expect(rects[0]!.dataset.kind).toBe("highlight");
+  expect(rects[0]!.style.width).toBe("25%");
+  expect(rects[0]!.style.top).toBe("30%");
+  expect(rects[0]!.style.height).toBe("4%");
+});
+
+it.each(["highlight", "underline"] as const)("keeps both baselines of a multi-row display %s", (kind) => {
+  const mark = annotation("system", kind);
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [0.31, 0.35].map((y) => ({
+    x: 0.22, y, width: 0.18, height: 0.0166,
+  }));
+  layer.setBlocks([formulaBlock]);
+  layer.setAnnotations([mark]);
+  const rects = Array.from(host.querySelectorAll<HTMLElement>(".neoread-highlight"));
+  expect(rects.map((r) => r.style.top)).toEqual(["31%", "35%"]);
+  expect(rects.map((r) => r.style.height)).toEqual(["1.66%", "1.66%"]);
+});
+
+it.each(["highlight", "underline"] as const)("does not let a summation bridge adjacent %s lines", (kind) => {
+  const mark = annotation("sum-lines", kind);
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [...sumRects, { x: 0.1, y: 0.321, width: 0.6, height: 0.0166 }];
+  layer.setAnnotations([mark]);
+  const rects = Array.from(host.querySelectorAll<HTMLElement>(".neoread-highlight"));
+  expect(rects.map((r) => r.style.top)).toEqual(["30%", "32.1%"]);
+  expect(rects.map((r) => parseFloat(r.style.width))).toEqual([
+    expect.closeTo(22), expect.closeTo(60),
+  ]);
+});
+
+it("does not clip same-line prose when expanding an inline formula block", () => {
+  // Prose on both sides of an inline formula, all on one line. Expanding the
+  // formula to its block bounds must not clip the prose on either side.
+  const inlineBlock: PDFBlock = {
+    id: "p1-inline",
+    page: 1,
+    label: "inline_formula",
+    text: "x",
+    bounds: { x: 0.3, y: 0.3, width: 0.1, height: 0.0166 },
+  };
+  const mark = annotation("mixed");
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [
+    { x: 0.1, y: 0.3, width: 0.19, height: 0.0166 },
+    { x: 0.3, y: 0.3, width: 0.1, height: 0.0166 },
+    { x: 0.41, y: 0.3, width: 0.19, height: 0.0166 },
+  ];
+  layer.setBlocks([inlineBlock]);
+  layer.setAnnotations([mark]);
+  const rects = host.querySelectorAll<HTMLElement>(".neoread-highlight");
+  expect(rects).toHaveLength(1);
+  expect(parseFloat(rects[0]!.style.left)).toBeCloseTo(10);
+  expect(parseFloat(rects[0]!.style.width)).toBeCloseTo(50);
+});
+
+it("does not swallow small body text into a large title", () => {
+  // A tall title and far-below body text must stay two boxes, not one box
+  // covering the blank space between them.
+  const mark = annotation("title-body");
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [
+    { x: 0.1, y: 0.1, width: 0.5, height: 0.03 },
+    { x: 0.1, y: 0.5, width: 0.5, height: 0.0103 },
+  ];
+  layer.setAnnotations([mark]);
+  const rects = host.querySelectorAll<HTMLElement>(".neoread-highlight");
+  expect(rects).toHaveLength(2);
+  expect(parseFloat(rects[0]!.style.top)).toBeCloseTo(10);
+  expect(parseFloat(rects[1]!.style.top)).toBeCloseTo(50);
+});
+
+it("does not let a farther line steal the first line's subscript", () => {
+  // The first line's subscript must attach to its own base, not to a wider
+  // second line below it.
+  const mark = annotation("two-lines");
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [
+    { x: 0.2, y: 0.3, width: 0.05, height: 0.0166 },
+    { x: 0.22, y: 0.312, width: 0.02, height: 0.0103 },
+    { x: 0.1, y: 0.35, width: 0.6, height: 0.0166 },
+  ];
+  layer.setAnnotations([mark]);
+  const rects = host.querySelectorAll<HTMLElement>(".neoread-highlight");
+  expect(rects).toHaveLength(2);
+  // The subscript does not extend its base's painted band downward.
+  expect(parseFloat(rects[0]!.style.top)).toBeCloseTo(30);
+  expect(parseFloat(rects[0]!.style.height)).toBeCloseTo(1.66);
+  expect(parseFloat(rects[1]!.style.top)).toBeCloseTo(35);
+});
+
+it("does not let a display formula swallow an adjacent prose line", () => {
+  // A prose line above a standalone display formula must stay its own box,
+  // even though the formula block is far taller than the prose.
+  const displayBlock: PDFBlock = {
+    id: "p1-display",
+    page: 1,
+    label: "display_formula",
+    text: "x",
+    bounds: { x: 0.2, y: 0.3, width: 0.2, height: 0.1 },
+  };
+  const mark = annotation("display-prose");
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [
+    { x: 0.2, y: 0.1, width: 0.2, height: 0.0166 },
+    { x: 0.2, y: 0.3, width: 0.05, height: 0.04 },
+  ];
+  layer.setBlocks([displayBlock]);
+  layer.setAnnotations([mark]);
+  const rects = host.querySelectorAll<HTMLElement>(".neoread-highlight");
+  expect(rects).toHaveLength(2);
+  expect(parseFloat(rects[0]!.style.top)).toBeCloseTo(10);
+  expect(parseFloat(rects[1]!.style.top)).toBeCloseTo(30);
+});
+
+it("does not let two small body lines absorb each other", () => {
+  // Two fragments of a tall title plus two short body lines: the body lines
+  // must stay two boxes, not collapse into one spanning the blank space.
+  const mark = annotation("small-body");
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [
+    { x: 0.1, y: 0.1, width: 0.5, height: 0.04 },
+    { x: 0.1, y: 0.1, width: 0.4, height: 0.04 },
+    { x: 0.1, y: 0.5, width: 0.4, height: 0.02 },
+    { x: 0.1, y: 0.53, width: 0.4, height: 0.02 },
+  ];
+  layer.setAnnotations([mark]);
+  const rects = host.querySelectorAll<HTMLElement>(".neoread-highlight");
+  expect(rects).toHaveLength(3);
+  expect(parseFloat(rects[0]!.style.top)).toBeCloseTo(10);
+  expect(parseFloat(rects[1]!.style.top)).toBeCloseTo(50);
+  expect(parseFloat(rects[2]!.style.top)).toBeCloseTo(53);
+});
+
+it("keeps a same-height small run in the other column apart", () => {
+  // A tall left-column run and a short right-column run at the same height:
+  // the gutter between columns must keep them apart.
+  const mark = annotation("small-column");
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [
+    { x: 0.1, y: 0.3, width: 0.3, height: 0.04 },
+    { x: 0.6, y: 0.3, width: 0.2, height: 0.02 },
+  ];
+  layer.setAnnotations([mark]);
+  const rects = host.querySelectorAll<HTMLElement>(".neoread-highlight");
+  expect(rects).toHaveLength(2);
+  expect(parseFloat(rects[0]!.style.left)).toBeCloseTo(10);
+  expect(parseFloat(rects[1]!.style.left)).toBeCloseTo(60);
+});
+
+it("hits the whole merged line box, not just its glyph runs", () => {
+  const mark = annotation("sum");
+  if (mark.location.type !== "pdf") throw new Error("Expected PDF location");
+  mark.location.rects = [...sumRects];
+  layer.setAnnotations([mark]);
+  // Page bounds (20,40,600,800): the lower limit is outside the painted band.
+  pointer("pointerdown", { clientX: 218, clientY: 304 });
+  expect(pointer("click", { clientX: 218, clientY: 304 }).defaultPrevented).toBe(false);
+  // The horizontal gap between text and operator is inside the painted band.
+  pointer("pointerdown", { clientX: 203, clientY: 288 });
+  expect(pointer("click", { clientX: 203, clientY: 288 }).defaultPrevented).toBe(
+    true,
+  );
+  expect(activate).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ ids: ["sum"] }),
+  );
+});
+
+it("places a note marker at the merged line's end, not on a glyph", () => {
+  const noted = { ...annotation("sum"), note: "批注" };
+  if (noted.location.type !== "pdf") throw new Error("Expected PDF location");
+  noted.location.rects = [...sumRects];
+  layer.setAnnotations([noted]);
+  const marker = host.querySelector<HTMLElement>(".neoread-note-marker");
+  expect(marker).not.toBeNull();
+  // Top-right corner of the normal text band, not the protruding limit.
+  expect(parseFloat(marker!.style.left)).toBeCloseTo(42);
+  expect(parseFloat(marker!.style.top)).toBeCloseTo(30);
 });

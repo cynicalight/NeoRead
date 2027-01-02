@@ -53,7 +53,7 @@ func TestPiChatLibraryToolsAlongsideDocumentTools(t *testing.T) {
 	steps := []struct{ tool, args, result string }{
 		{"library_status", "{}", `"documents":2`},
 		{"library_list", `{"tag":"DB","folder":"systems","library":"papers"}`, `"total":1`},
-		{"library_show", `{"document":"并发控制"}`, "A test abstract"},
+		{"library_metadata", `{"document":"并发控制"}`, "A test abstract"},
 		{"library_search", `{"query":"长事务","library":"papers"}`, `"side":"translation"`},
 		{"library_read", `{"from":1,"to":1,"side":"both","limit":1,"offset":1}`, "长事务会阻塞短事务。"},
 		{"library_annotations", `{"document":"abcd","kind":"question"}`, "A saved answer."},
@@ -93,7 +93,7 @@ func TestPiChatLibraryToolsAlongsideDocumentTools(t *testing.T) {
 			if content, ok := last.Content.(string); last.Role != "tool" || !ok || !strings.Contains(content, steps[calls-1].result) {
 				t.Errorf("missing tool result for %s: %+v", steps[calls-1].tool, last)
 			}
-			if tool := steps[calls-1].tool; tool == "library_list" || tool == "library_show" {
+			if tool := steps[calls-1].tool; tool == "library_list" || tool == "library_metadata" {
 				content, _ := last.Content.(string)
 				if !strings.Contains(content, `"importedAt":"`+importedAt+`"`) || !strings.Contains(content, `"date":"2020-12-21"`) {
 					t.Errorf("%s did not distinguish library import time from the publication date: %s", tool, content)

@@ -376,7 +376,7 @@
             },
           "post":
             {
-              "summary": "Attach a stored file copy (up to 512 MB) or HTTP(S) link; duplicates return the existing attachment without renaming it",
+              "summary": "Attach a stored file copy (up to 2 GB) or HTTP(S) link; duplicates return the existing attachment without renaming it",
               "requestBody":
                 {
                   "required": true,
@@ -2744,9 +2744,60 @@
                 ],
             },
         },
+      "/api/skills/installed": {
+        "get": {
+          "summary": "Installed skills including disabled names",
+          "responses": { "200": { "description": "Installed skills", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/InstalledSkill" } } } } } }
+        }
+      },
+      "/api/skills/installed/{name}": {
+        "get": {
+          "summary": "Read the installed SKILL.md snapshot selected by Pi",
+          "parameters": [{ "in": "path", "name": "name", "required": true, "schema": { "type": "string" } }],
+          "responses": { "200": { "description": "Bounded skill source", "content": { "application/json": { "schema": { "type": "object", "required": ["content"], "properties": { "content": { "type": "string" } } } } } } }
+        }
+      },
+      "/api/skills/install": {
+        "post": {
+          "summary": "Identify and install an explicitly approved public skill without replacing existing files",
+          "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["url", "approved"], "properties": { "url": { "type": "string", "format": "uri" }, "approved": { "type": "boolean" } } } } } },
+          "responses": {
+            "201": { "description": "Installed skill", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SkillSummary" } } } },
+            "403": { "description": "Installation not approved or not permitted" },
+            "409": { "description": "Skill already exists" },
+            "422": { "description": "Invalid or ambiguous skill package" },
+            "502": { "description": "Source or agent unavailable" }
+          }
+        }
+      },
+      "/api/skills/enabled": {
+        "post": {
+          "summary": "Enable or disable a skill name in this library",
+          "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["name", "enabled"], "properties": { "name": { "type": "string" }, "enabled": { "type": "boolean" } } } } } },
+          "responses": { "204": { "description": "Saved" } }
+        }
+      },
+      "/api/mcp": {
+        "get": {
+          "summary": "Library servers and their last trusted Work snapshot, without credentials",
+          "responses": { "200": { "description": "MCP settings", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/McpSettings" } } } } }
+        },
+        "post": {
+          "summary": "Update a library server without starting it",
+          "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/McpChange" } } } },
+          "responses": {
+            "200": { "description": "Saved", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/McpSettings" } } } },
+            "409": { "description": "Stale revision" }
+          }
+        }
+      },
       "/api/skills": {
         "get": {
           "summary": "List local skills available for chat",
+          "parameters": [
+            { "in": "query", "name": "sessionId", "schema": { "type": "string" }, "description": "Resolve the session's current workspace." },
+            { "in": "query", "name": "workspaceId", "schema": { "type": "string" }, "description": "Registered workspace for an unsent draft." }
+          ],
           "responses": {
             "200": {
               "description": "Skill metadata only; an empty array if no skills are available",
@@ -5278,6 +5329,49 @@
                               "schema":
                                 { "$ref": "#/components/schemas/Error" },
                             },
+                        },
+                    },
+                },
+            },
+        },
+      "/api/trash/{id}":
+        {
+          "delete":
+            {
+              "summary": "Permanently delete a document only if it is still in the trash",
+              "parameters":
+                [
+                  {
+                    "in": "path",
+                    "name": "id",
+                    "required": true,
+                    "schema": { "type": "string" },
+                  },
+                  {
+                    "in": "query",
+                    "name": "clearChat",
+                    "schema": { "type": "boolean", "default": false },
+                  },
+                ],
+              "responses":
+                {
+                  "204": { "description": "Purged or already absent" },
+                  "409":
+                    {
+                      "description": "Document is no longer in the trash or is being deleted",
+                      "content":
+                        {
+                          "application/json":
+                            { "schema": { "$ref": "#/components/schemas/Error" } },
+                        },
+                    },
+                  "default":
+                    {
+                      "description": "Error",
+                      "content":
+                        {
+                          "application/json":
+                            { "schema": { "$ref": "#/components/schemas/Error" } },
                         },
                     },
                 },
@@ -9548,12 +9642,47 @@
                 },
               "required": ["id", "excerpt", "location"],
             },
+          "InstalledSkill": {
+            "allOf": [
+              { "$ref": "#/components/schemas/SkillSummary" },
+              { "type": "object", "properties": { "enabled": { "type": "boolean" } }, "required": ["enabled"] }
+            ]
+          },
+          "McpSettings": {
+            "type": "object",
+            "required": ["revision", "servers"],
+            "properties": {
+              "revision": { "type": "string" },
+              "servers": { "type": "array", "items": {
+                "type": "object", "required": ["name", "enabled", "http", "state", "tools"],
+                "properties": {
+                  "name": { "type": "string" }, "enabled": { "type": "boolean" }, "http": { "type": "boolean" },
+                  "target": { "type": "string" },
+                  "argCount": { "type": "integer" },
+                  "envKeys": { "type": "array", "items": { "type": "string" } },
+                  "state": { "type": "string", "enum": ["disabled", "disconnected", "connected", "failed", "needs-auth"] },
+                  "tools": { "type": "integer" }
+                }
+              } }
+            }
+          },
+          "McpChange": {
+            "type": "object", "required": ["name", "enabled", "revision"],
+            "properties": {
+              "name": { "type": "string" }, "enabled": { "type": "boolean" }, "revision": { "type": "string" },
+              "create": { "type": "boolean" }, "confirmed": { "type": "boolean" },
+              "command": { "type": "string" }, "args": { "type": "array", "items": { "type": "string" } },
+              "keepArgs": { "type": "object", "description": "New index to saved argument index at this revision", "additionalProperties": { "type": "integer" } },
+              "env": { "type": "object", "description": "Null retains the saved value for the same key", "additionalProperties": { "type": "string", "nullable": true } },
+              "url": { "type": "string" }, "bearer": { "type": "string", "writeOnly": true }, "clearBearer": { "type": "boolean" }
+            }
+          },
           "SkillSummary": {
             "type": "object",
             "properties": {
               "name": { "type": "string" },
               "description": { "type": "string" },
-              "source": { "type": "string", "enum": ["agents", "claude", "codex"] }
+              "source": { "type": "string", "enum": ["agents", "claude", "codex", "pi"] }
             },
             "required": ["name", "description", "source"]
           },

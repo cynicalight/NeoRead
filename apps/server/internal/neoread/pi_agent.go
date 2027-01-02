@@ -18,10 +18,11 @@ import (
 // only while those entries continue it. Only a successful, settled result is
 // returned for the caller's message + continuation transaction.
 type piWorkspace struct {
-	Permission string `json:"permission"`
-	Extensions bool   `json:"extensions,omitempty"`
-	Directory  string `json:"directory"`
-	AgentDir   string `json:"agentDir"`
+	mcpRevision string
+	Permission  string `json:"permission"`
+	Extensions  bool   `json:"extensions,omitempty"`
+	Directory   string `json:"directory"`
+	AgentDir    string `json:"agentDir"`
 }
 type piRequest struct {
 	translation        bool
@@ -37,6 +38,10 @@ type piRequest struct {
 	thread, binding    string
 	RunID              string              `json:"runId"`
 	Prompt             string              `json:"prompt"`
+	Skill              string              `json:"skill,omitempty"`
+	SkillFiles         *[]piSkillFile      `json:"skillFiles,omitempty"`
+	SkillRevision      string              `json:"skillRevision,omitempty"`
+	DisabledSkills     []string            `json:"disabledSkills,omitempty"`
 	System             string              `json:"system"`
 	Model              map[string]any      `json:"model"`
 	Key                string              `json:"key"`
@@ -57,6 +62,10 @@ type piCatalogModel struct {
 }
 
 type piEvent struct {
+	MCP          []mcpStatus     `json:"mcp,omitempty"`
+	Skills       []skillMetadata `json:"skills"`
+	SkillIndexes []int           `json:"skillIndexes"`
+	Skipped      int             `json:"skipped"`
 	piLoginFailure
 	Diagnostics     *piFailureDiagnostics `json:"diagnostics,omitempty"`
 	Diagnostic      *piLoginDiagnostic    `json:"diagnostic,omitempty"`
@@ -105,7 +114,7 @@ func piImage(data []byte) map[string]string {
 	return map[string]string{"type": "image", "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(data)}
 }
 
-type piToolHandler func(name string, args json.RawMessage, callID string) ([]any, error)
+type piToolHandler func(*piEvent) ([]any, error)
 
 func (e piEvent) tokens() *TokenCounts {
 	u := e.Usage
@@ -164,6 +173,9 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 	}
 	params := map[string]any{"threadId": route.Thread, "turnId": route.Turn, "input": request}
 	method := "account/" + operation
+	if operation == "skills" {
+		method = "skills/list"
+	}
 	if operation == "start" {
 		method = "turn/start"
 		if req.translation {
@@ -177,7 +189,7 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 	base := req.Entries
 	incremental := false
 	if resident {
-		if !req.translation {
+		if operation == "start" && !req.translation {
 			work, err := os.MkdirTemp(process.work, "run-")
 			if err != nil {
 				return piEvent{}, generationError(ErrorConfiguration, "无法创建 pi 工作目录")
@@ -345,9 +357,14 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 			if (req.ApprovalPolicy != "each" && (workspace == nil || workspace.Permission != workDefault)) || req.host == nil || bridge == nil || e.ID == "" || e.Name == "" {
 				return piEvent{}, reject("invalid_tool", "无效的工具审批")
 			}
-			decision, err := req.host.authorizeWorkTool(ctx, bridge.run, workspace, req.ApprovalPolicy, e)
-			if err != nil {
-				return piEvent{}, err
+			// Library mutations are confirmed once at dispatch, after resolving
+			// the actual document IDs, including under the per-call policy.
+			decision := "approve"
+			if libraryMutationTitle(e.Name, e.Args) == "" {
+				decision, err = req.host.authorizeWorkTool(ctx, bridge.run, workspace, req.ApprovalPolicy, e)
+				if err != nil {
+					return piEvent{}, err
+				}
 			}
 			if err = reply("approval", piReply{Decision: decision}); err != nil {
 				return piEvent{}, err
@@ -370,7 +387,7 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 				}
 				continue
 			}
-			content, callErr := tool(e.Name, e.Args, e.ID)
+			content, callErr := tool(&e)
 			if callErr != nil {
 				return piEvent{}, callErr
 			}
@@ -576,6 +593,35 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 	endpoint := resolveAPIEndpoint(c)
 	request, _, window := newPiRequest(c, req)
 	request.host = in.Chat.server
+	if !automation && in.Chat.server != nil {
+		var files []piSkillFile
+		if skill := in.Chat.Skill; skill != nil {
+			// An unbound session has only home snapshots. Admission may assign
+			// its first workspace after selection, but must never swap a bound one.
+			if skill.directory != "" && skill.directory != workDirectory {
+				return GenerateResult{}, generationError(ErrorPermission, "技能所属工作区已改变，请重新选择")
+			}
+			files = skill.files
+			if in.Chat.piResume == nil {
+				request.Skill = skill.name
+				in.Chat.server.diagnosticEvent(slog.LevelInfo, "chat.skill.attached", "requestId", requestID(ctx), "name", skill.name)
+			}
+		} else {
+			files, err = in.Chat.server.skillFiles(ctx, workDirectory, workPermission)
+			if err != nil {
+				return GenerateResult{}, generationError(ErrorPermission, "无法读取技能目录，请检查权限和大小")
+			}
+		}
+		request.SkillFiles = &files
+		request.DisabledSkills, err = in.Chat.server.disabledSkills(ctx)
+		if err != nil {
+			return GenerateResult{}, generationError(ErrorConfiguration, "无法读取技能设置")
+		}
+		request.SkillRevision = sourceKey(jsonText(struct {
+			Files    []piSkillFile
+			Disabled []string
+		}{files, request.DisabledSkills}))
+	}
 	if workDirectory != "" {
 		agentDir := filepath.Join(in.Chat.server.Store.Root, "pi-work")
 		trusted := workPermission == workFullAccess && in.Chat.WorkExtensions
@@ -731,7 +777,12 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		// Local imports require native access and the workspace approval policy.
 		tools.localImport = native && in.Chat.allowsLibraryImport("library_import")
 		tools.paperImport = (noFocus || native) && in.Chat.allowsLibraryImport("library_import_paper")
-		for _, d := range libraryToolDefinitions {
+		definitions := libraryToolDefinitions
+		tools.libraryWrite = in.Chat.canWriteLibrary()
+		if tools.libraryWrite {
+			definitions = writableLibraryTools
+		}
+		for _, d := range definitions {
 			if d.Name == "library_attachments" && in.Chat.canListAttachmentPaths() {
 				d.Description += nativeAttachmentHelp
 			}
@@ -899,7 +950,8 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			}
 		}
 		return nil
-	}, func(name string, args json.RawMessage, toolID string) ([]any, error) {
+	}, func(e *piEvent) ([]any, error) {
+		name, args, toolID := e.Name, e.Args, e.ID
 		callID := request.RunID + ":" + toolID
 		forbidden := restricted && (name == "library_import" || name == "library_import_paper" || name == workbenchArtifactToolName || name == libraryFolderPlanTool.Name || name == libraryDeletionPlanTool.Name)
 		if forbidden || !piRequestHasTool(request, name) {
@@ -933,7 +985,8 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			return []any{map[string]string{"type": "text", "text": string(raw)}}, nil
 		}
 		if _, ok := libraryToolTitles[name]; ok {
-			raw, err := in.Chat.callLibraryTool(ctx, name, args, callID)
+			callCtx := context.WithValue(ctx, libraryCallKey{}, e)
+			raw, err := in.Chat.callLibraryTool(callCtx, name, args, callID)
 			if err != nil {
 				return nil, err
 			}

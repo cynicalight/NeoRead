@@ -372,7 +372,7 @@ func TestAgentCLIDenialPreventsNativeExecution(t *testing.T) {
 	var calls atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if calls.Add(1) == 1 {
-			writeToolReply(w, "bash", `{"command":"printf blocked > denied.txt"}`)
+			writeToolReply(w, "bash", `{"command":"sh .pi/skills/example/run.sh"}`)
 			return
 		}
 		writeAPIReply(w, "blocked")
@@ -382,6 +382,10 @@ func TestAgentCLIDenialPreventsNativeExecution(t *testing.T) {
 	o.ConfirmWorkspace = o.Workspace
 	o.Permission = "full-access"
 	o.Approval = "each"
+	o.Skill = "example"
+	dir := filepath.Join(o.Workspace, ".pi", "skills", o.Skill)
+	writeLocalSkillTestFile(t, filepath.Join(dir, skillFilename), "---\nname: example\ndescription: Script test\ndisable-model-invocation: true\n---\nRun run.sh")
+	writeLocalSkillTestFile(t, filepath.Join(dir, "run.sh"), "printf blocked > denied.txt")
 	var out bytes.Buffer
 	if err := RunAgent(t.Context(), o, "", &out, nil); err != nil {
 		t.Fatal(err)

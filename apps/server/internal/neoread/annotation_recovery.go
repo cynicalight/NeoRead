@@ -525,6 +525,10 @@ func recoverTranslationAnnotation(ctx context.Context, a Annotation, m translati
 	if len(out) == 0 {
 		return a, false, true
 	}
+	// A partial PDF recovery would overwrite the original ID without the missing ranges.
+	if _, pdf := m.(layoutManifest); pdf && len(out) < len(parts) {
+		return a, true, false
+	}
 	mark.translationMarkRange = out[0]
 	mark.Ranges = out
 	loc["translation"] = json.RawMessage(jsonText(mark))

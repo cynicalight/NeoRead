@@ -66,6 +66,13 @@ const MessageMarkdown = lazy(() =>
     default: MessageMarkdown,
   })),
 );
+export function WorkbenchMarkdownPreview({ content }: { content: string }) {
+  return (
+    <Suspense fallback={<p role="status">{t("正在加载…")}</p>}>
+      <MessageMarkdown content={content} literalHtml />
+    </Suspense>
+  );
+}
 const NoteEditor = lazy(() =>
   import("../NoteEditor").then(({ NoteEditor }) => ({
     default: NoteEditor,
@@ -592,9 +599,7 @@ function ArtifactPreview({
               )
             ) : detail.content !== undefined ? (
               <LibraryResourceScope resources={detail.resources}>
-                <Suspense fallback={<p role="status">{t("正在加载报告…")}</p>}>
-                  <MessageMarkdown content={detail.content} literalHtml />
-                </Suspense>
+                <WorkbenchMarkdownPreview content={detail.content} />
               </LibraryResourceScope>
             ) : null}
           </div>

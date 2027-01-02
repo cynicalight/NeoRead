@@ -39,6 +39,7 @@ export function ChatCommandInput({
   mentionRef,
   documentId,
   sessionId,
+  workspaceId,
   value,
   onChange,
   skill,
@@ -57,6 +58,7 @@ export function ChatCommandInput({
   mentionRef?: RefObject<(() => void) | null>;
   documentId: string;
   sessionId?: string;
+  workspaceId?: string;
   value: string;
   onChange: (value: string) => void;
   skill?: string;
@@ -107,14 +109,20 @@ export function ChatCommandInput({
   useEffect(() => {
     if (!commandMode) return;
     const controller = new AbortController();
-    void api.skills(controller.signal).then(
+    void api.skills(controller.signal, sessionId, workspaceId).then(
       (result) => {
         if (!controller.signal.aborted) setSkills(result);
       },
-      () => {}, // Built-in commands are still available if skill discovery fails.
+      (error: unknown) => {
+        if (!controller.signal.aborted)
+          toast.error(error instanceof Error ? error.message : t("无法加载技能。"));
+      },
     );
-    return () => controller.abort();
-  }, [commandMode]);
+    return () => {
+      controller.abort();
+      setSkills([]);
+    };
+  }, [commandMode, sessionId, workspaceId]);
 
   const query = promptMode
     ? value.slice(promptPrefix.length).toLowerCase()
@@ -432,13 +440,7 @@ export function ChatCommandInput({
           draft={skillDraft}
           returnFocus={inputRef}
           onClose={() => setSkillDraft(undefined)}
-          onSaved={(saved) => {
-            setSkills((current) => [
-              ...current.filter((skill) => skill.name !== saved.name),
-              saved,
-            ]);
-            setSkillDraft(undefined);
-          }}
+          onSaved={() => setSkillDraft(undefined)}
         />
       )}
     </Popover>

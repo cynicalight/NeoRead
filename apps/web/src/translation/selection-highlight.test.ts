@@ -109,3 +109,31 @@ it("selects a touched formula whole and releases it when the selection clears", 
   update();
   expect(formula.hasAttribute("data-formula-highlight")).toBe(false);
 });
+
+it("skips DOM scans and attribute writes when no selection is active, and observes mutations only during an active selection", async () => {
+  const qsa = vi.spyOn(host, "querySelectorAll");
+  const removeAttr = vi.spyOn(host, "removeAttribute");
+  update();
+  const child = document.createElement("span");
+  child.textContent = "mutated";
+  host.append(child);
+  await Promise.resolve();
+  expect(qsa).not.toHaveBeenCalled();
+  expect(removeAttr).not.toHaveBeenCalled();
+
+  const text = host.querySelector("strong")!.firstChild!;
+  window.getSelection()!.setBaseAndExtent(text, 0, text, 2);
+  update();
+  expect(host.hasAttribute("data-compact-selection")).toBe(true);
+  window.getSelection()!.collapseToStart();
+  update();
+  expect(host.hasAttribute("data-compact-selection")).toBe(false);
+  qsa.mockClear();
+  removeAttr.mockClear();
+
+  host.append(document.createElement("span"));
+  await Promise.resolve();
+  update();
+  expect(qsa).not.toHaveBeenCalled();
+  expect(removeAttr).not.toHaveBeenCalled();
+});

@@ -5,5 +5,5 @@ await build({
   platform: "node",
   format: "esm",
   packages: "external",
-  outfile: "dist/main.mjs",
+  outfile: process.argv[2] ?? "dist/main.mjs",
 });

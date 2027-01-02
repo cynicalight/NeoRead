@@ -55,7 +55,7 @@
   "请在桌面版中打开文件": "Open the file in the desktop app",
   "已取消导入": "Import canceled",
   "这篇论文的附件仍在上传，请等待完成或取消": "This paper's attachments are still uploading. Wait for them to finish or cancel.",
-  "文件超过 512 MB": "File exceeds 512 MB",
+  "文件超过 2 GB": "File exceeds 2 GB",
   "《{{title}}》：{{done}} 个附件已添加，{{failed}} 个失败，可重试": "“{{title}}”: {{done}} attachments added, {{failed}} failed. You can retry.",
   "已为《{{title}}》添加 {{count}} 个附件": "Added {{count}} attachments to “{{title}}”",
   "这些附件已在论文中": "These attachments are already on the paper",

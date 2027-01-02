@@ -9,11 +9,15 @@ it("only requests focused turn deletion when explicitly selected", async () => {
   vi.stubGlobal("fetch", fetch);
   await api.removeDocument("a/b");
   await api.removeDocument("a/b", true);
+  await api.purgeTrashedDocument("a/b");
+  await api.purgeTrashedDocument("a/b", true);
   await api.emptyTrash("books", false);
   await api.emptyTrash("papers", true);
   expect(fetch.mock.calls.map(([url, init]) => [url, init.method])).toEqual([
     ["/api/documents/a%2Fb", "DELETE"],
     ["/api/documents/a%2Fb?clearChat=true", "DELETE"],
+    ["/api/trash/a%2Fb", "DELETE"],
+    ["/api/trash/a%2Fb?clearChat=true", "DELETE"],
     ["/api/trash?library=books", "DELETE"],
     ["/api/trash?library=papers&clearChat=true", "DELETE"],
   ]);

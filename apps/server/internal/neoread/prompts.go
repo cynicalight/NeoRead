@@ -33,6 +33,7 @@ func (in AIInput) systemPrompt() string {
 type chatTools struct {
 	documents, pages, web                        bool
 	library, localImport, paperImport, proposals bool
+	libraryWrite                                 bool
 }
 
 var (
@@ -84,9 +85,12 @@ func (in AIInput) chatSystemPrompt(tools chatTools) string {
 	chat.writeReadingInstructions(&b, tools)
 	if tools.library {
 		writeLibraryInstructions(&b, tools.localImport, tools.paperImport)
+		if tools.libraryWrite {
+			b.WriteString("\n书库：library_metadata 读取书目信息和标签、修改标题等书目字段，library_tags 查询或增删标签，library_note 管理论文整篇笔记，library_annotations 管理选区高亮与批注。查询默认 read，读当前文档可用 {}。只查询不写入。仅按明确委托修改，先核对当前内容。写入必须指定 action 和 document（当前文档或查询结果中的完整 ID，不用标题）；仅批量标签改用 documentIds。元数据修改只把指定字段放进 patch。每次写入单独确认，拒绝后不重试，按实际结果报告。")
+		}
 	}
 	if tools.proposals {
-		b.WriteString(libraryFolderPlanInstructions + "\n书库删除只可用 library_plan_deletions 拟定。删除分类和把论文移入回收站是独立的操作；提交方案后只说明待用户确认，不要绕过确认。\n")
+		b.WriteString(libraryFolderPlanInstructions + "\n分类删除和论文移入回收站只可用 library_plan_deletions 拟定。删除分类和把论文移入回收站是独立的操作；提交方案后只说明待用户确认，不要绕过确认。\n")
 		b.WriteString(reportInstructions)
 		if chat.WorkDirectory != "" {
 			b.WriteString("用户明确要求呈现已有工作区文件时，使用 title 和相对路径 path，不传 markdown 或 publish。")
@@ -123,10 +127,10 @@ func (chat *chatInput) writeReadingInstructions(b *strings.Builder, tools chatTo
 	if tools.documents {
 		b.WriteString(readingInstructions)
 		if chat.Agent != nil {
-			b.WriteString("当前文档：search_document 的原文 excerpt 可直接用实际 [blockId] 引用，不为引用额外读取。read_passage 只用返回的 sourceId，半角格式 [S1]，多处写 [S1][S2]，不自行编号。\n")
+			b.WriteString("当前文档：search_document 的原文 excerpt 可直接用实际 [blockId] 引用，不为引用额外读取。read_passage 只用返回的 sourceId，半角方括号格式 [S1]，多处写 [S1][S2]，不自行编号，切勿在正文中写出不带方括号的内部编号（如“原图 S171”）。\n")
 		}
 		if tools.pages {
-			b.WriteString("read_pdf_pages 一次可查看多页 PDF 原图。问具体图表、曲线、公式版面或扫描内容时，先定位并查看对应页或复用版本有效的已读图像；图注和附近文字不能代替看图。按页标注来源，不把看图当作读完正文。核对轴、单位、刻度、图例、条件和误差，区分图中事实与解释，模糊处不猜数值。\n")
+			b.WriteString("read_pdf_pages 一次可查看多页 PDF 原图。问具体图表、曲线、公式版面或扫描内容时，先定位并查看对应页或复用版本有效的已读图像；图注和附近文字不能代替看图。引用 read_pdf_pages 返回的页面图像时，同样使用半角方括号格式 [S1]，提及图表位置时请写页码或图号并用 [S1] 标注来源，不把看图当作读完正文。核对轴、单位、刻度、图例、条件和误差，区分图中事实与解释，模糊处不猜数值。\n")
 		} else {
 			b.WriteString("本轮文档工具只能核查文字，不能查看页面图像。涉及视觉细节时说明限制，提示选择支持图片的模型。\n")
 		}

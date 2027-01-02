@@ -209,7 +209,7 @@ func endnoteSource(ctx context.Context, input string) (*endnoteScan, error) {
 					} else {
 						e.Size = e.info.Size()
 						if e.Size > maxImportBytes {
-							e.Issue = "附件超过 512 MB"
+							e.Issue = "附件超过 2 GB"
 						}
 					}
 				}

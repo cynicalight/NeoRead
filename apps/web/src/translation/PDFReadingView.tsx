@@ -108,6 +108,11 @@ import { originalAssets, paragraphTools } from "./paragraph-tools";
 import type { BlockTool } from "../BlockActions";
 import { useStableHandlers } from "./useStableHandlers";
 
+import {
+  PDF_VIRTUALIZE_THRESHOLD,
+  PDF_VIRTUAL_MAX_SELECTION_SPAN,
+  PDFVirtualMetrics,
+} from "./pdf-virtual-list";
 import { availableReadingModes, type ReadingMode } from "./reading-mode";
 import { ReadingModeTabs } from "./ReadingModeTabs";
 import { t } from "../i18n";
@@ -134,7 +139,7 @@ function focusNoteActions(trigger: HTMLElement) {
   return !!button;
 }
 
-export function PDFReadingView({
+export const PDFReadingView = memo(function PDFReadingView({
   document: doc,
   active = true,
   theme,
@@ -279,8 +284,23 @@ export function PDFReadingView({
     pageTimer.current = setTimeout(() => setChapterPage(page), 200);
   };
   useEffect(() => () => clearTimeout(pageTimer.current), []);
+  const { blocksById, readablePages, maxBlockPage } = useMemo(() => {
+    const byBlockId = new Map<string, PDFBlock>();
+    const pages = new Set<number>();
+    let maxPage = 1;
+    for (const b of blocks) {
+      byBlockId.set(b.id, b);
+      if (b.page > maxPage) maxPage = b.page;
+      if (!isPDFPageDecoration(b) && (b.image || b.text.trim())) {
+        pages.add(b.page);
+      }
+    }
+    return { blocksById: byBlockId, readablePages: pages, maxBlockPage: maxPage };
+  }, [blocks]);
+  const blockIndexRef = useRef({ blocksById, readablePages, maxBlockPage });
+  blockIndexRef.current = { blocksById, readablePages, maxBlockPage };
   const recordReading = (anchor: PDFReadingAnchor) => {
-    const block = state.current?.blocks.find((b) => b.id === anchor.blockId);
+    const block = blockIndexRef.current.blocksById.get(anchor.blockId);
     if (block) driftPage(block.page);
     reading.current = anchor;
     progressSeeded.current = true;
@@ -294,13 +314,11 @@ export function PDFReadingView({
     ...(state.current.reflow ? { reflowBlockId: block.id } : {}),
   });
   const publishReading = (anchor: PDFReadingAnchor) => {
-    const block = state.current.blocks.find((b) => b.id === anchor.blockId);
+    const block = blockIndexRef.current.blocksById.get(anchor.blockId);
     if (!block) return;
     state.current.events.location(
       blockLocation(block, anchor.fraction),
-      block.page /
-        (engine?.getPageCount?.() ||
-          Math.max(1, ...state.current.blocks.map((b) => b.page))),
+      block.page / (engine?.getPageCount?.() || blockIndexRef.current.maxBlockPage),
     );
   };
   const translationMotion = useRef({
@@ -323,22 +341,35 @@ export function PDFReadingView({
     // would keep it from shrinking when the panel gets shorter.
     const frame = host.parentElement ?? host;
     let height: number | undefined;
+    let width: number | undefined;
     const resize = () => {
-      // Width-only changes (dragging the parallel divider) leave the inset and
-      // the reading block's offset unchanged; skip the block scan and layout reads.
-      if (frame.clientHeight === height) return;
+      const nextWidth = frame.clientWidth;
+      const nextHeight = frame.clientHeight;
+      const widthChanged = width !== undefined && nextWidth !== width;
+      const heightChanged = nextHeight !== height;
+      width = nextWidth;
+      if (widthChanged && virtualizedRef.current) {
+        const id = reading.current?.blockId;
+        const node = id ? targetNode(id) : undefined;
+        const before = node?.getBoundingClientRect().top;
+        if (id && before !== undefined) {
+          pendingAnchorRestore.current = { id, top: before };
+        }
+        virtualMetrics.invalidateMeasurements();
+        setVirtualRevision((v) => v + 1);
+        syncVirtualWindow(host);
+      }
+      if (!heightChanged) return;
       const initialized = height !== undefined;
-      height = frame.clientHeight;
+      height = nextHeight;
+      paneInsetTop.current = Math.max(32, height / 2);
       const id = reading.current?.blockId;
-      const node = id
-        ? Array.from(host.querySelectorAll<HTMLElement>(blockSelector)).find(
-            (node) => nodeBlockId(node) === id,
-          )
-        : undefined;
+      const node = id ? targetNode(id) : undefined;
       const before = node?.getBoundingClientRect().top;
       host.style.setProperty("--translation-inset", `${height / 2}px`);
       if (initialized && node && before !== undefined)
         host.scrollTop += node.getBoundingClientRect().top - before;
+      if (virtualizedRef.current) syncVirtualWindow(host);
     };
     resize();
     const observer = new ResizeObserver(resize);
@@ -485,6 +516,215 @@ export function PDFReadingView({
     showTranslated,
     mode,
   ]);
+  const typographyKey = `${theme.fontSize}|${theme.translationFontSize ?? ""}|${theme.lineHeight}|${theme.fontFamily}|${theme.translationFontFamily ?? ""}|${theme.formulaOriginal ? 1 : 0}|${theme.tableOriginal ? 1 : 0}`;
+  const virtualized = visibleBlocks.length > PDF_VIRTUALIZE_THRESHOLD;
+  const virtualizedRef = useRef(virtualized);
+  virtualizedRef.current = virtualized;
+  const virtualMetrics = useMemo(() => new PDFVirtualMetrics(), []);
+  const prevVirtualOwners = useRef(owners);
+  const prevVisibleBlocks = useRef(visibleBlocks);
+  const pendingListShift = useRef(0);
+  useMemo(() => {
+    const blocksChanged = prevVisibleBlocks.current !== visibleBlocks;
+    const anchorId = reading.current?.blockId;
+    const prevOwner = anchorId
+      ? (prevVirtualOwners.current.get(anchorId) ?? anchorId)
+      : undefined;
+    const prevIdx =
+      blocksChanged && prevOwner ? virtualMetrics.indexOf(prevOwner) : -1;
+    const prevOffset = prevIdx >= 0 ? virtualMetrics.offsetOf(prevIdx) : -1;
+    virtualMetrics.sync(visibleBlocks, reflow);
+    if (blocksChanged && prevOffset >= 0 && anchorId) {
+      const nextOwner = owners.get(anchorId) ?? anchorId;
+      const nextIdx = virtualMetrics.indexOf(nextOwner);
+      if (nextIdx >= 0) {
+        const delta = virtualMetrics.offsetOf(nextIdx) - prevOffset;
+        if (Math.abs(delta) >= 1) pendingListShift.current += delta;
+      }
+    }
+    prevVirtualOwners.current = owners;
+    prevVisibleBlocks.current = visibleBlocks;
+  }, [virtualMetrics, visibleBlocks, reflow, owners]);
+  const paneInsetTop = useRef(32);
+  const [virtualWindow, setVirtualWindow] = useState<{
+    start: number;
+    end: number;
+  }>({ start: 0, end: 40 });
+  const [virtualRevision, setVirtualRevision] = useState(0);
+  const [pinnedJumpBlock, setPinnedJumpBlock] = useState<string>();
+  const [selectionSpan, setSelectionSpan] = useState<{
+    startId: string;
+    endId: string;
+  } | null>(null);
+  const virtualRowNodes = useRef(new Map<string, HTMLElement>());
+  const rowResizeObserver = useRef<ResizeObserver | null>(null);
+  const virtualScrollPending = useRef(false);
+  const pendingAnchorRestore = useRef<{ id: string; top: number } | null>(null);
+  const prevVirtualDocId = useRef(doc.id);
+  const prevVirtualTypography = useRef(typographyKey);
+  useEffect(() => {
+    const docChanged = prevVirtualDocId.current !== doc.id;
+    const typoChanged = prevVirtualTypography.current !== typographyKey;
+    prevVirtualDocId.current = doc.id;
+    prevVirtualTypography.current = typographyKey;
+    if (!docChanged && !typoChanged) return;
+    if (typoChanged && !docChanged && virtualizedRef.current) {
+      const id = reading.current?.blockId;
+      const node = id ? targetNode(id) : undefined;
+      const before = node?.getBoundingClientRect().top;
+      if (id && before !== undefined) {
+        pendingAnchorRestore.current = { id, top: before };
+      }
+    }
+    virtualMetrics.invalidateMeasurements();
+    if (docChanged) {
+      pendingAnchorRestore.current = null;
+      setPinnedJumpBlock(undefined);
+      setSelectionSpan(null);
+      setVirtualWindow({ start: 0, end: 40 });
+    }
+    setVirtualRevision((v) => v + 1);
+  }, [doc.id, typographyKey, virtualMetrics]);
+  useLayoutEffect(() => {
+    const host = pane.current;
+    if (!host || !virtualizedRef.current) return;
+    const restore = pendingAnchorRestore.current;
+    if (restore) {
+      const node = targetNode(restore.id);
+      if (node) {
+        pendingAnchorRestore.current = null;
+        pendingListShift.current = 0;
+        const delta = node.getBoundingClientRect().top - restore.top;
+        if (Math.abs(delta) > 0.5) {
+          host.scrollTop += delta;
+          syncVirtualWindow(host);
+        }
+        return;
+      }
+    }
+    const shift = pendingListShift.current;
+    if (shift !== 0) {
+      pendingListShift.current = 0;
+      if (
+        active &&
+        !pendingRestore.current &&
+        !translationMotion.current.moving &&
+        !explicitFocus.current.moving
+      ) {
+        host.scrollTop = Math.max(0, host.scrollTop + shift);
+        syncVirtualWindow(host);
+      }
+    }
+  }, [virtualRevision, virtualWindow, visibleBlocks, active]);
+  const syncVirtualWindow = useCallback(
+    (host: HTMLElement) => {
+      if (!virtualizedRef.current) return false;
+      const listScrollTop = Math.max(0, host.scrollTop - paneInsetTop.current);
+      const next = virtualMetrics.visibleRange(listScrollTop, host.clientHeight);
+      let changed = false;
+      setVirtualWindow((prev) => {
+        if (prev.start === next.start && prev.end === next.end) return prev;
+        changed = true;
+        return next;
+      });
+      return changed;
+    },
+    [virtualMetrics],
+  );
+  useEffect(() => {
+    if (!virtualized || !active || typeof ResizeObserver === "undefined") {
+      rowResizeObserver.current?.disconnect();
+      rowResizeObserver.current = null;
+      return;
+    }
+    const observer = new ResizeObserver((entries) => {
+      const host = pane.current;
+      if (!host) return;
+      const updates: { id: string; height: number }[] = [];
+      for (const entry of entries) {
+        const el = entry.target;
+        if (!(el instanceof HTMLElement)) continue;
+        const id = el.dataset.virtualId;
+        if (!id) continue;
+        const height =
+          entry.borderBoxSize[0]?.blockSize ??
+          el.getBoundingClientRect().height;
+        if (height > 0) updates.push({ id, height });
+      }
+      if (!updates.length) return;
+      const listScrollTop = Math.max(0, host.scrollTop - paneInsetTop.current);
+      const anchorIdx = virtualMetrics.findIndexAtOffset(listScrollTop);
+      const { changed, aboveDelta } = virtualMetrics.applyMeasurements(
+        updates,
+        anchorIdx,
+      );
+      if (!changed) return;
+      if (
+        aboveDelta !== 0 &&
+        !translationMotion.current.moving &&
+        !explicitFocus.current.moving
+      ) {
+        host.scrollTop += aboveDelta;
+      }
+      setVirtualRevision((v) => v + 1);
+    });
+    rowResizeObserver.current = observer;
+    for (const el of virtualRowNodes.current.values()) observer.observe(el);
+    return () => {
+      observer.disconnect();
+      if (rowResizeObserver.current === observer)
+        rowResizeObserver.current = null;
+    };
+  }, [virtualized, active, virtualMetrics, doc.id]);
+  const bindVirtualRow = useCallback((el: HTMLElement | null) => {
+    if (!el) return;
+    const id = el.dataset.virtualId;
+    if (!id) return;
+    const prev = virtualRowNodes.current.get(id);
+    if (prev === el) return;
+    if (prev) rowResizeObserver.current?.unobserve(prev);
+    virtualRowNodes.current.set(id, el);
+    rowResizeObserver.current?.observe(el);
+  }, []);
+  useEffect(() => {
+    // Prune detached nodes from virtualRowNodes on window change.
+    for (const [id, el] of virtualRowNodes.current) {
+      if (!el.isConnected) {
+        rowResizeObserver.current?.unobserve(el);
+        virtualRowNodes.current.delete(id);
+      }
+    }
+  }, [virtualWindow, visibleBlocks, virtualized]);
+  useEffect(() => {
+    if (!virtualized || !active) return;
+    const onSelectionChange = () => {
+      const host = pane.current;
+      const sel = window.getSelection();
+      if (!host || !sel || !sel.rangeCount || sel.isCollapsed) {
+        if (!selecting.current) setSelectionSpan(null);
+        return;
+      }
+      const range = sel.getRangeAt(0);
+      const toBlockId = (node: Node) => {
+        const el =
+          node instanceof Element ? node : node.parentElement;
+        const row = el?.closest<HTMLElement>("[data-virtual-id]");
+        return row && host.contains(row) ? row.dataset.virtualId : undefined;
+      };
+      const startId = toBlockId(range.startContainer);
+      const endId = toBlockId(range.endContainer);
+      if (startId && endId) {
+        setSelectionSpan((prev) =>
+          prev && prev.startId === startId && prev.endId === endId
+            ? prev
+            : { startId, endId },
+        );
+      }
+    };
+    document.addEventListener("selectionchange", onSelectionChange);
+    return () =>
+      document.removeEventListener("selectionchange", onSelectionChange);
+  }, [virtualized, active]);
   // Absence means expanded, including notes matched after translations arrive.
   const [noteChoices, setNoteChoices] = useState(
     () => new Map<string, boolean>(),
@@ -602,14 +842,24 @@ export function PDFReadingView({
       toast.error((e as Error).message);
     }
   };
-  const targetNode = (id: string) =>
-    Array.from(
-      pane.current?.querySelectorAll<HTMLElement>(blockSelector) ?? [],
-    ).find((n) => nodeBlockId(n) === (owners.get(id) ?? id));
+  const targetNode = (id: string) => {
+    const ownerId = owners.get(id) ?? id;
+    const row = virtualRowNodes.current.get(ownerId);
+    if (row?.isConnected) {
+      if (row.matches(blockSelector)) return row;
+      return row.querySelector<HTMLElement>(blockSelector) ?? undefined;
+    }
+    const attr = reflow ? "data-reflow-block" : "data-translation-block";
+    return (
+      pane.current?.querySelector<HTMLElement>(
+        `[${attr}=${JSON.stringify(ownerId)}]`,
+      ) ?? undefined
+    );
+  };
   const joinedPosition = (node: HTMLElement, anchor: PDFReadingAnchor) => {
     const row = byId.get(nodeBlockId(node)!);
     if (!row?.group) return;
-    const block = blocks.find((b) => b.id === anchor.blockId);
+    const block = blockIndexRef.current.blocksById.get(anchor.blockId);
     if (!block) return;
     const offset = anchor.fraction * block.text.length;
     let closest: { index: number; fraction: number } | undefined;
@@ -639,14 +889,52 @@ export function PDFReadingView({
     }
     return closest;
   };
-  const followTranslation = (
+  const followTranslation = async (
     anchor: PDFReadingAnchor,
     sentenceIndex?: number,
     options: { smooth?: boolean; center?: boolean } = {},
-  ) => {
-    const node = targetNode(anchor.blockId),
-      host = pane.current;
-    if (!node || !host) return;
+  ): Promise<void> => {
+    const host = pane.current;
+    if (!host) return;
+    let node = targetNode(anchor.blockId);
+    let preLockedOperation: number | undefined;
+    if (!node && virtualizedRef.current) {
+      const ownerId = owners.get(anchor.blockId) ?? anchor.blockId;
+      const idx = virtualMetrics.indexOf(ownerId);
+      if (idx < 0) return;
+      cancelTranslationMotion();
+      const motion = translationMotion.current;
+      preLockedOperation = motion.operation;
+      motion.moving = true;
+      motion.blockId = anchor.blockId;
+      control.current.following("translation");
+      const estimatedTop = Math.max(
+        0,
+        paneInsetTop.current +
+          virtualMetrics.offsetOf(idx) -
+          (options.center
+            ? Math.max(0, (host.clientHeight - virtualMetrics.heightOf(idx)) / 2)
+            : host.clientHeight * 0.5 -
+              virtualMetrics.heightOf(idx) * anchor.fraction),
+      );
+      setPinnedJumpBlock(ownerId);
+      setVirtualWindow(
+        virtualMetrics.visibleRange(
+          Math.max(0, estimatedTop - paneInsetTop.current),
+          host.clientHeight,
+        ),
+      );
+      host.scrollTop = estimatedTop;
+      await layoutSettled();
+      if (preLockedOperation !== motion.operation || pane.current !== host)
+        return;
+      node = targetNode(anchor.blockId);
+      if (!node) {
+        motion.moving = false;
+        return;
+      }
+    }
+    if (!node) return;
     control.current.following("translation");
     const position =
       sentenceIndex === undefined ? joinedPosition(node, anchor) : undefined;
@@ -695,14 +983,19 @@ export function PDFReadingView({
         ? Math.max(0, (v.height - r.height) / 2)
         : v.height * 0.5 - offset);
     if (
+      preLockedOperation === undefined &&
       translationMotion.current.moving &&
       translationMotion.current.blockId === anchor.blockId &&
       !options.center
     )
       return;
-    cancelTranslationMotion();
-    if (!options.smooth) {
+    if (preLockedOperation === undefined) cancelTranslationMotion();
+    if (!options.smooth || preLockedOperation !== undefined) {
       host.scrollTop = top;
+      if (preLockedOperation === translationMotion.current.operation) {
+        translationMotion.current.moving = false;
+        control.current.following("translation");
+      }
       return;
     }
     const motion = translationMotion.current;
@@ -874,8 +1167,12 @@ export function PDFReadingView({
               ),
       };
       recordReading(anchor);
-      followTranslation(anchor, location.translation?.sentenceIndexes[0]);
+      const following = followTranslation(
+        anchor,
+        location.translation?.sentenceIndexes[0],
+      );
       publishReading(anchor);
+      if (reflow) await following;
     } else {
       reading.current = undefined;
       progressSeeded.current = true;
@@ -1212,25 +1509,59 @@ export function PDFReadingView({
     };
     progressSeeded.current = true;
   }, [blocks, doc.id]);
+  const activeLayout = useRef<{
+    readingMode: ReadingMode;
+    paneMode: string;
+    reflow: boolean;
+    docId: string;
+    typographyKey: string;
+  } | null>(null);
   useLayoutEffect(() => {
-    input(paneMode === "translation" ? "translation" : "source", true);
-    if (!active && sourceReturnOperation.current !== undefined) {
-      engine?.discardSourceZoom?.();
-      sourceView.current = undefined;
-      sourceReturnOperation.current = undefined;
+    if (!active) {
+      if (sourceReturnOperation.current !== undefined) {
+        engine?.discardSourceZoom?.();
+        sourceView.current = undefined;
+        sourceReturnOperation.current = undefined;
+      }
+      cancelAnimationFrame(scrollFrame.current);
+      scrollFrame.current = 0;
+      cancelTranslationMotion();
+      deferredFocus.cancel();
+      explicitFocus.current.operation++;
+      engine?.cancelBlockFocus?.();
+      setPopup(undefined);
+      return;
     }
-    cancelAnimationFrame(scrollFrame.current);
-    scrollFrame.current = 0;
-    pendingRestore.current = true;
-    reflowRestored.current = false;
-    if (reading.current) {
-      const label = blocks.find(
-        (b) => b.id === reading.current?.blockId,
-      )?.label;
-      if (label !== "footnote" && label !== "vision_footnote")
-        reading.current = { ...reading.current, fraction: 0.5 };
+    const previous = activeLayout.current;
+    const layoutChanged =
+      !previous ||
+      previous.readingMode !== readingMode ||
+      previous.paneMode !== paneMode ||
+      previous.reflow !== reflow ||
+      previous.docId !== doc.id ||
+      previous.typographyKey !== typographyKey;
+    activeLayout.current = {
+      readingMode,
+      paneMode,
+      reflow,
+      docId: doc.id,
+      typographyKey,
+    };
+    if (layoutChanged) {
+      input(paneMode === "translation" ? "translation" : "source", true);
+      cancelAnimationFrame(scrollFrame.current);
+      scrollFrame.current = 0;
+      pendingRestore.current = true;
+      reflowRestored.current = false;
+      if (reading.current) {
+        const label = blocks.find(
+          (b) => b.id === reading.current?.blockId,
+        )?.label;
+        if (label !== "footnote" && label !== "vision_footnote")
+          reading.current = { ...reading.current, fraction: 0.5 };
+      }
+      engine?.cancelBlockFocus?.();
     }
-    engine?.cancelBlockFocus?.();
     setPopup(undefined);
     return () => {
       cancelAnimationFrame(scrollFrame.current);
@@ -1240,7 +1571,7 @@ export function PDFReadingView({
       explicitFocus.current.operation++;
       engine?.cancelBlockFocus?.();
     };
-  }, [readingMode, paneMode, active, doc.id]);
+  }, [readingMode, paneMode, reflow, active, doc.id, typographyKey]);
   // A late translation snapshot can move notes after initial restoration.
   // Ignore text-only updates and let active navigation own its scroll.
   const previousParents = useRef(notes.parents);
@@ -1401,7 +1732,16 @@ export function PDFReadingView({
       cancelAnimationFrame(frame);
       engine.hoverBlock?.(null);
     };
-  }, [readingMode, paneMode, engine, active, reflow, blocks, doc.id]);
+  }, [
+    readingMode,
+    paneMode,
+    engine,
+    active,
+    reflow,
+    blocks,
+    doc.id,
+    typographyKey,
+  ]);
   const restoreReflow = () => {
     if (
       !active ||
@@ -1411,7 +1751,19 @@ export function PDFReadingView({
     )
       return;
     const anchor = reading.current;
-    if (anchor && !targetNode(anchor.blockId)) return;
+    const anchorOwner = anchor
+      ? (owners.get(anchor.blockId) ?? anchor.blockId)
+      : undefined;
+    if (
+      anchor &&
+      !targetNode(anchor.blockId) &&
+      !(
+        virtualizedRef.current &&
+        anchorOwner &&
+        virtualMetrics.indexOf(anchorOwner) >= 0
+      )
+    )
+      return;
     if (!anchor && doc.progress?.type === "pdf" && !progressSeeded.current)
       return;
     if (!anchor && !visibleBlocks.length) {
@@ -1630,6 +1982,11 @@ export function PDFReadingView({
       }
     });
   };
+  useLayoutEffect(() => {
+    if (!virtualScrollPending.current || !active || !virtualized) return;
+    virtualScrollPending.current = false;
+    translatedScroll();
+  }, [virtualWindow, active, virtualized]);
   const changeMode = (value: ReadingMode) => {
     if (value === readingMode) return;
     if (
@@ -1863,6 +2220,212 @@ export function PDFReadingView({
   });
   const paused =
     processing?.enabled === false || processing?.status === "paused";
+  const sourceAnnotations = useMemo(
+    () =>
+      annotations.filter(
+        (a) => a.location.type !== "pdf" || !a.location.translation,
+      ),
+    [annotations],
+  );
+  const renderVisibleBlock = (block: PDFBlock) => {
+    const groups = notes.rows.get(block.id);
+    const ranges = showNotes && notes.ranges.get(block.id);
+    let content: ReactNode;
+    if (!showNotes || ranges || !notes.ids.has(block.id)) {
+      content = (
+        <PDFTranslationRow
+          key={block.id}
+          footnotes={
+            groups || ranges
+              ? {
+                  groups: groups ?? [],
+                  ranges: ranges || undefined,
+                  control: (note, i, side) =>
+                    (reflow ? side === "source" : side === "target")
+                      ? noteButton(
+                          note,
+                          reflow
+                            ? undefined
+                            : byId.get(block.id)?.sentences[i]?.target,
+                        )
+                      : null,
+                  open: openNotes,
+                  toggle: (members, expanded) =>
+                    setNotesOpen(
+                      members.map((note) => note.id),
+                      expanded,
+                    ),
+                }
+              : undefined
+          }
+          block={block}
+          translation={byId.get(block.id)}
+          preview={byId.has(block.id) ? previews.get(block.id) : undefined}
+          reflow={reflow}
+          showTranslation={!sourceOnly && !nativeLanguage}
+          focused={focusedBlock === block.id}
+          searchHit={searchHits.has(block.id)}
+          figureNotes={figures.get(block.id)?.join(" ")}
+          formulaNumber={equationNumbers.byFormula.get(block.id)}
+          documentId={doc.id}
+          renderImage={blockImages?.url}
+          imageTheme={imageKey}
+          paused={paused}
+          formulaOriginal={assets.formulaOriginal}
+          tableOriginal={assets.tableOriginal}
+          events={rowEvents}
+        />
+      );
+    } else {
+      const note = block;
+      const expanded = openNotes.has(note.id);
+      const translation = byId.get(note.id);
+      const preview = byId.has(note.id) ? undefined : previews.get(note.id);
+      const translated =
+        showTranslated &&
+        (preview ||
+          translation?.status === "failed" ||
+          (translation?.status === "complete" &&
+            translation.sentences.length > 0));
+      const source = (
+        <ReflowSource
+          block={note}
+          translation={translation}
+          onCitation={rowEvents.citation}
+        />
+      );
+      content = (
+        <div className="pdf-footnote" key={note.id} data-footnote={note.id}>
+          {noteButton(
+            note,
+            !reflow && showTranslated
+              ? translation?.sentences[0]?.target
+              : undefined,
+          )}
+          {expanded && (
+            <ScrollArea
+              className="pdf-footnote-panel"
+              viewportProps={{
+                onScroll: (event) => translatedScroll(event.currentTarget),
+              }}
+              onClick={(event) => event.stopPropagation()}
+            >
+              <section
+                className="pdf-footnote-text"
+                onPointerEnter={(event) => rowEvents.pointer(event, note.id)}
+                onPointerMove={(event) => rowEvents.pointer(event, note.id)}
+                onPointerLeave={rowEvents.leave}
+                data-reflow-block={reflow ? note.id : undefined}
+                data-translation-block={reflow ? undefined : note.id}
+                data-search-hit={searchHits.has(note.id) || undefined}
+              >
+                {translated || note.image ? (
+                  <TranslationText
+                    block={note}
+                    preview={preview}
+                    showTranslation={showTranslated}
+                    renderImage={
+                      blockImages && ((id, width) => blockImages.url(id, width))
+                    }
+                    imageTheme={imageKey}
+                    onCitation={rowEvents.citation}
+                    source={
+                      reflow || (!translation?.sentences.length && !preview)
+                        ? source
+                        : undefined
+                    }
+                    markTranslation={reflow}
+                    translation={translation}
+                    documentId={doc.id}
+                    retry={() => void translate(note.id)}
+                    inlineTools={false}
+                  />
+                ) : (
+                  source
+                )}
+                <Button
+                  className="sr-only absolute top-0 left-0 pdf-footnote-actions-trigger"
+                  aria-label={t("脚注操作")}
+                  onFocus={() => hover("translation", note.id)}
+                  onBlur={rowEvents.leave}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    focusNoteActions(event.currentTarget);
+                  }}
+                  onKeyDown={(event) => {
+                    if (
+                      event.key === "Tab" &&
+                      !event.shiftKey &&
+                      focusNoteActions(event.currentTarget)
+                    )
+                      event.preventDefault();
+                  }}
+                />
+              </section>
+            </ScrollArea>
+          )}
+        </div>
+      );
+    }
+    if (!virtualized) return content;
+    return (
+      <div
+        key={block.id}
+        className="pdf-virtual-row"
+        data-virtual-id={block.id}
+        ref={bindVirtualRow}
+      >
+        {content}
+      </div>
+    );
+  };
+  const renderBlockList = () => {
+    if (!virtualized) return visibleBlocks.map(renderVisibleBlock);
+    const keepRanges: { start: number; end: number }[] = [];
+    const pinId = (id?: string) => {
+      if (!id) return;
+      const idx = virtualMetrics.indexOf(owners.get(id) ?? id);
+      if (idx >= 0) keepRanges.push({ start: idx, end: idx + 1 });
+    };
+    pinId(pinnedJumpBlock);
+    pinId(focusedBlock);
+    pinId(reading.current?.blockId);
+    if (selectionSpan) {
+      const a = virtualMetrics.indexOf(selectionSpan.startId);
+      const b = virtualMetrics.indexOf(selectionSpan.endId);
+      if (a >= 0 && b >= 0) {
+        const lo = Math.min(a, b);
+        const hi = Math.max(a, b);
+        if (hi - lo < PDF_VIRTUAL_MAX_SELECTION_SPAN) {
+          keepRanges.push({ start: lo, end: hi + 1 });
+        }
+      }
+    }
+    const segments = virtualMetrics.buildSegments(
+      virtualWindow.start,
+      virtualWindow.end,
+      keepRanges,
+    );
+    const out: ReactNode[] = [];
+    for (const seg of segments) {
+      if (seg.type === "spacer") {
+        out.push(
+          <div
+            key={seg.key}
+            className="pdf-virtual-spacer"
+            aria-hidden="true"
+            style={{ height: `${seg.height}px` }}
+          />,
+        );
+      } else {
+        for (let i = seg.start; i < seg.end; i++) {
+          const item = visibleBlocks[i];
+          if (item) out.push(renderVisibleBlock(item));
+        }
+      }
+    }
+    return out;
+  };
   return (
     <div
       className="pdf-reading"
@@ -1911,9 +2474,7 @@ export function PDFReadingView({
               active={active}
               document={doc}
               theme={theme}
-              annotations={annotations.filter(
-                (a) => a.location.type !== "pdf" || !a.location.translation,
-              )}
+              annotations={sourceAnnotations}
               blocks={blocks}
               onReady={ready}
               events={{
@@ -1933,12 +2494,7 @@ export function PDFReadingView({
                     return;
                   if (
                     location.type === "pdf" &&
-                    !state.current.blocks.some(
-                      (b) =>
-                        b.page === location.page &&
-                        !isPDFPageDecoration(b) &&
-                        (b.image || b.text.trim()),
-                    )
+                    !blockIndexRef.current.readablePages.has(location.page)
                   ) {
                     reading.current = undefined;
                     progressSeeded.current = true;
@@ -2013,10 +2569,15 @@ export function PDFReadingView({
           (reflow || mode !== "source") && (
             <div
               className="translation-document"
+              data-virtualized={virtualized ? "true" : undefined}
               ref={pane}
               tabIndex={0}
               aria-label={sourceOnly ? t("PDF 原文") : t("论文译文")}
-              onScroll={() => {
+              onScroll={(event) => {
+                if (virtualizedRef.current) {
+                  virtualScrollPending.current = true;
+                  syncVirtualWindow(event.currentTarget);
+                }
                 hover("translation");
                 translatedScroll();
               }}
@@ -2105,160 +2666,7 @@ export function PDFReadingView({
                     : t("正在识别正文，完成后会显示在这里。")}
                 </p>
               )}
-              {visibleBlocks.map((block) => {
-                const groups = notes.rows.get(block.id);
-                const ranges = showNotes && notes.ranges.get(block.id);
-                if (!showNotes || ranges || !notes.ids.has(block.id))
-                  return (
-                    <PDFTranslationRow
-                      key={block.id}
-                      footnotes={
-                        groups || ranges
-                          ? {
-                              groups: groups ?? [],
-                              ranges: ranges || undefined,
-                              control: (note, i, side) =>
-                                (reflow ? side === "source" : side === "target")
-                                  ? noteButton(
-                                      note,
-                                      reflow
-                                        ? undefined
-                                        : byId.get(block.id)?.sentences[i]
-                                            ?.target,
-                                    )
-                                  : null,
-                              open: openNotes,
-                              toggle: (members, expanded) =>
-                                setNotesOpen(
-                                  members.map((note) => note.id),
-                                  expanded,
-                                ),
-                            }
-                          : undefined
-                      }
-                      block={block}
-                      translation={byId.get(block.id)}
-                      preview={
-                        byId.has(block.id) ? previews.get(block.id) : undefined
-                      }
-                      reflow={reflow}
-                      showTranslation={!sourceOnly && !nativeLanguage}
-                      focused={focusedBlock === block.id}
-                      searchHit={searchHits.has(block.id)}
-                      figureNotes={figures.get(block.id)?.join(" ")}
-                      formulaNumber={equationNumbers.byFormula.get(block.id)}
-                      documentId={doc.id}
-                      renderImage={blockImages?.url}
-                      imageTheme={imageKey}
-                      paused={paused}
-                      formulaOriginal={assets.formulaOriginal}
-                      tableOriginal={assets.tableOriginal}
-                      events={rowEvents}
-                    />
-                  );
-                const note = block;
-                const expanded = openNotes.has(note.id);
-                const translation = byId.get(note.id);
-                const preview = byId.has(note.id)
-                  ? undefined
-                  : previews.get(note.id);
-                const translated =
-                  showTranslated &&
-                  (preview ||
-                    translation?.status === "failed" ||
-                    (translation?.status === "complete" &&
-                      translation.sentences.length > 0));
-                const source = (
-                  <ReflowSource
-                    block={note}
-                    translation={translation}
-                    onCitation={rowEvents.citation}
-                  />
-                );
-                return (
-                  <div
-                    className="pdf-footnote"
-                    key={note.id}
-                    data-footnote={note.id}
-                  >
-                    {noteButton(
-                      note,
-                      !reflow && showTranslated
-                        ? translation?.sentences[0]?.target
-                        : undefined,
-                    )}
-                    {expanded && (
-                      <ScrollArea
-                        className="pdf-footnote-panel"
-                        viewportProps={{
-                          onScroll: (event) =>
-                            translatedScroll(event.currentTarget),
-                        }}
-                        onClick={(event) => event.stopPropagation()}
-                      >
-                        <section
-                          className="pdf-footnote-text"
-                          onPointerEnter={(event) =>
-                            rowEvents.pointer(event, note.id)
-                          }
-                          onPointerMove={(event) =>
-                            rowEvents.pointer(event, note.id)
-                          }
-                          onPointerLeave={rowEvents.leave}
-                          data-reflow-block={reflow ? note.id : undefined}
-                          data-translation-block={reflow ? undefined : note.id}
-                          data-search-hit={searchHits.has(note.id) || undefined}
-                        >
-                          {translated || note.image ? (
-                            <TranslationText
-                              block={note}
-                              preview={preview}
-                              showTranslation={showTranslated}
-                              renderImage={
-                                blockImages &&
-                                ((id, width) => blockImages.url(id, width))
-                              }
-                              imageTheme={imageKey}
-                              onCitation={rowEvents.citation}
-                              source={
-                                reflow ||
-                                (!translation?.sentences.length && !preview)
-                                  ? source
-                                  : undefined
-                              }
-                              markTranslation={reflow}
-                              translation={translation}
-                              documentId={doc.id}
-                              retry={() => void translate(note.id)}
-                              inlineTools={false}
-                            />
-                          ) : (
-                            source
-                          )}
-                          <Button
-                            className="sr-only absolute top-0 left-0 pdf-footnote-actions-trigger"
-                            aria-label={t("脚注操作")}
-                            onFocus={() => hover("translation", note.id)}
-                            onBlur={rowEvents.leave}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              focusNoteActions(event.currentTarget);
-                            }}
-                            onKeyDown={(event) => {
-                              if (
-                                event.key === "Tab" &&
-                                !event.shiftKey &&
-                                focusNoteActions(event.currentTarget)
-                              )
-                                event.preventDefault();
-                            }}
-                          />
-                        </section>
-                      </ScrollArea>
-                    )}
-                  </div>
-                );
-              })}
+              {renderBlockList()}
             </div>
           )
         }
@@ -2314,7 +2722,7 @@ export function PDFReadingView({
       </Popover>
     </div>
   );
-}
+});
 
 type PDFRowEvents = {
   citation: (blockId: string, label: string) => void;

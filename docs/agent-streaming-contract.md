@@ -342,7 +342,9 @@ worker的checkpoint/ACK是Go与Pi之间的私有协议，不直接出现在UI事
 
 ## 工作台会话
 
-工作台可用 `/api/chat-sessions` 创建不绑定当前文档的本地会话；普通聊天不限制检索范围。它沿用应用已配置的模型和联网设置，不依赖额外账号。`library_list` 和 `library_show` 还返回 `importedAt`（UTC 入库时间），与书目日期 `date` 分开。
+工作台可用 `/api/chat-sessions` 创建不绑定当前文档的本地会话；普通聊天不限制检索范围。它沿用应用已配置的模型和联网设置，不依赖额外账号。`library_list` 和 `library_metadata` 还返回 `importedAt`（UTC 入库时间），与书目日期 `date` 分开。
+
+`library_metadata`、`library_tags`、`library_note` 和 `library_annotations` 默认读取，读当前文档可省略 `document`。写入须明确 `action`，并用 `document` 指定完整 ID；只有批量标签使用 `documentIds`。元数据更新仅在 `patch` 中提交要修改的字段。
 
 工作台支持本地定时任务和报告产出。定时任务用只读工作区执行。成功提交的 Markdown 报告可在产出视图中修改；工作区文件产出在交付前核对源文件，失败或取消不发布。
 

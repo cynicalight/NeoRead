@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { cpus, totalmem, platform, arch, release } from "node:os";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { buildIsolatedAgent } from "./agent-build.mjs";
 const {
   values,
   positionals: [mode],
@@ -26,20 +27,15 @@ const env = {
   GOFLAGS: "-p=1",
   GOMEMLIMIT: "768MiB",
   NODE_OPTIONS: "--max-old-space-size=768",
-  NEOREAD_AGENT: resolve("apps/agent/dist/main.mjs"),
   NEOREAD_NODE: process.execPath,
   NEOREAD_AGENT_LAB: mode,
   NEOREAD_AGENT_CASE: values.scenario ?? "all",
 };
-execFileSync(process.execPath, ["build.mjs"], {
-  cwd: "apps/agent",
-  env,
-  stdio: "inherit",
-});
+env.NEOREAD_AGENT_LAB_ENTRY = buildIsolatedAgent(env);
 if (values.protocol) {
   const result = spawnSync(
     process.execPath,
-    ["scripts/agent-smoke.mjs", env.NEOREAD_AGENT, values.protocol],
+    ["scripts/agent-smoke.mjs", env.NEOREAD_AGENT_LAB_ENTRY, values.protocol],
     { env, stdio: "inherit", timeout: 30000 },
   );
   process.exit(result.status ?? 1);
