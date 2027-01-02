@@ -506,9 +506,6 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 			return piEvent{}, reject("unexpected_event", "pi 返回了未知事件")
 		}
 	}
-	if resident {
-		return piEvent{}, generationError(ErrorUpstream, "pi 运行中断，回答未保存")
-	}
 	err = process.wait()
 	settled = true
 	if ctx.Err() != nil {
@@ -733,7 +730,6 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			}
 			state = cp.Conversation
 			state.ConnectionKey = key
-			request.Entries = cp.Entries
 		}
 		if !automation {
 			in.Chat.piConversation = &state
@@ -1071,9 +1067,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			return GenerateResult{}, err
 		}
 	}
-	if complete.Text != "" {
-		in.Chat.artifactDrafts = artifactDrafts
-	}
+	in.Chat.artifactDrafts = artifactDrafts
 	return result, nil
 }
 
@@ -1126,7 +1120,6 @@ func (s *Server) streamPiPrompt(ctx context.Context, c APIConnection, req comple
 	return GenerateResult{Text: result.Text, Reasoning: reasoning.String(), FinishReason: "stop"}, nil
 }
 
-// newPiRequest builds the model request for the configured API protocol.
 func newPiRequest(c APIConnection, req completionRequest) (piRequest, string, int) {
 	endpoint := resolveAPIEndpoint(c)
 	api, path := piWireAPI(endpoint.Protocol, req.Model)

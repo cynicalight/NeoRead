@@ -19,9 +19,6 @@ func drainConversions(t *testing.T, s *Server, workers int) {
 
 // drainConversionsCtx drains until the queue is empty or ctx ends.
 func drainConversionsCtx(t *testing.T, ctx context.Context, s *Server, workers int) {
-	if workers < 1 {
-		workers = 1
-	}
 	defer func() {
 		// Interrupted rows go back to the queue, never a partial result.
 		s.recoverConversions()

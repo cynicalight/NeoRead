@@ -1,7 +1,6 @@
 package neoread
 
 import (
-	"database/sql"
 	"encoding/json"
 	"log/slog"
 	"os"
@@ -47,10 +46,8 @@ func migrateEPUBPositionJSON(raw json.RawMessage, documentID string, blocks epub
 					changed = true
 				} else if status != "unchanged" {
 					unresolved++
-					if v["unresolved"] != true {
-						v["unresolved"] = true
-						changed = true
-					}
+					v["unresolved"] = true
+					changed = true
 				}
 			}
 			for k, item := range v {
@@ -136,12 +133,6 @@ func (s *Store) migrateEPUBLocations() error {
 }
 
 func (s *Store) migrateEPUBDocumentLocations(id string) (failure error) {
-	var version int
-	if err := s.DB.QueryRow("SELECT version FROM epub_location_migrations WHERE document_id=?", id).Scan(&version); err == nil && version == 1 {
-		return nil
-	} else if err != nil && err != sql.ErrNoRows {
-		return err
-	}
 	type source struct{ table, column, key string }
 	sources := []source{{"annotations", "body", "id"}, {"messages", "body", "id"}, {"document_navigation", "body", "document_id"}, {"documents", "progress", "id"}, {"chat_agent_runs", "body", "id"}, {"chat_runs", "body", "id"}}
 	type record struct {

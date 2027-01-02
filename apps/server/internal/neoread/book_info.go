@@ -30,7 +30,6 @@ func (s *Server) pdfCoverPath(id string) string {
 	return filepath.Join(s.Store.Root, "cache", id, "cover", "first-page.jpg")
 }
 
-// epubCover finds the image the EPUB marks as its cover in the parsed manifest.
 func epubCover(cache string) (name, mediaType string, err error) {
 	data, err := os.ReadFile(filepath.Join(cache, "manifest.json"))
 	if err != nil {

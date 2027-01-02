@@ -101,7 +101,6 @@ func documentReadActivity(c *documentCorpus, q documentReadRequest, indices []in
 			if location.Page != last.Page {
 				target = fmt.Sprintf("第 %d—%d 页", location.Page, last.Page)
 			}
-			return "正在阅读" + target + " · 顺序阅读全文"
 		}
 		return "正在阅读" + target + " · 顺序阅读全文"
 	}

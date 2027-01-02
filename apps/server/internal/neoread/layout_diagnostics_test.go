@@ -553,9 +553,7 @@ func TestGPUAccelerationSetting(t *testing.T) {
 	if got := get(); got != `{"supported":true,"enabled":true,"notice":false}` {
 		t.Fatalf("after enable %s", got)
 	}
-	previous := detectDiscreteGPU
 	detectDiscreteGPU = func() (bool, []string) { return false, nil }
-	t.Cleanup(func() { detectDiscreteGPU = previous })
 	if got := get(); got != `{"supported":false,"reason":"no_discrete_gpu","enabled":false,"notice":false}` {
 		t.Fatalf("without discrete GPU %s", got)
 	}

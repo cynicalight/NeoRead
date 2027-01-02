@@ -40,7 +40,6 @@ type translationExportNote struct {
 	// placed records which parts were found in the exported translation.
 	placed []bool
 	number int
-	inline bool
 	// order is creation order; a later mark is drawn over an earlier one.
 	order int
 }
@@ -188,9 +187,6 @@ func (m *translationExportMarks) block(id string, t TranslationBlock, targets []
 			noteSpans = append(noteSpans, found...)
 		}
 		spans = append(spans, noteSpans...)
-		if len(noteSpans) > 0 {
-			note.inline = true
-		}
 		switch {
 		case note.number == 0 && (note.hasText() || len(failed) > 0):
 			m.next++

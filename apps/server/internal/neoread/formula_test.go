@@ -174,7 +174,6 @@ func TestConversionDoesNotBlockCaptionTranslation(t *testing.T) {
 	if items[0].Conversion != conversionFormula || items[0].Table != nil || items[0].FormulaMarkdown != "" {
 		t.Fatalf("conversion ran inside the text stage: %+v", items[0])
 	}
-	// The image queue converts it on its own.
 	go drainConversions(t, s, 1)
 	waitFormulaSignal(t, formulaStarted)
 	unblock()

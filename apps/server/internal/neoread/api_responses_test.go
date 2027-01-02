@@ -54,7 +54,6 @@ func responsesFunctionCallWire(callID, name, arguments string) string {
 		`data: {"type":"response.completed","response":{"status":"completed","model":"gpt-test"}}` + "\n\n"
 }
 
-// Responses 的文档工具轮次：扁平工具定义、function_call 解析，以及下一轮回传调用与结果。
 func TestResponsesDocumentToolRounds(t *testing.T) {
 	var bodies []map[string]any
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

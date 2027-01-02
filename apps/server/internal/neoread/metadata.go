@@ -116,7 +116,6 @@ var metadataLabels = map[string]string{
 	"remark": "备注",
 }
 
-// normalizeMetadataField validates one field and returns its canonical value.
 func normalizeMetadataField(key string, raw json.RawMessage) (any, error) {
 	if key == "rating" {
 		var rating int

@@ -38,7 +38,6 @@ func epubVectorImage(name string) bool {
 // errEPUBRasterMissing: an SVG block whose PNG the renderer has not stored yet.
 var errEPUBRasterMissing = errors.New("矢量图尚未转换，请在阅读器中重新操作这张图")
 
-// epubImageBlock finds an image block by its generated ID.
 func (s *Server) epubImageBlock(documentID, blockID string) (EPUBReadingBlock, error) {
 	if !epubBlockIDPattern.MatchString(blockID) {
 		return EPUBReadingBlock{}, errors.New("图片编号无效")
@@ -122,7 +121,6 @@ func chatImagePNG(data []byte, validatePNG bool) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// saveEPUBBlockRaster stores the renderer's PNG of an SVG image block.
 func (s *Server) saveEPUBBlockRaster(w http.ResponseWriter, r *http.Request) {
 	documentID, blockID := r.PathValue("id"), r.PathValue("block")
 	if !s.activeNoteImageDocument(w, documentID) {

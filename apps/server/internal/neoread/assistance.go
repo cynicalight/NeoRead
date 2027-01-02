@@ -131,7 +131,6 @@ func (s *Server) setAssistance(w http.ResponseWriter, r *http.Request) {
 			p.ManualTranslation = false
 		}
 		p.Status, p.Detail = "queued", "等待继续处理"
-		// Prepare the complete manifest; cached completed results remain reusable.
 		// Completed translations and formula results are reused.
 		// A paper with a published layout goes straight to translation; the serial parse
 		// lane may be busy with a large import for many minutes.

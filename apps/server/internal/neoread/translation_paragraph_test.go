@@ -531,7 +531,6 @@ func TestPDFTranslationRelaxedValidation(t *testing.T) {
 	if got := decodePDFParagraph(input, good); len(got) != 2 {
 		t.Fatalf("rejected valid translation with formula/unit/citation differences: %+v", got)
 	}
-	// Empty target is still rejected.
 	if got := decodePDFParagraph(input[:1], []TranslationSentence{{Source: input[0].Source, Target: "   "}}); got != nil {
 		t.Fatal("accepted empty target")
 	}

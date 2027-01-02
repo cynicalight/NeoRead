@@ -125,7 +125,6 @@ nextDocument:
 	return complete
 }
 
-// requeueInterrupted returns work stopped by the trash to the queue.
 func (s *Server) requeueInterrupted(id, detail string) {
 	s.processingMu.Lock()
 	defer s.processingMu.Unlock()

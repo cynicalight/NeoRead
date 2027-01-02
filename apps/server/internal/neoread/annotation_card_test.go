@@ -65,7 +65,6 @@ func TestPatchAnnotationCard(t *testing.T) {
 	if string(got["card"]) != card || string(got["note"]) != `"note"` || string(got["tags"]) != `["tag"]` {
 		t.Fatalf("card-only patch: %v", got)
 	}
-	// Other edits keep the card.
 	if got := patch(`{"note":"edited","color":"#5b9fe8"}`, 200); string(got["card"]) != card || string(got["note"]) != `"edited"` {
 		t.Fatalf("note patch lost card: %v", got)
 	}
@@ -75,7 +74,6 @@ func TestPatchAnnotationCard(t *testing.T) {
 	if got := patch(`{"card":null}`, 200); got["card"] != nil || string(got["note"]) != `"edited"` {
 		t.Fatalf("clear card: %v", got)
 	}
-	// A new annotation never takes a card from its request.
 	body, _ := json.Marshal(map[string]any{"kind": "highlight", "quote": "q", "color": "#e6b94c", "card": map[string]any{"w": 10, "h": 10}, "location": map[string]any{"type": "pdf", "page": 1, "rects": []map[string]float64{{"x": 0.5, "y": 0.6, "width": 0.1, "height": 0.02}}}})
 	w := request(t, s, "POST", "/api/documents/"+doc.ID+"/annotations", bytes.NewReader(body))
 	if w.Code != 201 || strings.Contains(w.Body.String(), `"card"`) {

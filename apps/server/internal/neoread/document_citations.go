@@ -57,9 +57,6 @@ func documentCitationSources(text string) ([]string, error) {
 	for _, marker := range documentCitationPattern.FindAllString(text, -1) {
 		parts := strings.Split(strings.TrimSuffix(strings.TrimPrefix(marker, ""), ""), "")
 		kind := parts[0]
-		if !strings.HasPrefix(kind, "cite") && !strings.HasPrefix(kind, "filecite") && !strings.HasPrefix("cite", kind) && !strings.HasPrefix("filecite", kind) {
-			continue // Other provider marker families are not document citations.
-		}
 		if !strings.HasSuffix(marker, "") || (kind != "cite" && kind != "filecite") || len(parts) < 2 {
 			continue
 		}

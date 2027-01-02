@@ -56,8 +56,7 @@ var readingRank = map[string]int{"unread": 0, "reading": 1, "done": 2}
 
 type mergeResult struct {
 	Document Document `json:"document"`
-	// Trashed lists the merged copies now in the trash.
-	Trashed []string `json:"trashed"`
+	Trashed  []string `json:"trashed"`
 }
 
 // mergeDocuments folds duplicates into the document at {id}: tags, folders, star,

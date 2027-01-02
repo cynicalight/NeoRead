@@ -922,9 +922,7 @@ func (s *Server) settleTranslations(ctx context.Context, p *Processing, m transl
 		cancel()
 		close(failures)
 		for failure := range failures {
-			if failure != nil {
-				return failure
-			}
+			return failure
 		}
 	}
 }

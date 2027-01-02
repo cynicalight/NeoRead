@@ -143,9 +143,6 @@ func (s *Server) formulaConcurrency() int {
 	}
 }
 
-// With conversion off, unconverted formulas and tables become idle: they show
-// the original image (or a retained earlier result), leave progress, and are
-// not requeued.
 func (s *Server) translateContent(ctx context.Context, p *Processing, input translationInput) error {
 	finish, err := s.startUsageStage(p.DocumentID, "translating")
 	if err != nil {

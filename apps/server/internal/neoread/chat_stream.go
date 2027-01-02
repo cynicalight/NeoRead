@@ -106,16 +106,14 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 	var firstText time.Time
 	var finalErr error
 	out := &chatStreamWriter{w: w, cancel: cancel}
-	if in.Chat != nil {
-		in.Chat.toolEvent = func(v ToolActivity) error { return out.send("tool", v) }
-		defer func() {
-			status := "failed"
-			if ctx.Err() != nil {
-				status = "cancelled"
-			}
-			in.Chat.settleTools(status)
-		}()
-	}
+	in.Chat.toolEvent = func(v ToolActivity) error { return out.send("tool", v) }
+	defer func() {
+		status := "failed"
+		if ctx.Err() != nil {
+			status = "cancelled"
+		}
+		in.Chat.settleTools(status)
+	}()
 	defer func() {
 		attrs := []any{"requestId", requestID, "durationMs", time.Since(started).Milliseconds()}
 		if !firstText.IsZero() {
@@ -177,8 +175,6 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 			}
 			return out.send("activity", map[string]string{"phase": phase, "tool": tool, "message": message})
 		}}
-	} else {
-		in.Prompt = in.Chat.legacyPrompt()
 	}
 	service := s.generationService(config)
 	if cliTurn(ctx) != nil {
@@ -193,9 +189,7 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 		}
 		service.usageSink = s.processingUsageSink(documentID, "chat", requestID)
 	}
-	if in.Chat != nil {
-		service.usageSink = in.Chat.turnUsageSink(service.usageSink)
-	}
+	service.usageSink = in.Chat.turnUsageSink(service.usageSink)
 	citations := &webCitationStream{normalize: func(text string) string { return in.Chat.normalizeWebCitations(text) }}
 	result, err := service.Generate(ctx, in, true, func(e ProviderEvent) error {
 		in.Chat.recordWorkModel(e)

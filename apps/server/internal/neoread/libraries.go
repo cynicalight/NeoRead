@@ -14,7 +14,6 @@ import (
 	"rsc.io/pdf"
 )
 
-// Classification confirmation is independent of the transport safety bound.
 const (
 	maxImportBytes = 2 << 30 // Transport/download safety bound, not a paper classification limit.
 	// Papers both longer and larger than this ask whether to import as a

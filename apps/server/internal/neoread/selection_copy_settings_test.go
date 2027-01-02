@@ -8,7 +8,6 @@ import (
 
 func TestSelectionAutoCopySettingPersistsBothStates(t *testing.T) {
 	s := testServer(t)
-	s.Token = "test-secret"
 	for _, enabled := range []bool{true, false} {
 		body, _ := json.Marshal(map[string]any{"autoCopySelection": enabled, "appearance": "dark"})
 		if w := request(t, s, "PUT", "/api/settings", strings.NewReader(string(body))); w.Code != 200 {

@@ -116,11 +116,6 @@ func zoteroColor(color string) bool {
 	return err == nil
 }
 func zoteroRect(rect []float64, box [4]float64, rotation int) (annotationRect, bool) {
-	for _, v := range rect {
-		if math.IsNaN(v) || math.IsInf(v, 0) {
-			return annotationRect{}, false
-		}
-	}
 	x1, y1, x2, y2 := rect[0], rect[1], rect[2], rect[3]
 	if x2 <= x1 || y2 <= y1 || x1 < box[0] || y1 < box[1] || x2 > box[2] || y2 > box[3] {
 		return annotationRect{}, false

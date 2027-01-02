@@ -147,8 +147,6 @@ func (a apiAgentAdapter) resolve(ctx context.Context, vision bool) (completionRe
 // tiers in that case, including for manually added IDs and catalog failures.
 // Equal-distance choices prefer the stronger tier.
 func apiEffort(level string, supported []string) string {
-	// Capability probes intentionally have no effort; configured task choices
-	// already supply medium when the user has not selected a level.
 	if level == "" {
 		return ""
 	}
@@ -180,22 +178,6 @@ func (a apiAgentAdapter) Stream(ctx context.Context, req GenerateRequest, emit f
 	completion, err := a.resolve(ctx, len(req.Input.images()) > 0)
 	if err != nil {
 		return GenerateResult{}, err
-	}
-	if req.Input.Chat != nil && req.Input.Chat.Agent != nil && a.task == taskChat {
-		agent := req.Input.Chat.Agent
-		capability, err := agent.server.ensureDocumentTools(ctx, a.conn, completion.Model, agent.activity)
-		if err != nil {
-			return GenerateResult{}, err
-		}
-		completion.Tools = capability.Tools == "passed"
-		completion.Vision = capability.Vision
-		if req.Input.Chat.SessionID != "" || req.Input.Chat.WebSearch || len(req.Input.images()) > 0 {
-			return streamPiChat(ctx, a.conn, completion, req.Input, emit)
-		}
-		return streamAPIDocumentChat(ctx, a.conn, completion, req.Input, emit)
-	}
-	if a.task == taskChat && req.Input.Chat != nil && (req.Input.Chat.SessionID != "" || req.Input.Chat.WebSearch) {
-		return streamPiChat(ctx, a.conn, completion, req.Input, emit)
 	}
 	return streamCompletion(ctx, a.conn, completion, req.Input, emit)
 }

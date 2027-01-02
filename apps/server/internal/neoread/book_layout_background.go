@@ -295,9 +295,6 @@ func (s *Server) publishParsedTranslations(id string, m layoutManifest, from, to
 // first batch; the layout worker clamps it to the document.
 func nextBookBatch(m *layoutManifest, total int, starts []int, reading int) (from, to int, ok bool) {
 	if total < 1 {
-		if m != nil {
-			return 0, 0, false
-		}
 		return 1, bookLayoutPages, true
 	}
 	origin := 1

@@ -30,9 +30,6 @@ func (a apiAdapter) Stream(ctx context.Context, req GenerateRequest, emit func(P
 	if req.Input.Chat != nil && req.Input.Chat.Agent != nil {
 		return GenerateResult{}, errDocumentToolsRequired
 	}
-	if req.Input.Chat != nil && req.Input.Chat.SessionID != "" {
-		return streamPiChat(ctx, a.config, completionRequest{Model: a.config.Model}, req.Input, emit)
-	}
 	return streamCompletion(ctx, a.config, completionRequest{Model: a.config.Model}, req.Input, emit)
 }
 
@@ -42,8 +39,6 @@ type completionMessage struct {
 	Content   any    `json:"content"`
 }
 
-// History holds earlier completed turns of the same conversation; the new user
-// turn is appended after it. Effort is resolved by the calling adapter.
 type completionRequest struct {
 	Reasoning        bool
 	Vision           bool
@@ -229,9 +224,6 @@ func readCompletionStreamWithConnection(ctx context.Context, r io.Reader, c APIC
 	finished := false
 	model := ""
 	dispatch := func(data string) (bool, error) {
-		if data == "" {
-			return false, nil
-		}
 		if data == "[DONE]" {
 			if !finished || text.Len() == 0 {
 				return false, generationError(ErrorProtocol, "API 流缺少成功结束原因")

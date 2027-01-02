@@ -112,7 +112,6 @@ func TestPaperAttachmentsStoreDedupeAndDownload(t *testing.T) {
 	if err != nil || len(files) != 1 || len(files[0].Name()) != 64 {
 		t.Fatalf("storage: %v %v", files, err)
 	}
-	// A reopened store keeps labels and file ownership.
 	reopened, err := OpenStore(s.Store.Root)
 	if err != nil {
 		t.Fatal(err)

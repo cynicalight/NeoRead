@@ -96,17 +96,6 @@ func (m layoutManifest) translationItems() []TranslationBlock {
 	return out
 }
 
-// textItems lists only the rows the text queue translates.
-func (m layoutManifest) textItems() []TranslationBlock {
-	out := []TranslationBlock{}
-	for _, b := range m.Blocks {
-		if needsTranslation(b) {
-			out = append(out, newTranslation(b))
-		}
-	}
-	return out
-}
-
 // Keep verbatim title-page evidence when PDF author metadata is missing.
 func (m layoutManifest) translationFrontMatter() []string {
 	out := []string{}

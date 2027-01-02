@@ -53,16 +53,6 @@ func conversationTokens(messages []toolCompletionMessage) int {
 	return tokens
 }
 
-func conversationImageBytes(messages []toolCompletionMessage) int {
-	total := 0
-	for _, m := range messages {
-		for _, image := range m.PageImages {
-			total += image.Bytes
-		}
-	}
-	return total
-}
-
 func compactAPIConversation(ctx context.Context, c APIConnection, req completionRequest, a *documentAgent, messages []toolCompletionMessage) ([]toolCompletionMessage, error) {
 	limit := a.inputTokenLimit() - estimateDocumentTokens(jsonText(documentAPITools(a.canViewPages))) - 1024
 	if conversationTokens(messages) < limit && !a.needsCompaction {

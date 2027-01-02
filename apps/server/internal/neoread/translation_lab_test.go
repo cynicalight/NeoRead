@@ -332,7 +332,6 @@ func (l *translationLab) round(index int) translationRound {
 	}
 	row.Requests = int(l.requests.Load())
 	row.Concurrent = int(l.maximum.Load())
-	row.Retries = max(0, row.Requests-expected)
 	if row.Requests != expected {
 		t.Fatalf("model requests %d, want %d", row.Requests, expected)
 	}

@@ -557,11 +557,9 @@ func (s *Server) importDocument(w http.ResponseWriter, r *http.Request) {
 		fail(w, status, err.Error())
 		return
 	}
-	if status < 300 {
-		// Open windows reload the library when the revision changes, so files
-		// imported from the command line appear without a restart.
-		s.connectorRevision.Add(1)
-	}
+	// Open windows reload the library when the revision changes, so files
+	// imported from the command line appear without a restart.
+	s.connectorRevision.Add(1)
 	respond(w, status, d)
 }
 
@@ -710,9 +708,6 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 		texts = t
 		book := PaperMetadata{}
 		book.Merge(epubBookMetadata(m), "file")
-		if library == "papers" {
-			book.Lookup = "pending"
-		}
 		b, _ := json.Marshal(book)
 		metadata = string(b)
 		if metadata, ok := m["metadata"].(map[string]any); ok {
@@ -938,17 +933,12 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 			fail(w, 400, "无效阅读位置")
 			return
 		}
-		d.Progress = v.Progress
 	}
 	if v.Percentage != nil {
 		if *v.Percentage < 0 || *v.Percentage > 1 {
 			fail(w, 400, "无效进度")
 			return
 		}
-		d.Percentage = *v.Percentage
-	}
-	if v.Favorite != nil {
-		d.Favorite = *v.Favorite
 	}
 	var openedAt any
 	// Organization and favorites must not move a document into recent reading.

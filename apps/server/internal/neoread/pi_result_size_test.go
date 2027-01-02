@@ -36,6 +36,3 @@ func TestChatRunKeepsLargeValidEventHistory(t *testing.T) {
 		t.Fatalf("valid history rejected: %v canceled=%v", err, cancelled)
 	}
 }
-
-// 旧 fixture scanner 的容量仅用于测试进程，不参与实际供应商读取。
-const maxProviderFrame = 8 << 20

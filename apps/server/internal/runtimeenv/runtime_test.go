@@ -13,7 +13,6 @@ func setup(t *testing.T) *Runtime {
 	for key := range networkKeys {
 		t.Setenv(key, "")
 	}
-	t.Setenv("PATH", os.Getenv("PATH"))
 	previous := Default
 	Default = New(true)
 	r := Default

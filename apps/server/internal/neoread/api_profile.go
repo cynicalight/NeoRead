@@ -209,7 +209,6 @@ func reasoningRule(e apiEndpoint, model string, advertised []string) apiReasonin
 		}
 		if m == "kimi-k3" {
 			levels("low", "high", "max")
-			r.Preserve = true
 		}
 		switch m {
 		case "kimi-k2.5", "kimi-k2.6":

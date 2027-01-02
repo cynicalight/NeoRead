@@ -239,11 +239,9 @@ func (s *Store) saveOverview(ctx context.Context, job overviewJob, o documentOve
 	if _, err = tx.ExecContext(ctx, "DELETE FROM document_overviews_fts WHERE document_id=?", o.DocumentID); err != nil {
 		return err
 	}
-	if o.Content != nil {
-		text := o.Content.Summary + "\n" + strings.Join(o.Content.Terms, " ")
-		if _, err = tx.ExecContext(ctx, "INSERT INTO document_overviews_fts(document_id,revision,content) VALUES(?,?,?)", o.DocumentID, o.Revision, text); err != nil {
-			return err
-		}
+	text := o.Content.Summary + "\n" + strings.Join(o.Content.Terms, " ")
+	if _, err = tx.ExecContext(ctx, "INSERT INTO document_overviews_fts(document_id,revision,content) VALUES(?,?,?)", o.DocumentID, o.Revision, text); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

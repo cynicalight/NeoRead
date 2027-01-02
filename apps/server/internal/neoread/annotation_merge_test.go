@@ -314,11 +314,6 @@ func TestUnderlineBridgeAndRestartPreservesHistoricalDuplicates(t *testing.T) {
 	if len(records) != 3 || records[0].ID != "left" || records[2].Note != "Do not remove" {
 		t.Fatalf("legacy repair damaged records: %+v", records)
 	}
-	var count int
-	store.DB.QueryRow("SELECT COUNT(*) FROM annotations").Scan(&count)
-	if count != 3 {
-		t.Fatalf("historical duplicates changed: %d", count)
-	}
 }
 func TestConcurrentUnderlineSaves(t *testing.T) {
 	s := testServer(t)

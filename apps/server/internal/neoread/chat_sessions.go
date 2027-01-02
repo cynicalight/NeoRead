@@ -190,9 +190,6 @@ func decodeLatestChatRun(raw []byte) (ChatRun, error) {
 
 // Assign the default workspace before a session runs. Callers hold chatMu.
 func (s *Server) ensureSessionWorkspace(ctx context.Context, v *ChatSession) (int, error) {
-	if v.WorkDirectory != "" {
-		return 200, nil
-	}
 	directory, status, err := s.selectChatWorkspace(ctx, nil, nil)
 	if err != nil {
 		return status, err

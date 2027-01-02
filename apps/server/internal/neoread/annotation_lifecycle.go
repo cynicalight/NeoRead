@@ -90,10 +90,6 @@ func reconcileRetranslatedAnnotations(tx *sql.Tx, document string, current Trans
 			continue
 		}
 		parts := mark.Ranges
-		if len(parts) == 0 {
-			parts = []translationMarkRange{mark.translationMarkRange}
-			parts[0].Quote = annotation.Quote
-		}
 		updated := false
 		for i, part := range parts {
 			p, found := recoveryBlock(part, loc, input)

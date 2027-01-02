@@ -94,7 +94,3 @@ func TestConnectionProbeRejectsStaleResult(t *testing.T) {
 		})
 	}
 }
-
-// Opt-in: sends only a fixed text prompt and a generated color chart. Credentials
-// and real documents are never read by the test. Vision availability is reported
-// independently because the CLI may point at a text-only model.

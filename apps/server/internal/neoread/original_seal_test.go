@@ -49,7 +49,6 @@ func TestSealOriginalsSealsFilesButNotLinkTargets(t *testing.T) {
 	if info, err = os.Stat(other); err != nil || info.Mode().Perm()&0o222 == 0 {
 		t.Fatalf("link target was sealed: %v %v", info, err)
 	}
-	// Deleting a document still removes its read-only original.
 	if status, msg := s.purgeDocument(t.Context(), stored.ID); status != 204 {
 		t.Fatalf("delete returned %d %s", status, msg)
 	}

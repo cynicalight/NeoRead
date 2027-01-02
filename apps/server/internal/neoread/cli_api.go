@@ -189,8 +189,6 @@ func documentTextRange(blocks []textBlock, from, to int, side string) []textBloc
 		}
 		if side == "translation" {
 			b.Text = ""
-		} else if side == "" || side == "source" {
-			b.Translation = ""
 		}
 		selected = append(selected, b)
 	}
