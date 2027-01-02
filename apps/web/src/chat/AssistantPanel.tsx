@@ -170,7 +170,6 @@ export function chatRows(state: ChatSnapshot): ChatRow[] {
         run.status === "cancelled" && run.id === recordedRun?.id
           ? recordedRun.stoppedOutput
           : undefined;
-      // A settled run without output or instructions has nothing to show.
       if (stoppedOutput || run.instructions?.length)
         rows.splice(index + 1, 0, {
           key: `${row.key}-settled`,

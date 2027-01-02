@@ -23,7 +23,6 @@ export const libraryModes: Record<
   LibraryMode,
   {
     label: string;
-    description: string;
     short: string;
     icon: LucideIcon;
   }
@@ -31,9 +30,6 @@ export const libraryModes: Record<
   papers: {
     get label() {
       return t("论文库");
-    },
-    get description() {
-      return t("论文、论文信息与引用");
     },
     get short() {
       return t("文库");
@@ -43,9 +39,6 @@ export const libraryModes: Record<
   books: {
     get label() {
       return t("图书库");
-    },
-    get description() {
-      return t("EPUB 与 PDF 书籍、文章");
     },
     get short() {
       return t("书库");

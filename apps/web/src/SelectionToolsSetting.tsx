@@ -14,7 +14,6 @@ import {
   withSelectionTool,
 } from "./selection-tools";
 
-/** Which tools the selection popover shows, chosen in one multi-select menu. */
 export function SelectionToolsSetting({
   theme,
   setTheme,

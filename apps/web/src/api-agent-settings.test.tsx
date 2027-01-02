@@ -498,7 +498,6 @@ it("keeps token usage off for older settings and toggles it in Agent", async () 
 });
 
 it("keeps selection auto-copy opt-in and lets reading settings toggle it", async () => {
-  vi.stubGlobal("PointerEvent", MouseEvent);
   const previous = useReaderStore.getState().theme;
   useReaderStore.setState({
     theme: { ...previous, autoCopySelection: undefined },

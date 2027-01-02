@@ -161,22 +161,18 @@ const workspaceTrigger = (context: HTMLElement) =>
 
 it("shows the default workspace until one is assigned, without a session mode switch", async () => {
   const context = await renderWorkspaceSession(session("current", "方法问题"));
-  try {
-    const trigger = workspaceTrigger(context);
-    expect(trigger.getAttribute("aria-label")).toBe(
-      "切换工作区，当前为默认工作区",
-    );
-    expect(document.querySelector('[aria-label="会话模式"]')).toBeNull();
-    expect(buttonWithText("Chat")).toBeUndefined();
-    expect(buttonWithText("Work")).toBeUndefined();
-    expect(
-      context.querySelector('[aria-label="工作区权限，当前为仅可查看"]'),
-    ).not.toBeNull();
-    expect(mocks.update).not.toHaveBeenCalled();
-    expect(mocks.workspaces).not.toHaveBeenCalled();
-  } finally {
-    context.remove();
-  }
+  const trigger = workspaceTrigger(context);
+  expect(trigger.getAttribute("aria-label")).toBe(
+    "切换工作区，当前为默认工作区",
+  );
+  expect(document.querySelector('[aria-label="会话模式"]')).toBeNull();
+  expect(buttonWithText("Chat")).toBeUndefined();
+  expect(buttonWithText("Work")).toBeUndefined();
+  expect(
+    context.querySelector('[aria-label="工作区权限，当前为仅可查看"]'),
+  ).not.toBeNull();
+  expect(mocks.update).not.toHaveBeenCalled();
+  expect(mocks.workspaces).not.toHaveBeenCalled();
 });
 
 it("reuses registered folders and only saves a native pick when confirmed", async () => {
@@ -195,23 +191,19 @@ it("reuses registered folders and only saves a native pick when confirmed", asyn
     },
   ]);
   const context = await renderWorkspaceSession(session("current", "方法问题"));
-  try {
-    await act(async () => workspaceTrigger(context).click());
-    expect(document.querySelector('[role="dialog"] input')).toBeNull();
-    await act(async () => buttonWithText("添加工作区").click());
-    expect(mocks.update).not.toHaveBeenCalled();
-    await act(async () => buttonWithText("Project").click());
-    expect(mocks.update).toHaveBeenNthCalledWith(1, "", "current", {
-      workspaceId: "project",
-    });
-    await act(async () => workspaceTrigger(context).click());
-    await act(async () => buttonWithText("添加工作区").click());
-    expect(mocks.update).toHaveBeenNthCalledWith(2, "", "current", {
-      workDirectory,
-    });
-  } finally {
-    context.remove();
-  }
+  await act(async () => workspaceTrigger(context).click());
+  expect(document.querySelector('[role="dialog"] input')).toBeNull();
+  await act(async () => buttonWithText("添加工作区").click());
+  expect(mocks.update).not.toHaveBeenCalled();
+  await act(async () => buttonWithText("Project").click());
+  expect(mocks.update).toHaveBeenNthCalledWith(1, "", "current", {
+    workspaceId: "project",
+  });
+  await act(async () => workspaceTrigger(context).click());
+  await act(async () => buttonWithText("添加工作区").click());
+  expect(mocks.update).toHaveBeenNthCalledWith(2, "", "current", {
+    workDirectory,
+  });
 });
 
 it("searches workspaces from the composer workspace control", async () => {
@@ -224,41 +216,37 @@ it("searches workspaces from the composer workspace control", async () => {
     { id: "beta", directory: "/tmp/Beta", name: "Beta", isDefault: false },
   ]);
   const context = await renderWorkspaceSession(current);
-  try {
-    const trigger = context.querySelector<HTMLButtonElement>(
-      '[aria-label="切换工作区，当前为Alpha"]',
-    )!;
-    // Icon only: the name is in the accessible label and the tooltip.
-    expect(trigger.textContent).toBe("");
-    expect(trigger.title).toContain("Alpha");
-    await act(async () => trigger.click());
-    const query = document.querySelector<HTMLInputElement>(
-      '[aria-label="搜索工作区"]',
-    )!;
-    const setValue = Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
-      "value",
-    )!.set!;
-    await act(async () => {
-      setValue.call(query, "beta");
-      query.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    // The filter hides the Alpha row; the icon-only trigger has no text.
-    expect(buttonWithText("Alpha")).toBeUndefined();
-    expect(buttonWithText("Beta")).toBeDefined();
-    await act(async () => {
-      query.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
-      );
-    });
-    expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
-      "",
-      "workspace-search",
-      { workspaceId: "beta" },
+  const trigger = context.querySelector<HTMLButtonElement>(
+    '[aria-label="切换工作区，当前为Alpha"]',
+  )!;
+  // Icon only: the name is in the accessible label and the tooltip.
+  expect(trigger.textContent).toBe("");
+  expect(trigger.title).toContain("Alpha");
+  await act(async () => trigger.click());
+  const query = document.querySelector<HTMLInputElement>(
+    '[aria-label="搜索工作区"]',
+  )!;
+  const setValue = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    "value",
+  )!.set!;
+  await act(async () => {
+    setValue.call(query, "beta");
+    query.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  // The filter hides the Alpha row; the icon-only trigger has no text.
+  expect(buttonWithText("Alpha")).toBeUndefined();
+  expect(buttonWithText("Beta")).toBeDefined();
+  await act(async () => {
+    query.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
     );
-  } finally {
-    context.remove();
-  }
+  });
+  expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
+    "",
+    "workspace-search",
+    { workspaceId: "beta" },
+  );
 });
 
 it.each([
@@ -275,45 +263,41 @@ it.each([
       workDirectory: "/tmp/Alpha",
       workPermission: previous,
     });
-    try {
-      const trigger = context.querySelector<HTMLButtonElement>(
-        `[aria-label="工作区权限，当前为${previousLabel}"]`,
-      )!;
-      await act(async () => trigger.click());
-      const options = [
-        ...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
-      ];
-      expect(options.map((option) => option.getAttribute("aria-label"))).toEqual(["默认权限", "完全权限"]);
-      expect(document.querySelector('[role="menuitemcheckbox"]')).toBeNull();
-      const choice = options.find((option) => option.getAttribute("aria-label") === label)!;
-      await act(async () => choice.click());
-      const warning = document.querySelector('[role="alertdialog"]')!;
-      expect(warning.textContent).toContain("/tmp/Alpha");
-      expect(warning.textContent).toContain(permission === "default" ? "将解除原有文件限制" : "读写工作区外的文件、运行本机命令");
-      expect(!!warning.querySelector('[role="checkbox"]')).toBe(permission === "full-access");
-      await act(async () => buttonWithText("取消").click());
-      expect(mocks.update).not.toHaveBeenCalled();
-      await act(async () => trigger.click());
-      await act(async () =>
-        [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
-          .find((option) => option.getAttribute("aria-label") === label)!
-          .click(),
-      );
-      await act(async () => buttonWithText("信任并允许").click());
-      expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
-        "",
-        "permission",
-        {
-          workPermission: permission,
-          ...(permission === "full-access" && {
-            workExtensions: false,
-            trustedDirectory: "/tmp/Alpha",
-          }),
-        },
-      );
-    } finally {
-      context.remove();
-    }
+    const trigger = context.querySelector<HTMLButtonElement>(
+      `[aria-label="工作区权限，当前为${previousLabel}"]`,
+    )!;
+    await act(async () => trigger.click());
+    const options = [
+      ...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
+    ];
+    expect(options.map((option) => option.getAttribute("aria-label"))).toEqual(["默认权限", "完全权限"]);
+    expect(document.querySelector('[role="menuitemcheckbox"]')).toBeNull();
+    const choice = options.find((option) => option.getAttribute("aria-label") === label)!;
+    await act(async () => choice.click());
+    const warning = document.querySelector('[role="alertdialog"]')!;
+    expect(warning.textContent).toContain("/tmp/Alpha");
+    expect(warning.textContent).toContain(permission === "default" ? "将解除原有文件限制" : "读写工作区外的文件、运行本机命令");
+    expect(!!warning.querySelector('[role="checkbox"]')).toBe(permission === "full-access");
+    await act(async () => buttonWithText("取消").click());
+    expect(mocks.update).not.toHaveBeenCalled();
+    await act(async () => trigger.click());
+    await act(async () =>
+      [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+        .find((option) => option.getAttribute("aria-label") === label)!
+        .click(),
+    );
+    await act(async () => buttonWithText("信任并允许").click());
+    expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
+      "",
+      "permission",
+      {
+        workPermission: permission,
+        ...(permission === "full-access" && {
+          workExtensions: false,
+          trustedDirectory: "/tmp/Alpha",
+        }),
+      },
+    );
   },
 );
 
@@ -356,16 +340,12 @@ it("uses the local host folder chooser in the browser", async () => {
   ]);
   mocks.chooseDirectory.mockResolvedValue({ directory });
   const context = await renderWorkspaceSession(session("browser", "读取论文"));
-  try {
-    await act(async () => workspaceTrigger(context).click());
-    await act(async () => buttonWithText("添加工作区").click());
-    expect(mocks.chooseDirectory).toHaveBeenCalledOnce();
-    expect(mocks.update).toHaveBeenCalledExactlyOnceWith("", "browser", {
-      workDirectory: directory,
-    });
-  } finally {
-    context.remove();
-  }
+  await act(async () => workspaceTrigger(context).click());
+  await act(async () => buttonWithText("添加工作区").click());
+  expect(mocks.chooseDirectory).toHaveBeenCalledOnce();
+  expect(mocks.update).toHaveBeenCalledExactlyOnceWith("", "browser", {
+    workDirectory: directory,
+  });
 });
 
 const menuItem = (label: string) =>

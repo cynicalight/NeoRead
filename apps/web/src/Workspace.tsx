@@ -448,7 +448,6 @@ export function Workspace({
       return "";
     }
   });
-  // The last color used, while it is still in the palette.
   const markColor = palette.some((c) => c.value === savedColor)
     ? savedColor
     : palette[0].value;
@@ -1041,7 +1040,6 @@ export function Workspace({
       selectionInput.current = null;
     };
   }, [active]);
-  /** Annotates a selection with the current tool instead of offering tools. */
   const applyTool = (value: ReaderSelection) => {
     if (annotationTool === "select" || annotationTool === "ink") return;
     setHoveredAnnotation(null);
@@ -1129,7 +1127,6 @@ export function Workspace({
     text: string;
     anchor: SelectionAnchor;
   } | null>(null);
-  // An annotation tool marks selections instead of offering the toolbar.
   const toolbarAnchor =
     annotationTool !== "select"
       ? undefined
@@ -1257,7 +1254,6 @@ export function Workspace({
       });
     }
   };
-  /** The annotation a quoted question's answer is appended to, if any. */
   const answerTarget = (question: Message) => {
     const id = quotedSelection(question)?.annotationId;
     const target = id && annotations.find((item) => item.id === id);
@@ -1527,7 +1523,6 @@ export function Workspace({
     setNoteAnchor(anchor);
     adapter?.clearSelection();
   };
-  // Toolbars of noted image blocks offer to delete the note.
   useEffect(() => {
     if (!active) return;
     return setNotedFigure((block) =>

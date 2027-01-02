@@ -656,7 +656,6 @@ function AuthorChips({ doc }: { doc: Document }) {
   );
 }
 
-/** A removable capsule. */
 function Chip({
   label,
   title,

@@ -523,7 +523,6 @@ it("offers a real continue action for a saved checkpoint without regenerating th
 });
 
 it("replaces continue with regenerate and preserves a binding rejection message", async () => {
-  const { RequestError } = await import("@neoread/api");
   const run: import("@neoread/core").ChatRun = {
     id: "run",
     documentId: "doc",
@@ -950,7 +949,6 @@ it("replays old Workbench output around multiple plain user supplements", async 
   expect(rows[5]).toBe(firstAnswer);
   expect(firstAnswer?.textContent).toContain("继续推进");
   expect(firstAnswer?.textContent).not.toContain("补充后的思考");
-  // The answer shows its finish time as "3:37 PM", without date or duration.
   const time = firstAnswer?.querySelector("time");
   expect(time?.dateTime).toBe(finishedAt);
   expect(time?.textContent).toBe("3:37 PM");
@@ -1145,7 +1143,6 @@ it("adds no empty answer row for a settled turn without output", async () => {
       />,
     );
   });
-  // The earlier settled turn left no answer; only the later answer renders.
   const rows = Array.from(host.querySelectorAll(".chat-message"));
   expect(rows.map((row) => row.getAttribute("data-message-id"))).toEqual([
     "question",
@@ -1279,7 +1276,6 @@ it("shows old and new questions' and answers' times in one format", async () => 
     );
     const copy = actions?.querySelector(".chat-copy-button");
     const stamp = actions?.querySelector("time");
-    // The time sits after the copy button.
     expect(
       copy && stamp && copy.compareDocumentPosition(stamp) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();

@@ -144,7 +144,6 @@ export class CiteSession {
       op: "Document.setData",
       data: serializeDocumentData(data),
     });
-    doc.data = data;
     return { data, engine };
   }
 
@@ -310,9 +309,8 @@ export class CiteSession {
   }
 
   /** Reads the fields again after an insert shifted their indexes. */
-  private async reload(previous: Loaded) {
+  private async reload(_previous: Loaded) {
     const doc = await load(this.port, true);
-    doc.data = previous.data;
     return doc;
   }
 

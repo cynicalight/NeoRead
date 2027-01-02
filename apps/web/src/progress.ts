@@ -57,11 +57,7 @@ async function flush(deadline: ReturnType<typeof saveDeadline>) {
           } catch (error) {
             if (versions.get(update.id) !== update.version) continue;
             errors.set(update.id, error);
-            if (
-              !latest.has(update.id) &&
-              versions.get(update.id) === update.version
-            )
-              latest.set(update.id, update);
+            latest.set(update.id, update);
             failure ??= error;
           }
         }

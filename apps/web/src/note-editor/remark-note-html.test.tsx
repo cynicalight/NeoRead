@@ -59,7 +59,6 @@ it.each([
     expect(element.tagName).toBe("P");
     expect(element.attributes).toHaveLength(0);
   }
-  // The original characters are all still there, escaped.
   expect(body.textContent.replace(/\s/g, "")).toBe(
     markdown.replace(/\s/g, ""),
   );

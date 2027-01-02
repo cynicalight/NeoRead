@@ -607,7 +607,6 @@ export class ChatSession {
     const prior = this.state.pending;
     this.active = pending;
     this.publish({
-      pending,
       busy: true,
       archived:
         prior && !prior.savedId && !replacing

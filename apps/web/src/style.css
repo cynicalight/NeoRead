@@ -668,7 +668,6 @@ body[data-resizing] .library-sidebar {
   display: flex;
   justify-content: space-between;
   color: var(--muted-foreground);
-  font-size: 10px;
   margin-top: 8px;
   gap: 10px;
 }
@@ -1226,14 +1225,6 @@ body[data-resizing] .library-sidebar {
   height: 0;
   opacity: 0;
 }
-:root[data-reduced-motion="true"] {
-  .navigation-toggle.navigation-toggle,
-  .navigation-page,
-  .navigation-chevron,
-  .navigation-children {
-    transition: none;
-  }
-}
 .search-result {
   display: flex;
   flex-direction: column;
@@ -1364,9 +1355,6 @@ body[data-resizing] .library-sidebar {
 .neoread-overlay-scrollbar[data-dragging] > .neoread-overlay-scrollbar-thumb,
 .neoread-overlay-scrollbar-thumb:hover {
   opacity: 1;
-}
-:root[data-reduced-motion="true"] .neoread-overlay-scrollbar-thumb {
-  transition: none;
 }
 .pdfViewer .page {
   margin: 20px auto !important;
@@ -2107,12 +2095,6 @@ body[data-resizing] .library-sidebar {
 .effort-slider[data-instant] [data-slot="slider-range"] {
   transition: none;
 }
-:root[data-reduced-motion="true"] {
-  .effort-slider [data-slot="slider-thumb"],
-  .effort-slider [data-slot="slider-range"] {
-    transition: none;
-  }
-}
 .effort-slider [data-slot="slider-thumb"]:focus-visible {
   outline: 2px solid var(--effort-blue);
   outline-offset: 3px;
@@ -2271,9 +2253,6 @@ body[data-resizing] .library-sidebar {
 .note-card:focus-within > .note-card-actions {
   opacity: 1;
   pointer-events: auto;
-}
-:root[data-reduced-motion="true"] .note-card-actions {
-  transition: none;
 }
 .note-card-status {
   margin: 0 0 6px;
@@ -2712,18 +2691,6 @@ body[data-resizing] .library-sidebar {
     transform: translateY(-8px);
   }
 }
-:root[data-reduced-motion="true"] {
-  .cover-processing {
-    animation: none;
-  }
-  .cover-processing[data-leaving="true"],
-  .cover-processing[data-compact="true"]
-    .processing-activity-dot[data-active="true"],
-  .cover-processing[data-compact="true"] .processing-count-value,
-  .cover-processing[data-compact="true"] .processing-complete-icon {
-    animation: none;
-  }
-}
 
 .library-title {
   font-size: 15px;
@@ -2770,12 +2737,6 @@ body[data-resizing] .library-sidebar {
   to {
     opacity: 1;
     transform: scale(1);
-  }
-}
-:root[data-reduced-motion="true"] {
-  .agent-check-icon,
-  .agent-check-icon svg {
-    animation: none;
   }
 }
 /* Card checks: once both pass, only one check stays, at the right edge. */
@@ -3361,11 +3322,6 @@ body[data-resizing] .library-sidebar {
   > :not(.book-cover-image) {
   visibility: hidden;
 }
-:root[data-reduced-motion="true"] {
-  .book-cover > .book-cover-image {
-    transition: none;
-  }
-}
 /* Reserve the PDF page before decode so the title and actions stay put. */
 .book-detail-cover:not(
   :has(> .book-cover-image:is([data-pdf], [data-loaded="true"]))
@@ -3389,7 +3345,6 @@ body[data-resizing] .library-sidebar {
     0 4px 14px rgb(0 0 0 / 12%),
     0 0 0 1px color-mix(in oklch, var(--foreground) 6%, transparent);
 }
-/* Star, edit and more share the row equally. */
 .book-detail-actions.book-detail-actions {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
@@ -3758,13 +3713,6 @@ body[data-resizing] .library-sidebar {
 }
 .paper-nav-twisty svg[data-open] {
   transform: rotate(90deg);
-}
-:root[data-reduced-motion="true"] {
-  .paper-nav-twisty.paper-nav-twisty,
-  .paper-nav-twisty svg,
-  .paper-nav-node .nav-count {
-    transition: none;
-  }
 }
 .color-dot {
   display: inline-block;
@@ -4455,7 +4403,6 @@ body[data-resizing] * {
   border-radius: 999px;
   font-size: 14px;
 }
-/* Cite, star, pin and more share the row equally. */
 .paper-detail-actions {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -4655,9 +4602,6 @@ textarea.paper-title-input {
 }
 .paper-notes-trigger[aria-expanded="true"] .paper-notes-chevron {
   transform: rotate(90deg);
-}
-:root[data-reduced-motion="true"] .paper-notes-chevron.paper-notes-chevron {
-  transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
   .paper-notes-chevron.paper-notes-chevron {
@@ -5449,8 +5393,6 @@ textarea.citation-preview {
 .paper-note-editor-message {
   color: var(--muted-foreground);
   font-size: 11px;
-}
-.paper-note-editor-message {
   margin: 0;
 }
 /* Column flex lets the editor surface fill the box, so clicks below

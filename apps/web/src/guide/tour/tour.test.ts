@@ -185,7 +185,6 @@ const base: TourState = {
   reading: false,
   readingModes: false,
   assistant: false,
-  shell: "终端",
   acknowledged: new Set(),
 };
 const at = (index: number, patch: Partial<TourState>) => {

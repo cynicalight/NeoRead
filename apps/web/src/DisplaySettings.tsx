@@ -94,7 +94,6 @@ const libraryModeOrder: LibraryMode[] = ["papers", "books"];
 const showError = (error: unknown) =>
   toast.error(error instanceof Error ? error.message : String(error));
 
-/** The 显示 tab of the settings dialog. */
 export function DisplaySettings() {
   const { theme, setTheme, libraryPreferences } = useReaderStore();
   const paperPreferences =

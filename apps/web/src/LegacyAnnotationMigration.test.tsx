@@ -30,7 +30,6 @@ it("migrates only on click, prevents repeated requests, and reports partial resu
     const button = [...host.querySelectorAll("button")].find(
       (candidate) => candidate.textContent === "开始",
     )!;
-    expect(button.textContent).toBe("开始");
     await act(async () => button.click());
     expect(button.disabled).toBe(true);
     await act(async () => button.click());

@@ -48,7 +48,6 @@ export const saveBookDetailWidth = (detailWidth: number) =>
     },
   });
 
-/** The selected book's cover, details and the reader's own rating and notes. */
 export function BookDetail({
   doc,
   actions,

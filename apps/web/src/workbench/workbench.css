@@ -7,9 +7,6 @@
 .workbench-sidebar {
   overflow: hidden;
 }
-.workbench-sidebar .library-mode-trigger {
-  font-size: 18px;
-}
 /* 主区不是托盘本身，而是一排托盘（Island）：间距、圆角、边框和投影与阅读器三栏相同。 */
 .workbench-main {
   position: relative;
@@ -66,15 +63,6 @@
 }
 .workbench-compose textarea {
   min-height: 48px;
-}
-.workbench-card {
-  border-radius: 12px;
-  background: color-mix(in oklab, var(--foreground) 3%, var(--background));
-  box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 6%, transparent);
-  transition: background 150ms ease-out;
-}
-.workbench-card:hover {
-  background: color-mix(in oklab, var(--foreground) 6%, var(--background));
 }
 .workbench-context {
   width: 280px;
@@ -151,7 +139,6 @@
 .global-workbench .workbench-main {
   margin-inline-start: 0;
 }
-/* The island beside the sidebar casts the library tray's shadow. */
 .global-workbench:not(.workbench-compact)
   .workbench-main
   > .workbench-island:first-child {
@@ -191,9 +178,6 @@
 }
 .workbench-workspace-header .library-sidebar-actions {
   color: var(--muted-foreground);
-}
-.workbench-workspace-header [data-filtered] {
-  color: var(--primary);
 }
 .workbench-workspace-list {
   flex: 1 1 auto;
@@ -988,7 +972,6 @@
     0 0 0 1px rgb(255 255 255 / 8%),
     0 18px 48px -12px rgb(0 0 0 / 60%);
 }
-/* Only the window actions remain: a short row aligned to the right. */
 .workbench-quick-chat-header {
   display: flex;
   flex-shrink: 0;

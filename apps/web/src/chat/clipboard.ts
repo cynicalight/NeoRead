@@ -6,7 +6,6 @@ import { t } from "../i18n";
  * preview, for example) need this path.
  */
 function copyBySelection(text: string) {
-  // The legacy copy command is still the only clipboard outside secure contexts.
   const legacy: { execCommand?: (command: "copy") => boolean } = document;
   if (typeof legacy.execCommand !== "function") return false;
   const previous = document.activeElement;

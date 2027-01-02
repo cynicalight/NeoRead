@@ -562,7 +562,6 @@ it("opens reflowed cards at their default place and stores only a resize", async
  */
 const paragraphs = (pane: HTMLElement) => {
   pane.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600);
-  const rects: [string, DOMRect][] = [];
   const section = (id: string, source: number, translation?: number) => {
     const block = document.createElement("section");
     block.dataset.reflowBlock = id;
@@ -586,12 +585,10 @@ const paragraphs = (pane: HTMLElement) => {
     block.append(body);
     block.getBoundingClientRect = () =>
       new DOMRect(100, source, 400, bottom - source);
-    rects.push([id, sourceRect]);
     pane.append(block);
   };
   section("p1-b1", 100, 210);
   section("p1-b2", 300);
-  return rects;
 };
 
 it("stores a dragged reflowed card relative to the nearest visible paragraph", async () => {

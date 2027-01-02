@@ -44,7 +44,6 @@ export async function copyCitations(docs: Document[], style: CitationStyle) {
 export const exportCitations = (docs: Document[], title: string) =>
   usePaperUI.getState().setExporting({ ids: docs.map((d) => d.id), title });
 
-/** Copy items for a paper menu; `kind` picks dropdown or context menu parts. */
 export function CitationMenuItems({
   kind,
   docs,

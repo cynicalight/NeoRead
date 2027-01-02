@@ -98,10 +98,6 @@ it("collapses without navigating and persists across remounts", async () => {
       .querySelector('[aria-label="展开 Parent"]')
       ?.getAttribute("aria-expanded"),
   ).toBe("false");
-  mocks.load.mockResolvedValue({
-    revision: 1,
-    entries: { a: { collapsed: true } },
-  });
   await act(async () => root.unmount());
   root = createRoot(host);
   await render();

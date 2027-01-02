@@ -1,7 +1,7 @@
 import { t } from "./i18n";
 import { translationDetail } from "./translation/failure";
 import { useEffect, useRef, useState } from "react";
-import { Check, ImageIcon, ScanLine, RefreshCw, Languages } from "lucide-react";
+import { Check, RefreshCw } from "lucide-react";
 import type { Processing } from "@neoread/core";
 import { api } from "@neoread/api";
 import { Progress } from "@neoread/ui/components/progress";
@@ -77,7 +77,7 @@ export function useProcessing(onPoll?: () => void) {
   }, []);
   return { jobs, error };
 }
-type LearningName = "处理" | "学习" | "解析";
+type LearningName = "处理" | "解析";
 /** The learning stage's wording for the name each library gives it. */
 const learningText = (name: LearningName) =>
   ({
@@ -89,15 +89,6 @@ const learningText = (name: LearningName) =>
       waiting: t("处理待配置"),
       failed: t("处理失败"),
       retry: t("重试处理"),
-    },
-    学习: {
-      running: t("学习中"),
-      done: t("学习完成"),
-      partial: t("已学习部分"),
-      queued: t("等待学习"),
-      waiting: t("学习待配置"),
-      failed: t("学习失败"),
-      retry: t("重试学习"),
     },
     解析: {
       running: t("解析中"),
@@ -126,7 +117,6 @@ export function processingStages(
           ? words.partial
           : words.done
         : words.running,
-      icon: ScanLine,
       done: learned,
       active: !learned && job.status === "running",
       value: learned
@@ -144,7 +134,6 @@ export function processingStages(
     {
       key: "translating",
       label: translated ? t("翻译完成") : t("翻译中"),
-      icon: Languages,
       done: translated,
       active: job.translating
         ? job.translating.status === "running"
@@ -172,7 +161,6 @@ export function processingStages(
                 : job.converting?.status === "waiting"
                   ? t("等待识图功能就绪")
                   : t("识别中"),
-            icon: ImageIcon,
             done: job.converting?.status === "complete",
             active: job.converting?.status === "running",
             value: Math.min(

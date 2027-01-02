@@ -3,7 +3,6 @@ import { Button } from "@neoread/ui/components/button";
 import { highlightPalette } from "./annotations";
 import { useReaderStore } from "./store";
 
-/** One button per highlight color; `current` is marked as pressed. */
 export function ColorSwatches({
   action,
   current,

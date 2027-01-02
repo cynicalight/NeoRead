@@ -104,7 +104,6 @@ export const glyphs = {
       f.p.line(x + dx, y - 4, x + dx, y + 4, color, 1.3);
   }) as Glyph,
   star: ((f, x, y, color) => sparkle(f, x, y, 5, color)) as Glyph,
-  sparkle: ((f, x, y, color) => sparkle(f, x, y, 5.5, color)) as Glyph,
   search: ((f, x, y, color) => {
     f.p.circle(x - 1, y - 1, 3.5, undefined, color);
     f.p.line(x + 1.6, y + 1.6, x + 4, y + 4, color, 1.3);
@@ -291,7 +290,6 @@ export const paperTitles = [
   "Denoising Diffusion Probabilistic Models",
   "Language Models are Few-Shot Learners",
   "Deep Residual Learning for Image Recognition",
-  "BERT: Pre-training of Deep Bidirectional Transformers",
 ];
 
 /** One row of the paper list. */
@@ -328,7 +326,6 @@ export function libraryHeader(f: Frame, title = t("全部论文")) {
 /** A dialog with its backdrop; `appear` animates from 0 to 1. */
 export function dialog(f: Frame, r: Rect, appear: number, draw: () => void) {
   const { p, c } = f;
-  if (appear <= 0) return;
   p.alpha(appear, () => {
     p.box(
       { x: 0, y: 0, w: 640, h: 400 },
@@ -435,7 +432,6 @@ export function menu(
         p.check(r.x + r.w - 12, r.y + r.h / 2, 8, c.foreground);
     });
   });
-  return rows;
 }
 
 /** Equal-width segments, so scripts can aim at them without measuring. */
@@ -467,7 +463,6 @@ export function tabs(f: Frame, r: Rect, labels: string[], active: number) {
       color: i === active || f.hover(tab) ? c.foreground : c.mutedForeground,
     });
   });
-  return rects;
 }
 
 /** Splits text into lines: Latin text by word, CJK by character. */
