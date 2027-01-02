@@ -2068,3 +2068,97 @@ it("warns when concurrent async EPUB SVG attaches exceed 4 attachments before re
   expect(toastInfo).toHaveBeenCalledTimes(1);
   expect(toastInfo).toHaveBeenCalledWith("每次最多添加 4 个附件。");
 });
+
+it("ignores a pending async EPUB SVG figure attach after the workspace unmounts", async () => {
+  const epubDoc = {
+    ...paper({ id: "epub-svg-unmount-doc" }),
+    type: "epub" as const,
+  };
+  vi.mocked(api.chatSessions).mockResolvedValue([]);
+  vi.mocked(api.sessionMessages).mockResolvedValue([]);
+  let resolveSvg!: () => void;
+  let rejectSvg!: (error: Error) => void;
+  const rasterSpy = vi
+    .spyOn(epubImageRaster, "prepareEPUBImage")
+    .mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSvg = resolve;
+        }),
+    )
+    .mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectSvg = reject;
+        }),
+    );
+  const toastInfo = vi.spyOn(toast, "info").mockImplementation(() => "");
+  const toastError = vi.spyOn(toast, "error").mockImplementation(() => "");
+  onTestFinished(() => {
+    rasterSpy.mockRestore();
+    toastInfo.mockRestore();
+    toastError.mockRestore();
+    vi.mocked(api.chatSessions).mockResolvedValue([]);
+    vi.mocked(api.sessionMessages).mockResolvedValue([]);
+  });
+
+  await act(async () => renderLive(epubDoc, true));
+  await act(async () =>
+    panels.reader!.onReady(
+      {
+        getLocation: () => undefined,
+        clearSelection: () => {},
+      } as unknown as ReaderAdapter,
+      [],
+    ),
+  );
+
+  // Trigger two pending SVG attaches, then directly unmount the tab (closing document A
+  // without an intermediate active=false render) and collapse shared right sidebar (tab B).
+  await act(async () => {
+    panels.reader!.events.epubBlockAction?.(
+      {
+        id: "unmount-svg-1",
+        chapterHref: "ch1.xhtml",
+        label: "image",
+        image: "images/unmount-1.svg",
+        text: "Unmount SVG 1",
+        location: { type: "epub", href: "ch1.xhtml", blockId: "unmount-svg-1" },
+      } as never,
+      "attach",
+    );
+    panels.reader!.events.epubBlockAction?.(
+      {
+        id: "unmount-svg-2",
+        chapterHref: "ch1.xhtml",
+        label: "image",
+        image: "images/unmount-2.svg",
+        text: "Unmount SVG 2",
+        location: { type: "epub", href: "ch1.xhtml", blockId: "unmount-svg-2" },
+      } as never,
+      "attach",
+    );
+  });
+  await act(async () => root.render(null));
+  useReaderStore.setState((state) => ({
+    theme: {
+      ...state.theme,
+      readerLayout: { ...state.theme.readerLayout!, assistantOpen: false },
+    },
+  }));
+  toastInfo.mockClear();
+  toastError.mockClear();
+
+  await act(async () => {
+    resolveSvg();
+    rejectSvg(new Error("aborted"));
+    await Promise.resolve();
+    await Promise.resolve();
+    await nextFrame();
+  });
+  expect(useReaderStore.getState().theme.readerLayout?.assistantOpen).toBe(
+    false,
+  );
+  expect(toastInfo).not.toHaveBeenCalled();
+  expect(toastError).not.toHaveBeenCalled();
+});

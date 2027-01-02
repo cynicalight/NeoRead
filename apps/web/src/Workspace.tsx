@@ -557,6 +557,13 @@ export function Workspace({
     };
   }, [active, refreshSessions]);
   const composerKey = currentSession?.id ?? "";
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const activeRef = useRef(active);
   activeRef.current = active;
   const composerKeyRef = useRef(composerKey);
@@ -1558,7 +1565,7 @@ export function Workspace({
     originKey = composerKeyRef.current,
     originGen = localDraftGen.current,
   ) => {
-    if (currentDocument.current !== doc.id) return;
+    if (!mountedRef.current || currentDocument.current !== doc.id) return;
     const migratedTarget =
       originKey === ""
         ? migratedLocalSessions.current.get(originGen)
@@ -1600,7 +1607,15 @@ export function Workspace({
       };
     });
     if (isCurrentTarget) {
-      requestAnimationFrame(() => composeInput.current?.focus());
+      requestAnimationFrame(() => {
+        if (
+          mountedRef.current &&
+          activeRef.current &&
+          targetKey === composerKeyRef.current
+        ) {
+          composeInput.current?.focus();
+        }
+      });
     }
   };
   const blockAction = (
@@ -1709,8 +1724,14 @@ export function Workspace({
     const originKey = composerKeyRef.current;
     const originGen = localDraftGen.current;
     void prepareEPUBImage(doc.id, block).then(
-      () => epubImageAction(block, action, anchor, originKey, originGen),
-      () => toast.error(t("无法转换这张矢量图")),
+      () => {
+        if (!mountedRef.current || currentDocument.current !== doc.id) return;
+        epubImageAction(block, action, anchor, originKey, originGen);
+      },
+      () => {
+        if (!mountedRef.current || currentDocument.current !== doc.id) return;
+        toast.error(t("无法转换这张矢量图"));
+      },
     );
   };
   const epubImageAction = (
