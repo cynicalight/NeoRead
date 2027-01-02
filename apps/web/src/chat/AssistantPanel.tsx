@@ -683,7 +683,9 @@ export function AssistantPanel({
           <Button
             type="button"
             variant="ghost"
-            size="xs"
+            size="icon-sm"
+            aria-label={t("加入对话")}
+            title={t("加入对话")}
             onClick={() => {
               const quoted = answerSelection.text;
               setAnswerSelection(null);
@@ -692,7 +694,6 @@ export function AssistantPanel({
             }}
           >
             <Quote aria-hidden="true" />
-            {t("引用到主线")}
           </Button>
         </SelectionToolbar>
       )}

@@ -2113,22 +2113,20 @@ export function Workspace({
                 !quotes.some((item) => sameReaderQuote(item, liveQuote)) && (
                   <div className="quote-chips">
                     <div className="live-quote-chip" data-live-quote="reader">
-                      <div className="live-quote-head">
-                        <Quote size={13} aria-hidden="true" />
-                        <em className="quote-chip-label">{t("当前选区")}</em>
-                        <Button
-                          size="icon-xs"
-                          variant="ghost"
-                          className="size-5 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
-                          aria-label={t("移除当前选区")}
-                          onClick={() => setLiveQuote(null)}
-                        >
-                          <X />
-                        </Button>
-                      </div>
+                      <Quote size={13} aria-hidden="true" />
+                      <em className="quote-chip-label">{t("当前选区")}</em>
                       <span className="live-quote-text" title={liveQuote.text}>
                         {liveQuote.text}
                       </span>
+                      <Button
+                        size="icon-xs"
+                        variant="ghost"
+                        className="size-5 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+                        aria-label={t("移除当前选区")}
+                        onClick={() => setLiveQuote(null)}
+                      >
+                        <X />
+                      </Button>
                     </div>
                   </div>
                 )}

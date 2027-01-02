@@ -2172,18 +2172,18 @@ body[data-resizing] .library-sidebar {
 .quote-chips > .live-quote-chip {
   position: relative;
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 3px;
-  padding: 7px 8px 8px 14px;
-  border-radius: 11px;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 5px 6px 5px 13px;
+  border-radius: 10px;
 }
 .quote-chips > .live-quote-chip::before {
   content: "";
   position: absolute;
   left: 5px;
-  top: 7px;
-  bottom: 7px;
+  top: 6px;
+  bottom: 6px;
   width: 3px;
   border-radius: 9999px;
   background: color-mix(in oklab, var(--picked, var(--primary)) 75%, transparent);
@@ -2191,33 +2191,23 @@ body[data-resizing] .library-sidebar {
 .quote-chips > .live-quote-chip[data-live-quote="answer"]::before {
   background: color-mix(in oklab, var(--muted-foreground) 60%, transparent);
 }
-.quote-chips .live-quote-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 20px;
-  color: var(--muted-foreground);
-}
-.quote-chips .live-quote-head > svg {
-  flex-shrink: 0;
-}
 .quote-chips .quote-chip-label {
-  flex: 1;
+  flex: none;
   font-style: normal;
   font-size: 12px;
   font-weight: 500;
   line-height: 1.25;
   color: var(--muted-foreground);
+  white-space: nowrap;
 }
 .quote-chips .live-quote-text {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
-  white-space: normal;
-  word-break: break-word;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: calc(13px * var(--assistant-font-scale, 1));
-  line-height: 1.45;
+  line-height: 1.4;
   color: var(--foreground);
 }
 .pulse-dot {

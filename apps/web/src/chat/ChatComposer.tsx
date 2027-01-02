@@ -63,32 +63,30 @@ export function ChatComposer({
         {draft.answerQuote && (
           <div className="quote-chips">
             <div className="live-quote-chip" data-live-quote="answer">
-              <div className="live-quote-head">
-                {diagramQuote ? (
-                  <Workflow size={13} aria-hidden="true" />
-                ) : (
-                  <CornerDownRight size={13} aria-hidden="true" />
-                )}
-                <em className="quote-chip-label">
-                  {diagramQuote
-                    ? diagramQuote.language === "svg"
-                      ? t("引用 SVG 图表")
-                      : t("引用 Mermaid 图表")
-                    : t("引用回答")}
-                </em>
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  className="size-5 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
-                  aria-label={t("移除回答引用")}
-                  onClick={() => onChange({ ...draft, answerQuote: undefined })}
-                >
-                  <X />
-                </Button>
-              </div>
+              {diagramQuote ? (
+                <Workflow size={13} aria-hidden="true" />
+              ) : (
+                <CornerDownRight size={13} aria-hidden="true" />
+              )}
+              <em className="quote-chip-label">
+                {diagramQuote
+                  ? diagramQuote.language === "svg"
+                    ? t("引用 SVG 图表")
+                    : t("引用 Mermaid 图表")
+                  : t("引用回答")}
+              </em>
               <span className="live-quote-text" title={draft.answerQuote}>
                 {diagramQuote ? diagramQuote.preview : draft.answerQuote}
               </span>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                className="size-5 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+                aria-label={t("移除回答引用")}
+                onClick={() => onChange({ ...draft, answerQuote: undefined })}
+              >
+                <X />
+              </Button>
             </div>
           </div>
         )}

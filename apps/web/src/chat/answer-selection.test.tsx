@@ -236,12 +236,13 @@ it("shows a floating quote bar on assistant selection without polluting ChatComp
   expect(host.querySelector('[data-live-quote="answer"]')).toBeNull();
   const toolbar = host.querySelector('[aria-label="选中回答操作"]');
   expect(toolbar).not.toBeNull();
-  const quoteButton = [...toolbar!.querySelectorAll("button")].find((btn) =>
-    btn.textContent?.includes("引用到主线"),
+  const quoteButton = toolbar!.querySelector<HTMLButtonElement>(
+    'button[aria-label="加入对话"]',
   );
-  expect(quoteButton).toBeDefined();
+  expect(quoteButton).not.toBeNull();
+  expect(quoteButton!.textContent).toBe("");
 
-  // Clicking "引用到主线" attaches the answer quote to ChatComposer and dismisses the toolbar.
+  // Clicking the icon button attaches the answer quote to ChatComposer and dismisses the toolbar.
   await act(async () => {
     quoteButton!.click();
   });
