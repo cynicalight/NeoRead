@@ -305,6 +305,30 @@ it("reports a cover failure separately and preserves the previous PDF cover", as
   expect(destroy).toHaveBeenCalled();
 });
 
+it("shows the refreshed PDF cover after moving back to the original library", async () => {
+  const doc = {
+    id: "pdf-moved",
+    type: "pdf",
+    library: "books",
+    title: "PDF",
+  } as Document;
+  renderablePDF();
+  mocks.saveCover.mockRejectedValueOnce(new Error("offline"));
+  await act(async () => root.render(<BookCoverImage doc={doc} />));
+  await act(async () =>
+    host.querySelector("img")!.dispatchEvent(new Event("error")),
+  );
+  await settle();
+  expect(cover()).toBeUndefined();
+  await act(async () => root.render(null));
+  await act(async () => reparseDocument({ ...doc, library: "papers" }));
+  observeReparsedLayouts([published(doc.id)]);
+  await settle();
+  await act(async () => root.render(<BookCoverImage doc={doc} />));
+  expect(cover()).toMatch(/pdf-moved\?v=[1-9]\d+$/);
+  expect(mocks.saveCover).toHaveBeenCalledTimes(2);
+});
+
 it("waits for an earlier PDF cover upload before publishing the refreshed cover", async () => {
   const doc = { id: "pdf-in-flight", type: "pdf", title: "PDF" } as Document;
   renderablePDF();

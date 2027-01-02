@@ -33,7 +33,7 @@ vi.mock("./diagnostics", () => ({ reportDiagnostic: vi.fn() }));
 
 import { BookDetail, saveBookDetailWidth } from "./BookDetail";
 import { DetailSheet } from "./DetailSheet";
-import { BookCoverImage } from "./book-cover";
+import { BookCoverImage, refreshDocumentCover } from "./book-cover";
 import { useReaderStore } from "./store";
 
 const book = (value: Partial<Document> = {}): Document => ({
@@ -153,6 +153,30 @@ it("keeps the drawn cover when an EPUB has no cover image", async () => {
   await act(async () => img.dispatchEvent(new Event("error")));
   expect(host.querySelector("img")).toBeNull();
   expect(mocks.getDocument).not.toHaveBeenCalled();
+});
+
+it("isolates missing covers by library until the document refreshes in either library", async () => {
+  const doc = book({ id: "missing-shared" });
+  const other = { ...doc, library: "papers" as const };
+  const views = (
+    <>
+      <BookCoverImage doc={doc} />
+      <BookCoverImage doc={doc} />
+      <BookCoverImage doc={other} />
+    </>
+  );
+  await act(async () => root.render(views));
+  const images = host.querySelectorAll("img");
+  await act(async () => images[0]!.dispatchEvent(new Event("error")));
+  expect(host.querySelectorAll("img")).toHaveLength(1);
+  expect(host.querySelector("img")).toBe(images[2]);
+  await act(async () => root.render(null));
+  await act(async () => root.render(views));
+  expect(host.querySelectorAll("img")).toHaveLength(1);
+  await act(async () => refreshDocumentCover(other));
+  expect(
+    host.querySelectorAll('img[src="/cover/missing-shared?v"]'),
+  ).toHaveLength(3);
 });
 
 it("reuses one warmed PDF thumbnail across A/B/A without showing A on B", async () => {
