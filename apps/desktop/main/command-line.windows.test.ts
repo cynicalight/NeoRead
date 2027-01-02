@@ -93,7 +93,6 @@ describe.runIf(process.platform === "win32")(
       expect(entries).toContain(probe);
       expect(entries.at(-1)).toBe(bin);
 
-      // Installing twice keeps a single entry.
       await setCommandLine(host, true);
       expect(
         (await readPath())!.data.split(";").filter((e) => e === bin),

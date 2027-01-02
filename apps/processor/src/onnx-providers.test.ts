@@ -67,7 +67,6 @@ it("falls back in-process to CPU when WebGPU session creation throws and stays o
   // The server learns of it and turns GPU acceleration off.
   expect(reported).toHaveBeenCalledTimes(1);
 
-  // Subsequent sessions in the same worker skip WebGPU directly.
   expect(
     preferredExecutionProviders(
       {},

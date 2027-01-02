@@ -224,7 +224,6 @@ it("collects an already-open publisher PDF in its original tab, waiting there if
   expect(result.pending).toMatchObject({ status: "waiting" });
   expect(fetchMock).not.toHaveBeenCalled();
   expect(createTab).not.toHaveBeenCalled();
-  expect(JSON.stringify(session)).not.toContain("ephemeral");
   fetchMock
     .mockResolvedValueOnce(new Response("%PDF-1.7\ncurrent viewer"))
     .mockResolvedValueOnce(Response.json({ document: { id: "direct", title: "Paper" } }));

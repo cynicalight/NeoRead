@@ -339,7 +339,6 @@ it("preserves the full server authorization error body during desktop export", a
   writeFileSync(join(logs.directory, "server-login.jsonl"), line);
   const output = join(directory(), "login.zip");
   await logs.export(output, undefined, {}, {});
-  // Read the real archive using the same Python helper as the existing export tests.
   const python = process.platform === "win32" ? "python" : "python3";
   const exported = execFileSync(
     python,

@@ -78,7 +78,6 @@ Public Function RunIsolationTests() As String
     ignored = Op("Document.getState")
     Check InStr(ignored, """text"":""[2]""") > 0, "State lost the refreshed citation text"
 
-    ignored = Op("Document.getState")
     b.Activate
     ignored = Op("Document.removeFields" & vbLf & "keepText" & vbTab & "0" & vbLf & "index" & vbTab & "1")
     Check a.Fields.Count = 1, "A field was not removed"
