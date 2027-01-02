@@ -80,8 +80,10 @@ it("keeps real execution states and saved web evidence accessible", async () => 
     await act(async () => root.render(<ToolActivities tools={[tool]} />));
     const button = host.querySelector("button")!;
     expect(button.textContent).toBe("正在读取网页 · example.com/docs");
-    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => button.click());
     expect(host.textContent).toContain("执行中");
+    await act(async () => button.click());
     await act(async () =>
       root.render(
         <ToolActivities
@@ -99,7 +101,7 @@ it("keeps real execution states and saved web evidence accessible", async () => 
         />,
       ),
     );
-    expect(button.textContent).toBe("读取网页 1 次 · 1 个网页来源");
+    expect(button.textContent).toBe("读取网页 · 1 个网页来源");
     expect(button.getAttribute("aria-expanded")).toBe("false");
     await act(async () => button.click());
     expect(host.textContent).not.toContain("已完成");
@@ -133,6 +135,8 @@ it("preserves tool details across updates and parent folding, and distinguishes 
   try {
     await act(async () => root.render(<ToolActivities tools={[tool]} />));
     const [summary, step] = host.querySelectorAll("button");
+    expect(summary.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => summary.click());
     expect(summary.getAttribute("aria-expanded")).toBe("true");
     expect(step.getAttribute("aria-expanded")).toBe("false");
     await act(async () => step.click());
@@ -271,8 +275,9 @@ it("keeps one live record for parallel calls and preserves a manually expanded t
       ),
     );
     const [summary, thinking] = host.querySelectorAll("button");
-    expect(summary.textContent).toContain("正在读取文件 · draft.md");
-    expect(summary.textContent).toContain("2 项进行中");
+    expect(summary.textContent).toBe("正在读取文件 · draft.md");
+    expect(summary.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => summary.click());
     await act(async () => thinking.click());
     await act(async () => summary.click());
     await act(async () => summary.click());
@@ -287,7 +292,7 @@ it("keeps one live record for parallel calls and preserves a manually expanded t
         />,
       ),
     );
-    expect(summary.textContent).toBe("读取文件 2 次");
+    expect(summary.textContent).toBe("读取文件");
     expect(summary.getAttribute("aria-expanded")).toBe("true");
     expect(thinking.getAttribute("aria-expanded")).toBe("true");
     expect(host.textContent).toContain("核对原文与笔记");
@@ -333,7 +338,10 @@ it("shows Work request and live output in the same expanded card through failure
     await act(async () =>
       root.render(<ToolActivities tools={[shell, file]} />),
     );
-    const command = host.querySelector("button")!;
+    const outer = host.querySelector("button")!;
+    expect(outer.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => outer.click());
+    const command = host.querySelectorAll("button")[1]!;
     expect(
       Array.from(host.querySelectorAll("code"), (node) => node.textContent),
     ).toEqual(["printf start", "notes.md"]);
@@ -360,7 +368,10 @@ it("shows Work request and live output in the same expanded card through failure
         />,
       ),
     );
-    const reloaded = host.querySelectorAll("button")[1];
+    const [reloadedOuter, , reloaded] = host.querySelectorAll("button");
+    expect(reloadedOuter.getAttribute("aria-expanded")).toBe("false");
+    expect(reloadedOuter.textContent).toContain("1 项失败");
+    await act(async () => reloadedOuter.click());
     await act(async () => reloaded.click());
     expect(host.textContent).toContain("编辑文件");
     expect(host.textContent).toContain("文件改动");
@@ -403,6 +414,21 @@ it("keeps Work prose and thinking between tool rows instead of showing the merge
         />,
       ),
     );
+    const outer = host.querySelector("button")!;
+    expect(outer.getAttribute("aria-expanded")).toBe("false");
+    expect(outer.textContent).toContain("思考过程");
+    expect(outer.textContent).toContain("读取文件");
+    expect(outer.textContent).not.toContain("次");
+    await act(async () => outer.click());
+    expect(outer.getAttribute("aria-expanded")).toBe("true");
+
+    const reasoningEl = host.querySelector("[data-work-kind=reasoning]")!;
+    expect(reasoningEl).not.toBeNull();
+    const reasoningBtn = reasoningEl.querySelector("button")!;
+    expect(reasoningBtn.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => reasoningBtn.click());
+    expect(reasoningBtn.getAttribute("aria-expanded")).toBe("true");
+
     const text = host.textContent ?? "";
     const ordered = [
       "first.txt",
@@ -415,8 +441,108 @@ it("keeps Work prose and thinking between tool rows instead of showing the merge
         (at, index) => at >= 0 && (index === 0 || at > ordered[index - 1]),
       ),
     ).toBe(true);
-    expect(host.querySelector("[data-work-kind=reasoning]")).not.toBeNull();
     expect(text).not.toContain("旧的合并思考");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("preserves manual expansion and scroll position when tools arrive", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    // 1. Timeline reasoning-only defaults collapsed and preserves state/scroll when a tool arrives.
+    await act(async () =>
+      root.render(
+        <ToolActivities
+          generating
+          timeline={[{ kind: "reasoning", text: "**分析公式**\n\n逐步展开推导。" }]}
+        />,
+      ),
+    );
+    const trigger = host.querySelector("button")!;
+    expect(trigger.textContent).toBe("正在思考…");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => trigger.click());
+    const scrollBox = host.querySelector<HTMLElement>(
+      "[data-work-kind=reasoning] .overflow-y-auto",
+    )!;
+    scrollBox.scrollTop = 72;
+    scrollBox.dispatchEvent(new Event("scroll"));
+
+    await act(async () =>
+      root.render(
+        <ToolActivities
+          generating
+          tools={[
+            {
+              id: "t1",
+              kind: "tool",
+              tool: "read",
+              title: "读取文件",
+              status: "running",
+              startedAt: "2026-12-28T00:00:00Z",
+              work: { request: "notes.md", output: "" },
+            },
+          ]}
+          timeline={[
+            { kind: "reasoning", text: "**分析公式**\n\n逐步展开推导。" },
+            { kind: "tool", toolId: "t1" },
+            { kind: "reasoning", text: "后续推理默认折叠。" },
+          ]}
+        />,
+      ),
+    );
+    const blocks = host.querySelectorAll("[data-work-kind=reasoning]");
+    expect(host.querySelector("button")!.getAttribute("aria-expanded")).toBe("true");
+    expect(blocks[0]!.querySelector("button")!.getAttribute("aria-expanded")).toBe("true");
+    expect(blocks[0]!.querySelector<HTMLElement>(".overflow-y-auto")!.scrollTop).toBe(72);
+    expect(blocks[1]!.querySelector("button")!.getAttribute("aria-expanded")).toBe("false");
+
+    // 2. Plain-chat thinking also preserves expansion and scrollTop when the first tool arrives.
+    await act(async () =>
+      root.render(
+        <ToolActivities
+          key="plain"
+          thinking={{ text: "普通对话思考。", active: true }}
+        />,
+      ),
+    );
+    await act(async () => host.querySelector("button")!.click());
+    const plainScroll = host.querySelector<HTMLElement>(".overflow-y-auto")!;
+    plainScroll.scrollTop = 64;
+    plainScroll.dispatchEvent(new Event("scroll"));
+
+    await act(async () =>
+      root.render(
+        <ToolActivities
+          key="plain"
+          thinking={{ text: "普通对话思考。", active: false }}
+          tools={[
+            {
+              id: "t-doc",
+              kind: "tool",
+              tool: "read_passage",
+              title: "读取原文",
+              status: "completed",
+              startedAt: "2026-12-28T00:00:00Z",
+            },
+          ]}
+        />,
+      ),
+    );
+    const buttons = host.querySelectorAll("button");
+    expect(buttons[0]!.getAttribute("aria-expanded")).toBe("true");
+    expect(buttons[1]!.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      host.querySelector<HTMLElement>(
+        '[data-slot="trace-collapsible-content"] [data-slot="trace-collapsible-content"] .overflow-y-auto',
+      )!.scrollTop,
+    ).toBe(64);
   } finally {
     await act(async () => root.unmount());
     host.remove();
