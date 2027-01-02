@@ -41,3 +41,24 @@ diff --git a/dist/core/agent-session.js b/dist/core/agent-session.js
 -            const content = readFileSync(skill.filePath, "utf-8");
 +            const content = skill.snapshot ?? readFileSync(skill.filePath, "utf-8");
              const body = stripFrontmatter(content).trim();
+diff --git a/dist/extensions/mcp/index.d.ts b/dist/extensions/mcp/index.d.ts
+--- a/dist/extensions/mcp/index.d.ts
++++ b/dist/extensions/mcp/index.d.ts
+@@ -35,2 +35,4 @@
+ export interface McpExtensionOptions {
++    exposeStatus?: (read: () => {name: string; state: string; tools: number}[]) => void;
++    disableServerLog?: boolean;
+     /** Defaults to reading `mcp.json` from the agent directory and the trusted project. */
+diff --git a/dist/extensions/mcp/index.js b/dist/extensions/mcp/index.js
+--- a/dist/extensions/mcp/index.js
++++ b/dist/extensions/mcp/index.js
+@@ -217,1 +217,6 @@
+         let servers = [];
++        options.exposeStatus?.(() => servers
++            .filter(({entry}) => entry.scope === "global" && !entry.override)
++            .map(({entry, connection}) => ({
++                name: entry.name, state: connection?.state ?? "disconnected", tools: connection?.tools.length ?? 0,
++            })));
+@@ -520,1 +525,1 @@
+-                log: getServerLog(runtime),
++                log: options.disableServerLog ? undefined : getServerLog(runtime),

@@ -2,12 +2,15 @@ package neoread
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -38,6 +41,7 @@ type chatSkill struct {
 	name      string
 	directory string
 	files     []piSkillFile
+	indexes   []int
 }
 
 func (s *Server) skillFiles(ctx context.Context, directory, permission string) ([]piSkillFile, error) {
@@ -124,7 +128,7 @@ func (s *Server) skillFiles(ctx context.Context, directory, permission string) (
 	return files, nil
 }
 
-func (s *Server) skillCatalog(w http.ResponseWriter, r *http.Request, sessionID, workspaceID string) ([]skillMetadata, *chatSkill) {
+func (s *Server) skillCatalog(w http.ResponseWriter, r *http.Request, sessionID, workspaceID string, useDefault bool) ([]skillMetadata, *chatSkill) {
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	var directory, permission string
@@ -136,7 +140,7 @@ func (s *Server) skillCatalog(w http.ResponseWriter, r *http.Request, sessionID,
 		}
 		directory, permission = session.WorkDirectory, session.WorkPermission
 	}
-	if sessionID == "" && (workspaceID != "" || r.Method == http.MethodGet) {
+	if sessionID == "" && (workspaceID != "" || useDefault) {
 		var selected *string
 		if workspaceID != "" {
 			selected = &workspaceID
@@ -155,6 +159,10 @@ func (s *Server) skillCatalog(w http.ResponseWriter, r *http.Request, sessionID,
 		fail(w, 403, "无法读取技能目录，请检查权限和大小")
 		return nil, nil
 	}
+	return s.parseSkillFiles(ctx, w, directory, files)
+}
+
+func (s *Server) parseSkillFiles(ctx context.Context, w http.ResponseWriter, directory string, files []piSkillFile) ([]skillMetadata, *chatSkill) {
 	selection := &chatSkill{directory: directory, files: files}
 	if len(files) == 0 {
 		return []skillMetadata{}, selection
@@ -171,12 +179,112 @@ func (s *Server) skillCatalog(w http.ResponseWriter, r *http.Request, sessionID,
 	if result.Skipped > 0 {
 		s.diagnosticEvent(slog.LevelWarn, "skills.scan.skipped", "reasonCode", "skill_diagnostics", "count", result.Skipped)
 	}
+	selection.indexes = result.SkillIndexes
 	return result.Skills, selection
+}
+
+func (s *Server) disabledSkills(ctx context.Context) ([]string, error) {
+	rows, err := s.Store.DB.QueryContext(ctx, `SELECT substr(key, length('disabled-skill:') + 1) FROM settings WHERE key GLOB 'disabled-skill:*' ORDER BY key`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		names = append(names, name)
+	}
+	return names, rows.Err()
+}
+
+var skillCommandName = regexp.MustCompile(`^[\p{L}\p{N}_-]{1,64}$`)
+
+func (s *Server) setSkillEnabled(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Name    string `json:"name"`
+		Enabled *bool  `json:"enabled"`
+	}
+	if !decodeSkillJSON(http.MaxBytesReader(w, r.Body, 1024), &input) || !skillCommandName.MatchString(input.Name) || input.Enabled == nil {
+		fail(w, 400, "无效的技能设置")
+		return
+	}
+	query := `INSERT OR IGNORE INTO settings(key,value) VALUES(?, 'true')`
+	if *input.Enabled {
+		query = `DELETE FROM settings WHERE key=?`
+	}
+	if _, err := s.Store.DB.ExecContext(r.Context(), query, "disabled-skill:"+input.Name); err != nil {
+		fail(w, 500, "无法保存技能设置")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) installedCatalog(w http.ResponseWriter, r *http.Request) ([]skillMetadata, *chatSkill) {
+	// Browsing plugins must not create a workspace or require a system Documents folder.
+	var workspaceID string
+	err := s.Store.DB.QueryRowContext(r.Context(), "SELECT id FROM chat_workspace_registry WHERE is_default=1").Scan(&workspaceID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		fail(w, 500, "无法读取默认工作区")
+		return nil, nil
+	}
+	return s.skillCatalog(w, r, "", workspaceID, false)
+}
+
+func (s *Server) installedSkills(w http.ResponseWriter, r *http.Request) {
+	skills, selection := s.installedCatalog(w, r)
+	if selection == nil {
+		return
+	}
+	// Resolve only Pi's winning snapshot. Never accept a filename or reopen it.
+	if name := r.PathValue("name"); name != "" {
+		for i, skill := range skills {
+			if skill.Name == name && i < len(selection.indexes) {
+				index := selection.indexes[i]
+				if index >= 0 && index < len(selection.files) {
+					w.Header().Set("Cache-Control", "no-store")
+					respond(w, 200, map[string]string{"content": selection.files[index].Content})
+					return
+				}
+			}
+		}
+		fail(w, 404, "技能不存在")
+		return
+	}
+	disabled, err := s.disabledSkills(r.Context())
+	if err != nil {
+		fail(w, 500, "无法读取技能设置")
+		return
+	}
+	type installed struct {
+		skillMetadata
+		Enabled bool `json:"enabled"`
+	}
+	list := make([]installed, 0, len(skills))
+	for _, skill := range skills {
+		list = append(list, installed{skill, !slices.Contains(disabled, skill.Name)})
+	}
+	respond(w, 200, list)
+}
+
+func (s *Server) enabledSkills(w http.ResponseWriter, r *http.Request, sessionID, workspaceID string) ([]skillMetadata, *chatSkill) {
+	skills, selection := s.skillCatalog(w, r, sessionID, workspaceID, r.Method == http.MethodGet)
+	if selection == nil {
+		return nil, nil
+	}
+	disabled, err := s.disabledSkills(r.Context())
+	if err != nil {
+		fail(w, 500, "无法读取技能设置")
+		return nil, nil
+	}
+	return slices.DeleteFunc(skills, func(skill skillMetadata) bool { return slices.Contains(disabled, skill.Name) }), selection
 }
 
 func (s *Server) listSkills(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	skills, selection := s.skillCatalog(w, r, query.Get("sessionId"), query.Get("workspaceId"))
+	skills, selection := s.enabledSkills(w, r, query.Get("sessionId"), query.Get("workspaceId"))
 	if selection != nil {
 		respond(w, http.StatusOK, skills)
 	}
@@ -186,7 +294,7 @@ func (s *Server) resolveRequestedSkill(w http.ResponseWriter, r *http.Request, n
 	if name == "" {
 		return nil, true
 	}
-	skills, selection := s.skillCatalog(w, r, r.PathValue("session"), "")
+	skills, selection := s.enabledSkills(w, r, r.PathValue("session"), "")
 	if selection == nil {
 		return nil, false
 	}

@@ -16,6 +16,7 @@ import {
   LoaderCircle,
   MoreHorizontal,
   PanelRight,
+  Puzzle,
 } from "lucide-react";
 import { api } from "@neoread/api";
 import {
@@ -90,6 +91,7 @@ import {
   type WorkbenchSessionActions,
 } from "./WorkbenchSessionMenu";
 import { WorkbenchArtifacts } from "./WorkbenchArtifacts";
+import { WorkbenchPlugins } from "./WorkbenchPlugins";
 import { WorkbenchAutomations } from "./WorkbenchAutomations";
 import { WorkbenchAutomationEditor } from "./WorkbenchAutomationEditor";
 import { automationDefaults } from "./workbench-automation-config";
@@ -110,6 +112,7 @@ type View =
   | { kind: "new"; workspaceKey: string; draftActive: boolean; draftId?: string }
   | { kind: "schedules"; id?: string; runId?: string; creating?: true }
   | { kind: "artifacts"; id?: string }
+  | { kind: "plugins"; origin: Extract<View, { kind: "new" | "thread" }>; draftKey: string }
   | { kind: "thread"; id: string; target?: WorkbenchThreadTarget };
 type Workspace = Awaited<ReturnType<typeof api.chatWorkspaces>>[number];
 type SessionPatch = Parameters<typeof api.updateChatSession>[2];
@@ -157,6 +160,7 @@ const navigation = () =>
   [
     { kind: "schedules", label: t("自动化任务"), icon: CalendarClock },
     { kind: "artifacts", label: t("产出"), icon: FileText },
+    { kind: "plugins", label: t("插件"), icon: Puzzle },
   ] as const;
 
 function errorMessage(error: unknown) {
@@ -938,7 +942,14 @@ export function LiveWorkbench({
             className={`nav-item paper-nav-item ${view.kind === kind ? "active" : ""}`}
             aria-current={view.kind === kind ? "page" : undefined}
             title={sidebarCollapsed ? label : undefined}
-            onClick={() => setView({ kind })}
+            onClick={() => {
+              if (kind !== "plugins") setView({ kind });
+              else if (view.kind !== "plugins") setView({
+                kind,
+                origin: view.kind === "new" || view.kind === "thread" ? view : newTask,
+                draftKey,
+              });
+            }}
           >
             <Icon aria-hidden="true" />
             <span className="nav-label">{label}</span>
@@ -1080,6 +1091,18 @@ export function LiveWorkbench({
             }
             onOpenThread={(target) => void openThreadTarget(target)}
             onOpenArtifact={openArtifact}
+          />
+        ) : view.kind === "plugins" ? (
+          <WorkbenchPlugins
+            onTry={(skill) => {
+              composerStore.setState(({ drafts }) => ({
+                drafts: {
+                  ...drafts,
+                  [view.draftKey]: { ...(drafts[view.draftKey] ?? defaultDraft), skill },
+                },
+              }));
+              setView(view.origin);
+            }}
           />
         ) : view.kind === "artifacts" ? (
           <WorkbenchArtifacts

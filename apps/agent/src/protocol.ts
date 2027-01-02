@@ -61,6 +61,7 @@ export const AgentRequest = z
     skill: z.string().min(1).optional(),
     skillFiles: skillFiles.optional(),
     skillRevision: z.string().optional(),
+    disabledSkills: z.array(z.string()).optional(),
     mode: z.enum(["prompt", "continue"]).optional(),
     durableCheckpoints: z.boolean().optional(),
     workspace: z
@@ -190,7 +191,7 @@ export const Frame = z.union([
       input: AgentRequest.refine(
         (input) =>
           input.tools.length === 0 &&
-          !input.skill && !input.skillFiles && !input.skillRevision &&
+          !input.skill && !input.skillFiles && !input.skillRevision && !input.disabledSkills &&
           !input.workspace &&
           !input.workTrace &&
           !input.mode &&
