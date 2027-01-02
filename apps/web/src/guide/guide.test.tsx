@@ -123,7 +123,7 @@ describe("guide canvas", () => {
 });
 
 describe("reading interaction scenes", () => {
-  it.each(["reflow", "blockFocus", "autoCopy", "rankTable"] as const)(
+  it.each(["reflow", "blockFocus", "autoCopy", "rankTable", "quote"] as const)(
     "renders %s across transitions and in reduced motion",
     (id) => {
       const scene = sceneFor(id);
