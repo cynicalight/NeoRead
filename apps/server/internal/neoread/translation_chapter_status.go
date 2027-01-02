@@ -30,20 +30,30 @@ type translationChapterStatus struct {
 
 // A table caption can finish before its image. Keep that chapter resumable,
 // but never advertise an independent single image as a chapter task.
-func (t TranslationBlock) chapterStatus() string {
+func (t TranslationBlock) chapterStatus(settings conversionSettings) string {
+	if settings.original(t.Conversion) && (t.Status == "idle" || t.Status == "pending") {
+		return "" // An original image is not a translation unit until conversion resumes.
+	}
 	if t.Conversion != "" && t.Priority == manualConversionPriority && (t.Status == "pending" || t.Status == "running") {
 		return "idle"
 	}
-	if t.Status == "complete" && t.Table != nil && !t.Table.manual && (t.Table.Status == "pending" || t.Table.Status == "running") {
-		return t.Table.Status
+	if t.Status == "complete" && t.Table != nil && !t.Table.manual {
+		// Original mode suspends queued tables, but an in-flight table still settles.
+		if t.Table.Status == "running" || (t.Table.Status == "pending" && !settings.TableOriginal) {
+			return t.Table.Status
+		}
 	}
 	return t.Status
 }
 
-func countTranslationStatus(out *translationChapterStatus, items []TranslationBlock) {
+func countTranslationStatus(out *translationChapterStatus, items []TranslationBlock, settings conversionSettings) {
 	for _, t := range items {
+		status := t.chapterStatus(settings)
+		if status == "" {
+			continue
+		}
 		out.Total++
-		switch t.chapterStatus() {
+		switch status {
 		case "idle":
 			out.Idle++
 		case "pending":
@@ -109,7 +119,7 @@ func (s *Server) translationChapterState(w http.ResponseWriter, r *http.Request)
 			fail(w, 500, "无法读取译文")
 			return
 		}
-		countTranslationStatus(&out, items)
+		countTranslationStatus(&out, items, conversionSettings{})
 		if from < len(blocks) {
 			out.Key = blocks[from].ID
 		}
@@ -141,7 +151,7 @@ func (s *Server) translationChapterState(w http.ResponseWriter, r *http.Request)
 			fail(w, 500, "无法读取译文")
 			return
 		}
-		countTranslationStatus(&out, items)
+		countTranslationStatus(&out, items, s.conversionSettings())
 	}
 	to := req.ToPage
 	if known != nil {

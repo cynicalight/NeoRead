@@ -56,7 +56,7 @@ func (s *Server) queueTranslationInput(d Document, input translationInput) (tran
 		if settings.original(t.Conversion) || (t.Conversion != "" && t.Status == "failed") {
 			continue
 		}
-		status := t.chapterStatus()
+		status := t.chapterStatus(settings)
 		if status != "complete" {
 			scope = append(scope, t.BlockID)
 		}
@@ -303,7 +303,7 @@ func (s *Server) requestTranslationRange(w http.ResponseWriter, r *http.Request)
 		respond(w, 202, result)
 		return
 	}
-	start, end, ok := chapterWindow(known, items, req.FromPage, req.ToPage)
+	start, end, ok := chapterWindow(known, items, req.FromPage, req.ToPage, s.conversionSettings())
 	if !ok {
 		respond(w, 202, translationRange{})
 		return

@@ -62,6 +62,26 @@ func TestEPUBChapterStatusWithoutTOCUsesOpeningWords(t *testing.T) {
 	}
 }
 
+func TestChapterExcludesSuspendedImagesButKeepsRunningConversions(t *testing.T) {
+	items := []TranslationBlock{
+		{BlockID: "formula", Conversion: conversionFormula, Status: "pending"},
+		{BlockID: "table", Conversion: conversionTable, Status: "pending"},
+		{BlockID: "text", Status: "complete"},
+	}
+	settings := conversionSettings{TableOriginal: true, FormulaOriginal: true}
+	var status translationChapterStatus
+	countTranslationStatus(&status, items, settings)
+	if status.Total != 1 || status.Complete != 1 || status.Pending != 0 {
+		t.Fatalf("originals kept chapter open: %+v", status)
+	}
+	items[0].Status = "running"
+	status = translationChapterStatus{}
+	countTranslationStatus(&status, items, settings)
+	if status.Total != 2 || status.Running != 1 {
+		t.Fatalf("lost in-flight conversion: %+v", status)
+	}
+}
+
 func TestBookPDFChapterStatusReportsUnparsedAndParsingPages(t *testing.T) {
 	s, _, m := bookFixture(t)
 	m.ParsedPages = []int{1, 2, 3}

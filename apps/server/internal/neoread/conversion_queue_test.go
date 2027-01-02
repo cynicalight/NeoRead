@@ -638,6 +638,23 @@ func TestChapterResumesOnlyPendingTableWithCompletedCaption(t *testing.T) {
 	if p.AutomaticConversionBlock != table.ID {
 		t.Fatalf("missing automatic table: %+v", p)
 	}
+	setOriginal := func(original bool) {
+		t.Helper()
+		if w := request(t, s, "PUT", "/api/settings", strings.NewReader(jsonText(map[string]bool{"tableOriginal": original}))); w.Code != 200 {
+			t.Fatal(w.Body.String())
+		}
+	}
+	setOriginal(true)
+	if code, status := requestChapterStatus(t, s, `{"fromPage":1,"toPage":1}`); code != 200 || status.Complete != 2 || status.Pending != 0 {
+		t.Fatalf("suspended table kept chapter open: %d %+v", code, status)
+	}
+	if code, _ := requestRange(t, s, 1, 1); code != 202 {
+		t.Fatalf("request suspended chapter: %d", code)
+	}
+	if next, err := s.Store.processing("doc"); err != nil || next.Enabled {
+		t.Fatalf("suspended table restarted chapter: %+v %v", next, err)
+	}
+	setOriginal(false)
 	if code, status := requestChapterStatus(t, s, `{"fromPage":1,"toPage":1}`); code != 200 || status.Pending != 1 {
 		t.Fatalf("chapter not resumable: %d %+v", code, status)
 	}
@@ -647,6 +664,11 @@ func TestChapterResumesOnlyPendingTableWithCompletedCaption(t *testing.T) {
 	if _, _, row, ok := s.claimConversion(t.Context()); !ok || row.Conversion != conversionTable {
 		t.Fatal("table did not resume")
 	}
+	setOriginal(true)
+	if code, status := requestChapterStatus(t, s, `{"fromPage":1,"toPage":1}`); code != 200 || status.Running != 1 {
+		t.Fatalf("in-flight table disappeared: %d %+v", code, status)
+	}
+	setOriginal(false)
 	saveCompleteTable(t, s, table)
 	if w := request(t, s, "POST", "/api/documents/doc/conversions", strings.NewReader(`{"blockId":"p1-b2"}`)); w.Code != 202 {
 		t.Fatal(w.Body.String())
