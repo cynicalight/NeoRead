@@ -48,11 +48,12 @@ type journalRankConfig struct {
 	Available  []journalRankField `json:"available"`
 }
 type journalRankBadge struct {
-	Key     string `json:"key"`
-	Name    string `json:"name"`
-	Value   string `json:"value"`
-	Subject string `json:"subject,omitempty"`
-	Year    string `json:"year,omitempty"`
+	Key     string   `json:"key"`
+	Name    string   `json:"name"`
+	Value   string   `json:"value"`
+	Subject string   `json:"subject,omitempty"`
+	Year    string   `json:"year,omitempty"`
+	Aliases []string `json:"aliases,omitempty"`
 }
 type journalRankResult struct {
 	Status    string             `json:"status"`
@@ -61,6 +62,48 @@ type journalRankResult struct {
 }
 
 func journalName(name string) string { return strings.ToLower(strings.Join(strings.Fields(name), " ")) }
+
+// Deduplicate badges with the same display identity. Official ranks are walked
+// before custom datasets, so the official entry wins when both describe the
+// same label. Different values or years are preserved. When a badge is folded
+// into a kept entry, its key moves to the kept entry's aliases so filters that
+// reference the dropped key still match the surviving badge.
+func dedupeJournalRankBadges(badges []journalRankBadge) []journalRankBadge {
+	if len(badges) < 2 {
+		return badges
+	}
+	seen := make(map[string]int, len(badges))
+	out := make([]journalRankBadge, 0, len(badges))
+	for _, badge := range badges {
+		key := strings.Join([]string{
+			strings.TrimSpace(badge.Name),
+			strings.TrimSpace(badge.Subject),
+			strings.TrimSpace(badge.Value),
+			strings.TrimSpace(badge.Year),
+		}, "\x00")
+		if idx, ok := seen[key]; ok {
+			out[idx].Aliases = appendAlias(out[idx].Aliases, badge.Key)
+			continue
+		}
+		out = append(out, badge)
+		seen[key] = len(out) - 1
+	}
+	return out
+}
+
+// appendAlias adds key to aliases unless it is already present.
+func appendAlias(aliases []string, key string) []string {
+	if key == "" {
+		return aliases
+	}
+	for _, alias := range aliases {
+		if alias == key {
+			return aliases
+		}
+	}
+	return append(aliases, key)
+}
+
 func journalKeyHash(key string) string {
 	sum := sha256.Sum256([]byte(key))
 	return hex.EncodeToString(sum[:])
@@ -117,8 +160,11 @@ func (s *Server) getJournalRankConfig(w http.ResponseWriter, r *http.Request) {
 			if json.Unmarshal([]byte(raw), &result) != nil {
 				continue
 			}
-			for _, badge := range result.Badges {
+			for _, badge := range dedupeJournalRankBadges(result.Badges) {
 				fields[badge.Key] = badge.Name
+				for _, alias := range badge.Aliases {
+					fields[alias] = badge.Name
+				}
 			}
 		}
 		rows.Close()
@@ -356,6 +402,7 @@ func parseJournalRank(raw []byte) (journalRankResult, error) {
 			walk("custom:"+key, "", value)
 		}
 	}
+	result.Badges = dedupeJournalRankBadges(result.Badges)
 	if len(result.Badges) > 0 {
 		result.Status = "found"
 	}
@@ -379,6 +426,7 @@ func (s *Server) cachedJournalRank(name, hash string, refresh bool) (journalRank
 	if refresh {
 		return journalRankResult{}, false
 	}
+	result.Badges = dedupeJournalRankBadges(result.Badges)
 	return result, true
 }
 

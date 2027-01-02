@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+﻿// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
@@ -241,3 +241,66 @@ it("reloads cached ratings when only the venue abbreviation changes and ignores 
   expect(host.textContent).not.toContain("CCF C");
   await act(async () => root.unmount());
 });
+
+it("matches selected indicators through alias keys", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.mocked(api.documentJournalRank).mockResolvedValue({
+    status: "found",
+    badges: [
+      { key: "cssci", name: "CSSCI", value: "CSSCI", aliases: ["custom:u-cssci"] },
+      { key: "jci", name: "JCI", value: "0.94" },
+    ],
+  });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  await act(async () =>
+    root.render(
+      <JournalRankBadges
+        id="paper"
+        venue="Journal of Machine Learning Research"
+        config={{
+          enabled: true,
+          hasKey: true,
+          filterMode: "include",
+          selected: ["custom:u-cssci"],
+          available: [],
+        }}
+      />,
+    ),
+  );
+  expect(host.textContent).toContain("CSSCI CSSCI");
+  expect(host.textContent).not.toContain("JCI");
+  await act(async () => root.unmount());
+});
+
+it("hides indicators selected through alias keys in exclusion mode", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.mocked(api.documentJournalRank).mockResolvedValue({
+    status: "found",
+    badges: [
+      { key: "cssci", name: "CSSCI", value: "CSSCI", aliases: ["custom:u-cssci"] },
+      { key: "jci", name: "JCI", value: "0.94" },
+    ],
+  });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  await act(async () =>
+    root.render(
+      <JournalRankBadges
+        id="paper"
+        venue="Journal of Machine Learning Research"
+        config={{
+          enabled: true,
+          hasKey: true,
+          filterMode: "exclude",
+          selected: ["custom:u-cssci"],
+          available: [],
+        }}
+      />,
+    ),
+  );
+  expect(host.textContent).not.toContain("CSSCI");
+  expect(host.textContent).toContain("JCI 0.94");
+  await act(async () => root.unmount());
+});
+
