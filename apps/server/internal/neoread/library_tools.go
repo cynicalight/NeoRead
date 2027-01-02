@@ -304,7 +304,7 @@ func libraryDocumentSummary(d Document) libraryDocumentView {
 
 // The focus selects a default document, never the authorization boundary.
 func (c *chatInput) canProposeChanges() bool {
-	return c.SessionID != "" && c.AutomationID == "" && !c.AutomationSession
+	return c.SessionID != "" && c.AutomationID == "" && !c.AutomationSession && !c.Ephemeral
 }
 
 func (c *chatInput) scopeKey() string {
@@ -354,7 +354,7 @@ func (c *chatInput) checkLibraryFilter(library string) error {
 }
 
 func (c *chatInput) allowsLibraryImport(tool string) bool {
-	return c.AutomationID == "" && !c.AutomationSession && len(c.DocumentIDs) == 0 &&
+	return !c.Ephemeral && c.AutomationID == "" && !c.AutomationSession && len(c.DocumentIDs) == 0 &&
 		(tool != "library_import_paper" || librarySelectionIncludes(c.Libraries, "papers"))
 }
 
@@ -479,6 +479,9 @@ func (c *chatInput) runLibraryTool(ctx context.Context, name string, raw json.Ra
 	case "library_attachments":
 		return c.libraryAttachments(ctx, raw, report)
 	case "library_import", "library_import_paper":
+		if c.Ephemeral {
+			return nil, libraryFailure("authorize", "tool_not_allowed", "临时支线为只读模式，不能导入新文档。")
+		}
 		if c.AutomationSession || c.AutomationID != "" {
 			return nil, libraryFailure("authorize", "tool_not_allowed", "自动化任务不能导入新文档。")
 		}

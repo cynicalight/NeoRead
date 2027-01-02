@@ -731,7 +731,12 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 				}
 			}
 			if !found {
-				return GenerateResult{}, generationError(ErrorProtocol, "会话记录不一致，历史已保留")
+				if in.Chat.Ephemeral {
+					// Concurrent main turns may have advanced LastMessageID past a pinned side-chat fork point.
+					state = documentConversation{ID: id(), ConnectionKey: key}
+				} else {
+					return GenerateResult{}, generationError(ErrorProtocol, "会话记录不一致，历史已保留")
+				}
 			}
 		}
 		current := *in.Chat
@@ -846,7 +851,12 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		}
 	}
 	workerCanContinue := false
-	request.thread = in.Chat.SessionID
+	// Isolate ephemeral side-chat from the parent session's resident worker
+	// thread so concurrent side-chat never collides with an active main turn
+	// ("busy") or mutates the main session's RPC history hints.
+	if !in.Chat.Ephemeral {
+		request.thread = in.Chat.SessionID
+	}
 	if bridge, _ := ctx.Value(chatSteerKey{}).(*chatSteerBridge); bridge != nil {
 		request.ApprovalPolicy = bridge.run.record.ApprovalPolicy
 	}

@@ -1687,6 +1687,153 @@ body[data-resizing] .library-sidebar {
   flex: 1;
   gap: 0;
 }
+.side-chat-drawer {
+  position: absolute;
+  inset: 46px 10px 10px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--background);
+  box-shadow:
+    0 0 0 1px var(--border),
+    0 12px 32px color-mix(in oklab, var(--foreground) 12%, transparent);
+  animation: side-chat-in 160ms ease-out;
+}
+.dark .side-chat-drawer {
+  box-shadow:
+    0 0 0 1px var(--border),
+    0 12px 32px rgb(0 0 0 / 42%);
+}
+@keyframes side-chat-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .side-chat-drawer {
+    animation: none;
+  }
+}
+:root[data-reduced-motion="true"] .side-chat-drawer {
+  animation: none;
+}
+.side-chat-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 8px 8px 12px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.side-chat-scroll {
+  flex: 1;
+  min-height: 0;
+}
+.side-chat-scroll [data-slot="scroll-area-viewport"] {
+  scrollbar-width: none;
+}
+.side-chat-scroll [data-slot="scroll-area-viewport"]::-webkit-scrollbar {
+  display: none;
+}
+.side-chat-scroll [data-slot="scroll-area-scrollbar"] {
+  display: none;
+}
+.side-chat-messages {
+  padding: 12px 14px;
+}
+.side-chat-empty {
+  margin: 0;
+  padding: 8px 2px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted-foreground);
+}
+.side-chat-drawer .chat-message {
+  padding: 8px 0;
+  font-size: calc(13.5px * var(--assistant-font-scale, 1));
+}
+.side-chat-drawer .chat-user-bubble {
+  padding: 8px 13px;
+  border-radius: 14px;
+  font-size: calc(13.5px * var(--assistant-font-scale, 1));
+}
+.side-chat-compose-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 10px 10px;
+  flex-shrink: 0;
+}
+.side-chat-quote {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px 5px 10px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--foreground);
+  background: color-mix(in oklab, var(--foreground) 4%, var(--background));
+  box-shadow: 0 0 0 1px var(--border);
+}
+.dark .side-chat-quote {
+  background: color-mix(in oklab, var(--foreground) 7%, var(--background));
+}
+.side-chat-user-quote {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin-bottom: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid color-mix(in oklab, var(--foreground) 10%, transparent);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted-foreground);
+}
+.side-chat-user-quote svg {
+  margin-top: 2px;
+}
+.side-chat-compose {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 6px 6px 6px 10px;
+  border-radius: 12px;
+  flex-shrink: 0;
+  background: color-mix(in oklab, var(--foreground) 4%, var(--background));
+  box-shadow: 0 0 0 1px var(--border);
+}
+.dark .side-chat-compose {
+  background: color-mix(in oklab, var(--foreground) 8%, var(--background));
+}
+.side-chat-compose textarea {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none !important;
+  resize: none;
+  min-height: 28px;
+  max-height: 120px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  font-family: var(--assistant-font-family);
+  font-size: calc(13.5px * var(--assistant-font-scale, 1));
+  line-height: 1.45;
+  padding: 4px 2px;
+  outline: none;
+}
+.side-chat-compose textarea::-webkit-scrollbar {
+  display: none;
+}
 .chat-thread {
   position: relative;
   display: flex;

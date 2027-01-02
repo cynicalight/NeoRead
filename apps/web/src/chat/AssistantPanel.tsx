@@ -6,10 +6,19 @@ import {
   Fragment,
   lazy,
   Suspense,
+  useEffect,
+  useRef,
+  useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { ArrowDown, BookOpen, CircleAlert, LoaderCircle } from "lucide-react";
+import {
+  ArrowDown,
+  BookOpen,
+  CircleAlert,
+  LoaderCircle,
+  MessageSquareDashed,
+} from "lucide-react";
 import { ProviderGlyph } from "../ProviderIdentity";
 import type {
   ChatRun,
@@ -43,6 +52,11 @@ const MessageMarkdown = lazy(() =>
   })),
 );
 import { useChatScroll } from "./useChatScroll";
+import {
+  extractAssistantSelectionWithAnchor,
+  type AssistantSelectionMatch,
+} from "./answer-selection";
+import { SelectionToolbar } from "../SelectionToolbar";
 import { ChatRail } from "./rail/ChatRail";
 export type ChatRow = {
   key: string;
@@ -189,6 +203,7 @@ export function AssistantPanel({
   onRegenerate,
   regenerateDisabled = false,
   answerAnnotation,
+  onSideChatAnswer,
   renderAnswer = (_message, content) => content,
   renderPendingAnswer = (_answer, content) => content,
 }: {
@@ -203,6 +218,8 @@ export function AssistantPanel({
     question: Message,
     answer: { id: string; content: string },
   ) => { saved: boolean; busy?: boolean; onClick: () => void } | undefined;
+  /** Opens the ephemeral side-chat drawer seeded with selected assistant text. */
+  onSideChatAnswer?: (text: string) => void;
   renderAnswer?: (message: Message, content: ReactNode) => ReactNode;
   /**
    * Wraps the current unsaved answer from its first render until it is saved,
@@ -215,7 +232,91 @@ export function AssistantPanel({
 }) {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const showUsage = useReaderStore((s) => s.theme.showAgentTokenUsage === true);
+  const onSideChatAnswerRef = useRef(onSideChatAnswer);
+  onSideChatAnswerRef.current = onSideChatAnswer;
+  const hasSideChatAnswer = !!onSideChatAnswer;
+  const threadRef = useRef<HTMLDivElement>(null);
+  const [answerSelection, setAnswerSelection] =
+    useState<AssistantSelectionMatch | null>(null);
   const scroll = useChatScroll(state.pending?.key, session);
+  useEffect(() => {
+    const container = scroll.contentRef.current;
+    const viewport = scroll.viewportRef.current;
+    if (!container || !hasSideChatAnswer) {
+      setAnswerSelection(null);
+      return;
+    }
+    let dragging = false;
+    let frame = 0;
+    const syncSelection = () => {
+      const match = extractAssistantSelectionWithAnchor(
+        container,
+        window.getSelection(),
+      );
+      if (!match) {
+        setAnswerSelection(null);
+        return;
+      }
+      if (viewport) {
+        const box = viewport.getBoundingClientRect();
+        if (
+          box.height > 0 &&
+          (match.anchor.bottom < box.top || match.anchor.top > box.bottom)
+        ) {
+          setAnswerSelection(null);
+          return;
+        }
+      }
+      setAnswerSelection(match);
+    };
+    const scheduleSync = () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (!dragging) syncSelection();
+      });
+    };
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest(".selection-bar")) return;
+      dragging = true;
+      setAnswerSelection(null);
+    };
+    const onPointerUp = () => {
+      if (!dragging) return;
+      dragging = false;
+      syncSelection();
+      scheduleSync();
+    };
+    const onSelectionChange = () => {
+      if (!dragging) scheduleSync();
+    };
+    const onDoubleClick = () => {
+      dragging = false;
+      syncSelection();
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.shiftKey) syncSelection();
+    };
+    const onScroll = () => {
+      if (!dragging) scheduleSync();
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("mouseup", onPointerUp);
+    document.addEventListener("selectionchange", onSelectionChange);
+    container.addEventListener("dblclick", onDoubleClick);
+    container.addEventListener("keyup", onKeyUp);
+    viewport?.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("mouseup", onPointerUp);
+      document.removeEventListener("selectionchange", onSelectionChange);
+      container.removeEventListener("dblclick", onDoubleClick);
+      container.removeEventListener("keyup", onKeyUp);
+      viewport?.removeEventListener("scroll", onScroll);
+    };
+  }, [scroll.contentRef, scroll.viewportRef, hasSideChatAnswer]);
   const rows = chatRows(state);
   const pending = state.pending;
   const retryAction = chatRetryAction(state);
@@ -246,7 +347,7 @@ export function AssistantPanel({
   // The question an answer row replies to: the nearest earlier user row.
   let question: Message | undefined;
   return (
-    <div className="chat-thread">
+    <div className="chat-thread" ref={threadRef}>
       <ScrollArea className="chat-scroll" viewportRef={scroll.viewportRef}>
         <div className="chat-messages" ref={scroll.contentRef}>
           {session.sessionId && !state.loaded && (
@@ -423,11 +524,15 @@ export function AssistantPanel({
                 )}
                 {assistant ? (
                   message ? (
-                    renderAnswer(message, markdown(content))
+                    <div className="chat-answer-body">
+                      {renderAnswer(message, markdown(content))}
+                    </div>
                   ) : answer && answer === pending ? (
-                    renderPendingAnswer(answer, markdown(content))
+                    <div className="chat-answer-body">
+                      {renderPendingAnswer(answer, markdown(content))}
+                    </div>
                   ) : answer || (stoppedOutput && content) ? (
-                    markdown(content)
+                    <div className="chat-answer-body">{markdown(content)}</div>
                   ) : null
                 ) : (
                   <UserMessageBubble
@@ -516,12 +621,15 @@ export function AssistantPanel({
                                 : undefined
                             }
                           />
-                          {text.trim() &&
-                            (message
-                              ? renderAnswer(message, markdown(text))
-                              : answer && answer === pending
-                                ? renderPendingAnswer(answer, markdown(text))
-                                : markdown(text))}
+                          {text.trim() && (
+                            <div className="chat-answer-body">
+                              {message
+                                ? renderAnswer(message, markdown(text))
+                                : answer && answer === pending
+                                  ? renderPendingAnswer(answer, markdown(text))
+                                  : markdown(text)}
+                            </div>
+                          )}
                         </div>
                       ) : null}
                       <InstructionBubble instruction={instruction} />
@@ -556,6 +664,28 @@ export function AssistantPanel({
         rows={rows}
         scroll={scroll}
       />
+      {answerSelection && hasSideChatAnswer && (
+        <SelectionToolbar
+          anchor={answerSelection.anchor}
+          pane={threadRef}
+          label={t("选中回答操作")}
+        >
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={() => {
+              const quoted = answerSelection.text;
+              setAnswerSelection(null);
+              window.getSelection()?.removeAllRanges();
+              onSideChatAnswerRef.current?.(quoted);
+            }}
+          >
+            <MessageSquareDashed aria-hidden="true" />
+            {t("临时问一下")}
+          </Button>
+        </SelectionToolbar>
+      )}
       {!scroll.following && (
         <Button
           className="chat-follow"

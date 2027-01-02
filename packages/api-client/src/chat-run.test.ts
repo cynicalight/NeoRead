@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { api, configureAPI } from "./index";
+import { api, configureAPI, sideChat, type ChatStreamEvent } from "./index";
 afterEach(() => {
   vi.unstubAllGlobals();
   configureAPI("");
@@ -121,4 +121,168 @@ it("posts continuation to the original run without resending question or history
   expect(init.headers.Authorization).toBe("Bearer test-local-token");
   controller.abort();
   expect(init.signal.aborted).toBe(true);
+});
+
+it("streams ephemeral side-chat turns to /side-chat with auth and history", async () => {
+  const controller = new AbortController();
+  configureAPI("test-local-token");
+  const encoder = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    start(ctrl) {
+      ctrl.enqueue(
+        encoder.encode(
+          'event: delta\ndata: {"text":"LayerNorm"}\n\nevent: done\ndata: {"ok":true}\n\n',
+        ),
+      );
+      ctrl.close();
+    },
+  });
+  const fetch = vi.fn().mockResolvedValue(
+    new Response(body, {
+      status: 200,
+      headers: { "Content-Type": "text/event-stream" },
+    }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const events: ChatStreamEvent[] = [];
+  await sideChat(
+    "one/two",
+    {
+      provider: "api",
+      prompt: "继续解释一下",
+      focusedDocumentId: "doc-1",
+      history: [
+        { role: "user", content: "什么是 LayerNorm？" },
+        { role: "assistant", content: "按特征维度归一化。" },
+      ],
+    },
+    controller.signal,
+    (event) => events.push(event),
+  );
+  expect(fetch).toHaveBeenCalledOnce();
+  const [path, init] = fetch.mock.calls[0];
+  expect(path).toBe("/api/chat-sessions/one%2Ftwo/side-chat");
+  expect(init.method).toBe("POST");
+  expect(init.headers.Authorization).toBe("Bearer test-local-token");
+  expect(JSON.parse(init.body)).toMatchObject({
+    provider: "api",
+    prompt: "继续解释一下",
+    focusedDocumentId: "doc-1",
+    history: [
+      { role: "user", content: "什么是 LayerNorm？" },
+      { role: "assistant", content: "按特征维度归一化。" },
+    ],
+  });
+  expect(events).toEqual([
+    { event: "delta", data: { text: "LayerNorm" } },
+    { event: "done", data: { ok: true } },
+  ]);
+});
+
+it("decodes ephemeral sources SSE events with sourceId or blockId and rejects malformed frames", async () => {
+  const encoder = new TextEncoder();
+  const validStream = new ReadableStream<Uint8Array>({
+    start(ctrl) {
+      ctrl.enqueue(
+        encoder.encode(
+          'event: sources\ndata: {"sources":[{"sourceId":"S1","blockId":"p1-b1","text":"Original excerpt","location":{"type":"pdf","page":3},"kind":"section"},{"blockId":"p2-b4","text":"Searched excerpt","location":{"type":"pdf","page":4},"kind":"section"}]}\n\nevent: done\ndata: {"ok":true}\n\n',
+        ),
+      );
+      ctrl.close();
+    },
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      new Response(validStream, {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      }),
+    ),
+  );
+  const events: ChatStreamEvent[] = [];
+  await sideChat(
+    "session-1",
+    { provider: "api", prompt: "解释 [S1]" },
+    new AbortController().signal,
+    (event) => events.push(event),
+  );
+  expect(events).toEqual([
+    {
+      event: "sources",
+      data: {
+        sources: [
+          {
+            sourceId: "S1",
+            blockId: "p1-b1",
+            text: "Original excerpt",
+            location: { type: "pdf", page: 3 },
+            kind: "section",
+          },
+          {
+            blockId: "p2-b4",
+            text: "Searched excerpt",
+            location: { type: "pdf", page: 4 },
+            kind: "section",
+          },
+        ],
+      },
+    },
+    { event: "done", data: { ok: true } },
+  ]);
+
+  const invalidStream = new ReadableStream<Uint8Array>({
+    start(ctrl) {
+      ctrl.enqueue(
+        encoder.encode(
+          'event: sources\ndata: {"sources":[{"text":"missing key","location":{"type":"pdf","page":1}}]}\n\n',
+        ),
+      );
+      ctrl.close();
+    },
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      new Response(invalidStream, {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      }),
+    ),
+  );
+  await expect(
+    sideChat(
+      "session-1",
+      { provider: "api", prompt: "bad" },
+      new AbortController().signal,
+      () => {},
+    ),
+  ).rejects.toThrow("原文来源事件字段无效");
+
+  // validateEphemeralSource posts revision, hash, and text to /api/documents/{id}/sources/validate.
+  configureAPI("test-local-token");
+  const validateFetch = vi.fn().mockResolvedValue(
+    Response.json({ valid: true, location: { type: "pdf", page: 3 } }),
+  );
+  vi.stubGlobal("fetch", validateFetch);
+  const res = await api.validateEphemeralSource("a/b", {
+    sourceId: "S1",
+    blockId: "p3-b1",
+    corpusRevision: "rev-1",
+    contentHash: "hash-1",
+    text: "Original excerpt",
+    location: { type: "pdf", page: 3 },
+    kind: "section",
+  });
+  expect(res).toEqual({ valid: true, location: { type: "pdf", page: 3 } });
+  const [validatePath, validateInit] = validateFetch.mock.calls[0]!;
+  expect(validatePath).toBe("/api/documents/a%2Fb/sources/validate");
+  expect(validateInit.method).toBe("POST");
+  expect(JSON.parse(validateInit.body)).toMatchObject({
+    sourceId: "S1",
+    blockId: "p3-b1",
+    corpusRevision: "rev-1",
+    contentHash: "hash-1",
+    text: "Original excerpt",
+  });
 });

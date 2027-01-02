@@ -1259,6 +1259,26 @@ export const api = {
     request<{ valid: boolean }>(
       `/api/documents/${encodeURIComponent(id)}/messages/${encodeURIComponent(message)}/sources/${encodeURIComponent(source)}`,
     ),
+  validateEphemeralSource: (
+    id: string,
+    source: SourceReference,
+    signal?: AbortSignal,
+  ) =>
+    request<{ valid: boolean; location?: DocumentLocation }>(
+      `/api/documents/${encodeURIComponent(id)}/sources/validate`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          pageImage: source.pageImage,
+          sourceId: source.sourceId,
+          blockId: source.blockId,
+          corpusRevision: source.corpusRevision ?? "",
+          contentHash: source.contentHash ?? "",
+          text: source.text,
+        }),
+        signal,
+      },
+    ),
   providers: () => request<Provider[]>("/api/providers"),
   disconnectPiProvider: (provider: string) =>
     request<void>(`/api/ai/auth/${encodeURIComponent(provider)}`, {
@@ -1556,4 +1576,66 @@ export async function watchChatRun(
   }
   if (!response.body) throw new Error("没有收到运行事件");
   await consumeChatStream(response.body, signal, emit);
+}
+
+export type SideChatTurn = {
+  role: "user" | "assistant";
+  content: string;
+  resources?: LibraryResourceRef[];
+};
+
+export interface SideChatInput {
+  provider: string;
+  prompt: string;
+  context?: string;
+  baseMessageId?: string;
+  focusedDocumentId?: string;
+  readingLocation?: DocumentLocation;
+  webSearch?: boolean;
+  history?: SideChatTurn[];
+  maxResourceNumber?: number;
+}
+
+/** Streams an ephemeral side-thread turn inheriting the parent session's context without persisting. */
+export async function sideChat(
+  sessionId: string,
+  input: SideChatInput,
+  signal: AbortSignal,
+  emit: (event: ChatStreamEvent) => void,
+) {
+  const response = await diagnosticFetch(
+    `/api/chat-sessions/${encodeURIComponent(sessionId)}/side-chat`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${sessionToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(input),
+      signal,
+    },
+  );
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `AI 请求失败 (${response.status})`);
+  }
+  if (!response.body) throw new Error("没有收到 AI 输出");
+  try {
+    await consumeChatStream(response.body, signal, emit);
+    reportDiagnostic({
+      level: "info",
+      event: "chat.side_chat.stream_finish",
+      requestId: response.headers.get("X-NeoRead-Request-ID") || undefined,
+    });
+  } catch (error) {
+    reportDiagnostic({
+      level: signal.aborted ? "info" : "error",
+      event: signal.aborted
+        ? "chat.side_chat.stream_cancelled"
+        : "chat.side_chat.stream_failed",
+      requestId: response.headers.get("X-NeoRead-Request-ID") || undefined,
+      ...diagnosticError(error),
+    });
+    throw error;
+  }
 }

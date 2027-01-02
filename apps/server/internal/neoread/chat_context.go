@@ -46,6 +46,7 @@ type chatInput struct {
 	usageIncomplete        bool
 	toolMu                 sync.Mutex
 	toolEvent              func(ToolActivity) error
+	sourceEvent            func([]documentEvidence) error
 	timeline               workTimeline
 	libraryResourceIDs     libraryResourceIDs
 	piConversation         *documentConversation
@@ -53,6 +54,7 @@ type chatInput struct {
 	AutomationSession      bool
 	AutomationID           string
 	AutomationRunID        string
+	Ephemeral              bool
 	artifactDrafts         []workbenchArtifactDraft
 	folderPlan             *libraryFolderPlan
 	SessionID              string

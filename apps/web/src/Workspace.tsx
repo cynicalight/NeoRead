@@ -51,6 +51,7 @@ import {
   Settings2,
   Underline,
   MessageSquare,
+  MessageSquareDashed,
   X,
   StickyNote,
   SquareArrowOutUpRight,
@@ -119,6 +120,7 @@ import { SessionPicker } from "./chat/SessionPicker";
 import { chatFileInput } from "./chat/chat-files";
 import { createDocumentChatSession } from "./chat/create-session";
 import { ChatFigures, ChatView } from "./chat/ChatView";
+import { SideChatDrawer } from "./chat/SideChatDrawer";
 import { ChatContext } from "./chat/ChatContext";
 import { ChatComposer } from "./chat/ChatComposer";
 import type { ChatDraft } from "./chat/chat-draft";
@@ -480,6 +482,8 @@ export function Workspace({
   }, [referenceVisit, referenceNavigation]);
   const activity = use(ActivityContext);
   const [contextOpen, setContextOpen] = useState(false);
+  const [sideChatOpen, setSideChatOpen] = useState(false);
+  const [sideChatQuote, setSideChatQuote] = useState<string>();
   const openWorkbench = (target: WorkbenchThreadTarget) => {
     setContextOpen(false);
     activity?.setTarget(target);
@@ -495,6 +499,10 @@ export function Workspace({
   const currentDocument = useRef(doc.id);
   currentDocument.current = doc.id;
   const currentSession = sessionCatalog?.find((item) => item.id === selectedId);
+  useEffect(() => {
+    setSideChatOpen(false);
+    setSideChatQuote(undefined);
+  }, [currentSession?.id, doc.id]);
   // Filtering the picker must not replace an open conversation (or its draft).
   // A source link can also open a session before this document was a focus.
   const related = useCallback((item: DocumentChatSession) =>
@@ -1893,6 +1901,22 @@ export function Workspace({
         onRefresh={refreshSessions}
       >
         {currentSession && (
+          <Button
+            variant={sideChatOpen ? "secondary" : "ghost"}
+            size="icon-xs"
+            className={sideChatOpen ? undefined : "bg-background dark:hover:bg-muted"}
+            title={t("临时支线提问")}
+            aria-label={t("临时支线提问")}
+            aria-pressed={sideChatOpen}
+            onClick={() => {
+              setSideChatQuote(undefined);
+              setSideChatOpen((open) => !open);
+            }}
+          >
+            <MessageSquareDashed />
+          </Button>
+        )}
+        {currentSession && (
           <Popover open={contextOpen && chatVisible} onOpenChange={setContextOpen}>
             <PopoverTrigger render={<Button variant="ghost" size="icon-xs" title={t("上下文")} aria-label={t("上下文")} />}>
               <PanelRight />
@@ -1947,6 +1971,14 @@ export function Workspace({
         onRegenerate={() => void regenerate()}
         regenerateDisabled={aiModelSaving || sending || scheduledRun}
         answerAnnotation={answerAnnotation}
+        onSideChatAnswer={
+          currentSession
+            ? (text) => {
+                setSideChatQuote(text);
+                setSideChatOpen(true);
+              }
+            : undefined
+        }
         empty={
           <div className="chat-empty">
             <Button
@@ -2031,6 +2063,22 @@ export function Workspace({
             </>
           ),
         }}
+      />
+      <SideChatDrawer
+        open={sideChatOpen && !!currentSession}
+        onClose={() => {
+          setSideChatOpen(false);
+          setSideChatQuote(undefined);
+        }}
+        sessionId={currentSession?.id ?? ""}
+        parentMessages={chat.messages}
+        parentLoaded={chat.loaded && session.sessionId === currentSession?.id}
+        documentId={doc.id}
+        reader={{ documentId: doc.id, adapter, toc, onNavigate: visitReference }}
+        provider={provider}
+        webSearch={aiConfig?.webSearch}
+        initialQuote={sideChatQuote}
+        getReadingLocation={() => adapter?.getLocation()}
       />
     </>
   );

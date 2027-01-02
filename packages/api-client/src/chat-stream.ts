@@ -1,4 +1,9 @@
-import type { ChatRunInstruction, ToolActivity, WorkTimelinePart } from "@neoread/core";
+import type {
+  ChatRunInstruction,
+  SourceReference,
+  ToolActivity,
+  WorkTimelinePart,
+} from "@neoread/core";
 import type { components } from "./schema";
 
 export type ChatApproval = components["schemas"]["ChatApproval"];
@@ -12,6 +17,10 @@ export type ChatStreamEvent =
   | {
       event: "read_sources";
       data: { runId: string; attemptId: string; keys: string[] };
+    }
+  | {
+      event: "sources";
+      data: { sources: SourceReference[] };
     }
   | {
       event: "activity";
@@ -50,6 +59,7 @@ const known = new Set([
   "approval_end",
   "run_instruction",
   "read_sources",
+  "sources",
   "delta",
   "reasoning",
   "draft",
@@ -133,6 +143,34 @@ export function decodeFrame(frame: string): ChatStreamEvent | undefined {
     )
       throw new ChatStreamError("原文来源事件字段无效", "protocol");
     return { event, data: { runId, attemptId, keys } };
+  }
+  if (event === "sources") {
+    const { sources } = parsed;
+    if (
+      !Array.isArray(sources) ||
+      !sources.every((item): item is SourceReference => {
+        if (!item || typeof item !== "object") return false;
+        const sourceId = item.sourceId;
+        const blockId = item.blockId;
+        const validSourceId =
+          sourceId === undefined || typeof sourceId === "string";
+        const validBlockId =
+          blockId === undefined || typeof blockId === "string";
+        const hasKey =
+          (typeof sourceId === "string" && sourceId.length > 0) ||
+          (typeof blockId === "string" && blockId.length > 0);
+        return (
+          validSourceId &&
+          validBlockId &&
+          hasKey &&
+          typeof item.text === "string" &&
+          !!item.location &&
+          typeof item.location === "object"
+        );
+      })
+    )
+      throw new ChatStreamError("原文来源事件字段无效", "protocol");
+    return { event, data: { sources } };
   }
   const resources = parsed.resources;
   const valid =

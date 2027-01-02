@@ -5933,6 +5933,71 @@
                 },
             },
         },
+      "/api/documents/{id}/sources/validate":
+        {
+          "post":
+            {
+              "summary": "Validate an ephemeral original-text citation against the current document corpus before navigation",
+              "parameters":
+                [
+                  {
+                    "in": "path",
+                    "name": "id",
+                    "required": true,
+                    "schema": { "type": "string" },
+                  },
+                ],
+              "requestBody":
+                {
+                  "required": true,
+                  "content":
+                    {
+                      "application/json":
+                        {
+                          "schema":
+                            {
+                              "type": "object",
+                              "required": ["corpusRevision", "contentHash", "text"],
+                              "properties":
+                                {
+                                  "sourceId": { "type": "string" },
+                                  "blockId": { "type": "string" },
+                                  "corpusRevision": { "type": "string" },
+                                  "contentHash": { "type": "string" },
+                                  "text": { "type": "string" },
+                                  "pageImage": { "type": "object" },
+                                },
+                            },
+                        },
+                    },
+                },
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "Source citation matches current document corpus",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                {
+                                  "type": "object",
+                                  "required": ["valid"],
+                                  "properties":
+                                    {
+                                      "valid": { "type": "boolean" },
+                                      "location": { "type": "object" },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                  "404": { "description": "Document is missing or deleted" },
+                  "409": { "description": "Document corpus revision or passage content is stale" },
+                },
+            },
+        },
       "/api/documents/{id}/messages/{message}/sources/{source}":
         {
           "get":
@@ -7680,6 +7745,82 @@
             },
             "409": {
               "description": "Session has no completed answer"
+            },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/chat-sessions/{session}/side-chat": {
+        "post": {
+          "summary": "Stream an ephemeral side-thread reply inheriting the session's completed context",
+          "description": "Runs a read-only SSE chat turn inheriting the parent session's completed history and optional prior side-chat turns without persisting messages, runs, or conversation state.",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "session",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["provider", "prompt"],
+                  "properties": {
+                    "provider": { "type": "string" },
+                    "prompt": { "type": "string" },
+                    "context": { "type": "string" },
+                    "baseMessageId": { "type": "string" },
+                    "maxResourceNumber": { "type": "integer", "minimum": 0 },
+                    "focusedDocumentId": { "type": "string" },
+                    "readingLocation": { "$ref": "#/components/schemas/DocumentLocation" },
+                    "webSearch": { "type": "boolean" },
+                    "history": {
+                      "type": "array",
+                      "maxItems": 40,
+                      "items": {
+                        "type": "object",
+                        "required": ["role", "content"],
+                        "properties": {
+                          "role": { "type": "string", "enum": ["user", "assistant"] },
+                          "content": { "type": "string" },
+                          "resources": {
+                            "type": "array",
+                            "maxItems": 200,
+                            "items": {
+                              "$ref": "#/components/schemas/LibraryResourceRef"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "SSE stream (status, activity, tool, sources, reasoning, draft, delta, fallback, error, done)",
+              "content": {
+                "text/event-stream": {
+                  "schema": { "type": "string" }
+                }
+              }
             },
             "default": {
               "description": "Error",
