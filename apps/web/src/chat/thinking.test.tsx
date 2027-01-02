@@ -52,7 +52,7 @@ it("preserves manual expansion while reasoning streams and after completion", as
       ),
     );
     expect(button.getAttribute("aria-expanded")).toBe("true");
-    expect(button.textContent).toContain("未完成");
+    expect(button.textContent).toBe("思考过程");
     expect(
       host
         .querySelector('[data-slot="trace-line"]')

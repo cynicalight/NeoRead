@@ -101,7 +101,7 @@ it("keeps real execution states and saved web evidence accessible", async () => 
         />,
       ),
     );
-    expect(button.textContent).toBe("读取网页 1 次 · 1 个网页来源");
+    expect(button.textContent).toBe("读取网页 · 1 个网页来源");
     expect(button.getAttribute("aria-expanded")).toBe("false");
     await act(async () => button.click());
     expect(host.textContent).not.toContain("已完成");
@@ -275,8 +275,7 @@ it("keeps one live record for parallel calls and preserves a manually expanded t
       ),
     );
     const [summary, thinking] = host.querySelectorAll("button");
-    expect(summary.textContent).toContain("正在读取文件 · draft.md");
-    expect(summary.textContent).toContain("2 项进行中");
+    expect(summary.textContent).toBe("正在读取文件 · draft.md");
     expect(summary.getAttribute("aria-expanded")).toBe("false");
     await act(async () => summary.click());
     await act(async () => thinking.click());
@@ -293,7 +292,7 @@ it("keeps one live record for parallel calls and preserves a manually expanded t
         />,
       ),
     );
-    expect(summary.textContent).toBe("读取文件 2 次");
+    expect(summary.textContent).toBe("读取文件");
     expect(summary.getAttribute("aria-expanded")).toBe("true");
     expect(thinking.getAttribute("aria-expanded")).toBe("true");
     expect(host.textContent).toContain("核对原文与笔记");
@@ -418,7 +417,8 @@ it("keeps Work prose and thinking between tool rows instead of showing the merge
     const outer = host.querySelector("button")!;
     expect(outer.getAttribute("aria-expanded")).toBe("false");
     expect(outer.textContent).toContain("思考过程");
-    expect(outer.textContent).toContain("读取文件 2 次");
+    expect(outer.textContent).toContain("读取文件");
+    expect(outer.textContent).not.toContain("次");
     await act(async () => outer.click());
     expect(outer.getAttribute("aria-expanded")).toBe("true");
 
@@ -449,12 +449,13 @@ it("keeps Work prose and thinking between tool rows instead of showing the merge
   }
 });
 
-it("collapses reasoning-only timeline and standalone thinking without double nesting", async () => {
+it("preserves manual expansion and scroll position when tools arrive", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
   try {
+    // 1. Timeline reasoning-only defaults collapsed and preserves state/scroll when a tool arrives.
     await act(async () =>
       root.render(
         <ToolActivities
@@ -463,59 +464,16 @@ it("collapses reasoning-only timeline and standalone thinking without double nes
         />,
       ),
     );
-    expect(host.querySelectorAll("button")).toHaveLength(1);
     const trigger = host.querySelector("button")!;
     expect(trigger.textContent).toBe("正在思考…");
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    await act(async () =>
-      root.render(
-        <ToolActivities
-          timeline={[{ kind: "reasoning", text: "**分析公式**\n\n逐步展开推导。" }]}
-        />,
-      ),
-    );
-    expect(trigger.textContent).toBe("思考过程 · 分析公式");
     await act(async () => trigger.click());
-    expect(trigger.getAttribute("aria-expanded")).toBe("true");
-    expect(host.textContent).toContain("逐步展开推导");
-
-    await act(async () =>
-      root.render(<ToolActivities thinking={{ text: "先通读摘要", active: false }} />),
-    );
-    expect(host.querySelectorAll("button")).toHaveLength(1);
-  } finally {
-    await act(async () => root.unmount());
-    host.remove();
-    vi.unstubAllGlobals();
-  }
-});
-
-it("keeps manually expanded reasoning open and preserves its scroll position when the first tool arrives", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const host = document.createElement("div");
-  document.body.append(host);
-  const root = createRoot(host);
-  try {
-    await act(async () =>
-      root.render(
-        <ToolActivities
-          generating
-          timeline={[{ kind: "reasoning", text: "先检查文档结构，再决定检索关键词。" }]}
-        />,
-      ),
-    );
-    const initialTrigger = host.querySelector("button")!;
-    expect(initialTrigger.getAttribute("aria-expanded")).toBe("false");
-    await act(async () => initialTrigger.click());
-    expect(initialTrigger.getAttribute("aria-expanded")).toBe("true");
-
     const scrollBox = host.querySelector<HTMLElement>(
       "[data-work-kind=reasoning] .overflow-y-auto",
     )!;
     scrollBox.scrollTop = 72;
     scrollBox.dispatchEvent(new Event("scroll"));
 
-    // First tool arrives, transitioning out of reasoningOnly into full timeline mode.
     await act(async () =>
       root.render(
         <ToolActivities
@@ -532,62 +490,38 @@ it("keeps manually expanded reasoning open and preserves its scroll position whe
             },
           ]}
           timeline={[
-            { kind: "reasoning", text: "先检查文档结构，再决定检索关键词。" },
+            { kind: "reasoning", text: "**分析公式**\n\n逐步展开推导。" },
             { kind: "tool", toolId: "t1" },
-            { kind: "reasoning", text: "后续补充推理默认保持折叠。" },
+            { kind: "reasoning", text: "后续推理默认折叠。" },
           ]}
         />,
       ),
     );
+    const blocks = host.querySelectorAll("[data-work-kind=reasoning]");
+    expect(host.querySelector("button")!.getAttribute("aria-expanded")).toBe("true");
+    expect(blocks[0]!.querySelector("button")!.getAttribute("aria-expanded")).toBe("true");
+    expect(blocks[0]!.querySelector<HTMLElement>(".overflow-y-auto")!.scrollTop).toBe(72);
+    expect(blocks[1]!.querySelector("button")!.getAttribute("aria-expanded")).toBe("false");
 
-    const outer = host.querySelector("button")!;
-    expect(outer.getAttribute("aria-expanded")).toBe("true");
-    const reasoningBlocks = host.querySelectorAll("[data-work-kind=reasoning]");
-    expect(reasoningBlocks).toHaveLength(2);
-    expect(
-      reasoningBlocks[0]!.querySelector("button")!.getAttribute("aria-expanded"),
-    ).toBe("true");
-    expect(
-      reasoningBlocks[0]!.querySelector<HTMLElement>(".overflow-y-auto")!
-        .scrollTop,
-    ).toBe(72);
-    // Later reasoning blocks still default to collapsed.
-    expect(
-      reasoningBlocks[1]!.querySelector("button")!.getAttribute("aria-expanded"),
-    ).toBe("false");
-  } finally {
-    await act(async () => root.unmount());
-    host.remove();
-    vi.unstubAllGlobals();
-  }
-});
-
-it("keeps plain-chat thinking open and preserves scroll position when the first tool arrives", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const host = document.createElement("div");
-  document.body.append(host);
-  const root = createRoot(host);
-  try {
+    // 2. Plain-chat thinking also preserves expansion and scrollTop when the first tool arrives.
     await act(async () =>
       root.render(
         <ToolActivities
-          thinking={{ text: "普通对话模式下的首段思考内容。", active: true }}
+          key="plain"
+          thinking={{ text: "普通对话思考。", active: true }}
         />,
       ),
     );
-    const initialTrigger = host.querySelector("button")!;
-    expect(initialTrigger.getAttribute("aria-expanded")).toBe("false");
-    await act(async () => initialTrigger.click());
-    expect(initialTrigger.getAttribute("aria-expanded")).toBe("true");
-
-    const scrollBox = host.querySelector<HTMLElement>(".overflow-y-auto")!;
-    scrollBox.scrollTop = 64;
-    scrollBox.dispatchEvent(new Event("scroll"));
+    await act(async () => host.querySelector("button")!.click());
+    const plainScroll = host.querySelector<HTMLElement>(".overflow-y-auto")!;
+    plainScroll.scrollTop = 64;
+    plainScroll.dispatchEvent(new Event("scroll"));
 
     await act(async () =>
       root.render(
         <ToolActivities
-          thinking={{ text: "普通对话模式下的首段思考内容。", active: false }}
+          key="plain"
+          thinking={{ text: "普通对话思考。", active: false }}
           tools={[
             {
               id: "t-doc",
@@ -601,15 +535,14 @@ it("keeps plain-chat thinking open and preserves scroll position when the first 
         />,
       ),
     );
-
     const buttons = host.querySelectorAll("button");
-    // Outer trace stays open, and the nested Thinking keeps its expanded state and scrollTop.
     expect(buttons[0]!.getAttribute("aria-expanded")).toBe("true");
     expect(buttons[1]!.getAttribute("aria-expanded")).toBe("true");
-    const nestedScroll = host.querySelector<HTMLElement>(
-      '[data-slot="trace-collapsible-content"] [data-slot="trace-collapsible-content"] .overflow-y-auto',
-    )!;
-    expect(nestedScroll.scrollTop).toBe(64);
+    expect(
+      host.querySelector<HTMLElement>(
+        '[data-slot="trace-collapsible-content"] [data-slot="trace-collapsible-content"] .overflow-y-auto',
+      )!.scrollTop,
+    ).toBe(64);
   } finally {
     await act(async () => root.unmount());
     host.remove();

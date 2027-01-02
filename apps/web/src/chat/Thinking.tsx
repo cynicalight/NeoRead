@@ -14,7 +14,6 @@ import { t } from "../i18n";
 export function Thinking({
   text,
   active,
-  incomplete = false,
   nested = false,
   open,
   onOpenChange,
@@ -50,11 +49,7 @@ export function Thinking({
               <Brain />
             </TraceIcon>
             <TraceTitle>
-              {active && !nested
-                ? t("正在思考…")
-                : incomplete
-                  ? t("思考过程（未完成）")
-                  : t("思考过程")}
+              {active && !nested ? t("正在思考…") : t("思考过程")}
             </TraceTitle>
           </TraceLine>
         </TraceCollapsibleTrigger>

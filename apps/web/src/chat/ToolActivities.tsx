@@ -307,17 +307,14 @@ export function ToolActivities({
   const setOpen = (next: boolean) =>
     updateState((previous) => ({ ...previous, open: next }));
   const keyPrefix = stateKey ?? "local";
-  const counts = new Map<string, number>();
+  const actions = new Set<string>();
   const finished = new Map<ToolActivity["status"], number>();
   let current: ToolActivity | undefined;
-  let running = 0;
   for (const tool of tools) {
     if (tool.status === "running") {
       current = tool;
-      running++;
     } else if (tool.status === "completed") {
-      const label = action(tool);
-      counts.set(label, (counts.get(label) ?? 0) + 1);
+      actions.add(action(tool));
     } else {
       finished.set(tool.status, (finished.get(tool.status) ?? 0) + 1);
     }
@@ -331,9 +328,7 @@ export function ToolActivities({
     cancelled && t("{{count}} 项已取消", { count: cancelled }),
     unavailable && t("{{count}} 项无法读取", { count: unavailable }),
     deferred && t("{{count}} 项待重试", { count: deferred }),
-    ...Array.from(counts, ([label, count]) =>
-      t("{{label}} {{count}} 次", { label, count }),
-    ),
+    ...actions,
     sources.length && t("{{count}} 个网页来源", { count: sources.length }),
   ].filter(Boolean);
 
@@ -483,11 +478,6 @@ export function ToolActivities({
                 )}
               </TraceIcon>
               <TraceTitle>{summary}</TraceTitle>
-              {running > 1 && (
-                <TraceDescription>
-                  {t("{{count}} 项进行中", { count: running })}
-                </TraceDescription>
-              )}
               {active && failed > 0 && (
                 <TraceDescription>
                   {t("{{count}} 项失败", { count: failed })}
@@ -569,8 +559,7 @@ export function ToolActivities({
         .join(" · ")
     : active
       ? t("正在思考…")
-      : stats.join(" · ") ||
-        (thinking?.incomplete ? t("思考未完成") : t("思考过程"));
+      : stats.join(" · ") || t("思考过程");
   return (
     <Trace className="mb-2">
       <TraceCollapsible open={open} onOpenChange={setOpen}>
@@ -580,11 +569,6 @@ export function ToolActivities({
               {current ? <ToolIcon tool={current} /> : <ListChecks />}
             </TraceIcon>
             <TraceTitle>{summary}</TraceTitle>
-            {running > 1 && (
-              <TraceDescription>
-                {t("{{count}} 项进行中", { count: running })}
-              </TraceDescription>
-            )}
             {active && failed > 0 && (
               <TraceDescription>
                 {t("{{count}} 项失败", { count: failed })}
