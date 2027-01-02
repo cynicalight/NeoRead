@@ -4,6 +4,7 @@ import { act } from "react";
 import { PDFBlockOverlay } from "./pdf-blocks";
 import type { Annotation, PDFBlock } from "@neoread/core";
 import { PDFAnnotationLayer } from "./pdf-annotations";
+import { noteAnchor } from "./note-anchors";
 import { readFileSync } from "node:fs";
 import { blockActionsHold } from "../BlockActions";
 
@@ -570,6 +571,30 @@ it("marks the end of highlights that carry a note and removes the mark with the 
   expect(parseFloat(markers[0].style.top)).toBeCloseTo(20);
   layer.setAnnotations([{ ...noted, note: " " }]);
   expect(host.querySelector(".neoread-note-marker")).toBeNull();
+});
+
+it("uses live PDF page geometry for the bubble even before its decorative marker is repainted", () => {
+  vi.stubGlobal("CSS", { escape: String });
+  try {
+    vi.spyOn(host, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 900, 1200),
+    );
+    layer.setAnnotations([{ ...annotation("noted"), note: "批注" }]);
+    const marker = host.querySelector(".neoread-note-marker")!;
+    const before = noteAnchor("noted")?.textMarker;
+    expect(before?.element).toBe(marker);
+    expect(before?.point?.x).toBeCloseTo(200);
+    expect(before?.point?.y).toBe(200);
+    marker.remove();
+    vi.mocked(host.firstElementChild!.getBoundingClientRect).mockReturnValue(
+      new DOMRect(20, 40, 1200, 1600),
+    );
+    expect(noteAnchor("noted")?.textMarker?.element).toBeNull();
+    expect(noteAnchor("noted")?.textMarker?.point?.x).toBeCloseTo(380);
+    expect(noteAnchor("noted")?.textMarker?.point?.y).toBe(360);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it("shows a figure note as a corner badge, leaving the image untinted", () => {

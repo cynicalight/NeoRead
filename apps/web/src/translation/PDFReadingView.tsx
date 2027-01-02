@@ -429,6 +429,7 @@ export const PDFReadingView = memo(function PDFReadingView({
     {
       linked: !sourceOnly && theme.linkTranslationAnnotations !== false,
       syncAnnotations: theme.syncTranslationAnnotations,
+      theme,
     },
     mode,
     events,

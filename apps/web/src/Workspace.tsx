@@ -2539,6 +2539,7 @@ export function Workspace({
         onClose={() => setTranslationSelection(null)}
       />
       <AnnotationHoverCard
+        key={doc.id}
         target={active && !selection && !noteOpen ? hoveredAnnotation : null}
         opened={active && !selection && !noteOpen ? annotationTarget : null}
         annotations={annotations}

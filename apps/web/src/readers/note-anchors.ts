@@ -15,6 +15,12 @@ export interface NoteAnchorElement {
 }
 export interface NoteAnchor {
   rect: DOMRect;
+  /** Text notes get an interactive bubble. Figures keep their own badge. */
+  textMarker?: {
+    point?: { x: number; y: number };
+    /** The decorative marker in the same pane, when one was painted. */
+    element?: HTMLElement | null;
+  };
   /** CSS px per card unit: the PDF zoom, so cards scale with the page; 1 elsewhere. */
   scale: number;
   /** The annotation end, read live, that positions the card. */

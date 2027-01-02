@@ -19,6 +19,7 @@ import type {
   EPUBReadingBlock,
   ReaderAdapter,
   ReaderEvents,
+  ReaderTheme,
   ReaderAnnotationTarget,
   SearchResult,
   TranslationBlock,
@@ -80,7 +81,8 @@ export function useSentenceMarks(
   {
     linked,
     syncAnnotations = true,
-  }: { linked: boolean; syncAnnotations?: boolean },
+    theme,
+  }: { linked: boolean; syncAnnotations?: boolean; theme: ReaderTheme },
   mode: string,
   events: ReaderEvents,
   searchQuery = "",
@@ -428,6 +430,7 @@ export function useSentenceMarks(
         const view = pane.getBoundingClientRect();
         const marker = document.createElement("span");
         marker.className = "neoread-note-marker";
+        marker.dataset.annotationId = annotation.id;
         marker.style.setProperty("--annotation-color", annotation.color);
         const left = rect.right - view.left + pane.scrollLeft;
         marker.style.left = pane.classList.contains("pdf-footnote-text")
@@ -740,6 +743,15 @@ export function useSentenceMarks(
       characterData: true,
       attributeFilter: ["data-preview", "data-sentence"],
     });
+    // Lazy crops can move text without resizing the pane. Image load does not bubble.
+    const imageLoaded = (event: Event) => {
+      if (
+        event.target instanceof HTMLImageElement &&
+        event.target.classList.contains("translation-image")
+      )
+        schedule();
+    };
+    host.addEventListener("load", imageLoaded, true);
     const resize = new ResizeObserver(schedule);
     resize.observe(host);
     repaint.current = paint;
@@ -810,7 +822,8 @@ export function useSentenceMarks(
         const placed = page ? undefined : storedCard(annotation.card).text;
         const line = lastRect(last);
         // A saved card position cannot make clipped footnote text visible.
-        if (!line && node.closest(".pdf-footnote-text")) continue;
+        const footnote = node.closest(".pdf-footnote-text");
+        if (!line && footnote) continue;
         const visible =
           visibleIn(pane, line) ??
           (placed && visibleIn(pane, resolveCardBlock(pane, placed)?.rect()));
@@ -853,6 +866,12 @@ export function useSentenceMarks(
           : 0;
         return {
           rect: visible,
+          textMarker: {
+            point: line && { x: line.right, y: line.top },
+            element: (footnote ?? pane).querySelector<HTMLElement>(
+              `:scope > :is(.neoread-note-layer, .epub-web-note-layer) > .neoread-note-marker[data-annotation-id="${CSS.escape(id)}"]`,
+            ),
+          },
           scale: factor > 0 ? factor / (96 / 72) : 1,
           container: cardLayer(pane),
           element: end.element,
@@ -931,6 +950,7 @@ export function useSentenceMarks(
     // A zoom moves the pages without scrolling; drop the hover the same way.
     host.addEventListener("neoread:zoom", interruptHover);
     return () => {
+      host.removeEventListener("load", imageLoaded, true);
       observer.disconnect();
       resize.disconnect();
       cancelAnimationFrame(frame);
@@ -960,5 +980,20 @@ export function useSentenceMarks(
   }, [root, engine, linked, syncAnnotations, mode, prefix]);
   useEffect(() => {
     repaint.current?.();
-  }, [blocks, translations, annotations, searchQuery, searchResults]);
+  }, [
+    blocks,
+    translations,
+    annotations,
+    searchQuery,
+    searchResults,
+    // Typography can move text without resizing the observed reader root.
+    theme.fontFamily,
+    theme.fontSize,
+    theme.fontWeight,
+    theme.translationFontFamily,
+    theme.translationFontSize,
+    theme.translationFontWeight,
+    theme.lineHeight,
+    theme.readingMargin,
+  ]);
 }

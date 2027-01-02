@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { defaultTheme } from "@neoread/core";
 import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -27,7 +28,7 @@ vi.mock("./sentence-hover", () => ({
 }));
 import { useSentenceMarks } from "./useSentenceMarks";
 import { sentenceLink } from "./sentence-links";
-import { noteAnchor } from "../readers/note-anchors";
+import { noteAnchor, subscribeNoteAnchors } from "../readers/note-anchors";
 const t: TranslationBlock = {
   blockId: "p1-b1",
   sourceHash: "hash",
@@ -67,6 +68,7 @@ const engine = {
   },
 } as unknown as ReaderAdapter;
 function App({
+  theme = defaultTheme,
   linked = true,
   syncAnnotations,
   mode = "parallel",
@@ -78,6 +80,7 @@ function App({
   searchQuery = "",
   searchResults = [],
 }: {
+  theme?: typeof defaultTheme;
   linked?: boolean;
   syncAnnotations?: boolean;
   mode?: string;
@@ -97,7 +100,7 @@ function App({
     epub ? epubBlocks : blocks,
     translations,
     annotations,
-    { linked, syncAnnotations },
+    { linked, syncAnnotations, theme },
     mode,
     events,
     searchQuery,
@@ -111,7 +114,10 @@ function App({
         data-reflow=""
       >
         <div className="translation-panes" data-mode="translation">
-          <div className="translation-document">
+          <div
+            className="translation-document"
+            style={{ lineHeight: theme.lineHeight }}
+          >
             <section data-reflow-block="p1-b1">
               <div data-reflow-source="p1-b1">
                 <span data-source-sentence="0">Original sentence.</span>
@@ -410,7 +416,7 @@ it("only hovers and opens the visible portion of a clipped footnote mark", async
   const viewport = pane.querySelector<HTMLElement>("section")!;
   viewport.dataset.slot = "scroll-area-viewport";
   const note = viewport.querySelector<HTMLElement>("[data-translation-block]")!;
-  note.classList.add("pdf-footnote-text");
+  note.classList.add("pdf-footnote-text", "translation-sentences");
   await act(async () =>
     root.render(<App reflow pdfSurface annotations={[annotation]} />),
   );
@@ -420,7 +426,9 @@ it("only hovers and opens the visible portion of a clipped footnote mark", async
   const marker = note.querySelector(".neoread-note-marker");
   await act(async () => vi.advanceTimersByTimeAsync(100));
   expect(note.querySelector(".neoread-note-marker")).toBe(marker);
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 300, 20);
   viewport.getBoundingClientRect = () => new DOMRect(220, 0, 80, 20);
+  expect(noteAnchor("note")?.textMarker?.element).toBe(marker);
   await pointer("[data-source-sentence]", "pointermove", 210);
   expect(events.annotationHover).not.toHaveBeenCalledWith(
     expect.objectContaining({ ids: ["note"] }),
@@ -1052,6 +1060,80 @@ it("drops the note bubble when its note is removed", async () => {
   expect(document.querySelector(".neoread-note-layer")).toBeNull();
 });
 
+const reflowNoteProps = {
+  reflow: true,
+  pdfSurface: true,
+  translations: [t],
+  searchResults: [],
+  annotations: [
+    {
+      id: "reflow",
+      documentId: "doc",
+      kind: "highlight",
+      quote: "sentence",
+      note: "note",
+      color: "#6cc58c",
+      createdAt: "",
+      location: {
+        type: "pdf",
+        page: 1,
+        quote: "sentence",
+        rects: [{ x: 0.1, y: 0.1, width: 0.2, height: 0.05 }],
+      },
+    },
+  ] satisfies Annotation[],
+};
+
+it("refreshes note anchors when a lazy image moves text inside a fixed pane", async () => {
+  const image = document.createElement("img");
+  image.className = "translation-image";
+  image.loading = "lazy";
+  Object.defineProperty(Range.prototype, "getClientRects", {
+    configurable: true,
+    value: () => [new DOMRect(0, image.height, 90, 5)],
+  });
+  await act(async () => root.render(<App {...reflowNoteProps} />));
+  host.querySelector(".translation-document")!.prepend(image);
+  await act(async () => vi.advanceTimersByTimeAsync(50));
+  const top = () =>
+    host.querySelector<HTMLElement>(".neoread-note-marker")?.style.top;
+  expect(top()).toBe("0px");
+  const refreshed = vi.fn(() => noteAnchor("reflow")?.textMarker?.point?.y);
+  const unsubscribe = subscribeNoteAnchors(refreshed);
+  try {
+    image.height = 10;
+    image.dispatchEvent(new Event("load"));
+    await act(async () => vi.advanceTimersByTimeAsync(50));
+    expect(top()).toBe("10px");
+    expect(refreshed).toHaveReturnedWith(10);
+  } finally {
+    unsubscribe();
+  }
+});
+
+it("remeasures reflow note markers after a line-height-only change", async () => {
+  const renderAt = (lineHeight: number) =>
+    act(async () =>
+      root.render(
+        <App {...reflowNoteProps} theme={{ ...defaultTheme, lineHeight }} />,
+      ),
+    );
+  Object.defineProperty(Range.prototype, "getClientRects", {
+    configurable: true,
+    value: () => {
+      const pane = host.querySelector<HTMLElement>(".translation-document")!;
+      return [new DOMRect(0, Number(pane.style.lineHeight) * 5, 90, 5)];
+    },
+  });
+  await renderAt(1);
+  const top = () =>
+    host.querySelector<HTMLElement>(".neoread-note-marker")?.style.top;
+  expect(top()).toBe("5px");
+  await renderAt(2);
+  expect(top()).toBe("10px");
+  expect(noteAnchor("reflow")?.textMarker?.point?.y).toBe(10);
+});
+
 it("anchors noted reflow highlights above their paragraph's right edge", async () => {
   const noted: Annotation = {
     id: "noted",
@@ -1075,6 +1157,14 @@ it("anchors noted reflow highlights above their paragraph's right edge", async (
   expect(found.scale).toBe(1);
   expect(found.container.parentElement).toBe(pane);
   expect(found.container.className).toBe("neoread-card-layer");
+  const marker = pane.querySelector(
+    '[data-annotation-id="noted"].neoread-note-marker',
+  );
+  expect(marker).not.toBeNull();
+  expect(found.textMarker?.element).toBe(marker);
+  expect(found.textMarker?.point?.x).toBe(
+    parseFloat((marker as HTMLElement).style.left),
+  );
   const viewport = pane.querySelector<HTMLElement>("section")!;
   pane.classList.add("pdf-footnote-panel");
   viewport.dataset.slot = "scroll-area-viewport";
@@ -1130,6 +1220,7 @@ it("anchors image-block notes above their block's right edge", async () => {
   );
   addBadge();
   const found = noteAnchor("figure")!;
+  expect(found.textMarker).toBeUndefined();
   expect(found.container.parentElement).toBe(
     host.querySelector(".translation-document"),
   );

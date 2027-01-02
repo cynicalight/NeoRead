@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { act, type ComponentProps } from "react";
-import { addNoteAnchorSource } from "./readers/note-anchors";
+import {
+  addNoteAnchorSource,
+  noteAnchorsChanged,
+} from "./readers/note-anchors";
 import { reportDiagnostic } from "./diagnostics";
 vi.mock("./diagnostics", () => ({ reportDiagnostic: vi.fn() }));
 import { createRoot, type Root } from "react-dom/client";
@@ -44,6 +47,29 @@ const render = async (
   await act(async () => {
     await vi.advanceTimersByTimeAsync(60);
   });
+};
+const advance = (ms: number) =>
+  act(async () => vi.advanceTimersByTimeAsync(ms));
+const bubbleFor = (id = "a") =>
+  document.querySelector<HTMLButtonElement>(
+    `[data-annotation-bubble="${id}"]`,
+  )!;
+const pointer = (element: Element, type: string) =>
+  act(async () =>
+    element.dispatchEvent(new MouseEvent(type, { bubbles: true })),
+  );
+const hoverBubble = async (id = "a") => {
+  const button = bubbleFor(id);
+  // jsdom does not lay out the button used as the default card's anchor.
+  button.getBoundingClientRect = () =>
+    new DOMRect(
+      parseFloat(button.style.left),
+      parseFloat(button.style.top),
+      24,
+      24,
+    );
+  await pointer(button, "pointerover");
+  await advance(100);
 };
 beforeEach(() => {
   vi.useFakeTimers();
@@ -245,10 +271,18 @@ it("drags without a mode switch, then stays open until dismissed", async () => {
 });
 
 /** A note end on the PDF page at (200, 300), with the page's card layer. */
-const pinAt = (id: string, scale: number) => {
+const pinAt = (
+  id: string,
+  scale: number,
+  options: { figure?: boolean; layer?: HTMLElement } = {},
+) => {
   const page = document.createElement("div");
-  const layer = document.createElement("div");
-  document.body.append(page, layer);
+  const marker = document.createElement("span");
+  marker.className = "neoread-note-marker";
+  page.append(marker);
+  const layer = options.layer ?? document.createElement("div");
+  document.body.append(page);
+  if (!options.layer) document.body.append(layer);
   const element = {
     contextElement: page,
     getBoundingClientRect: () => new DOMRect(200, 300, 9, 9),
@@ -257,6 +291,14 @@ const pinAt = (id: string, scale: number) => {
     note === id
       ? {
           rect: element.getBoundingClientRect(),
+          textMarker: options.figure
+            ? undefined
+            : {
+                point: { x: 200, y: 305 },
+                element: page.querySelector<HTMLElement>(
+                  ".neoread-note-marker",
+                ),
+              },
           scale,
           element,
           container: layer,
@@ -266,7 +308,7 @@ const pinAt = (id: string, scale: number) => {
   onTestFinished(() => {
     remove();
     page.remove();
-    layer.remove();
+    if (!options.layer) layer.remove();
   });
   return layer;
 };
@@ -277,6 +319,7 @@ it("pins always-shown PDF cards to the live note end inside the reader", async (
     alwaysShow: true,
     layouts: { a: { x: 30, y: 5 } },
   });
+  await hoverBubble();
   const card = document.querySelector<HTMLElement>(
     "[data-annotation-preview]",
   )!;
@@ -298,6 +341,7 @@ it("resizes from an edge and keeps the box in card units", async () => {
     alwaysShow: true,
     layouts: { a: { x: 51, y: -20, w: 144, h: 50 } },
   });
+  await hoverBubble();
   const card = document.querySelector<HTMLElement>(
     "[data-annotation-preview]",
   )!;
@@ -324,6 +368,7 @@ it("keeps the font while a resize is held and fits it once on release", async ()
     alwaysShow: true,
     layouts: { a: { x: 51, y: -20, w: 144, h: 50 } },
   });
+  await hoverBubble();
   const card = document.querySelector<HTMLElement>(
     "[data-annotation-preview]",
   )!;
@@ -370,6 +415,7 @@ const resizable = async () => {
     alwaysShow: true,
     layouts: { a: { x: 51, y: -20, w: 144, h: 50 } },
   });
+  await hoverBubble();
   const card = document.querySelector<HTMLElement>(
     "[data-annotation-preview]",
   )!;
@@ -516,6 +562,7 @@ const reflowAt = (id: string) => {
     note === id
       ? {
           rect: element.getBoundingClientRect(),
+          textMarker: { point: { x: 209, y: 320 } },
           scale: 1,
           element,
           start: at(new DOMRect(100, 300, 50, 16)),
@@ -539,6 +586,7 @@ it("opens reflowed cards at their default place and stores only a resize", async
     alwaysShow: true,
     layouts: { a: { x: 30, y: 5, w: 144, h: 50 } },
   });
+  await hoverBubble();
   const card = document.querySelector<HTMLElement>(
     "[data-annotation-preview]",
   )!;
@@ -598,6 +646,7 @@ it("stores a dragged reflowed card relative to the nearest visible paragraph", a
   const pane = reflowAt("a");
   paragraphs(pane);
   await render(null, annotations.slice(0, 1), null, { alwaysShow: true });
+  await hoverBubble();
   const card = document.querySelector<HTMLElement>(
     "[data-annotation-preview]",
   )!;
@@ -628,6 +677,7 @@ it("places a stored reflowed card at its paragraph and keeps the other geometry"
     },
   };
   await render(null, [stored], null, { alwaysShow: true });
+  await hoverBubble();
   const card = document.querySelector<HTMLElement>(
     "[data-annotation-preview]",
   )!;
@@ -664,6 +714,7 @@ it("keeps a reflowed card's paragraph on resize and moves it only from a shown a
       null,
       { alwaysShow: true },
     );
+    await hoverBubble();
     const card = document.querySelector<HTMLElement>(
       "[data-annotation-preview]",
     )!;
@@ -686,6 +737,7 @@ it.each([0.5, 1.5])(
   async (scale) => {
     pinAt("a", scale);
     await render(null, annotations.slice(0, 1), null, { alwaysShow: true });
+    await hoverBubble();
     const card = document.querySelector<HTMLElement>(
       "[data-annotation-preview]",
     )!;
@@ -723,6 +775,7 @@ it("prefers the annotation's card to legacy layouts and ignores a malformed one"
     null,
     { alwaysShow: true, layouts: { a: { x: 30, y: 5, w: 144, h: 50 } } },
   );
+  await hoverBubble();
   let card = document.querySelector<HTMLElement>("[data-annotation-preview]")!;
   expect(card.dataset.side).toBe("right");
   expect(card.style.width).toBe("90px");
@@ -750,6 +803,7 @@ it("falls back to the default place and size for malformed stored layouts", asyn
       alwaysShow: true,
       layouts: layouts as never,
     });
+    await hoverBubble();
     const card = document.querySelector<HTMLElement>(
       "[data-annotation-preview]",
     )!;
@@ -766,6 +820,7 @@ it("captures the resize handle immediately and stops resizing after an outside r
     alwaysShow: true,
     layouts: { a: { x: 12, y: 0, w: 140, h: 60 } },
   });
+  await hoverBubble();
   const card = document.querySelector<HTMLElement>(
     "[data-annotation-preview]",
   )!;
@@ -852,6 +907,7 @@ it("self-heals resize and interior drag states if the primary button is already 
     alwaysShow: true,
     layouts: { a: { x: 12, y: 0, w: 140, h: 60 } },
   });
+  await hoverBubble();
   const card = document.querySelector<HTMLElement>(
     "[data-annotation-preview]",
   )!;
@@ -930,28 +986,298 @@ it("self-heals resize and interior drag states if the primary button is already 
   expect(move).toHaveBeenCalledTimes(1);
 });
 
-it("always shows visible notes without hovering, ignoring outside presses", async () => {
-  pinAt("b", 1);
-  await render(null, annotations, null, { alwaysShow: true, opacity: 0.6 });
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(50);
+it("shows a bubble for visible text notes and replaces only their decorative marker", async () => {
+  const layer = pinAt("b", 1);
+  pinAt("a", 1);
+  const notes = [{ ...annotations[0], note: " " }, annotations[1]];
+  await render(null, notes, null, { alwaysShow: true, opacity: 0.6 });
+  const markers = [...document.querySelectorAll(".neoread-note-marker")];
+  expect(document.querySelectorAll("[data-annotation-bubble]")).toHaveLength(1);
+  expect(layer.contains(bubbleFor("b"))).toBe(true);
+  expect(markers[0].hasAttribute("data-replaced-by-bubble")).toBe(true);
+  expect(markers[1].hasAttribute("data-replaced-by-bubble")).toBe(false);
+  expect(cards()).toHaveLength(0);
+  await hoverBubble("b");
+  expect(cards()[0].textContent).toContain("第二条批注");
+  expect((cards()[0] as HTMLElement).style.opacity).toBe("0.6");
+  expect(bubbleFor("b").getAttribute("aria-controls")).toBe(cards()[0].id);
+  await render(target, notes);
+  expect(bubbleFor("b")).toBeNull();
+  expect(markers[0].hasAttribute("data-replaced-by-bubble")).toBe(false);
+  expect(cards()[0].textContent).toContain("第二条批注");
+});
+
+it("leaves figure notes in their existing card flow", async () => {
+  pinAt("a", 1, { figure: true });
+  await render(null, [annotations[0]], null, { alwaysShow: true });
+  expect(bubbleFor()).toBeNull();
+  expect(cards()[0].textContent).toContain("具体批注内容");
+});
+
+it("moves a bubble and its open preview when only the EPUB table scrolls", async () => {
+  const pane = document.createElement("div");
+  const table = document.createElement("table");
+  const cell = table.insertRow().insertCell();
+  const layer = document.createElement("div");
+  pane.append(table, layer);
+  document.body.append(pane);
+  layer.getBoundingClientRect = () => new DOMRect(0, 0, 600, 400);
+  cell.getBoundingClientRect = () =>
+    new DOMRect(260 - table.scrollLeft, 100, 40, 20);
+  const remove = addNoteAnchorSource((id) => {
+    if (id !== "a") return;
+    const rect = cell.getBoundingClientRect();
+    return {
+      rect,
+      pane,
+      container: layer,
+      scale: 1,
+      element: {
+        contextElement: cell,
+        getBoundingClientRect: cell.getBoundingClientRect,
+      },
+      textMarker: { point: { x: rect.right, y: rect.top } },
+    };
   });
-  const cards = document.querySelectorAll<HTMLElement>(
-    "[data-annotation-preview]",
-  );
-  expect(cards).toHaveLength(1);
-  expect(cards[0].textContent).toContain("第二条批注");
-  expect(cards[0].style.opacity).toBe("0.6");
+  onTestFinished(() => {
+    remove();
+    pane.remove();
+  });
+  await render(null, annotations, null, { alwaysShow: true });
+  await hoverBubble();
+  const card = cards()[0];
+  const positioner = card.parentElement!;
+  const before = positioner.style.transform;
+  expect(bubbleFor().style.left).toBe("300px");
+  table.scrollLeft = 80;
+  table.dispatchEvent(new Event("scroll"));
+  await advance(50);
+  expect(bubbleFor().style.left).toBe("220px");
+  expect(cards()[0]).toBe(card);
+  expect(positioner.style.transform).not.toBe(before);
+});
+
+it("replaces a repainted marker even if the same notes are visible after a scroll", async () => {
+  pinAt("a", 1);
+  await render(null, annotations, null, { alwaysShow: true });
+  const old = document.querySelector(".neoread-note-marker")!;
+  const fresh = document.createElement("span");
+  fresh.className = "neoread-note-marker";
+  await act(async () => {
+    old.replaceWith(fresh);
+    noteAnchorsChanged();
+    window.dispatchEvent(new Event("scroll"));
+    await vi.advanceTimersByTimeAsync(20);
+  });
+  expect(fresh.hasAttribute("data-replaced-by-bubble")).toBe(true);
+  expect(document.querySelectorAll("[data-annotation-bubble]")).toHaveLength(1);
+});
+
+it("keeps the card open across the gap and closes 300 ms after leaving both surfaces", async () => {
+  pinAt("a", 1);
+  await render(null, annotations, null, { alwaysShow: true });
+  await pointer(bubbleFor(), "pointerover");
+  await advance(99);
+  expect(cards()).toHaveLength(0);
+  await advance(1);
+  const card = cards()[0];
+  expect(bubbleFor().getAttribute("aria-expanded")).toBe("true");
+  await pointer(bubbleFor(), "pointerout");
+  await advance(200);
+  await pointer(card, "pointerover");
+  await advance(400);
+  expect(cards()[0]).toBe(card);
+  await pointer(card, "pointerout");
+  await advance(299);
+  expect(cards()[0]).toBe(card);
+  await advance(1);
+  expect(cards()).toHaveLength(0);
+  expect(bubbleFor().getAttribute("aria-expanded")).toBe("false");
+});
+
+it("keeps bubble coordinates local during a transformed PDF zoom preview", async () => {
+  const layer = pinAt("a", 1);
+  Object.defineProperty(layer, "offsetWidth", { value: 150 });
+  layer.style.transform = "translate(20px, 5px) scale(2)";
+  layer.getBoundingClientRect = () => new DOMRect(20, 5, 300, 600);
+  await render(null, annotations, null, { alwaysShow: true });
+  expect(bubbleFor().style.left).toBe("90px");
+  expect(bubbleFor().style.top).toBe("144px");
+  layer.getBoundingClientRect = () => new DOMRect(-90, 5, 300, 600);
+  await hoverBubble();
+  expect(bubbleFor().style.left).toBe("126px");
+});
+
+it("wraps dense bubbles at fractional coordinates after filling the row", async () => {
+  const notes = Array.from({ length: 9 }, (_, index) => ({
+    ...annotations[0],
+    id: String(index),
+  }));
+  const layer = pinAt("0", 1);
+  for (const note of notes.slice(1)) pinAt(note.id, 1, { layer });
+  // The shared anchor (200, 305) lands at (190, 236.4) inside the layer.
+  layer.getBoundingClientRect = () => new DOMRect(10, 68.6, 206, 650);
+  await render(null, notes, null, { alwaysShow: true });
+  const positions = notes.map(({ id }) => bubbleFor(id).style);
+  expect(positions.map((style) => parseFloat(style.left))).toEqual([
+    182, 156, 130, 104, 78, 52, 26, 0, 182,
+  ]);
+  for (const style of positions.slice(0, 8))
+    expect(parseFloat(style.top)).toBeCloseTo(230.4);
+  expect(parseFloat(positions[8].top)).toBeCloseTo(256.4);
+});
+
+it("packs coincident bubbles and drops stale timers while moving between them", async () => {
+  const layer = pinAt("a", 1);
+  pinAt("b", 1, { layer });
+  layer.getBoundingClientRect = () => new DOMRect(0, 0, 224, 650);
+  await render(null, annotations, null, { alwaysShow: true });
+  // At the right edge there is room to put the second bubble to the left.
+  expect(bubbleFor().style.left).toBe("200px");
+  expect(bubbleFor("b").style.left).toBe("174px");
+  await pointer(bubbleFor(), "pointerover");
+  await advance(50);
+  await pointer(bubbleFor(), "pointerout");
+  await pointer(bubbleFor("b"), "pointerover");
+  await advance(50);
+  expect(cards()).toHaveLength(0);
+  await advance(50);
+  expect(cards()[0].textContent).toContain("第二条批注");
+  await pointer(bubbleFor("b"), "pointerout");
+  await hoverBubble();
+  await advance(300);
+  expect(cards()).toHaveLength(1);
+  expect(cards()[0].textContent).toContain("具体批注内容");
+});
+
+it("keeps a fixed note mounted while another bubble previews and closes", async () => {
+  const layer = pinAt("a", 1);
+  pinAt("b", 1, { layer });
+  await render(null, annotations, null, { alwaysShow: true });
+  await hoverBubble();
+  await act(async () => bubbleFor().click());
+  const fixed = cards()[0];
+  await pointer(bubbleFor(), "pointerout");
+  await hoverBubble("b");
+  expect(cards()).toHaveLength(2);
+  const preview = document.getElementById(
+    bubbleFor("b").getAttribute("aria-controls")!,
+  )!;
+  expect(preview.textContent).toContain("第二条批注");
+  expect(fixed.id).toBe(bubbleFor().getAttribute("aria-controls"));
+  expect(preview.id).not.toBe(fixed.id);
+  await pointer(bubbleFor("b"), "pointerout");
+  await pointer(preview, "pointerover");
+  await advance(400);
+  expect(cards()).toHaveLength(2);
+  await pointer(preview, "pointerout");
+  await advance(300);
+  expect(cards()).toHaveLength(1);
+  expect(cards()[0]).toBe(fixed);
+  await hoverBubble("b");
+  await press(bubbleFor("b"));
+  await pointer(bubbleFor("b"), "pointerout");
+  await advance(400);
+  expect(cards()).toHaveLength(2);
+  await press(bubbleFor("a"));
+  expect(cards()).toHaveLength(1);
+  expect(cards()[0].textContent).toContain("第二条批注");
+  await press(document.body);
+  expect(cards()).toHaveLength(0);
+});
+
+it("keeps the top edge fixed when resizing a bubble preview below its marker", async () => {
+  pinAt("a", 1);
+  Object.defineProperty(document.documentElement, "clientHeight", {
+    value: 900,
+    configurable: true,
+  });
+  onTestFinished(() => {
+    Reflect.deleteProperty(document.documentElement, "clientHeight");
+  });
+  await render(null, annotations, null, { alwaysShow: true });
+  const button = bubbleFor();
+  button.getBoundingClientRect = () => new DOMRect(200, 0, 24, 24);
+  await pointer(button, "pointerover");
+  await advance(100);
+  const card = cards()[0];
+  expect(card.dataset.side).toBe("bottom");
+  card.getBoundingClientRect = () => new DOMRect(100, 30, 124, 60);
+  const positioner = card.parentElement!;
+  Object.defineProperty(positioner, "offsetHeight", { value: 60 });
+  const before = positioner.style.transform;
+  await dragCard(card, card.querySelector('[data-resize="s"]')!);
+  await advance(100);
+  expect(card.style.height).toBe("80px");
+  expect(positioner.style.transform).toBe(before);
+});
+
+it.each(["drag", "resize"])(
+  "keeps A pinned after a %s on preview B",
+  async (gesture) => {
+    const layer = pinAt("a", 1);
+    pinAt("b", 1, { layer });
+    await render(null, annotations, null, { alwaysShow: true });
+    await press(bubbleFor("a"));
+    const fixed = cards()[0];
+    await hoverBubble("b");
+    const preview = document.getElementById(
+      bubbleFor("b").getAttribute("aria-controls")!,
+    )!;
+    await pointer(bubbleFor("b"), "pointerout");
+    await pointer(preview, "pointerover");
+    const handle =
+      gesture === "resize"
+        ? preview.querySelector('[data-resize="se"]')!
+        : preview;
+    preview.setPointerCapture = () => {};
+    await pointer(handle, "pointerdown");
+    await pointer(handle, "mousedown");
+    await act(async () =>
+      window.dispatchEvent(
+        new MouseEvent("pointermove", { clientX: 40, clientY: 20 }),
+      ),
+    );
+    await pointer(preview, "pointerout");
+    await advance(400);
+    expect(cards()).toHaveLength(2);
+    await act(async () => window.dispatchEvent(new MouseEvent("pointerup")));
+    await advance(300);
+    expect(move).toHaveBeenCalledWith("b", expect.anything());
+    expect(cards()).toHaveLength(1);
+    expect(cards()[0]).toBe(fixed);
+  },
+);
+
+it("opens on activation without hover and dismisses on Escape or an outside press", async () => {
+  pinAt("a", 1);
+  await render(null, annotations, null, { alwaysShow: true });
+  const bubble = bubbleFor();
+  await act(async () => {
+    bubble.focus();
+    bubble.click();
+  });
+  await pointer(bubble, "pointerout");
+  await advance(400);
+  expect(cards()).toHaveLength(1);
   await act(async () =>
-    document.body.dispatchEvent(
-      new MouseEvent("pointerdown", { bubbles: true }),
+    bubble.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
     ),
   );
-  expect(document.querySelectorAll("[data-annotation-preview]")).toHaveLength(
-    1,
-  );
-  // Double clicking an always-shown card edits its note.
-  const note = cards[0].querySelector("[data-note-id]")!;
+  expect(cards()).toHaveLength(0);
+  expect(document.activeElement).toBe(bubble);
+  await act(async () => bubble.click());
+  expect(cards()).toHaveLength(1);
+  await press(document.body);
+  expect(cards()).toHaveLength(0);
+});
+
+it("starts editing on double click, keeps the draft, and returns to the bubble", async () => {
+  pinAt("b", 1);
+  await render(null, annotations, null, { alwaysShow: true });
+  await hoverBubble("b");
+  const note = cards()[0].querySelector("[data-note-id]")!;
   await act(async () =>
     note.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })),
   );
@@ -960,7 +1286,91 @@ it("always shows visible notes without hovering, ignoring outside presses", asyn
     note.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 })),
   );
   expect(edit.mock.calls[0][0]).toBe(annotations[1]);
+  expect(cards()).toHaveLength(0);
+  await render(
+    null,
+    annotations,
+    { ...editor("编辑后的批注", annotations[1].note), annotationId: "b" },
+    { alwaysShow: true },
+  );
+  const input = await richInput();
+  await pointer(cards()[0], "pointerout");
+  await advance(400);
+  expect(input.view.state.doc.toString()).toBe("编辑后的批注");
+  await render(null, annotations, null, { alwaysShow: true });
+  expect(cards()).toHaveLength(0);
+  expect(bubbleFor("b")).not.toBeNull();
 });
+
+it("clears a pending or expanded card when its note is cleared or deleted", async () => {
+  pinAt("a", 1);
+  await render(null, annotations, null, { alwaysShow: true });
+  await pointer(bubbleFor(), "pointerover");
+  await render(null, [{ ...annotations[0], note: " " }], null, {
+    alwaysShow: true,
+  });
+  await render(null, annotations, null, { alwaysShow: true });
+  await advance(400);
+  expect(cards()).toHaveLength(0);
+  await hoverBubble();
+  expect(cards()).toHaveLength(1);
+  await render(null, [], null, { alwaysShow: true });
+  expect(bubbleFor()).toBeNull();
+  expect(cards()).toHaveLength(0);
+  await render(null, annotations, null, { alwaysShow: true });
+  expect(cards()).toHaveLength(0);
+});
+
+it.each([
+  ["drag", "pointerup", false],
+  ["resize", "pointerup", true],
+  ["resize", "pointercancel", false],
+  ["resize", "lostpointercapture", false],
+  ["drag", "blur", false],
+] as const)(
+  "holds a %s until %s then checks the pointer location",
+  async (gesture, finish, inside) => {
+    const { card, handle } = await resizable();
+    const hit = vi.fn(() => (inside ? card : document.body));
+    const original = Object.getOwnPropertyDescriptor(
+      document,
+      "elementFromPoint",
+    );
+    Object.defineProperty(document, "elementFromPoint", {
+      configurable: true,
+      value: hit,
+    });
+    onTestFinished(() => {
+      if (original)
+        Object.defineProperty(document, "elementFromPoint", original);
+      else Reflect.deleteProperty(document, "elementFromPoint");
+    });
+    await pointer(bubbleFor(), "pointerout");
+    await pointer(card, "pointerover");
+    const pressed = gesture === "resize" ? handle : card;
+    await act(async () => pressed.dispatchEvent(finger("pointerdown", 1)));
+    await act(async () =>
+      window.dispatchEvent(
+        finger("pointermove", 1, { clientX: 30, clientY: 30 }),
+      ),
+    );
+    await pointer(card, "pointerout");
+    await advance(400);
+    expect(cards()[0]).toBe(card);
+    await act(async () => {
+      if (finish === "blur") window.dispatchEvent(new Event("blur"));
+      else pressed.dispatchEvent(finger(finish, 1));
+    });
+    await advance(400);
+    expect(cards()).toHaveLength(inside ? 1 : 0);
+    expect(move).toHaveBeenCalledOnce();
+    if (inside) {
+      await pointer(card, "pointerout");
+      await advance(300);
+      expect(cards()).toHaveLength(0);
+    }
+  },
+);
 
 it("renders saved Markdown in the hover preview", async () => {
   await render(target, [{ ...annotations[0], note: "# 要点\n\n**重点**" }]);
@@ -1139,9 +1549,12 @@ it("edits or deletes the right-clicked note from the card's menu", async () => {
     alwaysShow: true,
     onDelete: remove,
   });
-  const note = document.querySelector<HTMLElement>('[data-note-id="b"]')!;
-  const open = () =>
-    act(async () => {
+  const open = async () => {
+    await hoverBubble("b");
+    const note = document.querySelector<HTMLElement>('[data-note-id="b"]')!;
+    await pointer(bubbleFor("b"), "pointerout");
+    await pointer(cards()[0], "pointerover");
+    await act(async () => {
       note.dispatchEvent(
         new MouseEvent("contextmenu", {
           bubbles: true,
@@ -1152,6 +1565,10 @@ it("edits or deletes the right-clicked note from the card's menu", async () => {
       );
       await vi.advanceTimersByTimeAsync(60);
     });
+    await pointer(cards()[0], "pointerout");
+    await advance(400);
+    expect(document.querySelector('[data-note-id="b"]')).toBe(note);
+  };
   const item = (label: string) =>
     [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
       (element) => element.textContent?.includes(label),
@@ -1159,6 +1576,14 @@ it("edits or deletes the right-clicked note from the card's menu", async () => {
   await open();
   await act(async () => item("删除").click());
   expect(remove).toHaveBeenCalledExactlyOnceWith(annotations[1]);
+  await open();
+  await act(async () =>
+    item("编辑").dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    ),
+  );
+  await advance(400);
+  expect(cards()).toHaveLength(0);
   await open();
   await act(async () => item("编辑").click());
   expect(edit).toHaveBeenCalledWith(annotations[1], expect.anything());
@@ -1179,6 +1604,7 @@ it("resizes cards of any size continuously from any edge", async () => {
       alwaysShow: true,
       layouts: { [id]: { x: 10, y: 10 } },
     });
+    await hoverBubble(id);
     const card = document.querySelector<HTMLElement>(
       "[data-annotation-preview]",
     )!;
@@ -1245,6 +1671,7 @@ it("moves a new card with the pointer on its first drag", async () => {
     Reflect.deleteProperty(document.documentElement, "clientHeight");
   });
   await render(null, annotations.slice(0, 1), null, { alwaysShow: true });
+  await hoverBubble();
   const card = document.querySelector<HTMLElement>(
     "[data-annotation-preview]",
   )!;
@@ -1312,6 +1739,7 @@ it("lands a fast drag released before its next frame without a frame at the star
     Reflect.deleteProperty(document.documentElement, "clientHeight");
   });
   await render(null, annotations.slice(0, 1), null, { alwaysShow: true });
+  await hoverBubble();
   const card = document.querySelector<HTMLElement>(
     "[data-annotation-preview]",
   )!;
@@ -1444,7 +1872,7 @@ it("closes a clicked card on Escape and on scroll", async () => {
   expect(cards()).toHaveLength(0);
 });
 
-it("opens no extra card for a clicked mark without a note or with an always-shown card", async () => {
+it("opens no extra card for a clicked mark without a note or with a bubble", async () => {
   await render(null, [{ ...annotations[1]!, note: " " }], null, {
     opened: clicked(100),
   });
@@ -1457,6 +1885,8 @@ it("opens no extra card for a clicked mark without a note or with an always-show
   await act(async () => {
     await vi.advanceTimersByTimeAsync(50);
   });
+  expect(cards()).toHaveLength(0);
+  await hoverBubble("b");
   expect(cards()).toHaveLength(1);
 });
 

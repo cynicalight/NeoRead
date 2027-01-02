@@ -1505,6 +1505,31 @@ body[data-resizing] .library-sidebar {
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'/%3E%3C/svg%3E")
     center / contain no-repeat;
 }
+.neoread-note-marker[data-replaced-by-bubble] {
+  visibility: hidden;
+}
+.neoread-annotation-bubble[data-slot="button"] {
+  position: absolute;
+  z-index: 1;
+  pointer-events: auto;
+  cursor: pointer;
+  border-radius: 50%;
+  border-color: var(--border);
+  background: var(--popover);
+  box-shadow: 0 1px 4px #0002;
+  color: color-mix(
+    in srgb,
+    var(--annotation-color, #facc15) 50%,
+    var(--popover-foreground)
+  );
+  transition: none;
+}
+.neoread-annotation-bubble[data-slot="button"]:is(
+    :hover,
+    [aria-expanded="true"]
+  ) {
+  background: var(--accent);
+}
 .epub-web-note-layer,
 .translation-document > .neoread-note-layer {
   position: absolute;

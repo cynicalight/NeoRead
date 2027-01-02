@@ -43,6 +43,7 @@ import {
 } from "./epub-web-location";
 import { EPUBBlockOverlay, epubBlockRect } from "./epub-block-focus";
 import { epubOrderKey } from "./card-blocks";
+import { noteAnchorsChanged } from "./note-anchors";
 import "./epub-web.css";
 import { t } from "../i18n";
 
@@ -1002,11 +1003,12 @@ export class EPUBReaderAdapter implements ReaderAdapter {
   };
   /** Handles a reader click; whether it reached the block overlay. */
   private blockClick(event: MouseEvent) {
-    // Annotation cards sit in the reader's scroll pane and handle their own
-    // input, links included.
+    // Annotation bubbles and cards in the scroll pane handle their own input.
     if (
       event.target instanceof Element &&
-      event.target.closest("[data-annotation-preview]")
+      event.target.closest(
+        "[data-annotation-bubble], [data-annotation-preview]",
+      )
     )
       return false;
     const link =
@@ -1222,31 +1224,38 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       if (layer.parentElement) {
         layer.replaceChildren();
         layer.remove();
+        noteAnchorsChanged();
       }
       return;
     }
     const view = this.container.getBoundingClientRect();
-    const markers = this.noted.flatMap(({ range, color }) => {
+    const markers = this.noted.flatMap(({ id, range, color }) => {
       const rect = Array.from(range.getClientRects?.() ?? [])
         .filter((r) => r.width > 0 && r.height > 0)
         .at(-1);
       if (!rect) return [];
       const marker = document.createElement("span");
       marker.className = "neoread-note-marker";
+      marker.dataset.annotationId = id;
       marker.style.setProperty("--annotation-color", color);
       marker.style.left = `${rect.right - view.left + this.container.scrollLeft}px`;
       marker.style.top = `${rect.top - view.top + this.container.scrollTop}px`;
       return [marker];
     });
     if (!markers.length) {
-      layer.replaceChildren();
-      layer.remove();
+      if (layer.parentElement) {
+        layer.replaceChildren();
+        layer.remove();
+        noteAnchorsChanged();
+      }
       return;
     }
     layer.className = "epub-web-note-layer";
     layer.setAttribute("aria-hidden", "true");
     layer.replaceChildren(...markers);
     if (layer.parentElement !== this.container) this.container.append(layer);
+    // Bubbles use the new marker element as well as its updated geometry.
+    noteAnchorsChanged();
   }
   async focusEPUBLocations(locations: EPUBLocation[]) {
     // Every pointer, wheel and key input clears focus; most have none to clear.
