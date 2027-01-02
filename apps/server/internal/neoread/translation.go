@@ -37,7 +37,7 @@ type TranslationBlock struct {
 	Table *TableConversion `json:"table,omitempty"`
 	// Conversion marks a row as image work; text rows leave it empty.
 	Conversion string `json:"conversion,omitempty"`
-	// Priority above zero marks an explicit conversion request.
+	// Only manualConversionPriority may bypass a pause.
 	Priority int `json:"priority,omitempty"`
 	// legacy marks a conversion row stored without its kind.
 	legacy bool

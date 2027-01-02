@@ -8607,6 +8607,12 @@ export interface components {
             readonly manualTranslation?: boolean;
             readonly retranslating?: boolean;
             readonly reparsing?: boolean;
+            readonly chapter?: {
+                fromPage: number;
+                toPage: number;
+            };
+            /** @description First unfinished automatic image conversion, excluding independent single-image requests. */
+            readonly automaticConversionBlock?: string;
             /**
              * @description Kind of the persisted translationBlocks scope. Chapter requests cancel and join paragraph work before replacing its scope. Missing kind with nonempty IDs denotes a paragraph scope.
              * @enum {string}

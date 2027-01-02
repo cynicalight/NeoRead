@@ -301,7 +301,7 @@ func chapterWindow(m *layoutManifest, items []TranslationBlock, from, to int) (s
 		to = min(to, m.Pages)
 		status := map[string]string{}
 		for _, t := range items {
-			status[t.BlockID] = t.Status
+			status[t.BlockID] = t.chapterStatus()
 		}
 		for _, b := range m.Blocks {
 			if s := status[b.ID]; s == "idle" || s == "failed" || s == "pending" || s == "running" {
@@ -384,7 +384,9 @@ func (s *Server) learnBookChapter(ctx context.Context, d Document, p *Processing
 		return err
 	}
 	s.processingMu.Lock()
-	_, err = s.queueTranslationRange(d, m, p.Chapter.From, p.Chapter.To)
+	if err = ctx.Err(); err == nil {
+		_, err = s.queueTranslationRange(d, m, p.Chapter.From, p.Chapter.To)
+	}
 	if err == nil {
 		*p, err = s.Store.processing(d.ID)
 	}

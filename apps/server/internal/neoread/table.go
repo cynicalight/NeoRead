@@ -10,6 +10,7 @@ import (
 // TableConversion is a table image converted to Markdown during translation.
 // It lives on the block's translation record but has its own lifecycle.
 type TableConversion struct {
+	manual bool // Derived from the conversion row, not the caption.
 	// Source identifies the table image the conversion belongs to.
 	Source string `json:"source"`
 	// Status and Error are used only by captioned tables, whose record status

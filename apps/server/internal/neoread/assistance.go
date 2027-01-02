@@ -153,6 +153,8 @@ func (s *Server) setAssistance(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
+		// A joining layout worker may have published its pre-pause scope.
+		p.TranslationBlocks, p.TranslationScopeKind = nil, ""
 		p.Status, p.Detail = "paused", "翻译已暂停"
 	}
 

@@ -177,8 +177,8 @@ func (s *Server) translateContent(ctx context.Context, p *Processing, input tran
 }
 
 // startConversions admits this input's images to the image queue, or records
-// why they must wait. Text translation runs regardless. A run over explicitly
-// requested blocks queues them as explicit requests.
+// why they must wait. Even an explicitly selected chapter belongs to the
+// document job: only the single-image endpoint can bypass a pause.
 func (s *Server) startConversions(p *Processing, m layoutManifest) error {
 	settings := s.conversionSettings()
 	var blocks []PDFBlock
@@ -189,10 +189,6 @@ func (s *Server) startConversions(p *Processing, m layoutManifest) error {
 	}
 	if len(blocks) == 0 {
 		return nil
-	}
-	priority := 0
-	if len(p.TranslationBlocks) > 0 {
-		priority = 1
 	}
 	if !s.formulaAgentReady(s.aiConfig()) {
 		// Decide and record the wait under configMu, as agentConfigOrWait does:
@@ -209,11 +205,11 @@ func (s *Server) startConversions(p *Processing, m layoutManifest) error {
 			if err := s.Store.saveProcessing(saved); err != nil {
 				return err
 			}
-			return s.queueConversions(p.DocumentID, blocks, false, priority)
+			return s.queueConversions(p.DocumentID, blocks, false, 0)
 		}
 		s.configMu.Unlock()
 	}
-	if err := s.queueConversions(p.DocumentID, blocks, false, priority); err != nil {
+	if err := s.queueConversions(p.DocumentID, blocks, false, 0); err != nil {
 		return err
 	}
 	s.refreshConversions(p.DocumentID, m, true)

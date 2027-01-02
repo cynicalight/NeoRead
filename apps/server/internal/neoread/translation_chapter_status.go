@@ -28,10 +28,22 @@ type translationChapterStatus struct {
 	Parsing bool `json:"parsing"`
 }
 
+// A table caption can finish before its image. Keep that chapter resumable,
+// but never advertise an independent single image as a chapter task.
+func (t TranslationBlock) chapterStatus() string {
+	if t.Conversion != "" && t.Priority == manualConversionPriority && (t.Status == "pending" || t.Status == "running") {
+		return "idle"
+	}
+	if t.Status == "complete" && t.Table != nil && !t.Table.manual && (t.Table.Status == "pending" || t.Table.Status == "running") {
+		return t.Table.Status
+	}
+	return t.Status
+}
+
 func countTranslationStatus(out *translationChapterStatus, items []TranslationBlock) {
 	for _, t := range items {
 		out.Total++
-		switch t.Status {
+		switch t.chapterStatus() {
 		case "idle":
 			out.Idle++
 		case "pending":

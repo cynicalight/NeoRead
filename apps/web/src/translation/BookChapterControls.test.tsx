@@ -124,6 +124,57 @@ it("pauses a chapter in progress and continues it through a chapter request", as
   expect(onRequest).toHaveBeenCalledOnce();
 });
 
+it("keeps document pause available across unresolved, idle and finished chapters", async () => {
+  const processing: Processing = {
+    ...job,
+    status: "running",
+    translationScopeKind: "chapter",
+    translationBlocks: ["p2-b1"],
+  };
+  vi.mocked(api.assistance).mockResolvedValue(processing);
+  for (const status of [
+    undefined,
+    counts({ idle: 4 }),
+    counts({ complete: 4 }),
+  ]) {
+    await act(async () =>
+      root.render(
+        <BookChapterControls
+          documentId="book"
+          processing={processing}
+          status={status}
+          activeChapter={{ fromPage: 2, toPage: 5 }}
+          stale={!status}
+          onRequest={onRequest}
+          onChange={onChange}
+        />,
+      ),
+    );
+    expect(button().textContent).toContain("2–5");
+    expect(button().disabled).toBe(false);
+    await act(async () => button().click());
+    expect(api.setAssistance).toHaveBeenLastCalledWith("book", "pause");
+  }
+  expect(api.setAssistance).toHaveBeenCalledTimes(3);
+  expect(onRequest).not.toHaveBeenCalled();
+  expect(host.querySelector('[aria-label="重新翻译本章"]')).not.toBeNull();
+});
+
+it("only offers pause for enabled automatic conversions after prose completes", async () => {
+  const images = {
+    ...job,
+    converting: { status: "running", detail: "" },
+  } as Processing;
+  const chapter = counts({ idle: 4 });
+  await render(chapter, images);
+  expect(host.textContent).toBe("翻译本章");
+  const batch = { ...images, automaticConversionBlock: "p2-b1" };
+  await render(chapter, batch);
+  expect(button().textContent).toBe("暂停翻译");
+  await render(chapter, { ...batch, enabled: false });
+  expect(host.textContent).toBe("翻译本章");
+});
+
 it("offers the chapter while a single paragraph is queued, running, or waiting", async () => {
   const paragraph = { ...job, translationBlocks: ["p3"] };
   const cases: [ChapterTranslationStatus, Processing][] = [

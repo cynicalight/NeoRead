@@ -21,6 +21,9 @@ import (
 const (
 	conversionFormula = "formula"
 	conversionTable   = "table"
+	// Older versions assigned 1 to both chapters and single images. Only a
+	// known single-image request may bypass a document pause.
+	manualConversionPriority = 2
 )
 
 // conversionWork names a block's image work and the source its row is keyed by.
@@ -77,6 +80,7 @@ func composeBlock(block PDFBlock, item TranslationBlock, rows map[string]Transla
 	if kind, source, ok := conversionWork(block); ok && kind == conversionTable {
 		if row, found := rows[translationHash(source)]; found && row.Conversion != "" {
 			table := &TableConversion{Source: source, Status: row.Status, Error: row.Error, Markdown: conversionMarkdown(row)}
+			table.manual = row.Priority == manualConversionPriority
 			if translationSource(block) == "" {
 				// A captionless table's record is only its conversion.
 				out = row
@@ -160,20 +164,22 @@ func (c *blockComposer) apply(t TranslationBlock) TranslationBlock {
 // and captionless table entries are conversion rows, a captioned table carries
 // its conversion in Table.
 func conversionCounts(items []TranslationBlock) (done, total int) {
-	done, _, total = conversionProgress(items, conversionSettings{})
+	done, _, total, _ = conversionProgress(items, conversionSettings{})
 	return done, total
 }
 
 // conversionProgress also counts failed conversions, which wait for a manual
 // retry and so settle the stage like finished ones.
-func conversionProgress(items []TranslationBlock, settings conversionSettings) (done, failed, total int) {
+func conversionProgress(items []TranslationBlock, settings conversionSettings) (done, failed, total int, automatic string) {
 	for _, item := range items {
 		kind, status := item.Conversion, item.Status
+		manual := item.Priority == manualConversionPriority
 		if kind == "" {
 			if item.Table == nil {
 				continue
 			}
 			kind, status = conversionTable, item.Table.Status
+			manual = item.Table.manual
 		}
 		// Original mode suspends queued work, but an in-flight request still settles.
 		if status == "pending" && settings.original(kind) {
@@ -186,10 +192,14 @@ func conversionProgress(items []TranslationBlock, settings conversionSettings) (
 			done++
 		case "failed":
 			failed++
+		case "pending", "running":
+			if !manual && automatic == "" {
+				automatic = item.BlockID
+			}
 		}
 		total++
 	}
-	return done, failed, total
+	return done, failed, total, automatic
 }
 
 // conversionConcurrency bounds the image queue across all documents, 1–5.
@@ -200,7 +210,7 @@ func (s *Server) conversionConcurrency() int {
 // queueConversions marks the conversions of these blocks pending, before any
 // worker looks, so the reader shows them as converting. The stored row decides:
 // a run admits only unrequested (idle) work; force redoes finished and failed
-// work too; an explicit request (priority > 0) also promotes queued work. A
+// work too; a manual request also promotes queued work. A
 // conversion this queue is running is never reset. A row marked running
 // without its kind was left by a release whose translation stage ran
 // conversions: no worker here owns it, so it is admitted like a pending one.
@@ -221,7 +231,6 @@ func (s *Server) queueConversions(documentID string, blocks []PDFBlock, force bo
 		case stored.Status == "running" && !stored.legacy:
 			continue
 		case force, stored.Status == "idle", stored.legacy && (stored.Status == "pending" || stored.Status == "running"):
-		case priority > 0 && stored.Status == "pending" && stored.Priority < priority:
 		default:
 			continue
 		}
@@ -232,8 +241,7 @@ func (s *Server) queueConversions(documentID string, blocks []PDFBlock, force bo
 	return nil
 }
 
-// requestConversion puts one block's image work in the queue now. `priority`
-// above zero marks an explicit request, which runs for a paused document too.
+// requestConversion puts one block's image work in the queue now.
 func (s *Server) requestConversion(documentID string, b PDFBlock, priority int) error {
 	item, ok := conversionItem(b)
 	if !ok {
@@ -292,9 +300,9 @@ func (s *Server) claimConversion(ctx context.Context) (string, PDFBlock, Transla
 	rows, err := s.Store.DB.QueryContext(ctx, `SELECT t.document_id,t.body FROM translations t JOIN documents d ON d.id=t.document_id
 LEFT JOIN document_processing p ON p.document_id=t.document_id
 WHERE t.status='pending' AND d.deleted_at='' AND json_extract(t.body,'$.conversion') IN (CASE WHEN NOT ? THEN 'formula' END,CASE WHEN NOT ? THEN 'table' END)
-AND (t.priority>0 OR COALESCE(json_extract(p.body,'$.enabled'),0)=1)
+AND (t.priority=? OR COALESCE(json_extract(p.body,'$.enabled'),0)=1)
 AND COALESCE(json_extract(p.body,'$.converting.status'),'')<>'waiting'
-ORDER BY t.priority DESC, t.rowid`, settings.FormulaOriginal, settings.TableOriginal)
+ORDER BY t.priority DESC, t.rowid`, settings.FormulaOriginal, settings.TableOriginal, manualConversionPriority)
 	if err != nil {
 		return "", PDFBlock{}, TranslationBlock{}, false
 	}
@@ -402,6 +410,16 @@ func (s *Server) trackConversion(ctx context.Context, documentID string, explici
 	}
 	s.conversionRuns[documentID][run] = struct{}{}
 	s.conversionMu.Unlock()
+	// Pause disables the document before cancelling registered work. Recheck
+	// after registration to catch a pause between claim and dispatch.
+	if !explicit {
+		s.processingMu.Lock()
+		p, err := s.Store.processing(documentID)
+		if err != nil || !p.Enabled || s.blockedProcessing[documentID] {
+			cancel()
+		}
+		s.processingMu.Unlock()
+	}
 	return ctx, func() {
 		s.conversionMu.Lock()
 		delete(s.conversionRuns[documentID], run)
@@ -430,13 +448,15 @@ func (s *Server) cancelAutomaticConversions(documentID string) {
 // answer. A provider rejection the user must resolve returns the row to the
 // queue and makes the document wait until a connection change wakes it.
 func (s *Server) convertImage(ctx context.Context, documentID string, b PDFBlock, row TranslationBlock) {
-	ctx, done := s.trackConversion(ctx, documentID, row.Priority > 0)
+	manual := row.Priority == manualConversionPriority
+	ctx, done := s.trackConversion(ctx, documentID, manual)
 	defer done()
-	if err := ctx.Err(); err != nil {
-		return
-	}
 	wakes := s.processingWakes.Load()
-	image, callErr := os.ReadFile(filepath.Join(s.analysisDir(documentID), b.Image))
+	var image []byte
+	callErr := ctx.Err()
+	if callErr == nil {
+		image, callErr = os.ReadFile(filepath.Join(s.analysisDir(documentID), b.Image))
+	}
 	var markdown string
 	if callErr == nil {
 		service := s.generationService(s.aiConfig())
@@ -520,7 +540,7 @@ func (s *Server) refreshConversions(documentID string, m layoutManifest, resume 
 	if err != nil {
 		return
 	}
-	done, failed, total := conversionProgress(items, s.conversionSettings())
+	done, failed, total, automatic := conversionProgress(items, s.conversionSettings())
 	p, err := s.Store.processing(documentID)
 	if err != nil {
 		return
@@ -538,6 +558,7 @@ func (s *Server) refreshConversions(documentID string, m layoutManifest, resume 
 	if resume && (p.Translating == nil || p.Translating.Status != "waiting") {
 		p.WaitReason = ""
 	}
+	p.AutomaticConversionBlock = automatic
 	p.ConversionsDone, p.ConversionsTotal, p.convertingUpdate = done, total, true
 	_ = s.Store.saveProcessing(p)
 }
@@ -653,7 +674,7 @@ func (s *Server) requestConversions(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "公式与表格转换需要能识别图片的模型，请先在设置中完成图片能力测试")
 		return
 	}
-	if err = s.queueConversions(d.ID, []PDFBlock{block}, true, 1); err != nil {
+	if err = s.queueConversions(d.ID, []PDFBlock{block}, true, manualConversionPriority); err != nil {
 		fail(w, 500, "无法保存转换任务")
 		return
 	}
