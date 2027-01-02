@@ -1,6 +1,7 @@
 // Only the OpenAI endpoint is scripted. All tool results come back through Pi.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -398,6 +399,7 @@ export async function runSmoke(home, env, run) {
     await readFile("apps/web/public/samples/the-art-of-reading.epub"),
   );
   let passage;
+  let corpusRevision;
   const focused = await scenario(
     run,
     dir,
@@ -433,11 +435,15 @@ export async function runSmoke(home, env, run) {
         "read_passage",
         { fromPage: 2, toPage: 2 },
         (text) => {
-          const { items } = JSON.parse(text);
-          passage = items.find((p) =>
+          const payload = JSON.parse(text);
+          corpusRevision = payload.corpusRevision;
+          assert(corpusRevision, "缺少顶层 corpusRevision");
+          passage = payload.items.find((p) =>
             /Preserve\s+the\s+source\s+location/.test(p.text),
           );
           assert(passage?.sourceId, "缺少原文与可引用来源");
+          assert.equal(passage.corpusRevision, undefined);
+          assert.equal(passage.contentHash, undefined);
           assert.equal(passage.location.page, 2);
         },
       ],
@@ -455,8 +461,11 @@ export async function runSmoke(home, env, run) {
   assert.equal(focused.references.length, 1);
   const [ref] = focused.references;
   assert.equal(ref.sourceId, passage.sourceId);
-  assert.equal(ref.corpusRevision, passage.corpusRevision);
-  assert.equal(ref.contentHash, passage.contentHash);
+  assert.equal(ref.corpusRevision, corpusRevision);
+  assert.equal(
+    ref.contentHash,
+    createHash("sha256").update(passage.text).digest("hex"),
+  );
   assert.equal(ref.location.page, 2);
   assert(
     focused.artifacts.some(
