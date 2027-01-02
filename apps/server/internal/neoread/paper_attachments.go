@@ -162,7 +162,7 @@ func (s *Server) addPaperAttachment(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	if err := r.ParseMultipartForm(8 << 20); err != nil {
-		fail(w, 400, "文件超过 512 MB 或上传无效")
+		fail(w, 400, "文件超过 2 GB 或上传无效")
 		return
 	}
 	if len(r.MultipartForm.File["file"]) != 1 || len(r.MultipartForm.File) != 1 {
@@ -193,7 +193,7 @@ func (s *Server) addPaperAttachment(w http.ResponseWriter, r *http.Request) {
 	hash := sha256.New()
 	a.Size, err = io.Copy(io.MultiWriter(temp, hash), io.LimitReader(file, maxImportBytes+1))
 	if err != nil || a.Size > maxImportBytes || r.Context().Err() != nil {
-		fail(w, 400, "附件超过 512 MB 或上传未完成")
+		fail(w, 400, "附件超过 2 GB 或上传未完成")
 		return
 	}
 	if err = temp.Sync(); err == nil {

@@ -2,6 +2,7 @@
 import { appendFileSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
 import { registerHooks } from "node:module";
+import { pathToFileURL } from "node:url";
 const trace = process.env.NEOREAD_AGENT_TRACE;
 const measureTranslation = Boolean(process.env.NEOREAD_TRANSLATION_LAB);
 const modules = new Set();
@@ -68,4 +69,8 @@ process.stdout.write = (line, ...args) => {
   count("out", line);
   return write(line, ...args);
 };
-await import("../apps/agent/dist/main.mjs");
+await import(
+  measureTranslation
+    ? "../apps/agent/dist/main.mjs"
+    : pathToFileURL(process.env.NEOREAD_AGENT_LAB_ENTRY).href
+);

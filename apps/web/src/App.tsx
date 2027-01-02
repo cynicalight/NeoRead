@@ -1,4 +1,5 @@
 import { useShortcut, loadBindings, isMac } from "./shortcuts/shortcuts";
+import { refreshSavedPaperNotes } from "./paper-note-state";
 import {
   choosePrimaryLanguage,
   useSaveReaderSettings,
@@ -413,7 +414,8 @@ export function App() {
       try {
         const latest = (await api.connectorRevision()).revision;
         if (!active) return;
-        if (revision !== null && latest !== revision) await refreshLibrary();
+        if (revision !== null && latest !== revision)
+          await Promise.all([refreshLibrary(), refreshSavedPaperNotes()]);
         revision = latest;
       } catch {
         /* NeoRead shutdown is handled by the desktop shell. */

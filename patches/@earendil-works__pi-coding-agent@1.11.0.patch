@@ -1,0 +1,64 @@
+diff --git a/dist/core/skills.d.ts b/dist/core/skills.d.ts
+--- a/dist/core/skills.d.ts
++++ b/dist/core/skills.d.ts
+@@ -48,2 +48,4 @@
+ export interface LoadSkillsOptions {
++    /** Immutable input from a sandboxed host. Never reopen these paths. */
++    skillFiles?: ReadonlyMap<string, string>;
+     /** Working directory for project-local skills. */
+diff --git a/dist/core/skills.js b/dist/core/skills.js
+--- a/dist/core/skills.js
++++ b/dist/core/skills.js
+@@ -208,6 +208,6 @@
+-function loadSkillFromFile(filePath, source) {
++function loadSkillFromFile(filePath, source, snapshot) {
+     const diagnostics = [];
+     const isDeclaredSkill = basename(filePath) === "SKILL.md";
+     let rawContent;
+     try {
+-        rawContent = readFileSync(filePath, "utf-8");
++        rawContent = snapshot ?? readFileSync(filePath, "utf-8");
+@@ -256,2 +256,3 @@
+         skill: {
++            ...(snapshot !== undefined && { snapshot }),
+             name: copyString(name),
+@@ -334,2 +335,2 @@
+-            const realPath = getResourcePathKey(skill.filePath);
++            const realPath = options.skillFiles ? skill.filePath : getResourcePathKey(skill.filePath);
+             // Skip silently if we've already loaded this exact file (via symlink)
+@@ -374,2 +375,7 @@
+     for (const rawPath of skillPaths) {
++        if (options.skillFiles) {
++            const result = loadSkillFromFile(rawPath, "path", options.skillFiles.get(rawPath) ?? "");
++            addSkills({ skills: result.skill ? [result.skill] : [], diagnostics: result.diagnostics });
++            continue;
++        }
+         const resolvedPath = resolvePath(rawPath, resolvedCwd, { trim: true });
+diff --git a/dist/core/agent-session.js b/dist/core/agent-session.js
+--- a/dist/core/agent-session.js
++++ b/dist/core/agent-session.js
+@@ -1915,2 +1915,2 @@
+-            const content = readFileSync(skill.filePath, "utf-8");
++            const content = skill.snapshot ?? readFileSync(skill.filePath, "utf-8");
+             const body = stripFrontmatter(content).trim();
+diff --git a/dist/extensions/mcp/index.d.ts b/dist/extensions/mcp/index.d.ts
+--- a/dist/extensions/mcp/index.d.ts
++++ b/dist/extensions/mcp/index.d.ts
+@@ -35,2 +35,4 @@
+ export interface McpExtensionOptions {
++    exposeStatus?: (read: () => {name: string; state: string; tools: number}[]) => void;
++    disableServerLog?: boolean;
+     /** Defaults to reading `mcp.json` from the agent directory and the trusted project. */
+diff --git a/dist/extensions/mcp/index.js b/dist/extensions/mcp/index.js
+--- a/dist/extensions/mcp/index.js
++++ b/dist/extensions/mcp/index.js
+@@ -217,1 +217,6 @@
+         let servers = [];
++        options.exposeStatus?.(() => servers
++            .filter(({entry}) => entry.scope === "global" && !entry.override)
++            .map(({entry, connection}) => ({
++                name: entry.name, state: connection?.state ?? "disconnected", tools: connection?.tools.length ?? 0,
++            })));
+@@ -520,1 +525,1 @@
+-                log: getServerLog(runtime),
++                log: options.disableServerLog ? undefined : getServerLog(runtime),

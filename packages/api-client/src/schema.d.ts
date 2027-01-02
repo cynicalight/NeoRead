@@ -379,7 +379,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** Attach a stored file copy (up to 512 MB) or HTTP(S) link; duplicates return the existing attachment without renaming it */
+        /** Attach a stored file copy (up to 2 GB) or HTTP(S) link; duplicates return the existing attachment without renaming it */
         post: {
             parameters: {
                 query?: never;
@@ -2574,6 +2574,262 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/skills/installed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Installed skills including disabled names */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Installed skills */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["InstalledSkill"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/skills/installed/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the installed SKILL.md snapshot selected by Pi */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Bounded skill source */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            content: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/skills/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Identify and install an explicitly approved public skill without replacing existing files */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uri */
+                        url: string;
+                        approved: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Installed skill */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SkillSummary"];
+                    };
+                };
+                /** @description Installation not approved or not permitted */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Skill already exists */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid or ambiguous skill package */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Source or agent unavailable */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/skills/enabled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Enable or disable a skill name in this library */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name: string;
+                        enabled: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Saved */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mcp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Library servers and their last trusted Work snapshot, without credentials */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description MCP settings */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["McpSettings"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Update a library server without starting it */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["McpChange"];
+                };
+            };
+            responses: {
+                /** @description Saved */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["McpSettings"];
+                    };
+                };
+                /** @description Stale revision */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/skills": {
         parameters: {
             query?: never;
@@ -2584,7 +2840,12 @@ export interface paths {
         /** List local skills available for chat */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Resolve the session's current workspace. */
+                    sessionId?: string;
+                    /** @description Registered workspace for an unsent draft. */
+                    workspaceId?: string;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -4942,6 +5203,62 @@ export interface paths {
             };
         };
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/trash/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Permanently delete a document only if it is still in the trash */
+        delete: {
+            parameters: {
+                query?: {
+                    clearChat?: boolean;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Purged or already absent */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Document is no longer in the trash or is being deleted */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -7896,7 +8213,7 @@ export interface components {
         WorkbenchAutomationRule: {
             /** @enum {unknown} */
             kind: "once" | "daily" | "weekly" | "monthly" | "paper-import";
-            /** @description IANA time zone used for local clock times. */
+            /** @description IANA time zone or fixed UTC offset (±HH:MM) used for local clock times. */
             timeZone: string;
             /** @description Local date and time, YYYY-MM-DDTHH:mm, for a one-time occurrence. */
             at?: string;
@@ -7946,12 +8263,10 @@ export interface components {
             sessionId?: string;
             lastRun?: components["schemas"]["WorkbenchAutomationRun"];
         } & WithRequired<components["schemas"]["WorkbenchAutomationFields"], "name" | "prompt" | "provider" | "libraries" | "target" | "rule">;
-        /** @description Changing only sidebar flags leaves the session's updatedAt and active runs unchanged. */
+        /** @description Changing only the sidebar pin leaves the session's updatedAt and active runs unchanged. */
         UpdateGlobalChatSession: {
-            /** @description Set or clear the sidebar pin independently of archive state. */
+            /** @description Set or clear the sidebar pin. */
             pinned?: boolean;
-            /** @description Archive or restore the session without deleting its transcript or changing its pin. */
-            archived?: boolean;
         } & components["schemas"]["ChatSessionChanges"];
         CreateDocumentChatSession: {
             title?: string;
@@ -8282,11 +8597,48 @@ export interface components {
             excerpt: string;
             location: components["schemas"]["DocumentLocation"];
         };
+        InstalledSkill: components["schemas"]["SkillSummary"] & {
+            enabled: boolean;
+        };
+        McpSettings: {
+            revision: string;
+            servers: {
+                name: string;
+                enabled: boolean;
+                http: boolean;
+                target?: string;
+                argCount?: number;
+                envKeys?: string[];
+                /** @enum {string} */
+                state: "disabled" | "disconnected" | "connected" | "failed" | "needs-auth";
+                tools: number;
+            }[];
+        };
+        McpChange: {
+            name: string;
+            enabled: boolean;
+            revision: string;
+            create?: boolean;
+            confirmed?: boolean;
+            command?: string;
+            args?: string[];
+            /** @description New index to saved argument index at this revision */
+            keepArgs?: {
+                [key: string]: number;
+            };
+            /** @description Null retains the saved value for the same key */
+            env?: {
+                [key: string]: string | null;
+            };
+            url?: string;
+            bearer?: string;
+            clearBearer?: boolean;
+        };
         SkillSummary: {
             name: string;
             description: string;
             /** @enum {string} */
-            source: "agents" | "claude" | "codex";
+            source: "agents" | "claude" | "codex" | "pi";
         };
         DraftSkillRequest: {
             /** @description Empty string for no document focus. A nonempty ID must identify an available document. An explicit session is selected independently of the current document and includes turns from all documents. */
@@ -9005,8 +9357,6 @@ export interface components {
         DocumentChatSession: {
             /** @description False when omitted. */
             pinned?: boolean;
-            /** @description False when omitted. */
-            archived?: boolean;
             /** @description This conversation contains automation runs, even after deletion of its task. */
             automation?: boolean;
             id: string;
@@ -9022,6 +9372,8 @@ export interface components {
             workExtensions?: boolean;
             createdAt: string;
             updatedAt: string;
+            /** @description Whether the session has any saved messages, including history without a run. */
+            hasMessages?: boolean;
             latestRun?: components["schemas"]["ChatRun"];
         };
         WorkTimelinePart: {

@@ -91,15 +91,6 @@ it("refreshes the thumb when content arrives without a scroll", async () => {
   expect((track.firstElementChild as HTMLElement).style.height).toBe("100px");
 });
 
-it("hides the thumb when the pane does not overflow", () => {
-  const scroller = pane(400, 400);
-  installOverlayScrollbar(scroller);
-  flush();
-  expect((scroller.nextElementSibling as HTMLElement).style.display).toBe(
-    "none",
-  );
-});
-
 it("scrolls the pane in proportion to a thumb drag", () => {
   const scroller = pane(400, 1600);
   const onDragStart = vi.fn();

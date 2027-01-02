@@ -9,6 +9,25 @@ import (
 	"testing"
 )
 
+func TestTableMathPipes(t *testing.T) {
+	for _, row := range []string{`| $5 | $10 |`, `|$5|$10|`, `| $x$ | $y$ |`, `| $\|x\|$ | a \| b |`, "| `$x$` | y |", `| \$5 | \$10 |`, `| $$x$$ | z |`} {
+		if got := tableMathPipes(row); got != row {
+			t.Errorf("changed %q to %q", row, got)
+		}
+	}
+	header := "| A | B |\n|---|---|\n"
+	row := `| $\frac{|\omega|}{|v_x|}$ | $||x||$ |`
+	got, err := tableMarkdown(header + row)
+	if err != nil || got != header+`| $\frac{\vert \omega\vert }{\vert v_x\vert }$ | $\Vert x\Vert $ |`+"\n" {
+		t.Fatalf("%q: %v", got, err)
+	}
+	for _, invalid := range []string{`| $|x|$ |`, `| $|x|$ | y | z |`, `| $5 | x | $10 |`} {
+		if _, err := tableMarkdown(header + invalid); err == nil {
+			t.Errorf("accepted %q", invalid)
+		}
+	}
+}
+
 func TestTableMarkdownRequiresHeaderDelimiter(t *testing.T) {
 	for response, want := range map[string]string{
 		"| A | B |\n|---|:--:|\n| 1 | 2 |":                     "| A | B |\n|---|:--:|\n| 1 | 2 |\n",

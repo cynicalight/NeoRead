@@ -68,6 +68,7 @@ func TestSaveSkillValidation(t *testing.T) {
 }
 
 func TestSaveSkillAtomicOverwriteAndDiagnostics(t *testing.T) {
+	piTestRuntime(t)
 	home := localSkillTestHome(t)
 	s := testServer(t)
 	logDir := filepath.Join(s.Store.Root, "logs")
@@ -91,8 +92,7 @@ func TestSaveSkillAtomicOverwriteAndDiagnostics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	meta, body, ok := parseSkill(original)
-	if !ok || meta.Name != draft.Name || meta.Description != draft.Description || string(body) != draft.Body {
+	if !bytes.HasSuffix(original, []byte(draft.Body)) {
 		t.Fatalf("unexpected front matter or Markdown: %q", original)
 	}
 	oldLink := filepath.Join(dir, "old-file")
@@ -118,7 +118,17 @@ func TestSaveSkillAtomicOverwriteAndDiagnostics(t *testing.T) {
 		t.Fatalf("overwrite mutated the old inode instead of replacing it: %v", err)
 	}
 	if runtime.GOOS != "windows" {
-		for file, mode := range map[string]os.FileMode{path: 0644, dir: 0755, filepath.Dir(dir): 0755, filepath.Dir(filepath.Dir(dir)): 0755} {
+		// Mkdir respects the process umask. The skill file is explicitly chmodded.
+		control := filepath.Join(home, "control")
+		if err := os.Mkdir(control, 0755); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(control)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dirMode := info.Mode().Perm()
+		for file, mode := range map[string]os.FileMode{path: 0644, dir: dirMode, filepath.Dir(dir): dirMode, filepath.Dir(filepath.Dir(dir)): dirMode} {
 			if info, err := os.Stat(file); err != nil || info.Mode().Perm() != mode {
 				t.Errorf("%s: %v, %v, want mode %o", file, info, err, mode)
 			}

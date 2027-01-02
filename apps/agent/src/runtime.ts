@@ -1,4 +1,3 @@
-import { join } from "node:path";
 import type * as PiSdk from "@earendil-works/pi-coding-agent";
 import { RunDiagnostics } from "./run-diagnostics";
 import { providerPayload } from "./provider-payload";
@@ -22,6 +21,7 @@ import {
   type Model,
   type ProviderStreams,
   type StreamOptions,
+  type TranscriptContext,
   type Usage,
 } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
@@ -35,6 +35,7 @@ import {
   type CallTool,
 } from "./neoread-extension";
 import { traceJSON, traceResult } from "./work-trace";
+import { loadChatSkills } from "./skills";
 
 import type { AgentRequest } from "./protocol";
 export interface AgentCheckpoint {
@@ -138,6 +139,23 @@ type StreamObservation = {
   diagnostics: RunDiagnostics;
   reportedCacheRead?: boolean;
 };
+
+// Only the outgoing request gets this instruction. Pi may reuse the same
+// system message across turns, including after a session is restored.
+function withSelectedSkill(context: TranscriptContext, input: AgentRequest): TranscriptContext {
+  const { skill } = input;
+  const system = context.messages[0];
+  if (!skill || input.mode === "continue" || system?.role !== "system") return context;
+  const messages = context.messages.slice();
+  messages[0] = {
+    ...system,
+    sections: {
+      ...system.sections,
+      selectedSkill: `本轮用户明确选择了技能「${skill}」。在现有安全规则和权限内，优先执行用户消息中该技能的指令；仅在完成它确有必要时才读取其他技能作为辅助，不得因描述相同或相似而替换手选技能。`,
+    },
+  };
+  return { ...context, messages };
+}
 
 function nativeApi(api: AgentRequest["model"]["api"]) {
   switch (api) {
@@ -281,6 +299,7 @@ export async function runTranslation(
 }
 
 type AgentState = {
+  mcp: { read?: () => { name: string; state: string; tools: number }[] };
   sdkVersion: string;
   binding: { run?: RunBinding };
   workspace: boolean;
@@ -333,6 +352,7 @@ function reuseKey(input: AgentRequest) {
     input.disableRetry,
     input.workTrace,
     input.durableCheckpoints,
+    input.skillRevision,
   ]);
 }
 
@@ -699,7 +719,7 @@ export async function runAgent(
       await session.bindExtensions({
         uiContext: Object.assign(Object.create(quiet), {
           notify: (message: string, type = "info") =>
-            console.error(`[pi ${type}] ${message}`),
+            console.error(`[pi ${type}] ${message.startsWith("MCP ") ? "MCP connection needs attention" : message}`),
         }),
         onError: (failure) => {
           console.error(
@@ -724,9 +744,12 @@ export async function runAgent(
         { triggerTurn: true },
       );
     } else {
-      await session.prompt(input.prompt, {
+      const { skill } = input;
+      if (skill && !session.resourceLoader.getSkills().skills.some((entry) => entry.name === skill))
+        throw new Error("所选技能不可用");
+      await session.prompt(skill ? `/skill:${skill} ${input.prompt}` : input.prompt, {
         images: input.images,
-        expandPromptTemplates: workspace?.extensions === true,
+        expandPromptTemplates: !!skill,
       });
     }
     await session.waitForIdle();
@@ -777,7 +800,7 @@ export async function runAgent(
       state.leaf = manager.getLeafId();
       slot.kept = state;
     }
-    return { text, entries };
+    return { text, entries, mcp: state.mcp.read?.() };
   } catch (error) {
     const canContinue =
       !signal.aborted && !run.checkpointFailure && canContinueSession(manager);
@@ -906,11 +929,19 @@ async function initializeSession(
   const api: ProviderStreams = {
     stream: (model, context, options) => {
       const current = currentRun();
-      return streams.stream(model, context, withCheckpoint(current, options));
+      return streams.stream(
+        model,
+        withSelectedSkill(context, current.input),
+        withCheckpoint(current, options),
+      );
     },
     streamSimple: (model, context, options) => {
       const current = currentRun();
-      return streams.streamSimple(model, context, withCheckpoint(current, options));
+      return streams.streamSimple(
+        model,
+        withSelectedSkill(context, current.input),
+        withCheckpoint(current, options),
+      );
     },
   };
   const provider = createProvider({
@@ -941,6 +972,7 @@ async function initializeSession(
   const workspace = input.workspace;
   const cwd = workspace?.directory ?? workDir;
   const agentDir = workspace?.agentDir ?? cwd;
+  const mcp: AgentState["mcp"] = {};
   const sessionSettings = {
     retry: {
       enabled: !input.disableRetry,
@@ -965,13 +997,18 @@ async function initializeSession(
   const settings = trusted
     ? SettingsManager.create(cwd, agentDir, { projectTrusted: true })
     : SettingsManager.inMemory(sessionSettings, { projectTrusted: false });
+  const catalog = input.skillFiles && await loadChatSkills(input.skillFiles);
+  if (catalog && input.disabledSkills?.length) {
+    const disabled = new Set(input.disabledSkills);
+    catalog.skills = catalog.skills.filter(({ name }) => !disabled.has(name));
+  }
   const readingResources: ResourceLoader = {
     getExtensions: () => ({
       extensions: [],
       errors: [],
       runtime: createExtensionRuntime(),
     }),
-    getSkills: () => ({ skills: [], diagnostics: [] }),
+    getSkills: () => catalog ?? { skills: [], diagnostics: [] },
     getPrompts: () => ({ prompts: [], diagnostics: [] }),
     getThemes: () => ({ themes: [], diagnostics: [] }),
     getAgentsFiles: () => ({ agentsFiles: [] }),
@@ -1001,10 +1038,14 @@ async function initializeSession(
           noContextFiles: true,
           appendSystemPrompt: [],
         }),
+        ...(catalog && { noSkills: true, skillsOverride: () => catalog }),
         systemPromptOverride: () => input.system,
         extensionFactories: [
           ...(trusted
-            ? [createMcpExtension({ logPath: join(process.cwd(), "mcp.log") })]
+            ? [createMcpExtension({
+                disableServerLog: true,
+                exposeStatus: (read) => { mcp.read = read; },
+              })]
             : []),
           ...(native
             ? [
@@ -1091,6 +1132,7 @@ async function initializeSession(
     manager,
     modelRuntime,
     workspace: Boolean(workspace),
+    mcp,
     connected: Boolean(connected),
     extensionsBound: false,
     sdkVersion: sdk.VERSION,

@@ -19,6 +19,7 @@ import { SelectionTranslation } from "./SelectionTranslation";
 import { SearchResultText } from "./SearchResultText";
 import { LinkPreviewPanel } from "./LinkPreviewPanel";
 import { AnnotationHoverCard } from "./AnnotationHoverCard";
+import { useStableHandlers } from "./translation/useStableHandlers";
 import {
   use,
   useCallback,
@@ -517,7 +518,7 @@ export function Workspace({
         preferred = localStorage.getItem(`neoread.chat-session.${doc.id}`) || "";
       } catch {}
       return items.find((item) => item.id === preferred)?.id ??
-        items.find((item) => !item.archived && related(item))?.id ?? "";
+        items.find(related)?.id ?? "";
     });
     setSessionError("");
   }, [doc.id, loadAll, related]);
@@ -797,12 +798,26 @@ export function Workspace({
   ]);
   const saveLocation = (next: DocumentLocation, percent: number) => {
     if (!active) return;
-    setTranslationSelection(null);
+    setTranslationSelection((prev) => (prev ? null : prev));
     // The outline, tabs and panels follow the reader; keep their re-render
     // interruptible so it never delays the reader's own paint.
-    startTransition(() => setLocation(next));
-    if (next.type === "pdf") setPageInput(String(next.page));
-    if (next.type === "pdf") pdfProgress.current = savePDFProgress(next);
+    if (next.type === "pdf") {
+      pdfProgress.current = savePDFProgress(next);
+      const nextPageStr = String(next.page);
+      setPageInput((prev) => (prev === nextPageStr ? prev : nextPageStr));
+      startTransition(() =>
+        setLocation((prev) =>
+          prev?.type === "pdf" &&
+          prev.page === next.page &&
+          prev.x === next.x &&
+          prev.y === next.y
+            ? prev
+            : next,
+        ),
+      );
+    } else {
+      startTransition(() => setLocation(next));
+    }
     scheduleProgress(
       doc.id,
       {
@@ -1539,7 +1554,9 @@ export function Workspace({
       if (block.image)
         void copyImage(
           blockImageURL(doc.id, block.id, block.image),
-          (block.caption || block.text).trim(),
+          block.label === "display_formula" || block.label === "inline_formula"
+            ? ""
+            : (block.caption || block.text).trim(),
         );
       else void copyText(block.text.trim());
       return;
@@ -2017,6 +2034,34 @@ export function Workspace({
       />
     </>
   );
+  const sidebarsOpen = useMemo(() => ({ left, right }), [left, right]);
+  const handleReadingReady = useCallback(
+    (engine: ReaderAdapter, items: TOCItem[]) => {
+      setAdapter(engine);
+      setTOC(items);
+    },
+    [],
+  );
+  const readingEvents = useStableHandlers({
+    zoom: onZoom,
+    location: saveLocation,
+    selection: selectText,
+    annotation: selectAnnotation,
+    annotationHover: (target: ReaderAnnotationTarget | null) =>
+      setHoveredAnnotation((current) =>
+        current && target && current.ids.join(",") === target.ids.join(",")
+          ? current
+          : target,
+      ),
+    linkPreview: setLinkPreview,
+    internalLink: (origin: DocumentLocation) => {
+      if (!navigationRef.current || navigationRef.current.busy) return;
+      navigationRef.current.remember(origin);
+      showReferenceButtons();
+    },
+    blockAction,
+    epubBlockAction,
+  });
   return (
     <div className="workspace">
       {tabsShown ? (
@@ -2256,7 +2301,7 @@ export function Workspace({
                   readingMode={readingMode}
                   nativeLanguage={nativeLanguage}
                   onReadingModeChange={setReadingMode}
-                  sidebarsOpen={{ left, right }}
+                  sidebarsOpen={sidebarsOpen}
                   document={doc}
                   theme={theme}
                   annotations={annotations}
@@ -2267,33 +2312,8 @@ export function Workspace({
                   pageNavigation={pageNavigation}
                   searchResults={results}
                   searchQuery={searchedQuery}
-                  onReady={(engine, items) => {
-                    setAdapter(engine);
-                    setTOC(items);
-                  }}
-                  events={{
-                    zoom: onZoom,
-                    location: saveLocation,
-                    selection: selectText,
-                    annotation: selectAnnotation,
-                    annotationHover: (target) =>
-                      setHoveredAnnotation((current) =>
-                        current &&
-                        target &&
-                        current.ids.join(",") === target.ids.join(",")
-                          ? current
-                          : target,
-                      ),
-                    linkPreview: setLinkPreview,
-                    internalLink: (origin) => {
-                      if (!navigationRef.current || navigationRef.current.busy)
-                        return;
-                      navigationRef.current.remember(origin);
-                      showReferenceButtons();
-                    },
-                    blockAction,
-                    epubBlockAction,
-                  }}
+                  onReady={handleReadingReady}
+                  events={readingEvents}
                 />
               );
             })()}

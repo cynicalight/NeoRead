@@ -33,12 +33,20 @@ type piWorkWorker struct {
 
 func (s *Server) runWorkGeneration(ctx context.Context, request piRequest, event func(piEvent) error, tool piToolHandler) (piEvent, error) {
 	request.thread = request.workSession
+	if request.Workspace.Extensions {
+		request.Workspace.mcpRevision = s.mcpRevision()
+	}
 	w, err := s.workWorkers.acquire(ctx, s.Store.Root, request)
 	if err != nil {
 		return piEvent{}, err
 	}
 	result, err := runResidentPi(ctx, s.Store.Root, request, event, tool, w.process)
 	s.workWorkers.release(w, result.RSS)
+	if request.Workspace.Extensions && err == nil {
+		s.mcp.mu.Lock()
+		s.mcp.revision, s.mcp.status = request.Workspace.mcpRevision, result.MCP
+		s.mcp.mu.Unlock()
+	}
 	return result, err
 }
 
@@ -57,7 +65,8 @@ func (r *piWorkWorkers) acquire(ctx context.Context, root string, request piRequ
 			r.mu.Unlock()
 			return nil, generationError(ErrorBusy, "当前会话正在运行")
 		}
-		if w.binding == request.binding && w.workspace.Directory == request.Workspace.Directory && w.workspace.AgentDir == request.Workspace.AgentDir && w.process.ctx.Err() == nil {
+		if w.binding == request.binding && w.workspace.Directory == request.Workspace.Directory && w.workspace.AgentDir == request.Workspace.AgentDir &&
+			w.workspace.mcpRevision == request.Workspace.mcpRevision && w.workspace.Extensions == request.Workspace.Extensions && w.process.ctx.Err() == nil {
 			if w.timer != nil {
 				w.timer.Stop()
 			}

@@ -147,7 +147,9 @@ afterEach(() => {
 
 it("loads notes byte for byte and reports only user edits", () => {
   const changes: string[] = [];
-  const body = `${sampleNote}\\* 转义 <br /> 和 &nbsp;\n\n`;
+  const longNote = largeNote();
+  expect(longNote.length).toBeGreaterThanOrEqual(100_000);
+  const body = `${sampleNote}\\* 转义 <br /> 和 &nbsp;\n\n${longNote}`;
   const editor = mount(body, (next) => changes.push(next));
   expect(editor.view.state.sliceDoc()).toBe(body);
   editor.setMarkdown(`${sampleNote}外部修改`);
@@ -176,7 +178,3 @@ function mount(body: string, onChange: (next: string) => void) {
   editors.push(editor);
   return editor;
 }
-
-it("builds a 100k-character note", () => {
-  expect(largeNote().length).toBeGreaterThanOrEqual(100_000);
-});

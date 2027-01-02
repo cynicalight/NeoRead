@@ -73,6 +73,7 @@ export const useReaderStore = create<{
   aiModelSaving: boolean;
   libraryPreferences: LibraryPreferences;
   trash: Document[];
+  trashStatus: "loading" | "error" | { library: LibraryMode };
   setTrash: (trash: Document[]) => void;
   /** A neoread:// target waiting for its document to open. */
   linkTarget: ReaderLinkTarget | null;
@@ -226,10 +227,20 @@ export const useReaderStore = create<{
   aiModelSaving: false,
   libraryPreferences: {},
   trash: [],
+  trashStatus: "loading",
   setTrash: (trash) => set({ trash }),
   linkTarget: null,
   setLinkTarget: (linkTarget) => set({ linkTarget }),
-  setLibraryPreferences: (libraryPreferences) => set({ libraryPreferences }),
+  setLibraryPreferences: (libraryPreferences) =>
+    set((state) => {
+      if (
+        libraryMode(state.libraryPreferences) ===
+        libraryMode(libraryPreferences)
+      )
+        return { libraryPreferences };
+      ++trashRevision;
+      return { libraryPreferences, trash: [], trashStatus: "loading" };
+    }),
   setAIConfig: (aiConfig) => set({ aiConfig }),
   setAIModelSaving: (aiModelSaving) => set({ aiModelSaving }),
   setDocuments: (documents) =>
@@ -364,8 +375,17 @@ let trashRevision = 0;
 export async function refreshTrash() {
   const revision = ++trashRevision;
   const state = useReaderStore.getState();
-  const trash = await api.trash(libraryMode(state.libraryPreferences));
-  if (revision === trashRevision) useReaderStore.getState().setTrash(trash);
+  const library = libraryMode(state.libraryPreferences);
+  useReaderStore.setState({ trashStatus: "loading" });
+  try {
+    const trash = await api.trash(library);
+    if (revision === trashRevision)
+      useReaderStore.setState({ trash, trashStatus: { library } });
+  } catch (error) {
+    if (revision !== trashRevision) return;
+    useReaderStore.setState({ trashStatus: "error" });
+    throw error;
+  }
 }
 type ReaderLinkTarget = NeoReadLinkTarget & {
   location?: DocumentLocation;

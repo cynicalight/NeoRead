@@ -10,6 +10,7 @@ import { sectionTarget } from "./settings-destinations";
 import { useReaderStore } from "./store";
 import { readEmptyOCRStatus } from "./ocr-test-fixture";
 
+vi.mock("@lobehub/icons", () => import("./provider-icons.test-fixtures"));
 vi.mock("@neoread/api", () => ({
   randomUUID: () => crypto.randomUUID(),
   api: {
@@ -255,9 +256,18 @@ it("opens the requested settings destination while the dialog is open", async ()
   expect(activeTab()).toBe("诊断");
 });
 
-it("reveals the block quick search names", async () => {
+it("reveals the block quick search names", async ({ onTestFinished }) => {
+  const original = Object.getOwnPropertyDescriptor(
+    Element.prototype,
+    "scrollIntoView",
+  );
   const scrolled = vi.fn();
   Element.prototype.scrollIntoView = scrolled;
+  onTestFinished(() => {
+    if (original)
+      Object.defineProperty(Element.prototype, "scrollIntoView", original);
+    else Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  });
   await act(async () =>
     root.render(
       <Settings
@@ -267,7 +277,9 @@ it("reveals the block quick search names", async () => {
       />,
     ),
   );
-  await vi.waitFor(() => expect(scrolled).toHaveBeenCalled());
+  const target = host.querySelector("#settings-web-search");
+  expect(target).not.toBeNull();
+  await vi.waitFor(() => expect(scrolled.mock.contexts).toContain(target));
 });
 it("groups proxy settings and log export under diagnostics without a network tab", async () => {
   const exportLogs = vi.fn(async () => true);

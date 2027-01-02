@@ -113,11 +113,19 @@ func (s *Server) beginLibraryTask(parent context.Context, id string, documentBou
 }
 
 func (s *Server) deleteDocument(w http.ResponseWriter, r *http.Request) {
+	s.deleteOneDocument(w, r, false)
+}
+
+func (s *Server) deleteTrashedDocument(w http.ResponseWriter, r *http.Request) {
+	s.deleteOneDocument(w, r, true)
+}
+
+func (s *Server) deleteOneDocument(w http.ResponseWriter, r *http.Request, requireTrashed bool) {
 	// IDs are content hashes: serialize cleanup with reimporting the same file.
 	s.importMu.Lock()
 	defer s.importMu.Unlock()
 	defer s.Store.drainAttachmentCleanup()
-	if status, message := s.purgeDocumentWithChat(r.Context(), r.PathValue("id"), r.URL.Query().Get("clearChat") == "true"); message != "" {
+	if status, message := s.purgeDocumentWithChat(r.Context(), r.PathValue("id"), r.URL.Query().Get("clearChat") == "true", requireTrashed); message != "" {
 		fail(w, status, message)
 		return
 	}
@@ -127,10 +135,11 @@ func (s *Server) deleteDocument(w http.ResponseWriter, r *http.Request) {
 // purgeDocument permanently removes a document and its library-owned files.
 // The caller holds importMu. It returns a status and message on failure.
 func (s *Server) purgeDocument(ctx context.Context, id string) (int, string) {
-	return s.purgeDocumentWithChat(ctx, id, false)
+	return s.purgeDocumentWithChat(ctx, id, false, false)
 }
 
-func (s *Server) purgeDocumentWithChat(ctx context.Context, id string, clearChat bool) (int, string) {
+func (s *Server) purgeDocumentWithChat(ctx context.Context, id string, clearChat, requireTrashed bool) (int, string) {
+	const restored = "文档已不在回收站，未删除"
 	s.documentMu.Lock()
 	if s.deletingDocuments[id] {
 		s.documentMu.Unlock()
@@ -144,6 +153,10 @@ func (s *Server) purgeDocumentWithChat(ctx context.Context, id string, clearChat
 	if err != nil {
 		s.documentMu.Unlock()
 		return 500, "无法读取文档"
+	}
+	if requireTrashed && d.DeletedAt == "" {
+		s.documentMu.Unlock()
+		return 409, restored
 	}
 	if s.deletingDocuments == nil {
 		s.deletingDocuments = make(map[string]bool)
@@ -168,6 +181,21 @@ func (s *Server) purgeDocumentWithChat(ctx context.Context, id string, clearChat
 		return 500, "无法删除文档"
 	}
 	defer tx.Rollback()
+	// Work may have finished after the initial check. Verify the precondition
+	// in the same transaction as every destructive write.
+	if requireTrashed {
+		var trashed bool
+		err = tx.QueryRowContext(ctx, `SELECT deleted_at != '' FROM documents WHERE id=?`, id).Scan(&trashed)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 204, ""
+		}
+		if err != nil {
+			return 500, "无法读取文档"
+		}
+		if !trashed {
+			return 409, restored
+		}
+	}
 	// FTS virtual tables have no foreign-key cascade.
 	if _, err = tx.Exec("DELETE FROM search_index WHERE document_id=?", id); err == nil {
 		_, err = tx.Exec("DELETE FROM document_passages_fts WHERE document_id=?", id)

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { readStoredCredential } from "@earendil-works/pi-coding-agent";
 import { loginConnection } from "./connections";
+import { expectLoginCallback } from "./login-callback.test-fixtures";
 import { loginInteraction, type LoginEvent } from "./login-interaction";
 
 const fetchNetwork = globalThis.fetch;
@@ -111,7 +112,8 @@ test("Claude SDK callback completes and saves credentials without pasted input",
   const login = await fixture(200);
   try {
     // The SDK browser page precedes token exchange, not connection completion.
-    expect((await login.browser).status).toBe(200);
+    const response = await login.browser;
+    expect(response.status).toBe(200);
     expect(readStoredCredential("anthropic", login.authPath)).toBeUndefined();
     expect(login.events).toContainEqual({
       type: "progress",
@@ -119,14 +121,10 @@ test("Claude SDK callback completes and saves credentials without pasted input",
     });
     login.finishExchange();
     await login.operation;
-    expect(login.callbackEvents.map((event) => event.stage)).toEqual([
-      "listen_start",
-      "listening",
-      "received",
-      "accepted",
-      "completed",
-      "close_requested",
-    ]);
+    expectLoginCallback(login.callbackEvents, Number(new URL(response.url).port), {
+      reasonCode: "callback_bind_failed",
+      error: { code: "EADDRINUSE" },
+    });
     expect(readStoredCredential("anthropic", login.authPath)?.type).toBe(
       "oauth",
     );

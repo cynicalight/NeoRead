@@ -28,7 +28,7 @@ func TestLibraryResourceLinksResolvePDFEPUBAndStaleBlocks(t *testing.T) {
 		return resources
 	}
 	doc := call("library_list", `{"limit":1}`)[0]
-	if doc.ID != "R1" || doc.Kind != "document" || doc.DocumentID != "doc" || call("library_show", `{}`)[0].ID != doc.ID {
+	if doc.ID != "R1" || doc.Kind != "document" || doc.DocumentID != "doc" || call("library_metadata", `{}`)[0].ID != doc.ID {
 		t.Fatal(doc)
 	}
 	pdf := call("library_search", `{"query":"长事务"}`)[0]
@@ -196,7 +196,7 @@ func TestWorkbenchAutomationReuseKeepsLibraryIDsWithoutHistory(t *testing.T) {
 				default:
 				}
 			}
-			writeToolReply(w, "library_show", jsonText(map[string]string{"document": current.doc}))
+			writeToolReply(w, "library_metadata", jsonText(map[string]string{"document": current.doc}))
 			return
 		}
 		content, _ := last.Content.(string)

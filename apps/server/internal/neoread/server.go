@@ -68,6 +68,7 @@ type Server struct {
 	piLogins               sync.Map
 	piWorker               piResidentWorker
 	workWorkers            piWorkWorkers
+	mcp                    mcpSettings
 	workbenchAutomation    workbenchAutomationRuntime
 	translationMu          sync.Mutex
 	translationSubscribers map[string]map[chan translationEvent]struct{}
@@ -233,6 +234,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/documents/{id}/restore", s.restoreDocument)
 	mux.HandleFunc("GET /api/trash", s.trashList)
 	mux.HandleFunc("DELETE /api/trash", s.emptyTrash)
+	mux.HandleFunc("DELETE /api/trash/{id}", s.deleteTrashedDocument)
 	mux.HandleFunc("POST /api/documents/{id}/classification", s.retryClassification)
 	mux.HandleFunc("POST /api/documents/{id}/annotations/undo", s.undoAnnotation)
 	mux.HandleFunc("GET /api/documents/{id}/annotations", s.annotations)
@@ -254,6 +256,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/documents/{id}/library-passage", s.resolveLibraryPassage)
 	mux.HandleFunc("GET /api/search", s.librarySearch)
 	mux.HandleFunc("GET /api/skills", s.listSkills)
+	mux.HandleFunc("GET /api/skills/installed", s.installedSkills)
+	mux.HandleFunc("GET /api/skills/installed/{name}", s.installedSkills)
+	mux.HandleFunc("POST /api/skills/enabled", s.setSkillEnabled)
+	mux.HandleFunc("POST /api/skills/install", s.installSkill)
+	mux.HandleFunc("GET /api/mcp", s.manageMCP)
+	mux.HandleFunc("POST /api/mcp", s.manageMCP)
 	mux.HandleFunc("POST /api/skills", s.saveSkill)
 	mux.HandleFunc("POST /api/skills/draft", s.draftSkill)
 	mux.HandleFunc("GET /api/documents/{id}/messages", s.messages)
@@ -345,6 +353,14 @@ func (s *Server) Handler() http.Handler {
 		if !decode(w, r, &v) {
 			return
 		}
+		for _, key := range []string{"formulaOriginal", "tableOriginal"} {
+			if value, exists := v[key]; exists {
+				if _, ok := value.(bool); !ok {
+					fail(w, 400, "原图显示设置必须为布尔值")
+					return
+				}
+			}
+		}
 		if value, exists := v["translationFailureDetails"]; exists {
 			if _, ok := value.(bool); !ok {
 				fail(w, 400, "保存翻译失败详情必须为布尔值")
@@ -406,12 +422,24 @@ func (s *Server) Handler() http.Handler {
 			}
 		}
 		b, _ := json.Marshal(v)
-		_, err := s.Store.DB.Exec("INSERT INTO settings VALUES('neoread',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", string(b))
+		// Unchanged image preferences are omitted by other windows. Preserve
+		// the latest stored booleans in the same statement as the write.
+		var saved string
+		err := s.Store.DB.QueryRow(`INSERT INTO settings VALUES('neoread',?)
+			ON CONFLICT(key) DO UPDATE SET value=json_insert(excluded.value,
+				'$.formulaOriginal', json(coalesce(settings.value -> '$.formulaOriginal','true')),
+				'$.tableOriginal', json(coalesce(settings.value -> '$.tableOriginal','true')))
+			RETURNING value`, string(b)).Scan(&saved)
 		if err != nil {
 			fail(w, 500, "设置保存失败")
 			return
 		}
-		respond(w, 200, v)
+		if v["formulaOriginal"] != nil || v["tableOriginal"] != nil {
+			// Suspended rows stay pending so switching recognition back on can resume them.
+			s.refreshConversionDocuments(`SELECT DISTINCT document_id FROM translations
+				WHERE status='pending' AND json_extract(body,'$.conversion') IN ('formula','table')`, false)
+		}
+		respond(w, 200, json.RawMessage(saved))
 	})
 	mux.HandleFunc("GET /pub/{cap}/{id}/{resource...}", s.resource)
 	if s.Web != "" {
@@ -488,7 +516,7 @@ func webContentType(name string) string {
 func (s *Server) importDocument(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxImportBytes+(1<<20))
 	if err := r.ParseMultipartForm(8 << 20); err != nil {
-		fail(w, 400, "文件超过 512 MB 或上传无效")
+		fail(w, 400, "文件超过 2 GB 或上传无效")
 		return
 	}
 	defer r.MultipartForm.RemoveAll()
@@ -595,7 +623,7 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 	}
 	if info.Size() > maxImportBytes {
 		f.Close()
-		return failure(400, "validate", "file_too_large", "文件超过 512 MB")
+		return failure(400, "validate", "file_too_large", "文件超过 2 GB")
 	}
 	hash := sha256.New()
 	size, err := io.Copy(hash, f)
@@ -760,6 +788,7 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 	}
 	success = true
 	s.sealOriginal(dest)
+	s.Store.wakeCorpusWorker()
 	if saved, e := s.Store.Document(d.ID); e == nil {
 		d = saved
 	}

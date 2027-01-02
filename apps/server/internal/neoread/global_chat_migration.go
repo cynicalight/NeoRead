@@ -24,8 +24,7 @@ const (
  CREATE TABLE IF NOT EXISTS chat_session_conversations(session_id TEXT NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,provider TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(session_id,provider));
  CREATE TABLE IF NOT EXISTS chat_session_sidebar(
 	session_id TEXT PRIMARY KEY REFERENCES chat_sessions(id) ON DELETE CASCADE,
-	pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)),
-	archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1))
+	pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1))
  );` + chatSessionDocumentSchema
 
 	chatOwnerSessionColumns = `id,document_id,title,provider,created_at,updated_at`
@@ -121,14 +120,24 @@ func migrateGlobalChatSchema(db *sql.DB) (err error) {
 			pending = append(pending, table)
 		}
 	}
-	var linked bool
-	if err = conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='chat_session_documents')`).Scan(&linked); err != nil {
+	var linked, legacySidebar bool
+	if err = conn.QueryRowContext(ctx, `SELECT
+		EXISTS(SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='chat_session_documents'),
+		EXISTS(SELECT 1 FROM pragma_table_info('chat_session_sidebar','main') WHERE name='archived')`).Scan(&linked, &legacySidebar); err != nil {
+		return err
+	}
+	installTables := func() error {
+		phase = "install_tables"
+		if _, err := conn.ExecContext(ctx, globalChatSchema); err != nil || !legacySidebar {
+			return err
+		}
+		// Drop only the flag, preserving pins even on previously hidden sessions.
+		phase = "migrate_sidebar"
+		_, err := conn.ExecContext(ctx, `ALTER TABLE chat_session_sidebar DROP COLUMN archived`)
 		return err
 	}
 	if len(pending) == 0 && linked {
-		phase = "install_tables"
-		_, err = conn.ExecContext(ctx, globalChatSchema)
-		return err
+		return installTables()
 	}
 
 	upgrading = true
@@ -175,8 +184,7 @@ func migrateGlobalChatSchema(db *sql.DB) (err error) {
 			return err
 		}
 	}
-	phase = "install_tables"
-	if _, err = conn.ExecContext(ctx, globalChatSchema); err != nil {
+	if err = installTables(); err != nil {
 		return err
 	}
 	phase = "link_documents"

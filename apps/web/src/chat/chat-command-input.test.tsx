@@ -272,8 +272,9 @@ it("asks before overwriting and shows the saved skill on the next slash", async 
   await clickDialogButton("覆盖");
   expect(api.saveSkill).toHaveBeenNthCalledWith(3, { ...exampleDraft, overwrite: true });
   expect(document.querySelector('[role="alertdialog"]')).toBeNull();
-  // Rendering the new skill does not wait for the next list request.
-  vi.mocked(api.skills).mockReturnValueOnce(new Promise(() => {}));
+  vi.mocked(api.skills).mockResolvedValueOnce([
+    { name: exampleDraft.name, description: exampleDraft.description, source: "agents" },
+  ]);
   await type("/review-derivation");
   expect(document.querySelector('[role="option"]')?.textContent).toContain("/review-derivation");
 });

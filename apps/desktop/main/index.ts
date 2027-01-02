@@ -20,7 +20,9 @@ import {
 import { spawn, type ChildProcess } from "node:child_process";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { readFile, realpath, lstat } from "node:fs/promises";
+import { openAsBlob } from "node:fs";
+import { realpath, lstat } from "node:fs/promises";
+import { maxImportBytes } from "../../../packages/neoread-core/src/import-limit";
 import {
   hasLibraryDatabase,
   libraryDirectory,
@@ -353,8 +355,10 @@ async function importPaths(
   const documents: string[] = [];
   for (const path of paths) {
     if (!accepted.test(path)) continue;
-    const data = await readFile(path);
     const name = path.split(/[\\/]/).pop()!;
+    const file = await openAsBlob(path);
+    if (file.size > maxImportBytes)
+      throw new Error(`「${name}」超过 2 GB，无法导入。`);
     const form = new FormData();
     form.append("library", library);
     if (allowLarge) form.append("allowLarge", "1");
@@ -365,7 +369,7 @@ async function importPaths(
         "folder",
         folder.startsWith("folder:") ? folder.slice(7) : folder,
       );
-    form.append("file", new Blob([data]), name);
+    form.append("file", file, name);
     const response = await fetch(`${serverURL}/api/documents`, {
       method: "POST",
       headers: { Authorization: `Bearer ${serverToken}` },

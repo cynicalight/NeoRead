@@ -15,7 +15,7 @@ export type WorkbenchSuggestion = { title: string };
 
 export function ChatComposer({
   documents, draft, onChange, canSend, busy, onSend, onSendInstruction, onCancel,
-  session, draftPermission, onRefresh, onPrepare, onNew, onExit, onSettings, placeholder,
+  session, workspaceId, draftPermission, onRefresh, onPrepare, onNew, onExit, onSettings, placeholder,
   suggestions, modelOutside = false, reader,
 }: {
   documents: Document[];
@@ -28,6 +28,7 @@ export function ChatComposer({
   onCancel?: () => void;
   draftPermission?: WorkPermission;
   session?: DocumentChatSession;
+  workspaceId?: string;
   onRefresh: () => Promise<void>;
   onPrepare?: () => Promise<DocumentChatSession>;
   onNew: () => void;
@@ -71,6 +72,7 @@ export function ChatComposer({
           documents={documents}
           mentionRef={mention}
           sessionId={session?.id}
+          workspaceId={workspaceId}
           value={draft.prompt}
           label={reader ? undefined : t("输入消息")}
           placeholder={placeholder}
@@ -113,6 +115,8 @@ export function ChatComposer({
           </Button>
           <SkillPicker
             value={draft.skill}
+            sessionId={session?.id}
+            workspaceId={workspaceId}
             disabled={busy}
             returnFocus={reader?.inputRef ?? inputRef}
             onChange={(skill) => {

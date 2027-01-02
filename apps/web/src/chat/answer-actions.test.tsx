@@ -57,37 +57,65 @@ it("keeps the copy icon when copying fails", async () => {
   expect(button().getAttribute("aria-label")).toBe("复制回答");
 });
 
-it("shows the turn total on one line without a cache hit rate", async () => {
-  const usage = {
-    inputTokens: 100,
-    outputTokens: 50,
-    totalTokens: 150,
-    cachedInputTokens: 25,
-    cacheWriteInputTokens: null,
-    reasoningOutputTokens: null,
-  };
-  for (const cachedInputTokens of [25, 0, null]) {
+it("separates cache reads and writes from input and keeps exact counts available", async () => {
+  await act(async () =>
+    root.render(
+      <AnswerActions
+        content="answer"
+        timestamp={new Date(2026, 11, 14, 12, 30)}
+        usage={{
+          inputTokens: 535165,
+          outputTokens: 161,
+          totalTokens: 535326,
+          cachedInputTokens: 534000,
+          cacheWriteInputTokens: 1000,
+          reasoningOutputTokens: 40,
+        }}
+      />,
+    ),
+  );
+  const counts = row().querySelector<HTMLElement>('[role="img"]')!;
+  expect(Array.from(counts.children, (item) => item.textContent)).toEqual([
+    "165",
+    "161",
+    "535K",
+  ]);
+  expect(counts.title).toBe(
+    "非缓存输入 165 · 输出 161 · 缓存读取 534,000 · 缓存写入 1,000 · 535,326 tokens",
+  );
+  expect(counts.getAttribute("aria-label")).toBe(counts.title);
+});
+
+it.each([
+  [0, null, "100", "0"],
+  [100, 0, "0", "100"],
+  [null, 0, "—", "—"],
+  [101, null, "—", "—"],
+  [95, 10, "—", "—"],
+] as const)(
+  "distinguishes known and unavailable cache counts (read %s, write %s)",
+  async (cachedInputTokens, cacheWriteInputTokens, input, cached) => {
     await act(async () =>
       root.render(
         <AnswerActions
           content="answer"
-          timestamp={new Date(2026, 11, 14, 12, 30)}
-          usage={{ ...usage, cachedInputTokens }}
+          usage={{
+            inputTokens: 100,
+            outputTokens: 50,
+            totalTokens: 150,
+            cachedInputTokens,
+            cacheWriteInputTokens,
+            reasoningOutputTokens: null,
+          }}
         />,
       ),
     );
-    const time = row().querySelector("time")!;
-    expect(row().textContent).toBe(time.textContent + " · 150 tokens");
-    expect(row().textContent).not.toContain("命中");
-    const line = time.parentElement!;
-    expect(line.classList.contains("truncate")).toBe(true);
-    expect(line.querySelector("[title]:not(time)")?.getAttribute("title")).toBe(
-      "输入 100 · 输出 50" +
-        (cachedInputTokens === null ? "" : ` · 缓存读取 ${cachedInputTokens}`),
-    );
-  }
-  await act(async () =>
-    root.render(<AnswerActions content="answer" usage={usage} />),
-  );
-  expect(row().textContent).toBe("150 tokens");
-});
+    const counts = row().querySelector<HTMLElement>('[role="img"]')!;
+    expect(Array.from(counts.children, (item) => item.textContent)).toEqual([
+      input,
+      "50",
+      cached,
+    ]);
+    if (input === "—") expect(counts.title).toContain("总输入 100");
+  },
+);

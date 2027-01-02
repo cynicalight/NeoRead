@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -19,6 +20,66 @@ func waitPreparedCorpus(t *testing.T, s *Server, documentID string) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatal("imported original text was not indexed before chat")
+}
+
+func TestCorpusWorkerDrainsImportsBetweenPolls(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := testServer(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go s.corpusWorker(ctx)
+		synctest.Wait()
+		for i := range 5 {
+			w := upload(t, s, "book.epub", append(sample(t, "the-art-of-reading.epub"), byte(i)))
+			if w.Code != 201 {
+				t.Fatal(w.Body.String())
+			}
+		}
+		time.Sleep(220 * time.Millisecond)
+		synctest.Wait()
+		var first int
+		if err := s.Store.DB.QueryRow("SELECT count(*) FROM document_corpora").Scan(&first); err != nil || first != 1 {
+			t.Fatalf("expected a yield after the first import, ready=%d err=%v", first, err)
+		}
+		time.Sleep(500 * time.Millisecond)
+		synctest.Wait()
+		var ready, pending int
+		if err := s.Store.DB.QueryRow(`SELECT (SELECT count(*) FROM document_corpora), (SELECT count(*) FROM document_corpus_jobs)`).Scan(&ready, &pending); err != nil || ready != 5 || pending != 0 {
+			t.Fatalf("ready=%d pending=%d err=%v", ready, pending, err)
+		}
+	})
+}
+
+func TestCorpusWorkerBacksOffWhileReaderOwnsGate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, _ := epubRangeFixture(t, nil)
+		if err := s.corpusGate.Acquire(t.Context(), 1); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Store.queueDocumentCorpus("doc"); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go s.corpusWorker(ctx)
+		synctest.Wait()
+		s.corpusGate.Release(1)
+		if err := s.Store.queueDocumentCorpus("doc"); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(500 * time.Millisecond)
+		synctest.Wait()
+		var status string
+		if err := s.Store.DB.QueryRow("SELECT status FROM document_corpus_jobs WHERE document_id='doc'").Scan(&status); err != nil || status != "queued" {
+			t.Fatalf("enqueue bypassed backoff: %q %v", status, err)
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		var count int
+		if err := s.Store.DB.QueryRow("SELECT count(*) FROM document_corpora WHERE document_id='doc'").Scan(&count); err != nil || count != 1 {
+			t.Fatalf("indexing did not recover: %d %v", count, err)
+		}
+	})
 }
 
 func TestDocumentCorpusPreparedAfterImportWithoutChat(t *testing.T) {

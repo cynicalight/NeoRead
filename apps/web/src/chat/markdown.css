@@ -79,15 +79,32 @@
   font-size: 12px;
   border-bottom: 1px solid var(--border);
 }
-/* Diagrams keep their natural size; wide ones scroll inside the block. */
+.markdown-mermaid {
+  margin: 1.25em 0;
+}
+.diagram-trigger {
+  display: block;
+  border-radius: var(--radius);
+  cursor: pointer;
+  outline: none;
+}
+.diagram-trigger:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+.diagram-pending {
+  min-height: 3em;
+}
+/* Don't flash incomplete diagram code or a toolbar while tokens arrive. */
+.message-markdown[data-generating="true"] .diagram-source {
+  display: none;
+}
 .mermaid-diagram {
   overflow-x: auto;
-  padding: 0.75em;
+  scrollbar-width: none;
 }
-.mermaid-diagram img,
-.mermaid-diagram svg {
+.mermaid-diagram img {
   display: block;
-  max-width: none;
   height: auto;
   margin: 0 auto;
 }
@@ -141,8 +158,7 @@
   display: none;
 }
 /* Auto margins center a small diagram yet keep an overflowing one reachable. */
-.mermaid-viewer-canvas img,
-.mermaid-viewer-canvas svg {
+.mermaid-viewer-canvas img {
   flex: none;
   margin: auto;
 }
@@ -210,7 +226,32 @@
   max-width: 100%;
 }
 .markdown-math {
+  position: relative;
   max-width: 100%;
+}
+.markdown-math[role="button"] {
+  cursor: pointer;
+  user-select: text;
+}
+.markdown-math > .block-actions {
+  opacity: 0;
+  pointer-events: none;
+}
+.markdown-math.display > .block-actions {
+  top: 0;
+  bottom: auto;
+  right: 0;
+}
+.markdown-math:is(:hover, :focus-within) > .block-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+/* Recognized PDF blocks already offer this action beside image copy. */
+:is([data-translation-block], [data-reflow-block])
+  .translation-formula-row
+  .markdown-math
+  > .block-actions {
+  display: none;
 }
 .markdown-link {
   display: inline;

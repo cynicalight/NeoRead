@@ -49,7 +49,16 @@ const setInput = async (element: HTMLInputElement | HTMLTextAreaElement, value: 
   });
 };
 
-function Harness({ initial }: { initial?: string }) {
+function Harness({
+  initial,
+  sessionId,
+  workspaceId,
+}: {
+  initial?: string;
+  sessionId?: string;
+  workspaceId?: string;
+}) {
+  const effectiveSessionId = sessionId === undefined ? undefined : sessionId;
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [skill, setSkill] = useState<string | undefined>(initial);
   const [value, setValue] = useState("");
@@ -58,7 +67,8 @@ function Harness({ initial }: { initial?: string }) {
       <ChatCommandInput
         documentId="doc"
         documents={[]}
-        sessionId="session"
+        sessionId={effectiveSessionId}
+        workspaceId={workspaceId}
         inputRef={inputRef}
         value={value}
         onChange={setValue}
@@ -74,6 +84,8 @@ function Harness({ initial }: { initial?: string }) {
       />
       <SkillPicker
         value={skill}
+        sessionId={effectiveSessionId}
+        workspaceId={workspaceId}
         returnFocus={inputRef}
         onChange={(next) => {
           setSkill(next);
@@ -228,4 +240,37 @@ it("focuses the search input immediately on first open while skills are still lo
     host.querySelector('button[aria-label="切换技能，当前为 paper-polish"]'),
   ).not.toBeNull();
   expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
+it("passes sessionId and workspaceId to api.skills and resets cached skills across scopes", async () => {
+  vi.mocked(api.skills)
+    .mockResolvedValueOnce([
+      { name: "ws-alpha", description: "工作区 A 技能", source: "pi" },
+    ])
+    .mockResolvedValueOnce([
+      { name: "ws-beta", description: "工作区 B 技能", source: "pi" },
+    ]);
+
+  await act(async () =>
+    root.render(<Harness sessionId="sess-1" workspaceId="ws-1" />),
+  );
+  const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="选择技能"]')!;
+  await act(async () => trigger.click());
+  expect(api.skills).toHaveBeenLastCalledWith(
+    expect.any(AbortSignal),
+    "sess-1",
+    "ws-1",
+  );
+  expect(document.body.textContent).toContain("ws-alpha");
+
+  await act(async () =>
+    root.render(<Harness sessionId={undefined} workspaceId="ws-2" />),
+  );
+  expect(api.skills).toHaveBeenLastCalledWith(
+    expect.any(AbortSignal),
+    undefined,
+    "ws-2",
+  );
+  expect(document.body.textContent).toContain("ws-beta");
+  expect(document.body.textContent).not.toContain("ws-alpha");
 });

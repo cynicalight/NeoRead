@@ -78,6 +78,9 @@ export type CustomPrompt = { id: string; description: string; prompt: string };
 export type FootnoteTemplate = { name: string; pattern: string };
 export type WorkbenchActivity = components["schemas"]["WorkbenchActivity"];
 export type SkillSummary = components["schemas"]["SkillSummary"];
+export type InstalledSkill = components["schemas"]["InstalledSkill"];
+export type McpSettings = components["schemas"]["McpSettings"];
+export type McpChange = components["schemas"]["McpChange"];
 export type SkillDraft = components["schemas"]["SkillDraft"];
 export type ChatWorkspace = components["schemas"]["ChatWorkspace"];
 export type ChatSessionPatch = components["schemas"]["UpdateGlobalChatSession"];
@@ -804,6 +807,11 @@ export const api = {
       `/api/documents/${encodeURIComponent(id)}${clearChat ? "?clearChat=true" : ""}`,
       { method: "DELETE" },
     ),
+  purgeTrashedDocument: (id: string, clearChat?: boolean) =>
+    request<undefined>(
+      `/api/trash/${encodeURIComponent(id)}${clearChat ? "?clearChat=true" : ""}`,
+      { method: "DELETE" },
+    ),
   trashDocument: (id: string) =>
     request<Document>(`/api/documents/${encodeURIComponent(id)}/trash`, {
       method: "POST",
@@ -963,8 +971,24 @@ export const api = {
     request<SearchResult[]>(
       `/api/documents/${id}/search?q=${encodeURIComponent(query)}`,
     ),
-  skills: (signal?: AbortSignal) =>
-    request<SkillSummary[]>("/api/skills", { signal }),
+  installedSkills: (signal?: AbortSignal) =>
+    request<InstalledSkill[]>("/api/skills/installed", { signal }),
+  installSkill: (url: string, approved: boolean) =>
+    request<SkillSummary>("/api/skills/install", { method: "POST", body: JSON.stringify({ url, approved }) }),
+  skillFile: (name: string, signal?: AbortSignal) =>
+    request<{content: string}>(`/api/skills/installed/${encodeURIComponent(name)}`, { signal }),
+  setSkillEnabled: (name: string, enabled: boolean) =>
+    request<undefined>("/api/skills/enabled", { method: "POST", body: JSON.stringify({ name, enabled }) }),
+  mcpSettings: (signal?: AbortSignal) =>
+    request<McpSettings>("/api/mcp", { signal }),
+  saveMcp: (change: McpChange) =>
+    request<McpSettings>("/api/mcp", { method: "POST", body: JSON.stringify(change) }),
+  skills: (signal?: AbortSignal, sessionId?: string, workspaceId?: string) => {
+    const query = new URLSearchParams();
+    if (sessionId) query.set("sessionId", sessionId);
+    else if (workspaceId) query.set("workspaceId", workspaceId);
+    return request<SkillSummary[]>(`/api/skills${query.size ? `?${query}` : ""}`, { signal });
+  },
   draftSkill: (
     input: components["schemas"]["DraftSkillRequest"],
     signal?: AbortSignal,

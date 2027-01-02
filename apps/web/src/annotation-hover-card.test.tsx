@@ -124,6 +124,7 @@ it("does not show an empty note and removes deleted notes", async () => {
 
 it("closes when reading scrolls so it cannot remain attached to an old position", async () => {
   await render(target);
+  expect(document.querySelector("[data-annotation-preview]")).not.toBeNull();
   await act(async () => window.dispatchEvent(new Event("scroll")));
   await act(async () => {
     await vi.advanceTimersByTimeAsync(300);

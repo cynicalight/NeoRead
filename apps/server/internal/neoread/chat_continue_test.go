@@ -73,7 +73,7 @@ func TestBYOKFailedRunContinuesWithoutRepeatingTools(t *testing.T) {
 	piTestRuntime(t)
 	failPublicWebRequests(t)
 	home := localSkillTestHome(t)
-	skillPath := writeLocalSkillTestFile(t, filepath.Join(home, ".agents", "skills", "check", "SKILL.md"), "---\nname: check\n---\nCHECKPOINT-SKILL-BODY")
+	skillPath := writeLocalSkillTestFile(t, filepath.Join(home, ".agents", "skills", "check", "SKILL.md"), "---\nname: check\ndescription: Check\n---\nCHECKPOINT-SKILL-BODY")
 	s, a := prepareConversationFixture(t)
 	read := a.passageEvidence(0)
 	var models, searches atomic.Int32
@@ -211,7 +211,7 @@ func TestBYOKFailedRunContinuesWithoutRepeatingTools(t *testing.T) {
 	if out := request(t, s, "POST", endpoint, nil); out.Code != 400 || !strings.Contains(out.Body.String(), "未找到技能 check") {
 		t.Fatalf("removed skill accepted for continuation: %d %s", out.Code, out.Body.String())
 	}
-	writeLocalSkillTestFile(t, skillPath, "---\nname: check\n---\nREPLACEMENT-SKILL-BODY")
+	writeLocalSkillTestFile(t, skillPath, "---\nname: check\ndescription: Check\n---\nREPLACEMENT-SKILL-BODY")
 	originalUser := history[0]
 	altered := originalUser
 	altered.Content = "altered question"

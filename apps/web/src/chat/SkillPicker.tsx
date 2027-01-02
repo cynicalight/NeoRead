@@ -15,12 +15,16 @@ import { t } from "../i18n";
 
 export function SkillPicker({
   value,
+  sessionId,
+  workspaceId,
   disabled = false,
   returnFocus,
   className,
   onChange,
 }: {
   value?: string;
+  sessionId?: string;
+  workspaceId?: string;
   disabled?: boolean;
   returnFocus?: RefObject<HTMLElement | null>;
   className?: string;
@@ -42,13 +46,20 @@ export function SkillPicker({
   const showSearch = !loaded || skills.length > 0 || !!query;
 
   useEffect(() => {
+    requestSerial.current++;
+    setSkills([]);
+    setLoaded(false);
+    setError(false);
+  }, [sessionId, workspaceId]);
+
+  useEffect(() => {
     if (!isOpen) return;
     const controller = new AbortController();
     const serial = ++requestSerial.current;
     setLoading(true);
     setError(false);
     void api
-      .skills(controller.signal)
+      .skills(controller.signal, sessionId, workspaceId)
       .then(
         (result) => {
           if (controller.signal.aborted || serial !== requestSerial.current)
@@ -68,7 +79,7 @@ export function SkillPicker({
         }
       });
     return () => controller.abort();
-  }, [isOpen]);
+  }, [isOpen, sessionId, workspaceId]);
 
   const attachSearch = useCallback((node: HTMLInputElement | null) => {
     search.current = node;

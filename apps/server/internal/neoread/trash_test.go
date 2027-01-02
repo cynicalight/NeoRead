@@ -59,6 +59,21 @@ func TestTrashKeepsDataUntilPurged(t *testing.T) {
 	if docs, _ = s.Store.Documents(); len(docs) != 1 || docs[0].DeletedAt != "" {
 		t.Fatalf("restore: %+v", docs)
 	}
+	ctx, finish, err := s.beginDocumentTask(t.Context(), d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer finish()
+	w := request(t, s, "DELETE", "/api/trash/"+d.ID+"?clearChat=true", nil)
+	if w.Code != 409 || ctx.Err() != nil {
+		t.Fatalf("stale purge: %d, task error: %v", w.Code, ctx.Err())
+	}
+	if err := s.Store.DB.QueryRow("SELECT count(*) FROM annotations WHERE document_id=?", d.ID).Scan(&notes); err != nil || notes != 1 {
+		t.Fatalf("restore lost annotations: %v notes=%d", err, notes)
+	}
+	if _, err := os.Stat(s.Store.File(d)); err != nil {
+		t.Fatal(err)
+	}
 	if w := request(t, s, "POST", "/api/documents/missing/trash", nil); w.Code != 404 {
 		t.Fatalf("missing: %d", w.Code)
 	}
@@ -136,13 +151,64 @@ func TestEmptyTrashPurgesOnlyThatLibrary(t *testing.T) {
 	if got, err := s.Store.Document(book.ID); err != nil || got.DeletedAt == "" {
 		t.Fatalf("other library touched: %+v %v", got, err)
 	}
-	if w = request(t, s, "DELETE", "/api/documents/"+book.ID, nil); w.Code != 204 {
-		t.Fatal(w.Code)
+	for range 2 {
+		if w = request(t, s, "DELETE", "/api/trash/"+book.ID, nil); w.Code != 204 {
+			t.Fatal(w.Code)
+		}
 	}
 	if len(listTrash(t, s, "books")) != 0 {
 		t.Fatal("purged document still in trash")
 	}
 }
+
+func TestTrashRechecksRestoreWhileJoiningWork(t *testing.T) {
+	for _, bulk := range []bool{false, true} {
+		t.Run(map[bool]string{false: "single", true: "empty"}[bulk], func(t *testing.T) {
+			s := testServer(t)
+			d := organizationDoc(t, s)
+			if w := request(t, s, "POST", "/api/documents/"+d.ID+"/trash", nil); w.Code != 200 {
+				t.Fatal(w.Body.String())
+			}
+			// A chat can still hold a historical reference to a trashed document.
+			ctx, finish, err := s.beginSessionChatTask(t.Context(), "", "session", []string{d.ID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := "/api/trash/" + d.ID + "?clearChat=true"
+			if bulk {
+				path = "/api/trash?library=books&clearChat=true"
+			}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				w := request(t, s, "DELETE", path, nil)
+				if w.Code != 409 || (bulk && !strings.Contains(w.Body.String(), `"removed":0`)) {
+					t.Errorf("purge: %d %s", w.Code, w.Body.String())
+				}
+			}()
+			select {
+			case <-ctx.Done():
+			case <-time.After(5 * time.Second):
+				finish()
+				t.Fatal("purge did not join the chat")
+			}
+			// Simulate a restore outside the HTTP handlers' import lock.
+			_, err = s.Store.DB.Exec("UPDATE documents SET deleted_at='' WHERE id=?", d.ID)
+			finish()
+			<-done
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := s.Store.Document(d.ID); err != nil || got.DeletedAt != "" {
+				t.Fatalf("restored document lost: %+v %v", got, err)
+			}
+			if _, err := os.Stat(s.Store.File(d)); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestRestoreRequeuesWorkLeftRunning(t *testing.T) {
 	s := testServer(t)
 	d := paperDoc(t, s, sample(t, "reading-notes.pdf"))

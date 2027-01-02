@@ -10,13 +10,13 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
-  Archive,
   CalendarClock,
   FileText,
   Filter,
   LoaderCircle,
   MoreHorizontal,
   PanelRight,
+  Puzzle,
 } from "lucide-react";
 import { api } from "@neoread/api";
 import {
@@ -91,6 +91,7 @@ import {
   type WorkbenchSessionActions,
 } from "./WorkbenchSessionMenu";
 import { WorkbenchArtifacts } from "./WorkbenchArtifacts";
+import { WorkbenchPlugins } from "./WorkbenchPlugins";
 import { WorkbenchAutomations } from "./WorkbenchAutomations";
 import { WorkbenchAutomationEditor } from "./WorkbenchAutomationEditor";
 import { automationDefaults } from "./workbench-automation-config";
@@ -111,6 +112,7 @@ type View =
   | { kind: "new"; workspaceKey: string; draftActive: boolean; draftId?: string }
   | { kind: "schedules"; id?: string; runId?: string; creating?: true }
   | { kind: "artifacts"; id?: string }
+  | { kind: "plugins"; origin: Extract<View, { kind: "new" | "thread" }>; draftKey: string }
   | { kind: "thread"; id: string; target?: WorkbenchThreadTarget };
 type Workspace = Awaited<ReturnType<typeof api.chatWorkspaces>>[number];
 type SessionPatch = Parameters<typeof api.updateChatSession>[2];
@@ -158,6 +160,7 @@ const navigation = () =>
   [
     { kind: "schedules", label: t("自动化任务"), icon: CalendarClock },
     { kind: "artifacts", label: t("产出"), icon: FileText },
+    { kind: "plugins", label: t("插件"), icon: Puzzle },
   ] as const;
 
 function errorMessage(error: unknown) {
@@ -192,7 +195,6 @@ export function LiveWorkbench({
   const documents = useReaderStore((s) => s.documents);
   const library = useReaderStore((s) => libraryMode(s.libraryPreferences));
   const [documentFilter, setDocumentFilter] = useState<string>();
-  const [archivedOnly, setArchivedOnly] = useState(false);
   const aiConfig = useReaderStore((s) => s.aiConfig);
   const aiModelSaving = useReaderStore((s) => s.aiModelSaving);
   const provider = aiConfig?.primary ?? "";
@@ -370,14 +372,19 @@ export function LiveWorkbench({
     active && !requestedTask && chat.loaded && !loadError ? session?.sessionId : undefined,
     chat.messages,
   );
+  const drafts = useStore(composerStore, (state) => state.drafts);
+  const activeTurnId = chat.busy || chat.messages.length ? current?.id : undefined;
   const recent = useMemo(
     () =>
       sessions
-        .filter((s) => (!archivedOnly || s.archived) && (
-          !documentFilter || s.relatedDocumentIds?.includes(documentFilter) || s.documentId === documentFilter
-        ))
+        .filter((s) => {
+          if (documentFilter && !s.relatedDocumentIds?.includes(documentFilter) && s.documentId !== documentFilter) return false;
+          if (s.hasMessages !== false || s.latestRun?.status === "running" || s.id === activeTurnId) return true;
+          const draft = drafts[s.id];
+          return draft?.prompt || draft?.files?.length || draft?.skill;
+        })
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-    [sessions, documentFilter, archivedOnly],
+    [sessions, documentFilter, activeTurnId, drafts],
   );
   const running = recent.filter((s) => s.latestRun?.status === "running");
   const groups = groupWorkbenchSessions(workspaces, defaultWorkspace, recent);
@@ -406,7 +413,7 @@ export function LiveWorkbench({
     });
     return () => cancelAnimationFrame(frame);
   }, [active, draftId, loadError]);
-  const draft = useStore(composerStore, (state) => state.drafts[draftKey]) ?? defaultDraft;
+  const draft = drafts[draftKey] ?? defaultDraft;
   const preparing = useStore(composerStore, (state) => state.preparing);
   const busy =
     preparing || chat.busy || current?.latestRun?.status === "running";
@@ -771,6 +778,7 @@ export function LiveWorkbench({
     >
     <ChatComposer
       modelOutside={home}
+      workspaceId={workspaces.find((item) => item.directory === selectedWorkspace)?.id}
       suggestions={home ? suggestions(library) : undefined}
       onNew={() => startNew(selectedWorkspace)}
       onExit={() => {
@@ -830,7 +838,6 @@ export function LiveWorkbench({
     onFork: (item) => void forkSession(item),
     onDelete: requestDelete,
     onPin: (item) => void saveSession(item, { pinned: !item.pinned }),
-    onArchive: (item) => void saveSession(item, { archived: !item.archived }),
     onMove: (item, workspaceId) => void saveSession(item, { workspaceId }),
   };
   const openThreadTarget = async (target: WorkbenchThreadTarget) => {
@@ -901,7 +908,7 @@ export function LiveWorkbench({
         onNew={startNew}
         onOpen={openThread}
         onRenameWorkspace={(group) => openWorkspaceAction("rename", group)}
-        onDeleteWorkspaceSessions={documentFilter || archivedOnly
+        onDeleteWorkspaceSessions={documentFilter
           ? undefined
           : (group) => openWorkspaceAction("deleteSessions", group)}
         onRemoveWorkspace={(group) => openWorkspaceAction("remove", group)}
@@ -928,12 +935,6 @@ export function LiveWorkbench({
           </Button>}>
           {documentFilter && <Button size="sm" variant="secondary" onClick={() => setDocumentFilter(undefined)}>{t("全部文档")}</Button>}
         </ChatDocumentPicker>
-        <Button variant="ghost" className={`nav-item paper-nav-item ${archivedOnly ? "active" : ""}`}
-          aria-label={t("只看已归档会话")} aria-pressed={archivedOnly}
-          title={t("只看已归档会话")} onClick={() => setArchivedOnly(!archivedOnly)}>
-          <Archive aria-hidden="true" />
-          <span className="nav-label">{t("已归档")}</span>
-        </Button>
         {navigation().map(({ kind, label, icon: Icon }) => (
           <Button
             key={kind}
@@ -941,7 +942,14 @@ export function LiveWorkbench({
             className={`nav-item paper-nav-item ${view.kind === kind ? "active" : ""}`}
             aria-current={view.kind === kind ? "page" : undefined}
             title={sidebarCollapsed ? label : undefined}
-            onClick={() => setView({ kind })}
+            onClick={() => {
+              if (kind !== "plugins") setView({ kind });
+              else if (view.kind !== "plugins") setView({
+                kind,
+                origin: view.kind === "new" || view.kind === "thread" ? view : newTask,
+                draftKey,
+              });
+            }}
           >
             <Icon aria-hidden="true" />
             <span className="nav-label">{label}</span>
@@ -1083,6 +1091,18 @@ export function LiveWorkbench({
             }
             onOpenThread={(target) => void openThreadTarget(target)}
             onOpenArtifact={openArtifact}
+          />
+        ) : view.kind === "plugins" ? (
+          <WorkbenchPlugins
+            onTry={(skill) => {
+              composerStore.setState(({ drafts }) => ({
+                drafts: {
+                  ...drafts,
+                  [view.draftKey]: { ...(drafts[view.draftKey] ?? defaultDraft), skill },
+                },
+              }));
+              setView(view.origin);
+            }}
           />
         ) : view.kind === "artifacts" ? (
           <WorkbenchArtifacts

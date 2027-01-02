@@ -17,6 +17,7 @@ import {
   type FileEntry,
 } from "@earendil-works/pi-coding-agent";
 import { traceResult } from "./work-trace";
+import { expectLoginCallback } from "./login-callback.test-fixtures";
 
 
 function route(runId:string) {return {threadId:runId,turnId:runId,attemptId:runId}}
@@ -442,9 +443,8 @@ test("Work exposes native tools, project resources and MCP alongside reading", a
     expect(stderr).toMatch(
       /\[pi extension\] turn_end failed .*PRIVATE_EXTENSION_HOOK/,
     );
-    expect(stderr).toMatch(
-      /\[pi warning\] MCP servers need attention:\n\s+missing: failed/,
-    );
+    expect(stderr).toContain("MCP connection needs attention");
+    expect(stderr).not.toContain("missing-mcp-server");
     expect(await readFile(join(directory, "mcp-closed.txt"), "utf8")).toBe(
       "closed",
     );
@@ -2434,24 +2434,18 @@ test.each([200, 400])(
         4000,
         "SDK did not settle browser login",
       );
-      expect((await callback!).status).toBe(200);
+      const response = await callback!;
+      expect(response.status).toBe(200);
       const [code] = await bounded(
         exited,
         1000,
         "Login credentials are saved but the worker stays alive waiting for the browser socket",
       );
-      expect(
-        diagnostics
-          .filter((event) => event.kind === "callback")
-          .map((event) => event.stage),
-      ).toEqual([
-        "listen_start",
-        "listening",
-        "received",
-        "accepted",
-        "completed",
-        "close_requested",
-      ]);
+      expectLoginCallback(
+        diagnostics.filter((event) => event.kind === "callback"),
+        Number(new URL(response.url).port),
+        { reasonCode: "address_in_use", systemCode: "EADDRINUSE" },
+      );
       if (tokenStatus === 400)
         expect(diagnostics).toContainEqual(
           expect.objectContaining({

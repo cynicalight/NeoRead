@@ -16,7 +16,7 @@ import (
 
 // Classification confirmation is independent of the transport safety bound.
 const (
-	maxImportBytes = 512 << 20 // Transport/download safety bound, not a paper classification limit.
+	maxImportBytes = 2 << 30 // Transport/download safety bound, not a paper classification limit.
 	// Papers both longer and larger than this ask whether to import as a
 	// book, translated by chapter.
 	largePaperPages = 100
