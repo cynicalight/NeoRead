@@ -83,6 +83,7 @@ export type McpSettings = components["schemas"]["McpSettings"];
 export type McpChange = components["schemas"]["McpChange"];
 export type SkillDraft = components["schemas"]["SkillDraft"];
 export type ChatWorkspace = components["schemas"]["ChatWorkspace"];
+export type ChatMediaResponse = { blob: Blob; digest: string | null };
 export type ChatSessionPatch = components["schemas"]["UpdateGlobalChatSession"];
 export function configureAPI(token: string) {
   sessionToken = token;
@@ -1141,13 +1142,17 @@ export const api = {
     }),
   sessionMessages: (_documentId: string, sessionId: string, signal?: AbortSignal) =>
     request<Message[]>(`${chatSessionPath(sessionId)}/messages`, { signal }),
-  chatMedia: async (sessionId: string, messageId: string, media: string, signal: AbortSignal) => {
+  chatMedia: async (sessionId: string, messageId: string, media: string, signal: AbortSignal): Promise<ChatMediaResponse> => {
     const response = await diagnosticFetch(
       `${chatSessionPath(sessionId)}/messages/${encodeURIComponent(messageId)}/media/${encodeURIComponent(media)}`,
       { headers: { Authorization: `Bearer ${sessionToken}` }, signal },
     );
     if (!response.ok) throw new RequestError("无法读取预览", undefined, undefined, response.status);
-    return response.blob();
+    const digest = response.headers.get("Content-Digest");
+    return {
+      blob: await response.blob(),
+      digest: digest && /^sha-256=:[A-Za-z0-9+/]{43}=:$/.test(digest) ? digest : null,
+    };
   },
   applyWorkbenchFolderPlan: (sessionId: string, messageId: string) =>
     request<WorkbenchFolderPlan>(

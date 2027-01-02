@@ -3,7 +3,11 @@ package neoread
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
+	"image"
+	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -41,8 +45,12 @@ func TestChatMediaOwnershipAndDeletion(t *testing.T) {
 		if res.Code != 200 || !bytes.Equal(data, res.Body.Bytes()) || res.Header().Get("Content-Type") != "image/png" || res.Header().Get("X-Content-Type-Options") != "nosniff" {
 			t.Fatalf("unexpected image %s: %d", key, res.Code)
 		}
+		sum := sha256.Sum256(data)
+		if res.Header().Get("Content-Digest") != "sha-256=:"+base64.StdEncoding.EncodeToString(sum[:])+":" {
+			t.Fatalf("wrong PNG digest for %s", key)
+		}
 		for _, wrong := range []string{strings.Replace(url, session.ID, other.ID, 1), strings.Replace(url, a.MessageID, "other", 1)} {
-			if r := request(t, s, "GET", wrong, nil); r.Code != 404 {
+			if r := request(t, s, "GET", wrong, nil); r.Code != 404 || r.Header().Get("Content-Digest") != "" {
 				t.Fatalf("other owner: %d", r.Code)
 			}
 		}
@@ -62,6 +70,33 @@ func TestChatMediaOwnershipAndDeletion(t *testing.T) {
 	var count int
 	if err := s.Store.DB.QueryRow("SELECT count(*) FROM chat_images").Scan(&count); err != nil || count != 0 {
 		t.Fatalf("orphaned images: %d %v", count, err)
+	}
+}
+
+func TestChatMediaDigestAfterConversion(t *testing.T) {
+	s := testServer(t)
+	workspace := registerWorkspaceTest(t, s, t.TempDir())
+	session := createWorkspaceSessionTest(t, s, workspaceGlobalChatsPath, workspace.ID)
+	var raw bytes.Buffer
+	if err := jpeg.Encode(&raw, image.NewGray(image.Rect(0, 0, 2, 2)), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspace.Directory, "photo.jpg"), raw.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	draft, reason := prepareWorkbenchArtifact(t.Context(), workspace.Directory, json.RawMessage(`{"title":"Photo","path":"photo.jpg"}`))
+	if reason != "" {
+		t.Fatal(reason)
+	}
+	chat := &chatInput{server: s, SessionID: session.ID, WorkDirectory: session.WorkDirectory, artifactDrafts: []workbenchArtifactDraft{draft}}
+	if err := s.Store.saveChatAnswer(t.Context(), chat, "Photo", ""); err != nil {
+		t.Fatal(err)
+	}
+	a := decodeBody[[]workbenchArtifact](t, workspaceRequest(t, s, "GET", workbenchArtifactTestPath, "", 200))[0]
+	res := request(t, s, "GET", "/api/chat-sessions/"+session.ID+"/messages/"+a.MessageID+"/media/artifact-"+a.ID, nil)
+	sum := sha256.Sum256(res.Body.Bytes())
+	if res.Code != 200 || http.DetectContentType(res.Body.Bytes()) != "image/png" || res.Header().Get("Content-Digest") != "sha-256=:"+base64.StdEncoding.EncodeToString(sum[:])+":" {
+		t.Fatal("digest must identify the delivered PNG rather than the original JPEG")
 	}
 }
 

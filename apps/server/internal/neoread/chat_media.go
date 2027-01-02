@@ -142,6 +142,7 @@ func (s *Server) chatMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var data []byte
+	var digest [sha256.Size]byte
 	mediaType := "image/png"
 	if artifact, ok := strings.CutPrefix(key, "artifact-"); ok {
 		a, err := scanWorkbenchArtifact(s.Store.DB.QueryRowContext(ctx, workbenchArtifactSelect+` WHERE a.id=? AND a.session_id=? AND a.message_id=?`, artifact, session, message))
@@ -165,7 +166,7 @@ func (s *Server) chatMedia(w http.ResponseWriter, r *http.Request) {
 			data, err = io.ReadAll(io.LimitReader(f, *a.Size+1))
 		}
 		// Validate the exact bytes passed to the browser, not a prior file read.
-		digest := sha256.Sum256(data)
+		digest = sha256.Sum256(data)
 		if err != nil || int64(len(data)) != *a.Size || hex.EncodeToString(digest[:]) != a.sha256 {
 			failWorkbenchArtifact(w, errWorkbenchArtifactChanged)
 			return
@@ -177,11 +178,16 @@ func (s *Server) chatMedia(w http.ResponseWriter, r *http.Request) {
 			}
 			mediaType = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 		} else {
-			data, err = chatImagePNG(data, true)
+			png, err := chatImagePNG(data, true)
 			if err != nil {
 				fail(w, 415, "无法预览图片")
 				return
 			}
+			// PNG passes through unchanged; other formats are re-encoded.
+			if &png[0] != &data[0] {
+				digest = sha256.Sum256(png)
+			}
+			data = png
 		}
 	} else {
 		index, err := strconv.Atoi(key)
@@ -189,6 +195,10 @@ func (s *Server) chatMedia(w http.ResponseWriter, r *http.Request) {
 			fail(w, 404, "图片不存在")
 			return
 		}
+		digest = sha256.Sum256(data)
+	}
+	if mediaType == "image/png" {
+		w.Header().Set("Content-Digest", "sha-256=:"+base64.StdEncoding.EncodeToString(digest[:])+":")
 	}
 	w.Header().Set("Content-Type", mediaType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")

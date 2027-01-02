@@ -9,7 +9,7 @@ import {
 } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { Message, WorkbenchArtifact } from "@neoread/core";
-import { api } from "@neoread/api";
+import { api, type ChatMediaResponse } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
 import { ImagePreview } from "../ImagePreview";
 import { reportDiagnostic } from "../diagnostics";
@@ -23,16 +23,25 @@ function previewFailed() {
   });
 }
 
-function Picture({ blob, title }: { blob: Blob; title: string }) {
+function Picture({
+  blob,
+  title,
+  inlineKey,
+}: {
+  blob: Blob;
+  title: string;
+  inlineKey?: string;
+}) {
   const [zoom, setZoom] = useState<string>();
-  const [failed, setFailed] = useState(false);
+  const [status, setStatus] = useState<"loaded" | "failed">();
+  usePlacement(status === "loaded" ? inlineKey : undefined);
   const img = useRef<HTMLImageElement>(null);
   useEffect(() => {
     const url = URL.createObjectURL(blob);
     if (img.current) img.current.src = url;
     return () => URL.revokeObjectURL(url);
   }, [blob]);
-  if (failed)
+  if (status === "failed")
     return <span role="status">{t("无法预览图片，可以导出文件。")}</span>;
   return (
     <>
@@ -51,9 +60,10 @@ function Picture({ blob, title }: { blob: Blob; title: string }) {
           alt={title}
           decoding="async"
           className="max-h-80 max-w-full object-contain"
+          onLoad={inlineKey ? () => setStatus("loaded") : undefined}
           onError={() => {
             previewFailed();
-            setFailed(true);
+            setStatus("failed");
           }}
         />
       </Button>
@@ -156,14 +166,16 @@ function MediaItem({
   message,
   media,
   title,
+  placement,
 }: {
   session: string;
   message: string;
   media: string;
   title: string;
+  placement?: "inline" | "tool";
 }) {
   const host = useRef<HTMLSpanElement>(null);
-  const [value, setValue] = useState<Blob | null>();
+  const [value, setValue] = useState<ChatMediaResponse | null>();
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
@@ -191,6 +203,13 @@ function MediaItem({
       controller.abort();
     };
   }, [session, message, media]);
+  // Keep the fetched tool Blob available if the matching inline picture disappears.
+  const key =
+    placement && value?.digest
+      ? `${session}:${message}:${value.digest}`
+      : undefined;
+  if (placement === "tool" && key && use(PlacedContext).includes(key))
+    return null;
   return (
     <span
       ref={host}
@@ -204,10 +223,14 @@ function MediaItem({
             ? t("无法预览，请从产出查看或导出原文件。")
             : t("图片暂时无法加载，请稍后重试。")}
         </span>
-      ) : value.type === "image/png" ? (
-        <Picture blob={value} title={title} />
+      ) : value.blob.type === "image/png" ? (
+        <Picture
+          blob={value.blob}
+          title={title}
+          inlineKey={placement === "inline" ? key : undefined}
+        />
       ) : (
-        <Slides blob={value} title={title} />
+        <Slides blob={value.blob} title={title} />
       )}
     </span>
   );
@@ -259,18 +282,8 @@ export function AnswerImages({
   );
 }
 
-export function AnswerImage({
-  filename,
-  alt,
-}: {
-  filename: string;
-  alt?: string;
-}) {
-  const images = use(AnswerScopeContext);
+function usePlacement(id?: string) {
   const register = use(RegisterContext);
-  const matches = filename ? images.filter((a) => a.filename === filename) : [];
-  const image = matches.length === 1 ? matches[0] : undefined;
-  const id = image?.id;
   useLayoutEffect(() => {
     if (!id || !register) return;
     register((ids) => [...ids, id]);
@@ -281,9 +294,24 @@ export function AnswerImage({
         return next;
       });
   }, [register, id]);
-  return image?.messageId && register ? (
+  return !!register;
+}
+
+export function AnswerImage({
+  filename,
+  alt,
+}: {
+  filename: string;
+  alt?: string;
+}) {
+  const images = use(AnswerScopeContext);
+  const matches = filename ? images.filter((a) => a.filename === filename) : [];
+  const image = matches.length === 1 ? matches[0] : undefined;
+  const active = usePlacement(image?.id);
+  return image?.messageId && active ? (
     <MediaItem
       key={image.id}
+      placement="inline"
       session={image.sessionId}
       message={image.messageId}
       media={`artifact-${image.id}`}
@@ -331,6 +359,11 @@ export function ChatMedia({
   return items.map((item) => (
     <MediaItem
       key={`${session}:${message.id}:${item.media}`}
+      placement={
+        message.role === "assistant" && !item.media.startsWith("artifact-")
+          ? "tool"
+          : undefined
+      }
       session={session}
       message={message.id}
       {...item}
