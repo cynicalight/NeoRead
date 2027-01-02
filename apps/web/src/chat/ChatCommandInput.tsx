@@ -43,6 +43,7 @@ export function ChatCommandInput({
   value,
   onChange,
   skill,
+  showSkillChip = true,
   onSkillChange,
   onNew,
   onExit,
@@ -62,6 +63,7 @@ export function ChatCommandInput({
   value: string;
   onChange: (value: string) => void;
   skill?: string;
+  showSkillChip?: boolean;
   onSkillChange: (name: string | undefined) => void;
   onNew: () => void;
   onExit: () => void;
@@ -236,7 +238,7 @@ export function ChatCommandInput({
         if (!next) close();
       }}
     >
-      {skill && (
+      {skill && showSkillChip && (
         <div className="quote-chips">
           <div>
             <span>/{skill}</span>
