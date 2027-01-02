@@ -19,6 +19,12 @@ import (
 
 const corpusVersion = "document-text-v3"
 
+// FTS5 stores rowid as id and the first column (document_id) as c0 in
+// its content table. Use the covering index for lookup only. Deleting via
+// the virtual table keeps token postings and ranking statistics consistent.
+const deleteDocumentPassages = `DELETE FROM document_passages_fts WHERE rowid IN (
+	SELECT id FROM document_passages_fts_content WHERE c0=?)`
+
 var errCorpusBusy = errors.New("全文检索索引正在准备，请稍后重试")
 
 type corpusCoverage struct {
@@ -176,7 +182,7 @@ func (s *Server) documentCorpus(ctx context.Context, documentID string, preparin
 		return nil, err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, "DELETE FROM document_passages_fts WHERE document_id=?", d.ID); err != nil {
+	if _, err = tx.ExecContext(ctx, deleteDocumentPassages, d.ID); err != nil {
 		return nil, err
 	}
 	for _, p := range c.Passages {

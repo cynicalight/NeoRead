@@ -198,7 +198,7 @@ func (s *Server) purgeDocumentWithChat(ctx context.Context, id string, clearChat
 	}
 	// FTS virtual tables have no foreign-key cascade.
 	if _, err = tx.Exec("DELETE FROM search_index WHERE document_id=?", id); err == nil {
-		_, err = tx.Exec("DELETE FROM document_passages_fts WHERE document_id=?", id)
+		_, err = tx.Exec(deleteDocumentPassages, id)
 	}
 	if err == nil && clearChat {
 		err = removeFocusedTurns(ctx, tx, id)
