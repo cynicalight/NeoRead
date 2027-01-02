@@ -21,16 +21,18 @@ import {
   type ReaderSelection,
 } from "@neoread/core";
 import { TooltipProvider } from "@neoread/ui/components/tooltip";
+import { toast } from "sonner";
 import { api, watchChatRun } from "@neoread/api";
 import { Workspace } from "./Workspace";
 import { paper } from "./papers/fixtures";
-import { getChatSession } from "./chat/session-registry";
+import { getChatSession, notifyChatSessionsChanged } from "./chat/session-registry";
 import { useReaderStore } from "./store";
 import { useAnnotationTool } from "./annotation-tool";
 import type { ResizablePanelGroup } from "@neoread/ui/components/resizable";
 import type { PDFReadingView } from "./translation/PDFReadingView";
 import { scheduleProgress } from "./progress";
 import type { ChatCommandInput } from "./chat/ChatCommandInput";
+import * as epubImageRaster from "./readers/epub-image-raster";
 type GroupProps = ComponentProps<typeof ResizablePanelGroup>;
 
 const panels = vi.hoisted(() => ({
@@ -1221,4 +1223,942 @@ it("hides the annotation tool bar on request and selects text as usual", async (
   expect(
     host.querySelector('[role="toolbar"][aria-label="选中文字操作"]'),
   ).not.toBeNull();
+});
+
+function LiveWorkspace({
+  document = doc,
+  active = true,
+}: {
+  document?: typeof doc;
+  active?: boolean;
+}) {
+  const theme = useReaderStore((state) => state.theme);
+  return (
+    <TooltipProvider>
+      <Workspace
+        key={document.id}
+        document={document}
+        theme={theme}
+        processing={processing}
+        active={active}
+        onBack={() => {}}
+        onSettings={() => {}}
+      />
+    </TooltipProvider>
+  );
+}
+const renderLive = (document = doc, active = true) => {
+  root.render(<LiveWorkspace document={document} active={active} />);
+};
+const nextFrame = () =>
+  new Promise<void>((resolve) => {
+    requestAnimationFrame(() => resolve());
+  });
+
+it("attaches a PDF figure to the chat composer, deduplicates, and warns past 4 attachments", async () => {
+  const pdfDoc = paper({ id: "pdf-figure-attach-doc" });
+  const toastInfo = vi.spyOn(toast, "info").mockImplementation(() => "");
+  vi.mocked(api.chatSessions).mockResolvedValue([]);
+  vi.mocked(api.sessionMessages).mockResolvedValue([]);
+  onTestFinished(() => {
+    toastInfo.mockRestore();
+    vi.mocked(api.chatSessions).mockResolvedValue([]);
+    vi.mocked(api.sessionMessages).mockResolvedValue([]);
+  });
+  useReaderStore.setState({
+    theme: {
+      ...defaultTheme,
+      readerLayout: { ...defaultTheme.readerLayout!, assistantOpen: false },
+    },
+  });
+  await act(async () => renderLive(pdfDoc));
+  await act(async () =>
+    panels.reader!.onReady(
+      {
+        getLocation: () => ({ type: "pdf", page: 1 }),
+        clearSelection: () => {},
+      } as unknown as ReaderAdapter,
+      [],
+    ),
+  );
+  const makeFigure = (index: number): PDFBlock => ({
+    id: `p1-fig-${index}`,
+    page: 1,
+    label: "image",
+    text: `Figure ${index}`,
+    caption: `Figure ${index}`,
+    image: `assets/fig-${index}.png`,
+    bounds: { x: 0.1, y: 0.1 * index, width: 0.5, height: 0.08 },
+  });
+  expect(
+    host.querySelector('[data-tour="assistant"]')?.getAttribute("data-open"),
+  ).toBe("false");
+
+  // First attach opens the collapsed right sidebar, focuses composer, and does not send immediately.
+  await act(async () => {
+    panels.reader!.events.blockAction?.(makeFigure(1), "attach");
+    await nextFrame();
+  });
+  expect(
+    host.querySelector('[data-tour="assistant"]')?.getAttribute("data-open"),
+  ).toBe("true");
+  expect(useReaderStore.getState().theme.readerLayout?.assistantOpen).toBe(true);
+  expect(document.activeElement).toBe(host.querySelector("textarea"));
+  expect(host.querySelectorAll(".image-attachments img")).toHaveLength(1);
+  expect(api.startChatRun).not.toHaveBeenCalled();
+
+  // Duplicate attach on the same figure does not add another chip.
+  await act(async () => {
+    panels.reader!.events.blockAction?.(makeFigure(1), "attach");
+  });
+  expect(host.querySelectorAll(".image-attachments img")).toHaveLength(1);
+
+  // Add figures 2..4, then a 5th triggers the 4-attachment limit notice.
+  for (const idx of [2, 3, 4]) {
+    await act(async () => {
+      panels.reader!.events.blockAction?.(makeFigure(idx), "attach");
+    });
+  }
+  expect(host.querySelectorAll(".image-attachments img")).toHaveLength(4);
+  expect(toastInfo).not.toHaveBeenCalled();
+
+  await act(async () => {
+    panels.reader!.events.blockAction?.(makeFigure(5), "attach");
+  });
+  expect(host.querySelectorAll(".image-attachments img")).toHaveLength(4);
+  expect(toastInfo).toHaveBeenCalledWith("每次最多添加 4 个附件。");
+});
+
+it("attaches an EPUB figure to the chat composer without sending immediately", async () => {
+  const epubDoc = {
+    ...paper({ id: "epub-figure-attach-doc" }),
+    type: "epub" as const,
+  };
+  vi.mocked(api.chatSessions).mockResolvedValue([]);
+  vi.mocked(api.sessionMessages).mockResolvedValue([]);
+  onTestFinished(() => {
+    vi.mocked(api.chatSessions).mockResolvedValue([]);
+    vi.mocked(api.sessionMessages).mockResolvedValue([]);
+  });
+  await act(async () => render(0, defaultTheme, epubDoc));
+  await act(async () =>
+    panels.reader!.onReady(
+      {
+        getLocation: () => undefined,
+        clearSelection: () => {},
+      } as unknown as ReaderAdapter,
+      [],
+    ),
+  );
+  const figure = {
+    id: "ch1-img1",
+    chapterHref: "ch1.xhtml",
+    label: "image",
+    image: "images/diagram.png",
+    text: "System diagram",
+    location: { type: "epub", href: "ch1.xhtml", blockId: "ch1-img1" },
+  };
+  await act(async () => {
+    panels.reader!.events.epubBlockAction?.(figure as never, "attach");
+    await Promise.resolve();
+  });
+  await vi.waitFor(() =>
+    expect(host.querySelectorAll(".image-attachments img")).toHaveLength(1),
+  );
+  expect(api.startChatRun).not.toHaveBeenCalled();
+  // Repeating attach on the same figure deduplicates instead of adding a second chip.
+  await act(async () => {
+    panels.reader!.events.epubBlockAction?.(figure as never, "attach");
+    await Promise.resolve();
+  });
+  expect(host.querySelectorAll(".image-attachments img")).toHaveLength(1);
+});
+
+it("routes a pending async EPUB SVG figure attach to the newly created initial session", async () => {
+  const epubDoc = {
+    ...paper({ id: "epub-svg-migrate-doc" }),
+    type: "epub" as const,
+  };
+  const sessions: DocumentChatSession[] = [];
+  const created: DocumentChatSession = {
+    id: "sess-created-1",
+    documentId: epubDoc.id,
+    title: "新对话",
+    provider: "api",
+    createdAt: "2026-12-28T00:00:00Z",
+    updatedAt: "2026-12-28T00:00:00Z",
+  };
+  const originalConfig = await api.aiConfig();
+  vi.mocked(api.aiConfig).mockResolvedValue({
+    ...originalConfig,
+    primary: "api",
+  });
+  vi.mocked(api.chatSessions).mockImplementation(async () => [...sessions]);
+  vi.mocked(api.sessionMessages).mockResolvedValue([]);
+  vi.mocked(api.createChatSession).mockImplementationOnce(async () => {
+    sessions.push(created);
+    return created;
+  });
+  vi.mocked(api.startChatRun).mockResolvedValueOnce({
+    id: "run-1",
+    documentId: epubDoc.id,
+    sessionId: created.id,
+    status: "running",
+    provider: "api",
+    startedAt: "",
+  } as never);
+  vi.mocked(watchChatRun).mockImplementationOnce(
+    async (_doc, _session, _run, _signal, emit) => {
+      emit({ event: "done", data: { ok: true } });
+    },
+  );
+
+  let resolveRaster!: () => void;
+  const rasterSpy = vi
+    .spyOn(epubImageRaster, "prepareEPUBImage")
+    .mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveRaster = resolve;
+        }),
+    );
+  onTestFinished(() => {
+    rasterSpy.mockRestore();
+    vi.mocked(api.aiConfig).mockResolvedValue(originalConfig);
+    vi.mocked(api.chatSessions).mockResolvedValue([]);
+    vi.mocked(api.sessionMessages).mockResolvedValue([]);
+    vi.mocked(api.createChatSession).mockReset();
+    vi.mocked(api.startChatRun).mockReset();
+    vi.mocked(watchChatRun).mockReset();
+  });
+
+  await act(async () => render(0, defaultTheme, epubDoc));
+  await act(async () =>
+    panels.reader!.onReady(
+      {
+        getLocation: () => undefined,
+        clearSelection: () => {},
+      } as unknown as ReaderAdapter,
+      [],
+    ),
+  );
+  // Wait for initial empty session catalog and aiConfig to settle.
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  // Type a draft before any session exists, then click attach on an SVG figure.
+  await act(async () => {
+    panels.composer!.onChange("先问一个问题");
+  });
+  const svgFigure = {
+    id: "ch1-svg1",
+    chapterHref: "ch1.xhtml",
+    label: "image",
+    image: "images/chart.svg",
+    text: "Vector chart",
+    location: { type: "epub", href: "ch1.xhtml", blockId: "ch1-svg1" },
+  };
+  await act(async () => {
+    panels.reader!.events.epubBlockAction?.(svgFigure as never, "attach");
+  });
+
+  // Send the first message before SVG rasterization resolves, migrating drafts[""] -> sess-created-1.
+  await act(async () => {
+    panels.composer!.onSend();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  await vi.waitFor(() =>
+    expect(api.createChatSession).toHaveBeenCalledTimes(1),
+  );
+
+  // Now complete SVG conversion; the figure must appear on the newly created session's composer.
+  await act(async () => {
+    resolveRaster();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  await vi.waitFor(() =>
+    expect(host.querySelectorAll(".image-attachments img")).toHaveLength(1),
+  );
+
+  // If that first session is no longer associated with this document and a subsequent
+  // active session is removed so composerKey returns to "" while the first session stays
+  // in sessionCatalog, a new figure quote must stay in the fresh local draft (""), not
+  // redirect to the old session.
+  const secondSession: DocumentChatSession = {
+    id: "sess-created-2",
+    documentId: epubDoc.id,
+    title: "第二个对话",
+    provider: "api",
+    createdAt: "2026-12-28T00:01:00Z",
+    updatedAt: "2026-12-28T00:01:00Z",
+  };
+  vi.mocked(api.createChatSession).mockImplementationOnce(async () => {
+    sessions.push(secondSession);
+    return secondSession;
+  });
+  await act(async () => {
+    panels.composer!.onNew();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  await vi.waitFor(() =>
+    expect(host.querySelectorAll(".image-attachments img")).toHaveLength(0),
+  );
+
+  // Detach session 1 from this document and remove session 2 so refreshSessions falls
+  // back to selectedId = "" while session 1 remains in sessionCatalog.
+  sessions.splice(0, sessions.length, { ...created, documentId: "other-doc" });
+  await act(async () => {
+    notifyChatSessionsChanged();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  const secondFigure = {
+    id: "ch1-img2",
+    chapterHref: "ch1.xhtml",
+    label: "image",
+    image: "images/second.png",
+    text: "Second figure",
+    location: { type: "epub", href: "ch1.xhtml", blockId: "ch1-img2" },
+  };
+  await act(async () => {
+    panels.reader!.events.epubBlockAction?.(secondFigure as never, "attach");
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  await vi.waitFor(() =>
+    expect(host.querySelectorAll(".image-attachments img")).toHaveLength(1),
+  );
+
+  // Start an async SVG attach on local draft "" (with 1 existing attachment) and switch
+  // to a new session before rasterization finishes: the pending SVG must stay on its
+  // originating "" draft instead of leaking into the newly created session.
+  let resolveThirdRaster!: () => void;
+  rasterSpy.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        resolveThirdRaster = resolve;
+      }),
+  );
+  const thirdSvgFigure = {
+    id: "ch1-svg3",
+    chapterHref: "ch1.xhtml",
+    label: "image",
+    image: "images/chart-3.svg",
+    text: "Third vector chart",
+    location: { type: "epub", href: "ch1.xhtml", blockId: "ch1-svg3" },
+  };
+  await act(async () => {
+    panels.reader!.events.epubBlockAction?.(thirdSvgFigure as never, "attach");
+  });
+  const thirdSession: DocumentChatSession = {
+    id: "sess-created-3",
+    documentId: epubDoc.id,
+    title: "第三个对话",
+    provider: "api",
+    createdAt: "2026-12-28T00:02:00Z",
+    updatedAt: "2026-12-28T00:02:00Z",
+  };
+  vi.mocked(api.createChatSession).mockImplementationOnce(async () => {
+    sessions.push(thirdSession);
+    return thirdSession;
+  });
+  await act(async () => {
+    panels.composer!.onNew();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  await vi.waitFor(() =>
+    expect(host.querySelectorAll(".image-attachments img")).toHaveLength(0),
+  );
+  await act(async () => {
+    resolveThirdRaster();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(host.querySelectorAll(".image-attachments img")).toHaveLength(0);
+  expect(api.startChatRun).toHaveBeenCalledTimes(1);
+});
+
+it("keeps an in-flight EPUB SVG attach on its originating draft without disturbing a switched session", async () => {
+  const epubDoc = {
+    ...paper({ id: "epub-svg-switch-doc" }),
+    type: "epub" as const,
+  };
+  const originSession: DocumentChatSession = {
+    id: "sess-origin",
+    documentId: epubDoc.id,
+    title: "原始对话",
+    provider: "api",
+    createdAt: "2026-12-28T00:01:00Z",
+    updatedAt: "2026-12-28T00:02:00Z",
+  };
+  const otherSession: DocumentChatSession = {
+    id: "sess-other",
+    documentId: epubDoc.id,
+    title: "切换后的对话",
+    provider: "api",
+    createdAt: "2026-12-28T00:00:00Z",
+    updatedAt: "2026-12-28T00:01:00Z",
+  };
+  const sessions = [originSession, otherSession];
+  const originalConfig = await api.aiConfig();
+  vi.mocked(api.aiConfig).mockResolvedValue({
+    ...originalConfig,
+    primary: "api",
+  });
+  vi.mocked(api.chatSessions).mockImplementation(async () => [...sessions]);
+  vi.mocked(api.sessionMessages).mockResolvedValue([]);
+
+  let resolvePendingSvg!: () => void;
+  const rasterSpy = vi
+    .spyOn(epubImageRaster, "prepareEPUBImage")
+    .mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolvePendingSvg = resolve;
+        }),
+    );
+  const toastInfo = vi.spyOn(toast, "info").mockImplementation(() => "");
+  const outsideFocus = document.createElement("button");
+  document.body.append(outsideFocus);
+  onTestFinished(() => {
+    outsideFocus.remove();
+    rasterSpy.mockRestore();
+    toastInfo.mockRestore();
+    vi.mocked(api.aiConfig).mockResolvedValue(originalConfig);
+    vi.mocked(api.chatSessions).mockResolvedValue([]);
+    vi.mocked(api.sessionMessages).mockResolvedValue([]);
+  });
+
+  await act(async () => renderLive(epubDoc));
+  await act(async () =>
+    panels.reader!.onReady(
+      {
+        getLocation: () => undefined,
+        clearSelection: () => {},
+      } as unknown as ReaderAdapter,
+      [],
+    ),
+  );
+  await vi.waitFor(() =>
+    expect(
+      host.querySelector('[aria-label="选择会话"]')?.textContent,
+    ).toContain("原始对话"),
+  );
+
+  const switchSession = async (title: string) => {
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[aria-label="选择会话"]')?.click();
+    });
+    await vi.waitFor(() =>
+      expect(
+        [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+          (el) => el.getAttribute("title") === title,
+        ),
+      ).toBeDefined(),
+    );
+    await act(async () => {
+      [...document.querySelectorAll<HTMLButtonElement>("button")]
+        .find((el) => el.getAttribute("title") === title)!
+        .click();
+    });
+    await vi.waitFor(() =>
+      expect(
+        host.querySelector('[aria-label="选择会话"]')?.textContent,
+      ).toContain(title),
+    );
+  };
+
+  // Start async SVG attach on sess-origin, then switch to sess-other, move to the Notes tab,
+  // collapse the right sidebar, and focus an external control before SVG conversion finishes.
+  await act(async () => {
+    panels.reader!.events.epubBlockAction?.(
+      {
+        id: "svg-bg-1",
+        chapterHref: "ch1.xhtml",
+        label: "image",
+        image: "images/bg-1.svg",
+        text: "Background SVG",
+        location: { type: "epub", href: "ch1.xhtml", blockId: "svg-bg-1" },
+      } as never,
+      "attach",
+    );
+  });
+  await switchSession("切换后的对话");
+  await act(async () => {
+    [...host.querySelectorAll<HTMLElement>('[role="tab"]')]
+      .find((el) => el.textContent?.startsWith("批注"))!
+      .click();
+  });
+  await act(async () => {
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="Agent 与批注"]')!
+      .click();
+  });
+  const composerFocusSpy = vi.spyOn(
+    host.querySelector("textarea")!,
+    "focus",
+  );
+  outsideFocus.focus();
+  expect(
+    host.querySelector('[data-tour="assistant"]')?.getAttribute("data-open"),
+  ).toBe("false");
+  expect(useReaderStore.getState().theme.readerLayout?.assistantOpen).toBe(
+    false,
+  );
+  toastInfo.mockClear();
+
+  // Resolving the background SVG must not reopen the sidebar, switch tabs, steal focus, or toast.
+  await act(async () => {
+    resolvePendingSvg();
+    await Promise.resolve();
+    await Promise.resolve();
+    await nextFrame();
+  });
+  expect(
+    host.querySelector('[data-tour="assistant"]')?.getAttribute("data-open"),
+  ).toBe("false");
+  expect(useReaderStore.getState().theme.readerLayout?.assistantOpen).toBe(
+    false,
+  );
+  expect(
+    [
+      ...host
+        .querySelector('[data-tour="assistant"]')!
+        .querySelectorAll<HTMLElement>('[role="tab"]'),
+    ].find((el) => el.getAttribute("aria-selected") === "true")?.textContent,
+  ).toMatch(/^批注/);
+  expect(document.activeElement).toBe(outsideFocus);
+  expect(composerFocusSpy).not.toHaveBeenCalled();
+  expect(toastInfo).not.toHaveBeenCalled();
+  expect(host.querySelectorAll(".image-attachments img")).toHaveLength(0);
+
+  // Reopen the sidebar and switch back to sess-origin: the SVG was preserved on its originating draft.
+  await act(async () => {
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="Agent 与批注"]')!
+      .click();
+  });
+  await act(async () => {
+    [...host.querySelectorAll<HTMLElement>('[role="tab"]')]
+      .find((el) => el.textContent?.includes("Agent"))!
+      .click();
+  });
+  await switchSession("原始对话");
+  expect(host.querySelectorAll(".image-attachments img")).toHaveLength(1);
+
+  // Fill sess-origin to 4 attachments, trigger a 5th async SVG attach, switch away and close the
+  // sidebar before rasterization finishes: the 4-attachment limit notice stays suppressed.
+  for (const idx of [2, 3, 4]) {
+    await act(async () => {
+      panels.reader!.events.epubBlockAction?.(
+        {
+          id: `origin-img-${idx}`,
+          chapterHref: "ch1.xhtml",
+          label: "image",
+          image: `images/origin-${idx}.png`,
+          text: `Origin figure ${idx}`,
+          location: {
+            type: "epub",
+            href: "ch1.xhtml",
+            blockId: `origin-img-${idx}`,
+          },
+        } as never,
+        "attach",
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  }
+  await vi.waitFor(() =>
+    expect(host.querySelectorAll(".image-attachments img")).toHaveLength(4),
+  );
+  let resolveOverflowSvg!: () => void;
+  rasterSpy.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        resolveOverflowSvg = resolve;
+      }),
+  );
+  await act(async () => {
+    panels.reader!.events.epubBlockAction?.(
+      {
+        id: "origin-svg-5",
+        chapterHref: "ch1.xhtml",
+        label: "image",
+        image: "images/origin-5.svg",
+        text: "Overflow SVG",
+        location: { type: "epub", href: "ch1.xhtml", blockId: "origin-svg-5" },
+      } as never,
+      "attach",
+    );
+  });
+  await switchSession("切换后的对话");
+  await act(async () => {
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="Agent 与批注"]')!
+      .click();
+  });
+  composerFocusSpy.mockClear();
+  outsideFocus.focus();
+  toastInfo.mockClear();
+
+  await act(async () => {
+    resolveOverflowSvg();
+    await Promise.resolve();
+    await Promise.resolve();
+    await nextFrame();
+  });
+  expect(
+    host.querySelector('[data-tour="assistant"]')?.getAttribute("data-open"),
+  ).toBe("false");
+  expect(document.activeElement).toBe(outsideFocus);
+  expect(composerFocusSpy).not.toHaveBeenCalled();
+  expect(toastInfo).not.toHaveBeenCalled();
+
+  // Confirm sess-origin remained capped at 4 attachments.
+  await act(async () => {
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="Agent 与批注"]')!
+      .click();
+  });
+  await switchSession("原始对话");
+  expect(host.querySelectorAll(".image-attachments img")).toHaveLength(4);
+});
+
+it("keeps an in-flight EPUB SVG attach quiet when the document tab becomes inactive", async () => {
+  const epubDoc = {
+    ...paper({ id: "epub-svg-inactive-doc" }),
+    type: "epub" as const,
+  };
+  vi.mocked(api.chatSessions).mockResolvedValue([]);
+  vi.mocked(api.sessionMessages).mockResolvedValue([]);
+  let resolveSvg!: () => void;
+  let resolveOverflow!: () => void;
+  const rasterSpy = vi
+    .spyOn(epubImageRaster, "prepareEPUBImage")
+    .mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSvg = resolve;
+        }),
+    );
+  const toastInfo = vi.spyOn(toast, "info").mockImplementation(() => "");
+  const outsideFocus = document.createElement("button");
+  document.body.append(outsideFocus);
+  onTestFinished(() => {
+    outsideFocus.remove();
+    rasterSpy.mockRestore();
+    toastInfo.mockRestore();
+    vi.mocked(api.chatSessions).mockResolvedValue([]);
+    vi.mocked(api.sessionMessages).mockResolvedValue([]);
+  });
+
+  await act(async () => renderLive(epubDoc, true));
+  await act(async () =>
+    panels.reader!.onReady(
+      {
+        getLocation: () => undefined,
+        clearSelection: () => {},
+      } as unknown as ReaderAdapter,
+      [],
+    ),
+  );
+
+  // Trigger SVG attach on active doc, then deactivate the tab and collapse shared right sidebar.
+  await act(async () => {
+    panels.reader!.events.epubBlockAction?.(
+      {
+        id: "inactive-svg-1",
+        chapterHref: "ch1.xhtml",
+        label: "image",
+        image: "images/inactive-1.svg",
+        text: "Inactive SVG",
+        location: { type: "epub", href: "ch1.xhtml", blockId: "inactive-svg-1" },
+      } as never,
+      "attach",
+    );
+  });
+  await act(async () => renderLive(epubDoc, false));
+  await act(async () => {
+    useReaderStore.setState((state) => ({
+      theme: {
+        ...state.theme,
+        readerLayout: { ...state.theme.readerLayout!, assistantOpen: false },
+      },
+    }));
+  });
+  const composerFocusSpy = vi.spyOn(host.querySelector("textarea")!, "focus");
+  outsideFocus.focus();
+  toastInfo.mockClear();
+
+  await act(async () => {
+    resolveSvg();
+    await Promise.resolve();
+    await Promise.resolve();
+    await nextFrame();
+  });
+  expect(useReaderStore.getState().theme.readerLayout?.assistantOpen).toBe(
+    false,
+  );
+  expect(document.activeElement).toBe(outsideFocus);
+  expect(composerFocusSpy).not.toHaveBeenCalled();
+  expect(toastInfo).not.toHaveBeenCalled();
+  // The image was still recorded on this document's draft.
+  expect(host.querySelectorAll(".image-attachments img")).toHaveLength(1);
+
+  // Reactivate, fill to 4 attachments, start a 5th SVG attach, deactivate again:
+  // overflow toast must stay quiet for the inactive document tab.
+  await act(async () => renderLive(epubDoc, true));
+  for (const idx of [2, 3, 4]) {
+    await act(async () => {
+      panels.reader!.events.epubBlockAction?.(
+        {
+          id: `inactive-img-${idx}`,
+          chapterHref: "ch1.xhtml",
+          label: "image",
+          image: `images/inactive-${idx}.png`,
+          text: `Inactive figure ${idx}`,
+          location: {
+            type: "epub",
+            href: "ch1.xhtml",
+            blockId: `inactive-img-${idx}`,
+          },
+        } as never,
+        "attach",
+      );
+      await Promise.resolve();
+    });
+  }
+  await vi.waitFor(() =>
+    expect(host.querySelectorAll(".image-attachments img")).toHaveLength(4),
+  );
+  rasterSpy.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        resolveOverflow = resolve;
+      }),
+  );
+  await act(async () => {
+    panels.reader!.events.epubBlockAction?.(
+      {
+        id: "inactive-svg-5",
+        chapterHref: "ch1.xhtml",
+        label: "image",
+        image: "images/inactive-5.svg",
+        text: "Inactive overflow SVG",
+        location: { type: "epub", href: "ch1.xhtml", blockId: "inactive-svg-5" },
+      } as never,
+      "attach",
+    );
+  });
+  await act(async () => renderLive(epubDoc, false));
+  toastInfo.mockClear();
+  await act(async () => {
+    resolveOverflow();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(toastInfo).not.toHaveBeenCalled();
+  expect(host.querySelectorAll(".image-attachments img")).toHaveLength(4);
+});
+
+it("warns when concurrent async EPUB SVG attaches exceed 4 attachments before re-render", async () => {
+  const epubDoc = {
+    ...paper({ id: "epub-svg-concurrent-limit-doc" }),
+    type: "epub" as const,
+  };
+  vi.mocked(api.chatSessions).mockResolvedValue([]);
+  vi.mocked(api.sessionMessages).mockResolvedValue([]);
+  const toastInfo = vi.spyOn(toast, "info").mockImplementation(() => "");
+  const resolvers: (() => void)[] = [];
+  const rasterSpy = vi
+    .spyOn(epubImageRaster, "prepareEPUBImage")
+    .mockImplementation(async (_docId, block) => {
+      if (block.image?.endsWith(".svg")) {
+        await new Promise<void>((resolve) => {
+          resolvers.push(resolve);
+        });
+      }
+    });
+  onTestFinished(() => {
+    rasterSpy.mockRestore();
+    toastInfo.mockRestore();
+    vi.mocked(api.chatSessions).mockResolvedValue([]);
+    vi.mocked(api.sessionMessages).mockResolvedValue([]);
+  });
+
+  await act(async () => renderLive(epubDoc, true));
+  await act(async () =>
+    panels.reader!.onReady(
+      {
+        getLocation: () => undefined,
+        clearSelection: () => {},
+      } as unknown as ReaderAdapter,
+      [],
+    ),
+  );
+
+  // Fill 3 PNG attachments first.
+  for (const idx of [1, 2, 3]) {
+    await act(async () => {
+      panels.reader!.events.epubBlockAction?.(
+        {
+          id: `conc-img-${idx}`,
+          chapterHref: "ch1.xhtml",
+          label: "image",
+          image: `images/conc-${idx}.png`,
+          text: `Conc figure ${idx}`,
+          location: {
+            type: "epub",
+            href: "ch1.xhtml",
+            blockId: `conc-img-${idx}`,
+          },
+        } as never,
+        "attach",
+      );
+      await Promise.resolve();
+    });
+  }
+  await vi.waitFor(() =>
+    expect(host.querySelectorAll(".image-attachments img")).toHaveLength(3),
+  );
+
+  // Start two SVG attaches concurrently and resolve both before React re-renders.
+  await act(async () => {
+    panels.reader!.events.epubBlockAction?.(
+      {
+        id: "conc-svg-4",
+        chapterHref: "ch1.xhtml",
+        label: "image",
+        image: "images/conc-4.svg",
+        text: "Conc SVG 4",
+        location: { type: "epub", href: "ch1.xhtml", blockId: "conc-svg-4" },
+      } as never,
+      "attach",
+    );
+    panels.reader!.events.epubBlockAction?.(
+      {
+        id: "conc-svg-5",
+        chapterHref: "ch1.xhtml",
+        label: "image",
+        image: "images/conc-5.svg",
+        text: "Conc SVG 5",
+        location: { type: "epub", href: "ch1.xhtml", blockId: "conc-svg-5" },
+      } as never,
+      "attach",
+    );
+  });
+  expect(resolvers).toHaveLength(2);
+  toastInfo.mockClear();
+
+  await act(async () => {
+    resolvers[0]!();
+    resolvers[1]!();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(host.querySelectorAll(".image-attachments img")).toHaveLength(4);
+  expect(toastInfo).toHaveBeenCalledTimes(1);
+  expect(toastInfo).toHaveBeenCalledWith("每次最多添加 4 个附件。");
+});
+
+it("ignores a pending async EPUB SVG figure attach after the workspace unmounts", async () => {
+  const epubDoc = {
+    ...paper({ id: "epub-svg-unmount-doc" }),
+    type: "epub" as const,
+  };
+  vi.mocked(api.chatSessions).mockResolvedValue([]);
+  vi.mocked(api.sessionMessages).mockResolvedValue([]);
+  let resolveSvg!: () => void;
+  let rejectSvg!: (error: Error) => void;
+  const rasterSpy = vi
+    .spyOn(epubImageRaster, "prepareEPUBImage")
+    .mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSvg = resolve;
+        }),
+    )
+    .mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectSvg = reject;
+        }),
+    );
+  const toastInfo = vi.spyOn(toast, "info").mockImplementation(() => "");
+  const toastError = vi.spyOn(toast, "error").mockImplementation(() => "");
+  onTestFinished(() => {
+    rasterSpy.mockRestore();
+    toastInfo.mockRestore();
+    toastError.mockRestore();
+    vi.mocked(api.chatSessions).mockResolvedValue([]);
+    vi.mocked(api.sessionMessages).mockResolvedValue([]);
+  });
+
+  await act(async () => renderLive(epubDoc, true));
+  await act(async () =>
+    panels.reader!.onReady(
+      {
+        getLocation: () => undefined,
+        clearSelection: () => {},
+      } as unknown as ReaderAdapter,
+      [],
+    ),
+  );
+
+  // Trigger two pending SVG attaches, then directly unmount the tab (closing document A
+  // without an intermediate active=false render) and collapse shared right sidebar (tab B).
+  await act(async () => {
+    panels.reader!.events.epubBlockAction?.(
+      {
+        id: "unmount-svg-1",
+        chapterHref: "ch1.xhtml",
+        label: "image",
+        image: "images/unmount-1.svg",
+        text: "Unmount SVG 1",
+        location: { type: "epub", href: "ch1.xhtml", blockId: "unmount-svg-1" },
+      } as never,
+      "attach",
+    );
+    panels.reader!.events.epubBlockAction?.(
+      {
+        id: "unmount-svg-2",
+        chapterHref: "ch1.xhtml",
+        label: "image",
+        image: "images/unmount-2.svg",
+        text: "Unmount SVG 2",
+        location: { type: "epub", href: "ch1.xhtml", blockId: "unmount-svg-2" },
+      } as never,
+      "attach",
+    );
+  });
+  await act(async () => root.render(null));
+  useReaderStore.setState((state) => ({
+    theme: {
+      ...state.theme,
+      readerLayout: { ...state.theme.readerLayout!, assistantOpen: false },
+    },
+  }));
+  toastInfo.mockClear();
+  toastError.mockClear();
+
+  await act(async () => {
+    resolveSvg();
+    rejectSvg(new Error("aborted"));
+    await Promise.resolve();
+    await Promise.resolve();
+    await nextFrame();
+  });
+  expect(useReaderStore.getState().theme.readerLayout?.assistantOpen).toBe(
+    false,
+  );
+  expect(toastInfo).not.toHaveBeenCalled();
+  expect(toastError).not.toHaveBeenCalled();
 });

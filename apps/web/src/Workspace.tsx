@@ -558,13 +558,38 @@ export function Workspace({
     };
   }, [active, refreshSessions]);
   const composerKey = currentSession?.id ?? "";
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const composerKeyRef = useRef(composerKey);
+  composerKeyRef.current = composerKey;
+  const localDraftGen = useRef(0);
+  const migratedLocalSessions = useRef(new Map<number, string>());
   const [drafts, setDrafts] = useState<Record<string, ReaderDraft>>({});
+  const draftsRef = useRef(drafts);
+  draftsRef.current = drafts;
   const draft = drafts[composerKey] ?? initialDraft;
   const { prompt, quotes, images } = draft;
   const files = draft.files ?? [];
-  const changeDraft = (patch: Partial<ReaderDraft>) => setDrafts((previous) => ({
-    ...previous, [composerKey]: { ...(previous[composerKey] ?? initialDraft), ...patch },
-  }));
+  const changeDraft = (patch: Partial<ReaderDraft>) => {
+    draftsRef.current = {
+      ...draftsRef.current,
+      [composerKey]: {
+        ...(draftsRef.current[composerKey] ?? initialDraft),
+        ...patch,
+      },
+    };
+    setDrafts((previous) => ({
+      ...previous,
+      [composerKey]: { ...(previous[composerKey] ?? initialDraft), ...patch },
+    }));
+  };
   const instructionRequests = useRef(new Set<string>());
   const [pendingInstructions, setPendingInstructions] = useState<
     ReadonlySet<string>
@@ -627,8 +652,13 @@ export function Workspace({
     if (currentSession) return currentSession;
     if (!sessionCatalog || selectedId || sessionError) throw new Error(t("对话还没加载好，请重试。"));
     if (creating.current) return creating.current;
+    const migratingGen = localDraftGen.current;
     creating.current = api.createChatSession(doc.id, provider || "api").then((created) => {
       ++sessionListSerial.current;
+      migratedLocalSessions.current.set(migratingGen, created.id);
+      if (localDraftGen.current === migratingGen) {
+        localDraftGen.current++;
+      }
       setSessionCatalog((previous) => [created, ...(previous ?? []).filter((item) => item.id !== created.id)]);
       // A draft created before the first send belongs to this new session,
       // including any text added while creation was in flight.
@@ -1545,6 +1575,64 @@ export function Workspace({
     );
     if (existing) void removeAnnotation(existing.id);
   };
+  const attachFigure = (
+    image: ImageAttachment,
+    originKey = composerKeyRef.current,
+    originGen = localDraftGen.current,
+  ) => {
+    if (!mountedRef.current || currentDocument.current !== doc.id) return;
+    const migratedTarget =
+      originKey === ""
+        ? migratedLocalSessions.current.get(originGen)
+        : undefined;
+    const targetKey = migratedTarget ?? originKey;
+    const isCurrentTarget =
+      activeRef.current && targetKey === composerKeyRef.current;
+    if (isCurrentTarget) {
+      setRight(true);
+      setRightTab("ai");
+    }
+    const live =
+      draftsRef.current[targetKey] ??
+      (originKey === "" && migratedTarget ? draftsRef.current[""] : undefined) ??
+      initialDraft;
+    if (live.images.some((item) => item.id === image.id)) {
+      if (isCurrentTarget) composeInput.current?.focus();
+      return;
+    }
+    if (live.images.length + (live.files?.length ?? 0) >= 4) {
+      if (isCurrentTarget) toast.info(t("每次最多添加 4 个附件。"));
+      return;
+    }
+    draftsRef.current = {
+      ...draftsRef.current,
+      [targetKey]: { ...live, images: [...live.images, image] },
+    };
+    setDrafts((previous) => {
+      const current = previous[targetKey] ?? initialDraft;
+      if (
+        current.images.some((item) => item.id === image.id) ||
+        current.images.length + (current.files?.length ?? 0) >= 4
+      ) {
+        return previous;
+      }
+      return {
+        ...previous,
+        [targetKey]: { ...current, images: [...current.images, image] },
+      };
+    });
+    if (isCurrentTarget) {
+      requestAnimationFrame(() => {
+        if (
+          mountedRef.current &&
+          activeRef.current &&
+          targetKey === composerKeyRef.current
+        ) {
+          composeInput.current?.focus();
+        }
+      });
+    }
+  };
   const blockAction = (
     block: PDFBlock,
     action: PDFBlockAction,
@@ -1595,31 +1683,23 @@ export function Workspace({
       setPreviewImage(image);
       return;
     }
+    if (action === "attach") {
+      attachFigure(image);
+      return;
+    }
+    if (action !== "explain") return;
     if (sending) {
       toast.info(t("请等待当前回答完成"));
       return;
     }
     setRight(true);
     setRightTab("ai");
-    if (action === "explain") {
-      void send(
-        t("解释一下这张图和里面的符号在文中的意思。"),
-        [],
-        false,
-        [image],
-      );
-      return;
-    }
-    if (images.some((item) => item.id === image.id)) {
-      composeInput.current?.focus();
-      return;
-    }
-    if (images.length + files.length >= 4) {
-      toast.info(t("每次最多添加 4 个附件。"));
-      return;
-    }
-    changeDraft({ images: [...images, image] });
-    requestAnimationFrame(() => composeInput.current?.focus());
+    void send(
+      t("解释一下这张图和里面的符号在文中的意思。"),
+      [],
+      false,
+      [image],
+    );
   };
   // EPUB paragraphs offer the PDF block actions; image blocks are served as
   // PNG under the same block image path. SVG images get that PNG from the
@@ -1656,15 +1736,25 @@ export function Workspace({
     }
     // The note editor's anchor is gone once the SVG has been converted.
     const anchor = action === "note" ? takeBlockActionAnchor() : undefined;
+    const originKey = composerKeyRef.current;
+    const originGen = localDraftGen.current;
     void prepareEPUBImage(doc.id, block).then(
-      () => epubImageAction(block, action, anchor),
-      () => toast.error(t("无法转换这张矢量图")),
+      () => {
+        if (!mountedRef.current || currentDocument.current !== doc.id) return;
+        epubImageAction(block, action, anchor, originKey, originGen);
+      },
+      () => {
+        if (!mountedRef.current || currentDocument.current !== doc.id) return;
+        toast.error(t("无法转换这张矢量图"));
+      },
     );
   };
   const epubImageAction = (
     block: EPUBReadingBlock,
     action: PDFBlockAction,
     anchor?: SelectionAnchor,
+    originKey?: string,
+    originGen?: number,
   ) => {
     if (action === "note") {
       noteFigure(block, anchor);
@@ -1678,6 +1768,10 @@ export function Workspace({
     };
     if (action === "preview") {
       setPreviewImage(image);
+      return;
+    }
+    if (action === "attach") {
+      attachFigure(image, originKey, originGen);
       return;
     }
     if (action !== "explain") return;

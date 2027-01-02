@@ -1,6 +1,6 @@
 import { t } from "./i18n";
 import { useSyncExternalStore, type ReactNode } from "react";
-import { Expand, MessageSquarePlus, Sparkles, Trash2 } from "lucide-react";
+import { Expand, MessageSquarePlus, Quote, Sparkles, Trash2 } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
 import type { PDFBlockAction, SelectionAnchor } from "@neoread/core";
 import { CopyButton, CopyLatexButton } from "./CopyButton";
@@ -144,6 +144,9 @@ export function BlockActions<
         block.id &&
         (block.label === "display_formula" ||
           block.label === "inline_formula") && <FormulaCopy id={block.id} />}
+      {shared &&
+        block.image &&
+        action("attach", t("引用此图"), <Quote />)}
       {shared &&
         action(
           "explain",
