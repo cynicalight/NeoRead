@@ -768,6 +768,21 @@ export function Workspace({
           .catch((e: unknown) =>
             toast.error(e instanceof Error ? e.message : String(e)),
           );
+      } else if (linkTarget.href && doc.type === "epub") {
+        toast.info(t("这条批注已不存在，已打开所在章节"));
+        const position: DocumentLocation = {
+          type: "epub",
+          href: linkTarget.href,
+          ...(linkTarget.block ? { blockId: linkTarget.block } : {}),
+          progression: 0,
+        };
+        void (
+          adapter.focusLocation
+            ? adapter.focusLocation(position)
+            : adapter.goTo(position)
+        ).catch((e: unknown) =>
+          toast.error(e instanceof Error ? e.message : String(e)),
+        );
       } else toast.info(t("这条批注已不存在，已打开文档"));
     } else if (linkTarget.location?.type === doc.type) {
       const position = linkTarget.location;
@@ -787,6 +802,21 @@ export function Workspace({
       void adapter
         .goTo({ type: "pdf", page: linkTarget.page })
         .catch((e) => toast.error(e.message));
+    else if (linkTarget.href && doc.type === "epub") {
+      const position: DocumentLocation = {
+        type: "epub",
+        href: linkTarget.href,
+        ...(linkTarget.block ? { blockId: linkTarget.block } : {}),
+        progression: 0,
+      };
+      void (
+        adapter.focusLocation
+          ? adapter.focusLocation(position)
+          : adapter.goTo(position)
+      ).catch((e: unknown) =>
+        toast.error(e instanceof Error ? e.message : String(e)),
+      );
+    }
   }, [
     active,
     linkTarget,
@@ -1947,6 +1977,10 @@ export function Workspace({
         onRegenerate={() => void regenerate()}
         regenerateDisabled={aiModelSaving || sending || scheduledRun}
         answerAnnotation={answerAnnotation}
+        onOpenPaperNote={() => {
+          setRight(true);
+          setRightTab("paper-note");
+        }}
         empty={
           <div className="chat-empty">
             <Button

@@ -1222,3 +1222,40 @@ it("hides the annotation tool bar on request and selects text as usual", async (
     host.querySelector('[role="toolbar"][aria-label="选中文字操作"]'),
   ).not.toBeNull();
 });
+
+it("navigates an EPUB document to the chapter and block carried by a neoread:// link", async () => {
+  const epubId = "e".repeat(32);
+  const epubDoc = paper({
+    id: epubId,
+    type: "epub",
+    library: "books",
+    title: "Test Book",
+  });
+  useReaderStore.setState({
+    linkTarget: {
+      id: epubId,
+      href: "OEBPS/ch3.xhtml",
+      block: "ch3-b4",
+      fromNote: true,
+    },
+  });
+  const goTo = vi.fn(async () => {});
+  await act(async () => render(0, defaultTheme, epubDoc));
+  await act(async () =>
+    panels.reader!.onReady(
+      {
+        getLocation: () => undefined,
+        clearSelection: () => {},
+        goTo,
+      } as unknown as ReaderAdapter,
+      [],
+    ),
+  );
+  expect(goTo).toHaveBeenCalledWith({
+    type: "epub",
+    href: "OEBPS/ch3.xhtml",
+    blockId: "ch3-b4",
+    progression: 0,
+  });
+  expect(useReaderStore.getState().linkTarget).toBeNull();
+});

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
+  BookPlus,
   Check,
   Copy,
   CornerRightDown,
@@ -30,6 +31,7 @@ export function AnswerActions({
   onRegenerate,
   regenerateDisabled = false,
   annotation,
+  paperNote,
   status,
 }: {
   content: string;
@@ -40,13 +42,27 @@ export function AnswerActions({
   regenerateDisabled?: boolean;
   /** Saves a quoted question and this answer as a note, or shows the saved one. */
   annotation?: { saved: boolean; busy?: boolean; onClick: () => void };
+  /** Appends this answer into a document's paper note. */
+  paperNote?: {
+    busy?: boolean;
+    label?: string;
+    onClick: () => Promise<boolean> | boolean;
+  };
   /** Failure or recovery text shown after the buttons; keeps the row visible. */
   status?: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const mounted = useRef(true);
   // Counts copies so a repeated click restarts the hold and replays the check animation.
   const [copied, setCopied] = useState(0);
+  const [noteSaved, setNoteSaved] = useState(0);
   const [dismissed, setDismissed] = useState(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => {
@@ -55,6 +71,13 @@ export function AnswerActions({
     }, COPIED_HOLD_MS);
     return () => clearTimeout(timer);
   }, [copied, userMessage]);
+  useEffect(() => {
+    if (!noteSaved) return;
+    const timer = setTimeout(() => {
+      setNoteSaved(0);
+    }, COPIED_HOLD_MS);
+    return () => clearTimeout(timer);
+  }, [noteSaved]);
   useEffect(() => {
     const message = dismissed && ref.current?.closest(".chat-message");
     if (!message) return;
@@ -67,6 +90,9 @@ export function AnswerActions({
     : userMessage
       ? t("复制消息")
       : t("复制回答");
+  const paperNoteLabel = noteSaved
+    ? t("已写入笔记")
+    : (paperNote?.label ?? t("写入笔记"));
   const time = timestamp && !Number.isNaN(timestamp.getTime()) && (
     <time
       className="whitespace-nowrap"
@@ -81,6 +107,7 @@ export function AnswerActions({
       ref={ref}
       className="chat-message-actions"
       data-copied={copied ? "" : undefined}
+      data-note-saved={noteSaved ? "" : undefined}
       data-dismissed={dismissed ? "" : undefined}
       data-status={status ? "" : undefined}
       data-usage={usage ? "" : undefined}
@@ -121,6 +148,31 @@ export function AnswerActions({
           onClick={annotation.onClick}
         >
           <StickyNote aria-hidden="true" />
+        </Button>
+      )}
+      {paperNote && (
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          aria-label={paperNoteLabel}
+          title={paperNoteLabel}
+          className="chat-paper-note-button"
+          disabled={paperNote.busy}
+          onClick={async () => {
+            if (!(await paperNote.onClick()) || !mounted.current) return;
+            setDismissed(false);
+            setNoteSaved((count) => count + 1);
+          }}
+        >
+          {noteSaved ? (
+            <Check
+              key={noteSaved}
+              aria-hidden="true"
+              className="chat-copy-check text-emerald-600 dark:text-emerald-400"
+            />
+          ) : (
+            <BookPlus aria-hidden="true" />
+          )}
         </Button>
       )}
       {onRegenerate && (
