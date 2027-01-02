@@ -2,6 +2,7 @@ package neoread
 
 import (
 	"context"
+	"neoread.local/server/internal/diagnostics"
 	"neoread.local/server/internal/runtimeenv"
 	"net/http/httptest"
 	"os"
@@ -17,7 +18,7 @@ func TestThemeAvailableBeforeRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	ready := make(chan struct{})
-	s.processingReady = ready
+	s.processingInitialized = ready
 	if err := s.PrepareStartupSettings(); err != nil {
 		t.Fatal(err)
 	}
@@ -78,6 +79,96 @@ func TestDesktopRuntimeRequiresAuthenticationAndValidStage(t *testing.T) {
 		t.Fatal("accepted duplicate", result.Code)
 	}
 }
+func startWithEPUBHistory(t *testing.T, s *Server) func() {
+	t.Helper()
+	logs, err := diagnostics.New(t.TempDir(), "startup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetDiagnostics(logs)
+	stop := s.StartProcessingAsync(t.Context())
+	t.Cleanup(stop)
+	select {
+	case <-s.processingInitialized:
+	case <-time.After(5 * time.Second):
+		t.Fatal("processing initialization did not finish")
+	}
+	return stop
+}
+
+func TestAsyncProcessingIsolatesBadEPUBQueueHead(t *testing.T) {
+	s := testServer(t)
+	const bad = `{"enabled":true,"pagesDone":"invalid"}`
+	_, err := s.Store.DB.Exec(`
+		INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library)
+		VALUES ('bad','epub','Bad','',1,'','','books'),('good','epub','Good','',1,'','','books');
+		INSERT INTO document_processing(document_id,phase,status,body) VALUES
+		('bad','translating','queued',?),
+		('good','translating','queued','{"documentId":"good","enabled":true,"status":"queued"}')`, bad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := startWithEPUBHistory(t, s)
+	var status, body string
+	if err := s.Store.DB.QueryRow("SELECT status,body FROM document_processing WHERE document_id='bad'").Scan(&status, &body); err != nil || status != "failed" || body != bad {
+		t.Fatalf("bad row: %s %s %v", status, body, err)
+	}
+	p, err := s.Store.processing("good")
+	if err != nil || !p.EPUBManual || p.Status != "paused" {
+		t.Fatalf("healthy migration: %+v %v", p, err)
+	}
+	// No chapter files exist: the real translation worker must pick up and fail this job.
+	p.Enabled, p.Status, p.Translating.Status = true, "queued", "queued"
+	if err := s.Store.saveProcessing(p); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		p, err = s.Store.processing("good")
+		if err != nil || time.Now().After(deadline) {
+			t.Fatalf("worker did not process the next job: %+v %v", p, err)
+		}
+		if p.Status == "failed" {
+			break
+		}
+	}
+	stop()
+	events := exportedDiagnosticEvents(t, s.Diagnostics, s.Store.Root)
+	if len(events["startup.processing_ready"]) != 1 || len(events["startup.processing_failed"]) != 0 {
+		t.Fatal("expected successful startup after isolation")
+	}
+}
+
+func TestAsyncProcessingMigrationFailureRejectsWrites(t *testing.T) {
+	s := testServer(t)
+	_, err := s.Store.DB.Exec(`
+		INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library)
+		VALUES ('doc','epub','Book','',1,'','','books');
+		INSERT INTO document_processing(document_id,phase,status,body)
+		VALUES ('doc','translating','running','{"enabled":true,"pagesDone":"invalid"}');
+		CREATE TRIGGER reject_quarantine AFTER UPDATE OF status ON document_processing
+		BEGIN SELECT RAISE(ABORT,'write failed'); END`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := sessionTestConnector(t, s)
+	stop := startWithEPUBHistory(t, s)
+	stop()
+	var status string
+	if err := s.Store.DB.QueryRow("SELECT status FROM document_processing WHERE document_id='doc'").Scan(&status); err != nil || status != "running" {
+		t.Fatalf("migration did not roll back: %s %v", status, err)
+	}
+	if w := request(t, s, "PUT", "/api/preferences/library", strings.NewReader(`{}`)); w.Code != 503 {
+		t.Fatalf("API returned %d", w.Code)
+	}
+	if w := bridgeRequest(s, "POST", "/v1/import", secret, nil, ""); w.Code != 503 {
+		t.Fatalf("connector returned %d", w.Code)
+	}
+	events := exportedDiagnosticEvents(t, s.Diagnostics, s.Store.Root)
+	if len(events["startup.processing_failed"]) != 1 || len(events["startup.processing_ready"]) != 0 {
+		t.Fatal("expected startup failure without a ready event")
+	}
+}
+
 func TestAsyncProcessingStopsBeforeStoreClosure(t *testing.T) {
 	s := testServer(t)
 	ctx, cancel := context.WithCancel(context.Background())

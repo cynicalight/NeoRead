@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -48,7 +49,12 @@ func (s *Store) prepareManualEPUBProcessing() error {
 		if err == nil {
 			p = Processing{}
 			if err = json.Unmarshal([]byte(body), &p); err != nil {
-				return err
+				slog.Warn("startup.epub_processing_skipped", "documentId", id, "errorCode", "invalid_processing_body")
+				// Keep the original body, but don't let a bad queue head starve the lane.
+				if _, err = tx.Exec(`UPDATE document_processing SET status='failed' WHERE document_id=? AND status IN ('queued','running')`, id); err != nil {
+					return err
+				}
+				continue
 			}
 			if p.EPUBManual {
 				continue
