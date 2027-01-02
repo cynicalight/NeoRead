@@ -2,6 +2,7 @@ import type { DocumentChatSession, ImageAttachment, WebSearchConfig } from "@neo
 import { toast } from "sonner";
 import { t } from "../i18n";
 import type { ChatDraft } from "./chat-draft";
+import { formatPromptWithAnswerQuote } from "./answer-selection";
 import { prepareChatFiles } from "./chat-files";
 import type { ChatInput, ChatSession } from "./chat-session";
 import { getChatSession } from "./session-registry";
@@ -24,7 +25,7 @@ export async function startChatTurn({
   prepareSession: () => Promise<DocumentChatSession>;
   signal?: AbortSignal;
 }) {
-  const { files, skill } = draft;
+  const { files, skill, answerQuote } = draft;
   const images = reading?.images;
   const trimmed = draft.prompt.trim();
   let prompt = reading ? draft.prompt : trimmed;
@@ -33,6 +34,7 @@ export async function startChatTurn({
     else if (images?.length) prompt = t("解释一下这张图或公式。");
     else return;
   }
+  prompt = formatPromptWithAnswerQuote(prompt, answerQuote);
 
   // Invalid files must not create a session or consume the draft.
   signal?.throwIfAborted();
@@ -70,6 +72,23 @@ export function clearSentText<T extends ChatDraft>(current: T, sent: ChatDraft):
     ...current,
     prompt: current.prompt === sent.prompt ? "" : current.prompt,
     skill: current.skill === sent.skill ? undefined : current.skill,
+    answerQuote: current.answerQuote === sent.answerQuote ? undefined : current.answerQuote,
+  };
+}
+
+// Steering instructions send prompt + answerQuote without touching skill/files;
+// clear each field independently in case the user edited the text while in flight.
+export function clearSentInstruction<T extends ChatDraft>(
+  current: T,
+  sent: Pick<ChatDraft, "prompt" | "answerQuote">,
+): T {
+  const clearPrompt = current.prompt === sent.prompt;
+  const clearAnswerQuote = current.answerQuote === sent.answerQuote;
+  if (!clearPrompt && !clearAnswerQuote) return current;
+  return {
+    ...current,
+    prompt: clearPrompt ? "" : current.prompt,
+    answerQuote: clearAnswerQuote ? undefined : current.answerQuote,
   };
 }
 

@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isClosedFence } from "./mermaid-fence";
 import { anchorShift, stepZoom, wheelZoom } from "./mermaid-zoom";
+import { AnswerQuoteContext } from "./answer-quote-context";
 import type { DiagramStyle, MermaidResult } from "./mermaid-render";
 
 const renderMermaid =
@@ -354,6 +355,87 @@ describe("Mermaid fences in chat Markdown", () => {
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
       ),
     );
+    await vi.waitFor(() =>
+      expect(document.querySelector('[role="dialog"]')).toBeNull(),
+    );
+  });
+
+  it("offers a quote button only when AnswerQuoteContext is provided, in diagram, code, and fullscreen views", async () => {
+    renderMermaid.mockResolvedValue({ ok: true, svg: wide });
+    // Without context (e.g. inside Notes), no quote button appears even when activated.
+    await show(diagram);
+    await settled(".mermaid-diagram img");
+    await activateDiagram();
+    expect(document.querySelector('button[aria-label="引用图表"]')).toBeNull();
+
+    // With AnswerQuoteContext (inside an assistant message), diagram popover, code, and fullscreen can quote.
+    const onQuote = vi.fn();
+    await act(async () =>
+      root.render(
+        <AnswerQuoteContext.Provider value={onQuote}>
+          <MessageMarkdown content={diagram} animated={false} />
+        </AnswerQuoteContext.Provider>,
+      ),
+    );
+    await settled(".mermaid-diagram img");
+    await activateDiagram();
+    await vi.waitFor(() =>
+      expect(
+        document.querySelector('button[aria-label="引用图表"]'),
+      ).not.toBeNull(),
+    );
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>('button[aria-label="引用图表"]')
+        ?.click(),
+    );
+    expect(onQuote).toHaveBeenCalledWith(
+      "```mermaid\ngraph TD\n  A[开始] --> B[结束]\n```",
+    );
+    // Quoting from the diagram popover dismisses the floating action bar.
+    await vi.waitFor(() =>
+      expect(document.querySelector('button[aria-label="查看代码"]')).toBeNull(),
+    );
+
+    // Code view also keeps the quote button.
+    await activateDiagram();
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>('button[aria-label="查看代码"]')
+        ?.click(),
+    );
+    await settled("pre");
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('button[aria-label="引用图表"]')
+        ?.click(),
+    );
+    expect(onQuote).toHaveBeenCalledTimes(2);
+
+    // Switch back to diagram and test fullscreen quote (which also closes fullscreen).
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('button[aria-label="查看图表"]')
+        ?.click(),
+    );
+    await settled(".mermaid-diagram img");
+    await activateDiagram();
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>('button[aria-label="全屏查看"]')
+        ?.click(),
+    );
+    const dialog = await vi.waitFor(() => {
+      const found = document.querySelector('[role="dialog"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    const fullscreenQuote = dialog.querySelector<HTMLButtonElement>(
+      'button[aria-label="引用图表"]',
+    );
+    expect(fullscreenQuote).not.toBeNull();
+    await act(async () => fullscreenQuote!.click());
+    expect(onQuote).toHaveBeenCalledTimes(3);
     await vi.waitFor(() =>
       expect(document.querySelector('[role="dialog"]')).toBeNull(),
     );

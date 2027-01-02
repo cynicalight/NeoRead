@@ -582,6 +582,119 @@ it("keeps the quote added while another quote is being answered", async () => {
   );
 });
 
+it("auto-syncs the active reader selection into the composer and sends it without clicking add-to-chat", async () => {
+  const readerDoc = paper({ id: "live-quote-doc" });
+  vi.mocked(api.aiConfig).mockResolvedValueOnce({
+    ...(await api.aiConfig()),
+    primary: "codex",
+  });
+  vi.mocked(api.chatSessions).mockResolvedValue([
+    {
+      id: "live-quotes",
+      documentId: readerDoc.id,
+      provider: "codex",
+      title: "",
+      createdAt: "now",
+      updatedAt: "now",
+    },
+  ]);
+  onTestFinished(() => {
+    vi.mocked(api.chatSessions).mockImplementation(async () => []);
+  });
+  const start = vi.mocked(api.startChatRun).mockImplementationOnce(
+    async (documentId, sessionId, input) => ({
+      id: "live-quote-run",
+      documentId,
+      sessionId,
+      userMessageId: input.userMessageId ?? "",
+      provider: input.provider,
+      status: "running",
+      startedAt: "now",
+    }),
+  );
+  vi.mocked(watchChatRun).mockImplementationOnce(
+    async (_doc, _session, _run, _signal, emit) => {
+      emit({ event: "done", data: { ok: true } });
+    },
+  );
+  await act(async () => render(0, defaultTheme, readerDoc));
+  const reader = panels.reader!;
+  await vi.waitFor(() => {
+    expect(useReaderStore.getState().aiConfig?.primary).toBe("codex");
+    expect(getChatSession("live-quotes").getSnapshot().loaded).toBe(true);
+  }, { timeout: 10_000 });
+  await act(async () =>
+    reader.onReady(
+      {
+        getLocation: () => undefined,
+        getContext: async () => "",
+        goTo: async () => {},
+        clearSelection: () => {},
+      } as unknown as ReaderAdapter,
+      [],
+    ),
+  );
+
+  // Highlighting text on the left immediately shows the live selection chip.
+  const first: ReaderSelection = {
+    text: "first highlighted passage",
+    location: { type: "pdf", page: 2 },
+    anchor: { x: 100, top: 100, bottom: 120 },
+  };
+  await act(async () => reader.events.selection(first));
+  expect(host.querySelector('[data-live-quote="reader"]')?.textContent).toContain(
+    first.text,
+  );
+
+  // Selecting another passage replaces the live chip instead of piling up.
+  const second: ReaderSelection = {
+    text: "replacement translated passage",
+    location: { type: "pdf", page: 3 },
+    anchor: { x: 100, top: 140, bottom: 160 },
+  };
+  await act(async () => reader.events.selection(second));
+  expect(host.querySelectorAll('[data-live-quote="reader"]')).toHaveLength(1);
+  expect(host.querySelector('[data-live-quote="reader"]')?.textContent).toContain(
+    second.text,
+  );
+
+  // Focusing the chat textarea collapses DOM selection, but keeps the live chip.
+  const textarea = host.querySelector("textarea")!;
+  await act(async () => {
+    textarea.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    textarea.focus();
+    reader.events.selection(null);
+  });
+  expect(host.querySelector('[data-live-quote="reader"]')?.textContent).toContain(
+    second.text,
+  );
+
+  // Sending attaches the live selection and clears the live chip.
+  await act(async () => panels.composer!.onChange("这句是什么意思？"));
+  await act(async () => panels.composer!.onSend());
+  await vi.waitFor(() => {
+    expect(start).toHaveBeenCalledWith(
+      readerDoc.id,
+      "live-quotes",
+      expect.objectContaining({
+        focusedDocumentId: readerDoc.id,
+        references: [expect.objectContaining({ text: second.text })],
+      }),
+    );
+  }, { timeout: 10_000 });
+  expect(host.querySelector('[data-live-quote="reader"]')).toBeNull();
+
+  // Selecting again then clicking outside the chat pane clears the live chip.
+  await act(async () => reader.events.selection(first));
+  expect(host.querySelector('[data-live-quote="reader"]')).not.toBeNull();
+  await act(async () => {
+    document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    reader.events.selection(null);
+  });
+  expect(host.querySelector('[data-live-quote="reader"]')).toBeNull();
+});
+
 it.each(["pdf", "epub"] as const)(
   "leaves hidden tools out of the %s selection toolbar",
   async (type) => {

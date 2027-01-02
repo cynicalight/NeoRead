@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode, type RefObject } from "react";
-import { ArrowUp, AtSign, Square } from "lucide-react";
+import { ArrowUp, AtSign, CornerDownRight, Square, Workflow, X } from "lucide-react";
 import type { Document, DocumentChatSession, WorkPermission } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { t } from "../i18n";
@@ -9,6 +9,7 @@ import { chatFileInput } from "./chat-files";
 import { WorkspacePermissionPicker, WorkspacePicker } from "./WorkspacePermissionPicker";
 import { ChatCommandInput } from "./ChatCommandInput";
 import type { ChatDraft } from "./chat-draft";
+import { parseDiagramQuote } from "./answer-selection";
 
 export type WorkbenchSuggestion = { title: string };
 
@@ -54,11 +55,42 @@ export function ChatComposer({
   const fileInput = chatFileInput(files, (next) => onChange({ ...draft, files: next }), busy, reader?.figureCount);
   const hasPrompt = !!draft.prompt.trim() || !!files.length || !!reader?.figureCount;
   const sendable = canSend && !busy && !workspaceSaving && hasPrompt && !tooManyFiles;
+  const diagramQuote = draft.answerQuote ? parseDiagramQuote(draft.answerQuote) : null;
   return (
     <div className={reader ? "chat-compose" : "chat-compose workbench-compose"} data-tour={reader ? "compose" : undefined} onPaste={fileInput.onPaste}>
       <div className="max-h-[26vh] space-y-1 overflow-y-auto [scrollbar-width:none]">
         {tooManyFiles && <p role="alert" className="text-xs text-destructive">{t("每次最多添加 4 个附件。")}</p>}
         {reader?.selections}
+        {draft.answerQuote && (
+          <div className="quote-chips">
+            <div className="live-quote-chip" data-live-quote="answer">
+              {diagramQuote ? (
+                <Workflow size={13} aria-hidden="true" />
+              ) : (
+                <CornerDownRight size={13} aria-hidden="true" />
+              )}
+              <em className="quote-chip-label">
+                {diagramQuote
+                  ? diagramQuote.language === "svg"
+                    ? t("引用 SVG 图表")
+                    : t("引用 Mermaid 图表")
+                  : t("引用回答")}
+              </em>
+              <span className="live-quote-text" title={draft.answerQuote}>
+                {diagramQuote ? diagramQuote.preview : draft.answerQuote}
+              </span>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                className="size-5 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+                aria-label={t("移除回答引用")}
+                onClick={() => onChange({ ...draft, answerQuote: undefined })}
+              >
+                <X />
+              </Button>
+            </div>
+          </div>
+        )}
         <ChatFileList items={files} remove={busy ? undefined : (id) => onChange({
           ...draft, files: files.filter((item) => item.id !== id),
         })} />
@@ -88,7 +120,7 @@ export function ChatComposer({
             else if (sendable) onSend();
           }}
         />
-        {suggestion && !draft.skill && !draft.prompt && (
+        {suggestion && !draft.skill && !draft.prompt && !draft.answerQuote && (
           // The textarea keeps the text as its placeholder for assistive
           // technology; this copy only draws it so it can fade between turns.
           <span

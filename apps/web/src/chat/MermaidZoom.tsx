@@ -7,7 +7,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
-import { Maximize2, ZoomIn, ZoomOut } from "lucide-react";
+import { Maximize2, Quote, ZoomIn, ZoomOut } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
 import {
   Dialog,
@@ -297,9 +297,11 @@ export function ZoomableDiagram({
 export function MermaidViewer({
   svg,
   onClose,
+  onQuote,
 }: {
   svg: string;
   onClose: () => void;
+  onQuote?: () => void;
 }) {
   const [zoom, setZoom] = useState(1);
   return (
@@ -319,6 +321,17 @@ export function MermaidViewer({
           </DialogDescription>
           <span className="mermaid-viewer-zoom">
             <ZoomControls zoom={zoom} onZoom={setZoom} />
+            {onQuote && (
+              <IconAction
+                label={t("引用图表")}
+                onClick={() => {
+                  onQuote();
+                  onClose();
+                }}
+              >
+                <Quote aria-hidden="true" />
+              </IconAction>
+            )}
           </span>
         </DialogHeader>
         <ZoomableDiagram

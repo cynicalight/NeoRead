@@ -43,6 +43,10 @@
   "正在起草技能…": "Drafting skill…",
   "无法起草技能。": "Couldn't draft the skill.",
   "移除技能 {{skill}}": "Remove skill {{skill}}",
+  "当前选区": "Selection",
+  "引用回答": "Quoted reply",
+  "移除当前选区": "Remove active selection",
+  "移除回答引用": "Remove quoted reply",
   "命令选择": "Command picker",
   "向 AI 提问": "Ask AI",
   "问一个问题，或引用选中的文字…": "Ask a question, or quote selected text…",
@@ -238,6 +242,9 @@
   "查看代码": "Show code",
   "Mermaid 图表": "Mermaid diagram",
   "SVG 图表": "SVG diagram",
+  "引用图表": "Quote diagram",
+  "引用 Mermaid 图表": "Quoted Mermaid diagram",
+  "引用 SVG 图表": "Quoted SVG diagram",
   "下载 SVG": "Download SVG",
   "图表过大，已显示源码": "Diagram is too large, showing source",
   "图表无法渲染，已显示源码": "Couldn't render diagram, showing source",
@@ -247,5 +254,6 @@
   "重置缩放（当前 {{percent}}%）": "Reset zoom (currently {{percent}}%)",
   "全屏查看": "View full screen",
   "按住 Ctrl 或 ⌘ 滚动滚轮缩放，拖动平移": "Hold Ctrl or ⌘ and scroll to zoom; drag to pan",
-  "当前页面无法复制图片，已复制文字。": "This page can't copy images, so the text was copied."
+  "当前页面无法复制图片，已复制文字。": "This page can't copy images, so the text was copied.",
+  "选中回答操作": "Selected answer actions"
 }

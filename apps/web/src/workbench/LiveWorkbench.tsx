@@ -70,7 +70,13 @@ import { chatFileInput } from "../chat/chat-files";
 import { ChatContext } from "../chat/ChatContext";
 import type { ChatSnapshot } from "../chat/chat-session";
 import { getChatSession, notifyChatSessionsChanged, subscribeChatSessions } from "../chat/session-registry";
-import { clearSentText, sendChatInstruction, startChatTurn } from "../chat/send-turn";
+import {
+  clearSentInstruction,
+  clearSentText,
+  sendChatInstruction,
+  startChatTurn,
+} from "../chat/send-turn";
+import { formatInstructionWithQuotes } from "../chat/answer-selection";
 import { WorkspaceTrustDialog } from "../chat/WorkspacePermissionPicker";
 import { SidebarAppActions } from "../SidebarAppActions";
 import { LibrarySidebarResizer } from "../LibrarySidebarResizer";
@@ -633,7 +639,9 @@ export function LiveWorkbench({
   };
   const sendInstruction = async () => {
     if (!session || composerStore.getState().instructionRequests.has(draftKey)) return;
-    const sent = await sendChatInstruction(session, draft.prompt, (pending) => {
+    const sentDraft = { prompt: draft.prompt, answerQuote: draft.answerQuote };
+    const instruction = formatInstructionWithQuotes(draft.prompt, undefined, draft.answerQuote);
+    const sent = await sendChatInstruction(session, instruction, (pending) => {
       composerStore.setState(({ instructionRequests }) => {
         const next = new Set(instructionRequests);
         if (pending) next.add(draftKey);
@@ -644,9 +652,11 @@ export function LiveWorkbench({
     if (!sent) return;
     composerStore.setState((state) => {
       const latest = state.drafts[draftKey];
-      return latest?.prompt === draft.prompt
-        ? { drafts: { ...state.drafts, [draftKey]: { ...latest, prompt: "" } } }
-        : state;
+      if (!latest) return state;
+      const next = clearSentInstruction(latest, sentDraft);
+      return next === latest
+        ? state
+        : { drafts: { ...state.drafts, [draftKey]: next } };
     });
   };
   const saveRename = async () => {
@@ -1198,6 +1208,33 @@ export function LiveWorkbench({
                   sessionRuns={sessionRuns}
                   onOpenArtifact={openArtifact}
                   onOpenRun={openAutomationRun}
+                  onSelectAnswer={(answerQuote, focus) => {
+                    composerStore.setState((state) => {
+                      const next = answerQuote ?? undefined;
+                      const latest = state.drafts[draftKey];
+                      if ((latest?.answerQuote ?? undefined) === next) {
+                        return state;
+                      }
+                      return {
+                        drafts: {
+                          ...state.drafts,
+                          [draftKey]: {
+                            ...(latest ?? defaultDraft),
+                            answerQuote: next,
+                          },
+                        },
+                      };
+                    });
+                    if (focus) {
+                      requestAnimationFrame(() =>
+                        threadHost.current
+                          ?.querySelector<HTMLTextAreaElement>(
+                            ".workbench-compose-dock textarea",
+                          )
+                          ?.focus(),
+                      );
+                    }
+                  }}
                   regenerateDisabled={!provider || busy || aiModelSaving || scheduledRun}
                   onRegenerate={() =>
                     void session

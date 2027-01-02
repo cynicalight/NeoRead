@@ -8,7 +8,7 @@ import {
   useSyncExternalStore,
   type RefObject,
 } from "react";
-import { CodeXml, Download, Workflow } from "lucide-react";
+import { CodeXml, Download, Quote, Workflow } from "lucide-react";
 import { staticSvg, svgPalette } from "./static-svg";
 import { Button } from "@neoread/ui/components/button";
 import {
@@ -33,6 +33,8 @@ import {
   type MermaidTheme,
 } from "./mermaid-render";
 import { t } from "../i18n";
+import { useAnswerQuote } from "./answer-quote-context";
+import { formatDiagramQuote } from "./answer-selection";
 import {
   FullscreenButton,
   IconAction,
@@ -180,12 +182,26 @@ export default memo(function DiagramBlock({
   const [fullscreen, setFullscreen] = useState(false);
   const [active, setActive] = useState(false);
   const label = image ? t("SVG 图表") : t("Mermaid 图表");
+  const onQuoteAnswer = useAnswerQuote();
+  const quoteDiagram =
+    onQuoteAnswer && source.trim()
+      ? () => {
+          setActive(false);
+          onQuoteAnswer(formatDiagramQuote(language, source));
+        }
+      : undefined;
+  const quoteButton = quoteDiagram ? (
+    <IconAction label={t("引用图表")} onClick={quoteDiagram}>
+      <Quote aria-hidden="true" />
+    </IconAction>
+  ) : null;
   let body;
   if (current && !current.ok)
     body = (
       <CodeBlock
         content={content}
         language={language}
+        actions={quoteButton}
         notice={
           current.reason === "too-large"
             ? t("图表过大，已显示源码")
@@ -199,7 +215,12 @@ export default memo(function DiagramBlock({
       <CodeBlock
         content={content}
         language={language}
-        actions={<ViewToggle showCode onToggle={() => setShowCode(false)} />}
+        actions={
+          <>
+            <ViewToggle showCode onToggle={() => setShowCode(false)} />
+            {quoteButton}
+          </>
+        }
       />
     );
   else
@@ -247,12 +268,14 @@ export default memo(function DiagramBlock({
                 <Download aria-hidden="true" />
               </IconAction>
             )}
+            {quoteButton}
             <CopyButton label={t("复制代码")} onCopy={() => copyText(source)} />
           </PopoverContent>
         </Popover>
         {fullscreen && (
           <MermaidViewer
             svg={current.svg}
+            onQuote={quoteDiagram}
             onClose={() => setFullscreen(false)}
           />
         )}
