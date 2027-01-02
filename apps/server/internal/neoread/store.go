@@ -64,6 +64,8 @@ type Message struct {
 	// available to the UI even if the live focus FK has since been cleared.
 	focusDeleted bool
 	focusLibrary string
+	localImages  [][]byte
+	ImageCount   int `json:"imageCount,omitempty"`
 
 	Usage           *TokenCounts       `json:"usage,omitempty"`
 	WebSearch       bool               `json:"webSearch,omitempty"`
@@ -179,7 +181,7 @@ func OpenStore(root string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	if _, err = db.Exec(workbenchArtifactSchema + ";\n" + workbenchAutomationSchema + ";\n" + workbenchActivitySchema); err != nil {
+	if _, err = db.Exec(chatImageSchema + workbenchArtifactSchema + ";\n" + workbenchAutomationSchema + ";\n" + workbenchActivitySchema); err != nil {
 		db.Close()
 		return nil, err
 	}

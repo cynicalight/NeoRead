@@ -669,6 +669,9 @@ func (s *Server) sessionMessages(w http.ResponseWriter, r *http.Request) {
 	if messages == nil {
 		messages = []Message{}
 	}
+	if err := s.Store.attachImageCounts(r.Context(), v.ID, messages); err != nil {
+		s.diagnosticEvent(slog.LevelWarn, "chat.history.images_failed", "requestId", requestID(r.Context()), "sessionId", v.ID, "errorCode", "storage")
+	}
 	s.Store.restoreWorkTimelines(r.Context(), v.ID, messages)
 	if err := s.Store.attachChatRuns(r.Context(), v.ID, messages); err != nil {
 		s.diagnosticEvent(slog.LevelWarn, "chat.history.run_details_failed", "requestId", requestID(r.Context()), "sessionId", v.ID, "errorCode", "storage")
@@ -726,6 +729,7 @@ func (chat *chatInput) prepareAnswer(ctx context.Context, message *Message) erro
 		message.WorkbenchReportDraft = report
 	}
 	message.WorkbenchFolderPlan = chat.folderPlan
+	message.localImages = chat.toolImages
 	return nil
 }
 
@@ -741,6 +745,9 @@ func (s *Store) insertAnswer(ctx context.Context, tx *sql.Tx, chat *chatInput, m
 		body = workbenchArtifactMessage{Message: message, Origin: origin}
 	}
 	if _, err = tx.ExecContext(ctx, "INSERT INTO messages VALUES(?,NULLIF(?,''),?,?)", message.ID, message.DocumentID, jsonText(body), message.CreatedAt); err != nil {
+		return err
+	}
+	if err = insertChatImages(ctx, tx, message); err != nil {
 		return err
 	}
 	if origin != nil {

@@ -32,6 +32,7 @@
     "motion": "12.43.0",
     "pdf-lib": "1.17.1",
     "pdfjs-dist": "6.3.289",
+    "pptx-wasm": "1.0.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-i18next": "^18.0.3",

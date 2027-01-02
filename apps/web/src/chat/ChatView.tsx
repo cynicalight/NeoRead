@@ -18,6 +18,7 @@ import { WorkbenchFolderReview } from "../workbench/WorkbenchFolderReview";
 import { automationRunStatus, type useWorkbenchArtifacts, type useWorkbenchSessionRuns } from "../workbench/workbench-delivery";
 import { AssistantPanel } from "./AssistantPanel";
 import { ChatFileList } from "./ChatFiles";
+import { AnswerImages, ChatMedia, ImagePlacements } from "./ChatMedia";
 import { LibraryResourceScope } from "./LibraryResourceLinks";
 import { LibraryResourceSession } from "./citations";
 import type { ChatSnapshot } from "./chat-session";
@@ -205,17 +206,22 @@ export function ChatView({
   };
   return (
     <LibraryResourceSession value={session.sessionId}>
+      <ImagePlacements>
       <AssistantPanel
         session={session}
         empty={empty}
         answerAnnotation={answerAnnotation}
         onRegenerate={onRegenerate}
         regenerateDisabled={regenerateDisabled}
-        renderAnswer={(message, content) => message.documentId ? (
-          <SourceReferences message={message} {...navigation(message.documentId)}>
-            {content}
-          </SourceReferences>
-        ) : content}
+        renderAnswer={(message, content) => (
+          <AnswerImages message={message} artifacts={threadArtifacts}>
+            {message.documentId ? (
+              <SourceReferences message={message} {...navigation(message.documentId)}>
+                {content}
+              </SourceReferences>
+            ) : content}
+          </AnswerImages>
+        )}
         renderPendingAnswer={(answer, content) => {
           const id = answer.input.focusedDocumentId;
           return id ? (
@@ -256,6 +262,7 @@ export function ChatView({
           return (
             <>
               <ChatFileList items={message.attachments} />
+              {!!message.imageCount && <ChatMedia message={message} artifacts={[]} />}
               {id && (
                 <Button size="xs" variant="ghost" className="chat-reading-location max-w-full" title={t("提问时的阅读位置")}
                   onClick={() => {
@@ -274,6 +281,7 @@ export function ChatView({
           );
         }}
       />
+      </ImagePlacements>
       {preview && (
         <ImagePreview key={preview.image.id} title={imageLabel(preview.image)}
           alt={preview.image.caption || imageLabel(preview.image)} src={blockImageURL(preview.id, preview.image.id)}
@@ -309,9 +317,10 @@ function WorkbenchTurnExtras({
     ? folderApproval.plan
     : message.workbenchFolderPlan;
   const saved = (!artifacts && !!draft?.published) || items.some((item) => item.kind === "markdown");
-  if (!draft && !folderPlan && !items.length) return null;
+  if (!draft && !folderPlan && !items.length && !message.imageCount) return null;
   return (
     <>
+      <ChatMedia message={message} artifacts={items} />
       {folderPlan && (
         <WorkbenchFolderReview
           plan={folderPlan}

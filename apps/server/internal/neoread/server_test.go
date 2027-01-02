@@ -474,6 +474,34 @@ func TestReaderPolicyAllowsReadiumBlobStyles(t *testing.T) {
 		t.Errorf("object-src unexpectedly widened: %s", got)
 	}
 }
+func TestSlideCompilerPolicyIsIsolated(t *testing.T) {
+	s := testServer(t)
+	s.Web = t.TempDir()
+	if err := os.Mkdir(filepath.Join(s.Web, "assets"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/", "/api/health", "/pub/invalid/book/chapter.xhtml"} {
+		r := request(t, s, "GET", path, nil)
+		if policy := r.Header().Get("Content-Security-Policy"); policy == "" || strings.Contains(policy, "unsafe-eval") {
+			t.Fatalf("unexpected policy for %s: %s", path, policy)
+		}
+	}
+	for _, path := range []string{"/index.html", "/assets/compile-slides.js", "/assets/compile-slides-other.js", "/assets/compile-slides.js.html", "/assets/worker.js"} {
+		if err := os.WriteFile(filepath.Join(s.Web, path), []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		r := request(t, s, "GET", path, nil)
+		policy := r.Header().Get("Content-Security-Policy")
+		if path == "/assets/compile-slides.js" {
+			if r.Code != 200 || policy != "default-src 'none'; script-src 'wasm-unsafe-eval'; connect-src 'self'" {
+				t.Fatalf("compiler: %d %q", r.Code, policy)
+			}
+		} else if policy == "" || strings.Contains(policy, "unsafe-eval") {
+			t.Fatalf("unexpected policy for %s: %s", path, policy)
+		}
+	}
+}
+
 func TestWebAssetsKeepModuleMIMETypes(t *testing.T) {
 	// Windows MIME registrations can map ".mjs" to "text/plain", and Chromium
 	// then refuses to load the ES module that starts the PDF.js worker.

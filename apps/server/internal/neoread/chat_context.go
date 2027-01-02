@@ -54,6 +54,7 @@ type chatInput struct {
 	AutomationID           string
 	AutomationRunID        string
 	artifactDrafts         []workbenchArtifactDraft
+	toolImages             [][]byte
 	folderPlan             *libraryFolderPlan
 	SessionID              string
 	WorkDirectory          string

@@ -914,6 +914,8 @@ export interface WorkbenchFolderPlan {
 }
 
 export interface Message {
+  /** Raster images available in this device's session transcript. */
+  imageCount?: number;
   usage?: TokenCounts;
   /** Local skill name explicitly selected for this user question. */
   skill?: string;

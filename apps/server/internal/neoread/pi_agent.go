@@ -1084,6 +1084,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 	}
 	if complete.Text != "" {
 		in.Chat.artifactDrafts = artifactDrafts
+		in.Chat.toolImages = turnToolImages(complete.Entries)
 	}
 	return result, nil
 }

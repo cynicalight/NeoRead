@@ -7680,6 +7680,55 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat-sessions/{session}/messages/{message}/media/{media}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a local raster image or validated presentation from this message only */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    session: string;
+                    message: string;
+                    media: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Validated raster or PPTX */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/octet-stream": string;
+                    };
+                };
+                /** @description Unavailable or unsupported media */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat-sessions/{session}/messages/{message}/folder-plan/apply": {
         parameters: {
             query?: never;
@@ -8692,6 +8741,8 @@ export interface components {
             id: string;
             /** @description This turn's focused document, or an empty string for no focus. */
             documentId: string;
+            /** @description Images retained locally for this message */
+            imageCount?: number;
             /** @enum {unknown} */
             role: "user" | "assistant";
             content: string;
