@@ -61,10 +61,97 @@ func uploadBook(t *testing.T, s *Server) Document {
 	if w.Code != 201 || json.Unmarshal(w.Body.Bytes(), &d) != nil {
 		t.Fatal(w.Body.String())
 	}
-	if err := s.Store.queueBookLayout(); err != nil {
+	return d
+}
+
+func TestBookLayoutFollowsDocumentEligibility(t *testing.T) {
+	s := testServer(t)
+	db := s.Store.DB
+	exec := func(query string) {
+		t.Helper()
+		if _, err := db.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library,deleted_at) VALUES
+ ('new','pdf','','',1,'','','books',''), ('move','pdf','','',1,'','','papers',''),
+ ('restore','pdf','','',1,'','','books','deleted'),
+ ('epub','epub','','',1,'','','books','')`)
+	var ids string
+	if err := db.QueryRow("SELECT group_concat(document_id) FROM book_layout_jobs").Scan(&ids); err != nil || ids != "new" {
+		t.Fatalf("initial jobs %q, %v", ids, err)
+	}
+	exec(`UPDATE book_layout_jobs SET status='complete',pages_done=9 WHERE document_id='new';
+ UPDATE documents SET library='papers' WHERE id='new';
+ UPDATE documents SET library='books' WHERE library='papers';
+ UPDATE documents SET deleted_at='' WHERE id='restore'`)
+	jobs, err := s.Store.bookLayoutJobs()
+	if err != nil || len(jobs) != 3 || jobs["new"].Status != "complete" || jobs["new"].PagesDone != 9 {
+		t.Fatalf("after changes: %v, %v", jobs, err)
+	}
+	for _, id := range []string{"move", "restore"} {
+		if jobs[id].Status != "queued" {
+			t.Errorf("missing job for %s", id)
+		}
+	}
+}
+
+func TestBookLayoutMoveRacingBackfill(t *testing.T) {
+	s := testServer(t)
+	db := s.Store.DB
+	if _, err := db.Exec(`INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library)
+ VALUES ('move','pdf','','',1,'','','papers')`); err != nil {
 		t.Fatal(err)
 	}
-	return d
+	done := make(chan error, 1)
+	go func() { done <- s.Store.queueBookLayout() }()
+	_, moveErr := db.Exec("UPDATE documents SET library='books' WHERE id='move'")
+	if err := <-done; err != nil || moveErr != nil {
+		t.Fatalf("backfill: %v, move: %v", err, moveErr)
+	}
+	jobs, err := s.Store.bookLayoutJobs()
+	if err != nil || len(jobs) != 1 || jobs["move"].Status != "queued" {
+		t.Fatalf("after concurrent move: %v, %v", jobs, err)
+	}
+}
+
+func TestBookLayoutRestartRetriesBackfillAndPreservesPriority(t *testing.T) {
+	s := testServer(t)
+	fakeLayout(t)
+	fakeOutline(t, `[]`)
+	t.Setenv("FAKE_LAYOUT_FAIL_FROM", "1")
+	db := s.Store.DB
+	_, err := db.Exec(`INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library) VALUES
+ ('missing','pdf','','',1,'','','books'), ('interrupted','pdf','','',1,'','','books'), ('retry','pdf','','',1,'','','books');
+ DELETE FROM book_layout_jobs WHERE document_id='missing';
+ UPDATE book_layout_jobs SET status='running' WHERE document_id='interrupted';
+ UPDATE book_layout_jobs SET status='failed',priority='1' WHERE document_id='retry';
+ CREATE TABLE attempts(job TEXT);
+ CREATE TRIGGER block_first_repair BEFORE INSERT ON book_layout_jobs WHEN NOT EXISTS (SELECT 1 FROM attempts) BEGIN
+   INSERT INTO attempts VALUES('blocked'); SELECT RAISE(FAIL,'blocked');
+ END;
+ CREATE TRIGGER record_claim AFTER UPDATE OF status ON book_layout_jobs WHEN NEW.status='running' BEGIN
+   INSERT INTO attempts VALUES(NEW.document_id);
+ END`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); s.bookLayoutWorker(ctx) }()
+	defer func() { cancel(); <-done }()
+	// SQLite FAIL preserves the trigger's record of the rejected first insert.
+	waitFor(t, func() bool {
+		jobs, err := s.Store.bookLayoutJobs()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return jobs["missing"].Status == "queued" && jobs["interrupted"].Status == "queued" && jobs["retry"].Status == "failed"
+	})
+	var attempts string
+	if err := db.QueryRow("SELECT group_concat(job ORDER BY rowid) FROM attempts").Scan(&attempts); err != nil || attempts != "blocked,retry" {
+		t.Fatalf("unexpected repair and claim order: %q, %v", attempts, err)
+	}
 }
 
 func TestBookImportParsesChaptersInTheBackgroundWithoutTranslating(t *testing.T) {
