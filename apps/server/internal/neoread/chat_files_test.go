@@ -94,6 +94,10 @@ func TestChatFileDelivery(t *testing.T) {
 			if json.Unmarshal(history.Body.Bytes(), &messages) != nil || len(messages) != 2 || len(messages[0].Attachments) != 2 || messages[0].Attachments[1].Caption != "notes.md" || !strings.Contains(messages[0].Context, "SAMPLE-ATTACHMENT-TEXT") || messages[1].Content != "file answer" {
 				t.Fatal(history.Body.String())
 			}
+			image := request(t, s, "GET", "/api/chat-sessions/"+session.ID+"/messages/"+messages[0].ID+"/media/0", nil)
+			if messages[0].ImageCount != 1 || messages[1].ImageCount != 0 || image.Code != 200 || !bytes.Equal(image.Body.Bytes(), pixels) {
+				t.Fatalf("saved upload count=%d image=%d", messages[0].ImageCount, image.Code)
+			}
 		})
 	}
 }

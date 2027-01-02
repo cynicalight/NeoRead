@@ -309,6 +309,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/chat-sessions/{session}", s.deleteChatSession)
 	mux.HandleFunc("POST /api/chat-sessions/{session}/fork", s.forkChatSession)
 	mux.HandleFunc("GET /api/chat-sessions/{session}/messages", s.sessionMessages)
+	mux.HandleFunc("GET /api/chat-sessions/{session}/messages/{message}/media/{media}", s.chatMedia)
 	mux.HandleFunc("POST /api/chat-sessions/{session}/messages/{message}/folder-plan/apply", s.applyLibraryFolderPlan)
 	mux.HandleFunc("POST /api/chat-sessions/{session}/chat", s.chat)
 	mux.HandleFunc("GET /api/chat-sessions/{session}/runs/{run}/events", s.sessionRunEvents)
@@ -494,6 +495,12 @@ func (s *Server) Handler() http.Handler {
 func webAssets(root string) http.Handler {
 	files := http.FileServer(http.Dir(root))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Only this fixed worker can compile the bundled slide renderer. Keep
+		// the main page, reader frames and all other workers on the default CSP.
+		if r.URL.EscapedPath() == "/assets/compile-slides.js" {
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'wasm-unsafe-eval'; connect-src 'self'")
+			w.Header().Set("Cache-Control", "no-cache")
+		}
 		if contentType := webContentType(r.URL.Path); contentType != "" {
 			w.Header().Set("Content-Type", contentType)
 		}
@@ -1279,8 +1286,18 @@ func (s *Store) saveMessage(m Message) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.DB.Exec("INSERT INTO messages VALUES(?,NULLIF(?,''),?,?)", m.ID, m.DocumentID, string(b), m.CreatedAt)
-	return err
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("INSERT INTO messages VALUES(?,NULLIF(?,''),?,?)", m.ID, m.DocumentID, string(b), m.CreatedAt); err != nil {
+		return err
+	}
+	if err = insertChatImages(context.Background(), tx, m); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Server) Close() {

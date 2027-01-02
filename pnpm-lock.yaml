@@ -215,6 +215,9 @@ importers:
       pdfjs-dist:
         specifier: 6.3.289
         version: 6.3.289(patch_hash=03e6c752d1fdc44d29859c087bf9c061360909f8f9ab6b6371cfaee0b139fed2)
+      pptx-wasm:
+        specifier: 1.0.0
+        version: 1.0.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       react:
         specifier: ^19.2.0
         version: 19.3.0
@@ -4737,6 +4740,18 @@ packages:
     resolution: {integrity: sha512-b9Eb8h2eVqNE8edvKdwqkrY6O7kAwmI8kcnBv1NScolYJbo59XUF0noFq+lxbC1yN20bmC0WBEbDC5H/7ASb0A==}
     engines: {node: '>=14.0.0'}
     hasBin: true
+
+  pptx-wasm@1.0.0:
+    resolution: {integrity: sha512-G0eQW/JtLs6icO8u2W5t9S39vc3IweoYT3Fyb9Hf64YC3V/7M4LLWOrY8d4yRFakU2D9K7mWrFSH/pLze85bHw==}
+    engines: {node: '>=18'}
+    peerDependencies:
+      react: '>=18'
+      react-dom: '>=18'
+    peerDependenciesMeta:
+      react:
+        optional: true
+      react-dom:
+        optional: true
 
   prettier@3.9.9:
     resolution: {integrity: sha512-Z/CJHIkdujO/OtN7nXUii0Rf3VT5SRuhjBA82Xvu2XhBUgX3nhP67T0LHceBdQLex7OOFGTox+Q5Yg8Jk2Qivg==}
@@ -11136,6 +11151,11 @@ snapshots:
     dependencies:
       commander: 9.5.0
     optional: true
+
+  pptx-wasm@1.0.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0):
+    optionalDependencies:
+      react: 19.3.0
+      react-dom: 19.3.0(react@19.3.0)
 
   prettier@3.9.9: {}
 

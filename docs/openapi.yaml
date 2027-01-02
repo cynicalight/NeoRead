@@ -7735,6 +7735,20 @@
           }
         }
       },
+      "/api/chat-sessions/{session}/messages/{message}/media/{media}": {
+        "get": {
+          "summary": "Read a local raster image or validated presentation from this message only",
+          "parameters": [
+            { "in": "path", "name": "session", "required": true, "schema": { "type": "string" } },
+            { "in": "path", "name": "message", "required": true, "schema": { "type": "string" } },
+            { "in": "path", "name": "media", "required": true, "schema": { "type": "string", "description": "Zero-based image index or artifact- followed by an output ID" } }
+          ],
+          "responses": {
+            "200": { "description": "Validated raster or PPTX", "content": { "application/octet-stream": { "schema": { "type": "string", "format": "binary" } } } },
+            "default": { "description": "Unavailable or unsupported media", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+          }
+        }
+      },
       "/api/chat-sessions/{session}/messages/{message}/folder-plan/apply": {
         "post": {
           "summary": "Confirm and apply the exact library plan saved on a Workbench assistant message",
@@ -9799,6 +9813,7 @@
                   },
                   "id": { "type": "string" },
                   "documentId": { "type": "string", "description": "This turn's focused document, or an empty string for no focus." },
+                  "imageCount": { "type": "integer", "minimum": 0, "maximum": 4, "description": "Images retained locally for this message" },
                   "role": { "enum": ["user", "assistant"] },
                   "content": { "type": "string" },
                   "skill":

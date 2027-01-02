@@ -21,6 +21,12 @@ describe("Markdown received source vs display", () => {
     expect(link?.target).toBe("_blank");
     dom.window.close();
   });
+  it("does not load remote or local images from assistant text", () => {
+    const dom = new JSDOM(render("![remote](https://example.org/private.png) ![workspace](plot.png) ![disk](file:///tmp/plot.png)"));
+    expect(dom.window.document.querySelector("img")).toBeNull();
+    expect(dom.window.document.body.textContent).toContain("workspace");
+    dom.window.close();
+  });
   it("keeps the heading visible while streaming incomplete Markdown", () => {
     for (const cut of [3, 49, 99, 512, 800]) {
       const page = new JSDOM(render(markdownFixture.slice(0, cut), true));

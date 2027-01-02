@@ -356,6 +356,7 @@ func (s *Server) chatWithAttachments(parent context.Context, w http.ResponseWrit
 			fmt.Fprintf(&descriptions, "\n附件 %d · 书中插图\n%s\n", len(images), block.Text)
 		}
 	}
+	firstUpload := len(images)
 	rawSize := int64(size)
 	for i, file := range req.files {
 		rawSize += file.Size
@@ -388,6 +389,7 @@ func (s *Server) chatWithAttachments(parent context.Context, w http.ResponseWrit
 	user := req.message(documentID, webSearch, skill)
 	user.Context, user.Attachments = textContext, attachments
 	if r.PathValue("session") != "" {
+		user.localImages = images[firstUpload:]
 		s.startSessionChat(parent, w, r, document, config, user, images, textContext+descriptions.String(), skill)
 		return
 	}

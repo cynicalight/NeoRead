@@ -67,7 +67,7 @@ func (cp *piCheckpoint) restoreWorkbenchArtifactDrafts(directory string) ([]work
 
 var workbenchArtifactTool = documentToolDefinition{
 	Name:        workbenchArtifactToolName,
-	Description: "Present a standalone Markdown report or reference a requested workspace file. Supply a title and exactly one of markdown (the full report, including citations) or a slash-separated workspace-relative path. For Markdown, set publish=true to save a finished report to Outputs after this turn completes successfully, without user confirmation. Omit publish for a draft that needs review. This tool stages the report; it does not modify existing outputs or files.",
+	Description: "Present a standalone Markdown report or reference a requested workspace file. Supply a title and exactly one of markdown (the full report, including citations) or a slash-separated workspace-relative path. Present generated images, analysis plots (prefer PNG), and PPTX decks this way for inline chat previews, not as Markdown image links. For Markdown, set publish=true to save a finished report to Outputs after this turn completes successfully, without user confirmation. Omit publish for a draft that needs review. This tool stages the report; it does not modify existing outputs or files.",
 	Schema:      json.RawMessage(`{"type":"object","properties":{"title":{"type":"string","minLength":1,"maxLength":120},"path":{"type":"string","minLength":1,"maxLength":1024},"markdown":{"type":"string","minLength":1},"publish":{"type":"boolean","description":"For Markdown only: save the finished report after a successful turn instead of waiting for review."}},"required":["title"],"additionalProperties":false}`),
 }
 

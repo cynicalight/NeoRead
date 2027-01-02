@@ -1141,6 +1141,14 @@ export const api = {
     }),
   sessionMessages: (_documentId: string, sessionId: string, signal?: AbortSignal) =>
     request<Message[]>(`${chatSessionPath(sessionId)}/messages`, { signal }),
+  chatMedia: async (sessionId: string, messageId: string, media: string, signal: AbortSignal) => {
+    const response = await diagnosticFetch(
+      `${chatSessionPath(sessionId)}/messages/${encodeURIComponent(messageId)}/media/${encodeURIComponent(media)}`,
+      { headers: { Authorization: `Bearer ${sessionToken}` }, signal },
+    );
+    if (!response.ok) throw new RequestError("无法读取预览", undefined, undefined, response.status);
+    return response.blob();
+  },
   applyWorkbenchFolderPlan: (sessionId: string, messageId: string) =>
     request<WorkbenchFolderPlan>(
       `${chatSessionPath(sessionId)}/messages/${encodeURIComponent(messageId)}/folder-plan/apply`,
