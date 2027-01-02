@@ -1,12 +1,15 @@
 package neoread
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // textFixture is a parsed two-page paper with a page number, a figure and one
@@ -226,5 +229,212 @@ func TestDiscoveryFileIsPrivateAndRemovedOnlyByItsWriter(t *testing.T) {
 	entries, _ := os.ReadDir(root)
 	if len(entries) != 1 {
 		t.Fatalf("temporary files left behind: %v", entries)
+	}
+}
+
+func TestLibrarySearchCancelsWhileWaitingForTranslations(t *testing.T) {
+	s := textFixture(t)
+	d, err := s.Store.Document("doc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := s.Store.DB
+	db.SetMaxOpenConns(1)
+	conn, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	waiting := db.Stats().WaitCount
+	result := make(chan error, 1)
+	coverage := &librarySearchCoverage{}
+	go func() {
+		_, err := s.searchLibrary(ctx, []Document{d}, searchTerms("Oze"), 0, 10, coverage)
+		result <- err
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for db.Stats().WaitCount == waiting {
+		if time.Now().After(deadline) {
+			t.Fatal("translation query never waited for the connection")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) || coverage.Failed != 0 {
+			t.Fatalf("canceled PDF search: %v, coverage: %+v", err, coverage)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("search did not return before releasing the connection")
+	}
+}
+
+func TestLibrarySearchReusesTextAndTracksSourceChanges(t *testing.T) {
+	s := textFixture(t)
+	d, err := s.Store.Document("doc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	search := func(term string, want int) {
+		t.Helper()
+		hits, err := s.searchLibrary(t.Context(), []Document{d}, searchTerms(term), 0, 10, nil)
+		if err != nil || len(hits) != want {
+			t.Fatalf("%s: %v %+v", term, err, hits)
+		}
+	}
+	search("阻塞", 1)
+	var warm librarySearchCoverage
+	hits, err := s.searchLibrary(t.Context(), []Document{d}, searchTerms("Oze"), 0, 10, &warm)
+	if err != nil || len(hits) != 1 || warm.cacheHits != 1 {
+		t.Fatalf("expected cached source: %v %+v %+v", err, hits, warm)
+	}
+	if _, err := s.Store.DB.Exec("DELETE FROM translations WHERE document_id=?", d.ID); err != nil {
+		t.Fatal(err)
+	}
+	search("阻塞", 0)
+	source := "Long-running transactions block short ones."
+	row := TranslationBlock{BlockID: "p1-b2", SourceHash: translationHash(source), Status: "complete", Sentences: []TranslationSentence{{Source: source, Target: "新增译文"}}}
+	if err := s.saveTranslation(d.ID, row); err != nil {
+		t.Fatal(err)
+	}
+	search("新增", 1)
+	row.Status = "failed"
+	if err := s.saveTranslation(d.ID, row); err != nil {
+		t.Fatal(err)
+	}
+	search("新增", 0)
+	filename := filepath.Join(s.analysisDir(d.ID), "manifest.json")
+	data, err := os.ReadFile(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filename, []byte(strings.Replace(string(data), "Oze", "ABC", 1)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(filename, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	search("Oze", 0)
+	search("ABC", 1)
+	if err := os.Remove(filename); err != nil {
+		t.Fatal(err)
+	}
+	search("ABC", 0)
+	var coverage librarySearchCoverage
+	if _, err := s.searchLibrary(t.Context(), []Document{d}, searchTerms("ABC"), 0, 10, &coverage); err != nil || coverage.Unparsed != 1 || coverage.Failed != 0 {
+		t.Fatalf("missing manifest: %v %+v", err, coverage)
+	}
+}
+
+func TestLibrarySearchTranslationReadFailure(t *testing.T) {
+	s := textFixture(t)
+	d, err := s.Store.Document("doc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	search := func(term string, coverage *librarySearchCoverage) []searchHit {
+		t.Helper()
+		hits, err := s.searchLibrary(t.Context(), []Document{d}, searchTerms(term), 0, 10, coverage)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hits
+	}
+	if len(search("阻塞", nil)) != 1 {
+		t.Fatal("missing initial translation")
+	}
+	if _, err := s.Store.DB.Exec("UPDATE translations SET body='broken' WHERE document_id=?", d.ID); err != nil {
+		t.Fatal(err)
+	}
+	var coverage librarySearchCoverage
+	if hits := search("Oze", &coverage); len(hits) != 1 || hits[0].Side != "source" || coverage.Reasons["translation_read_failed"] != 1 {
+		t.Fatalf("partial results: %+v %+v", hits, coverage)
+	}
+	if len(search("阻塞", &librarySearchCoverage{})) != 0 || len(search("Oze", nil)) != 0 {
+		t.Fatal("returned stale translation or partial CLI result")
+	}
+	if _, err := s.Store.DB.Exec("DELETE FROM translations WHERE document_id=?", d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(search("Oze", nil)) != 1 {
+		t.Fatal("search did not recover")
+	}
+	// A failed key query must not be treated as an empty translation set.
+	if _, err := s.Store.DB.Exec("ALTER TABLE translations RENAME TO unavailable"); err != nil {
+		t.Fatal(err)
+	}
+	coverage = librarySearchCoverage{}
+	if hits := search("Oze", &coverage); len(hits) != 1 || coverage.Reasons["translation_read_failed"] != 1 || coverage.cacheHits != 0 {
+		t.Fatalf("translation query failure: %+v %+v", hits, coverage)
+	}
+}
+
+func TestLibrarySearchCacheIsPerStore(t *testing.T) {
+	a, b := textFixture(t), textFixture(t)
+	d, err := a.Store.Document("doc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.searchText(t.Context(), d, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.Store.searchCache.entries) != 1 || len(b.Store.searchCache.entries) != 0 {
+		t.Fatal("cache shared across stores")
+	}
+	if _, err := b.Store.DB.Exec("DELETE FROM translations"); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []*Server{b, a} {
+		hits, err := s.searchLibrary(t.Context(), []Document{d}, searchTerms("阻塞"), 0, 10, nil)
+		if err != nil || (s == a && len(hits) != 1) || (s == b && len(hits) != 0) {
+			t.Fatalf("wrong library: %v %+v", err, hits)
+		}
+	}
+}
+
+func TestLibrarySearchCacheBudget(t *testing.T) {
+	var cache librarySearchCache
+	// Share a small backing string to exercise the full byte budget cheaply.
+	block := textBlock{Label: strings.Repeat("x", 1<<16)}
+	text := documentText{Blocks: make([]textBlock, 512)}
+	for i := range text.Blocks {
+		text.Blocks[i] = block
+	}
+	var key searchTextKey
+	cache.put("a", key, text)
+	size := cache.bytes
+	cache.put("a", key, text)
+	cache.put("b", key, text)
+	if _, ok := cache.lookup("b", key); !ok || len(cache.entries) != 1 || cache.bytes != size || size <= searchCacheBudget/2 || size > searchCacheBudget {
+		t.Fatalf("eviction: %d entries, %d bytes", len(cache.entries), cache.bytes)
+	}
+	text.Blocks = append(text.Blocks, text.Blocks...)
+	cache.put("large", key, text)
+	if _, ok := cache.lookup("large", key); ok || cache.bytes != size {
+		t.Fatal("oversized entry displaced cached text")
+	}
+}
+
+func TestLibrarySearchConcurrentReaders(t *testing.T) {
+	s := textFixture(t)
+	d, err := s.Store.Document("doc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, term := range []string{"Oze", "阻塞", "Introduction", "Throughput"} {
+		t.Run(term, func(t *testing.T) {
+			t.Parallel()
+			hits, err := s.searchLibrary(t.Context(), []Document{d}, searchTerms(term), 0, 10, nil)
+			if err != nil || len(hits) != 1 {
+				t.Fatalf("%s: %v %+v", term, err, hits)
+			}
+		})
 	}
 }

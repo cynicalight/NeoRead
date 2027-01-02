@@ -351,16 +351,19 @@ func (s *Server) readLayout(id string) (layoutManifest, error) {
 	return readValidatedLayout(filepath.Join(s.analysisDir(id), "manifest.json"))
 }
 func readValidatedLayout(path string) (layoutManifest, error) {
-	var m layoutManifest
 	b, e := os.ReadFile(path)
 	if e != nil {
-		return m, e
+		return layoutManifest{}, e
 	}
+	return parseValidatedLayout(b)
+}
+
+func parseValidatedLayout(b []byte) (layoutManifest, error) {
+	var m layoutManifest
 	if len(b) > 32<<20 {
 		return m, errors.New("版面索引过大")
 	}
-	e = json.Unmarshal(b, &m)
-	if e != nil || m.Pages < 1 {
+	if err := json.Unmarshal(b, &m); err != nil || m.Pages < 1 {
 		return m, errors.New("版面索引无效")
 	}
 	// Identifiers name image files and must be exact. Bounds only place

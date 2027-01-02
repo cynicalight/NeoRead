@@ -1,6 +1,7 @@
 package neoread
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	_ "modernc.org/sqlite"
@@ -93,6 +94,7 @@ type Message struct {
 type Store struct {
 	processingWriteMu sync.Mutex
 	corpusWake        chan struct{}
+	searchCache       librarySearchCache
 	epubBlocksMu      sync.Mutex
 	epubBlocksCache   map[string]epubChapterBlocksCache
 	DB                *sql.DB
@@ -257,7 +259,11 @@ func (s *Store) Documents() ([]Document, error) {
 	return docs, rows.Err()
 }
 func (s *Store) Document(id string) (Document, error) {
-	return scanDocument(s.DB.QueryRow(`SELECT `+documentColumns+` FROM documents WHERE id=?`, id))
+	return s.documentByID(context.Background(), id)
+}
+
+func (s *Store) documentByID(ctx context.Context, id string) (Document, error) {
+	return scanDocument(s.DB.QueryRowContext(ctx, `SELECT `+documentColumns+` FROM documents WHERE id=?`, id))
 }
 func (s *Store) File(d Document) string {
 	dir := "books"

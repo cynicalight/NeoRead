@@ -627,7 +627,8 @@ func (c *chatInput) librarySearch(ctx context.Context, raw json.RawMessage, repo
 		search = c.server.searchSelectedDocuments
 	}
 	hits, err := search(ctx, docs, terms, in.Offset, limit+1, coverage)
-	report.add("scopedDocumentCount", len(docs), "scannedDocumentCount", coverage.Scanned, "unparsedDocuments", coverage.Unparsed,
+	report.add("scopedDocumentCount", len(docs), "scannedDocumentCount", coverage.Scanned, "pdfCacheHits", coverage.cacheHits,
+		"unparsedDocuments", coverage.Unparsed,
 		"failedDocuments", coverage.Failed, "failureCounts", coverage.Reasons, "resultCount", min(len(hits), limit), "hasMore", len(hits) > limit)
 	if err != nil {
 		return nil, err
