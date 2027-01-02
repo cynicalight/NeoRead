@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
-import { watchReferenceScroll } from "./reference-navigation";
+import {
+  watchReferenceButtons,
+  watchReferenceScroll,
+} from "./reference-navigation";
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 function setup() {
@@ -85,4 +89,41 @@ it("resets both time and travel on navigation", () => {
   scroll(100);
   expect(hide).toHaveBeenCalledOnce();
   finish();
+});
+
+it("pairs Electron commands with mouse presses in either order without throttling repeats", () => {
+  vi.useFakeTimers();
+  let command!: (direction: "back" | "forward") => void;
+  const unsubscribe = vi.fn();
+  vi.stubGlobal("neoreadDesktop", {
+    onReferenceNavigation(callback: typeof command) {
+      command = callback;
+      return unsubscribe;
+    },
+  });
+  const move = vi.fn();
+  const stop = watchReferenceButtons(move);
+  const press = (button: number) =>
+    window.dispatchEvent(new MouseEvent("mousedown", { button }));
+  press(3);
+  vi.advanceTimersByTime(500);
+  command("back");
+  window.dispatchEvent(new MouseEvent("mouseup", { button: 3 }));
+  command("back");
+  press(3);
+  command("forward");
+  command("forward");
+  vi.advanceTimersByTime(500);
+  press(4);
+  expect(move.mock.calls.flat()).toEqual([
+    "back",
+    "back",
+    "forward",
+    "forward",
+    "forward",
+  ]);
+  stop();
+  expect(unsubscribe).toHaveBeenCalledOnce();
+  press(3);
+  expect(move).toHaveBeenCalledTimes(5);
 });

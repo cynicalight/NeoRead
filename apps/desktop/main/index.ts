@@ -928,6 +928,15 @@ app
         event.preventDefault(),
       );
       const createdWindow = window;
+      createdWindow.on("app-command", (event, command) => {
+        if (command !== "browser-backward" && command !== "browser-forward")
+          return;
+        event.preventDefault();
+        createdWindow.webContents.send(
+          "neoread:reference-navigation",
+          command === "browser-backward" ? "back" : "forward",
+        );
+      });
       await createdWindow.loadURL(
         `${url}/${recoveryServer ? "?libraryRecovery=1" : ""}#token=${serverToken}`,
       );

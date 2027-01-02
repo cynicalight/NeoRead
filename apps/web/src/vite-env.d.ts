@@ -89,6 +89,9 @@ interface Window {
     uninstallCitePlugin?: (
       kind: "word" | "wps",
     ) => Promise<import("./cite/plugins").CitePluginStatus[]>;
+    onReferenceNavigation?: (
+      callback: (direction: "back" | "forward") => void,
+    ) => () => void;
     onOpenLink?: (
       callback: (target: import("@neoread/core").NeoReadLinkTarget) => void,
     ) => () => void;

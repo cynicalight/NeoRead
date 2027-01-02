@@ -1,5 +1,7 @@
 import type { DocumentLocation, ReaderAdapter } from "@neoread/core";
 
+type Direction = "back" | "forward";
+
 export class ReferenceNavigation {
   private previous: DocumentLocation[] = [];
   private next: DocumentLocation[] = [];
@@ -38,7 +40,7 @@ export class ReferenceNavigation {
       this.busy = false;
     }
   }
-  async move(direction: "back" | "forward") {
+  async move(direction: Direction) {
     const from = direction === "back" ? this.previous : this.next;
     const to = direction === "back" ? this.next : this.previous;
     const target = from.at(-1);
@@ -69,6 +71,64 @@ export class ReferenceNavigation {
       this.busy = false;
     }
   }
+}
+
+const editing =
+  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="menu"], [role="listbox"]';
+
+export function watchReferenceButtons(move: (direction: Direction) => void) {
+  // Windows/Linux may deliver both a DOM press and an Electron app command.
+  // Pair only opposite sources so consecutive presses still work.
+  // A long press stays paired until release, even if IPC arrives before mouseup.
+  let last: { direction: Direction; mouse: boolean; time?: number } | undefined;
+  const navigate = (direction: Direction, event?: MouseEvent) => {
+    const time = performance.now();
+    if (
+      last?.direction === direction &&
+      last.mouse !== !!event &&
+      (last.time === undefined || time - last.time < 250)
+    ) {
+      last = undefined;
+      return;
+    }
+    last = { direction, mouse: !!event, time: event ? undefined : time };
+    if (
+      event?.defaultPrevented ||
+      document.querySelector(
+        'dialog[open], [role="dialog"], [role="alertdialog"]',
+      ) ||
+      document.activeElement?.closest(editing) ||
+      (event?.target instanceof Element && event.target.closest(editing)) ||
+      (!event && document.querySelector(`:is(${editing}):hover`))
+    )
+      return;
+    move(direction);
+  };
+  const mouse = (event: MouseEvent) => {
+    if (event.button !== 3 && event.button !== 4) return;
+    const direction = event.button === 3 ? "back" : "forward";
+    if (event.type === "mousedown") navigate(direction, event);
+    if (event.type === "mouseup" && last?.mouse && last.direction === direction)
+      last.time = performance.now();
+    event.preventDefault();
+  };
+  const controller = new AbortController();
+  const options = { capture: true, signal: controller.signal };
+  window.addEventListener("mousedown", mouse, options);
+  window.addEventListener("mouseup", mouse, options);
+  window.addEventListener("auxclick", mouse, options);
+  window.addEventListener(
+    "blur",
+    () => {
+      last = undefined;
+    },
+    { signal: controller.signal },
+  );
+  const unsubscribe = window.neoreadDesktop?.onReferenceNavigation?.(navigate);
+  return () => {
+    controller.abort();
+    unsubscribe?.();
+  };
 }
 
 /** Only count actual movement in the pane driving a user scroll. Native

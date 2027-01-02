@@ -144,6 +144,13 @@ contextBridge.exposeInMainWorld("neoreadDesktop", {
     proxyRequest("neoread:paper-attachment-open", documentId, attachmentId),
   openExternal: (url: string) =>
     ipcRenderer.invoke("neoread:open-external", url),
+  onReferenceNavigation: (callback: (direction: "back" | "forward") => void) => {
+    const listener = (_event: unknown, direction: "back" | "forward") =>
+      callback(direction);
+    ipcRenderer.on("neoread:reference-navigation", listener);
+    return () =>
+      ipcRenderer.removeListener("neoread:reference-navigation", listener);
+  },
   onOpenLink: (callback: (target: unknown) => void) => {
     const listener = (_event: unknown, target: unknown) => callback(target);
     ipcRenderer.on("neoread:open-link", listener);
