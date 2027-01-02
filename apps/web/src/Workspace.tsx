@@ -1552,18 +1552,21 @@ export function Workspace({
         ? migratedLocalSessions.current.get(originGen)
         : undefined;
     const targetKey = migratedTarget ?? originKey;
-    setRight(true);
-    setRightTab("ai");
+    const isCurrentTarget = targetKey === composerKeyRef.current;
+    if (isCurrentTarget) {
+      setRight(true);
+      setRightTab("ai");
+    }
     const live =
       draftsRef.current[targetKey] ??
       (originKey === "" && migratedTarget ? draftsRef.current[""] : undefined) ??
       initialDraft;
     if (live.images.some((item) => item.id === image.id)) {
-      composeInput.current?.focus();
+      if (isCurrentTarget) composeInput.current?.focus();
       return;
     }
     if (live.images.length + (live.files?.length ?? 0) >= 4) {
-      toast.info(t("每次最多添加 4 个附件。"));
+      if (isCurrentTarget) toast.info(t("每次最多添加 4 个附件。"));
       return;
     }
     setDrafts((previous) => {
@@ -1579,7 +1582,9 @@ export function Workspace({
         [targetKey]: { ...current, images: [...current.images, image] },
       };
     });
-    requestAnimationFrame(() => composeInput.current?.focus());
+    if (isCurrentTarget) {
+      requestAnimationFrame(() => composeInput.current?.focus());
+    }
   };
   const blockAction = (
     block: PDFBlock,

@@ -21,6 +21,7 @@ import {
   type ReaderSelection,
 } from "@neoread/core";
 import { TooltipProvider } from "@neoread/ui/components/tooltip";
+import { toast } from "sonner";
 import { api, watchChatRun } from "@neoread/api";
 import { Workspace } from "./Workspace";
 import { paper } from "./papers/fixtures";
@@ -1224,11 +1225,114 @@ it("hides the annotation tool bar on request and selects text as usual", async (
   ).not.toBeNull();
 });
 
+const renderLive = (document = doc) => {
+  function LiveWorkspace() {
+    const theme = useReaderStore((state) => state.theme);
+    return (
+      <TooltipProvider>
+        <Workspace
+          key={document.id}
+          document={document}
+          theme={theme}
+          processing={processing}
+          onBack={() => {}}
+          onSettings={() => {}}
+        />
+      </TooltipProvider>
+    );
+  }
+  root.render(<LiveWorkspace />);
+};
+const nextFrame = () =>
+  new Promise<void>((resolve) => {
+    requestAnimationFrame(() => resolve());
+  });
+
+it("attaches a PDF figure to the chat composer, deduplicates, and warns past 4 attachments", async () => {
+  const pdfDoc = paper({ id: "pdf-figure-attach-doc" });
+  const toastInfo = vi.spyOn(toast, "info").mockImplementation(() => "");
+  vi.mocked(api.chatSessions).mockResolvedValue([]);
+  vi.mocked(api.sessionMessages).mockResolvedValue([]);
+  onTestFinished(() => {
+    toastInfo.mockRestore();
+    vi.mocked(api.chatSessions).mockResolvedValue([]);
+    vi.mocked(api.sessionMessages).mockResolvedValue([]);
+  });
+  useReaderStore.setState({
+    theme: {
+      ...defaultTheme,
+      readerLayout: { ...defaultTheme.readerLayout!, assistantOpen: false },
+    },
+  });
+  await act(async () => renderLive(pdfDoc));
+  await act(async () =>
+    panels.reader!.onReady(
+      {
+        getLocation: () => ({ type: "pdf", page: 1 }),
+        clearSelection: () => {},
+      } as unknown as ReaderAdapter,
+      [],
+    ),
+  );
+  const makeFigure = (index: number): PDFBlock => ({
+    id: `p1-fig-${index}`,
+    page: 1,
+    label: "image",
+    text: `Figure ${index}`,
+    caption: `Figure ${index}`,
+    image: `assets/fig-${index}.png`,
+    bounds: { x: 0.1, y: 0.1 * index, width: 0.5, height: 0.08 },
+  });
+  expect(
+    host.querySelector('[data-tour="assistant"]')?.getAttribute("data-open"),
+  ).toBe("false");
+
+  // First attach opens the collapsed right sidebar, focuses composer, and does not send immediately.
+  await act(async () => {
+    panels.reader!.events.blockAction?.(makeFigure(1), "attach");
+    await nextFrame();
+  });
+  expect(
+    host.querySelector('[data-tour="assistant"]')?.getAttribute("data-open"),
+  ).toBe("true");
+  expect(useReaderStore.getState().theme.readerLayout?.assistantOpen).toBe(true);
+  expect(document.activeElement).toBe(host.querySelector("textarea"));
+  expect(host.querySelectorAll(".image-attachments img")).toHaveLength(1);
+  expect(api.startChatRun).not.toHaveBeenCalled();
+
+  // Duplicate attach on the same figure does not add another chip.
+  await act(async () => {
+    panels.reader!.events.blockAction?.(makeFigure(1), "attach");
+  });
+  expect(host.querySelectorAll(".image-attachments img")).toHaveLength(1);
+
+  // Add figures 2..4, then a 5th triggers the 4-attachment limit notice.
+  for (const idx of [2, 3, 4]) {
+    await act(async () => {
+      panels.reader!.events.blockAction?.(makeFigure(idx), "attach");
+    });
+  }
+  expect(host.querySelectorAll(".image-attachments img")).toHaveLength(4);
+  expect(toastInfo).not.toHaveBeenCalled();
+
+  await act(async () => {
+    panels.reader!.events.blockAction?.(makeFigure(5), "attach");
+  });
+  expect(host.querySelectorAll(".image-attachments img")).toHaveLength(4);
+  expect(toastInfo).toHaveBeenCalledWith("每次最多添加 4 个附件。");
+});
+
 it("attaches an EPUB figure to the chat composer without sending immediately", async () => {
   const epubDoc = {
     ...paper({ id: "epub-figure-attach-doc" }),
     type: "epub" as const,
   };
+  vi.mocked(api.chatSessions).mockResolvedValue([]);
+  vi.mocked(api.sessionMessages).mockResolvedValue([]);
+  onTestFinished(() => {
+    vi.mocked(api.chatSessions).mockResolvedValue([]);
+    vi.mocked(api.sessionMessages).mockResolvedValue([]);
+  });
   await act(async () => render(0, defaultTheme, epubDoc));
   await act(async () =>
     panels.reader!.onReady(
@@ -1283,6 +1387,7 @@ it("routes a pending async EPUB SVG figure attach to the newly created initial s
     primary: "api",
   });
   vi.mocked(api.chatSessions).mockImplementation(async () => [...sessions]);
+  vi.mocked(api.sessionMessages).mockResolvedValue([]);
   vi.mocked(api.createChatSession).mockImplementationOnce(async () => {
     sessions.push(created);
     return created;
@@ -1314,6 +1419,10 @@ it("routes a pending async EPUB SVG figure attach to the newly created initial s
     rasterSpy.mockRestore();
     vi.mocked(api.aiConfig).mockResolvedValue(originalConfig);
     vi.mocked(api.chatSessions).mockResolvedValue([]);
+    vi.mocked(api.sessionMessages).mockResolvedValue([]);
+    vi.mocked(api.createChatSession).mockReset();
+    vi.mocked(api.startChatRun).mockReset();
+    vi.mocked(watchChatRun).mockReset();
   });
 
   await act(async () => render(0, defaultTheme, epubDoc));
@@ -1419,9 +1528,9 @@ it("routes a pending async EPUB SVG figure attach to the newly created initial s
     expect(host.querySelectorAll(".image-attachments img")).toHaveLength(1),
   );
 
-  // Start another async SVG attach on local draft "" and explicitly create a new session
-  // (which does not migrate "") before rasterization finishes: the pending SVG must stay
-  // on its originating "" draft instead of leaking into the newly switched session.
+  // Start an async SVG attach on local draft "" (with 1 existing attachment) and switch
+  // to a new session before rasterization finishes: the pending SVG must stay on its
+  // originating "" draft instead of leaking into the newly created session.
   let resolveThirdRaster!: () => void;
   rasterSpy.mockImplementationOnce(
     () =>
@@ -1467,4 +1576,251 @@ it("routes a pending async EPUB SVG figure attach to the newly created initial s
   });
   expect(host.querySelectorAll(".image-attachments img")).toHaveLength(0);
   expect(api.startChatRun).toHaveBeenCalledTimes(1);
+});
+
+it("keeps an in-flight EPUB SVG attach on its originating draft without disturbing a switched session", async () => {
+  const epubDoc = {
+    ...paper({ id: "epub-svg-switch-doc" }),
+    type: "epub" as const,
+  };
+  const originSession: DocumentChatSession = {
+    id: "sess-origin",
+    documentId: epubDoc.id,
+    title: "原始对话",
+    provider: "api",
+    createdAt: "2026-12-28T00:01:00Z",
+    updatedAt: "2026-12-28T00:02:00Z",
+  };
+  const otherSession: DocumentChatSession = {
+    id: "sess-other",
+    documentId: epubDoc.id,
+    title: "切换后的对话",
+    provider: "api",
+    createdAt: "2026-12-28T00:00:00Z",
+    updatedAt: "2026-12-28T00:01:00Z",
+  };
+  const sessions = [originSession, otherSession];
+  const originalConfig = await api.aiConfig();
+  vi.mocked(api.aiConfig).mockResolvedValue({
+    ...originalConfig,
+    primary: "api",
+  });
+  vi.mocked(api.chatSessions).mockImplementation(async () => [...sessions]);
+  vi.mocked(api.sessionMessages).mockResolvedValue([]);
+
+  let resolvePendingSvg!: () => void;
+  const rasterSpy = vi
+    .spyOn(epubImageRaster, "prepareEPUBImage")
+    .mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolvePendingSvg = resolve;
+        }),
+    );
+  const toastInfo = vi.spyOn(toast, "info").mockImplementation(() => "");
+  const outsideFocus = document.createElement("button");
+  document.body.append(outsideFocus);
+  onTestFinished(() => {
+    outsideFocus.remove();
+    rasterSpy.mockRestore();
+    toastInfo.mockRestore();
+    vi.mocked(api.aiConfig).mockResolvedValue(originalConfig);
+    vi.mocked(api.chatSessions).mockResolvedValue([]);
+    vi.mocked(api.sessionMessages).mockResolvedValue([]);
+  });
+
+  await act(async () => renderLive(epubDoc));
+  await act(async () =>
+    panels.reader!.onReady(
+      {
+        getLocation: () => undefined,
+        clearSelection: () => {},
+      } as unknown as ReaderAdapter,
+      [],
+    ),
+  );
+  await vi.waitFor(() =>
+    expect(
+      host.querySelector('[aria-label="选择会话"]')?.textContent,
+    ).toContain("原始对话"),
+  );
+
+  const switchSession = async (title: string) => {
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[aria-label="选择会话"]')?.click();
+    });
+    await vi.waitFor(() =>
+      expect(
+        [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+          (el) => el.getAttribute("title") === title,
+        ),
+      ).toBeDefined(),
+    );
+    await act(async () => {
+      [...document.querySelectorAll<HTMLButtonElement>("button")]
+        .find((el) => el.getAttribute("title") === title)!
+        .click();
+    });
+    await vi.waitFor(() =>
+      expect(
+        host.querySelector('[aria-label="选择会话"]')?.textContent,
+      ).toContain(title),
+    );
+  };
+
+  // Start async SVG attach on sess-origin, then switch to sess-other, move to the Notes tab,
+  // collapse the right sidebar, and focus an external control before SVG conversion finishes.
+  await act(async () => {
+    panels.reader!.events.epubBlockAction?.(
+      {
+        id: "svg-bg-1",
+        chapterHref: "ch1.xhtml",
+        label: "image",
+        image: "images/bg-1.svg",
+        text: "Background SVG",
+        location: { type: "epub", href: "ch1.xhtml", blockId: "svg-bg-1" },
+      } as never,
+      "attach",
+    );
+  });
+  await switchSession("切换后的对话");
+  await act(async () => {
+    [...host.querySelectorAll<HTMLElement>('[role="tab"]')]
+      .find((el) => el.textContent?.startsWith("批注"))!
+      .click();
+  });
+  await act(async () => {
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="Agent 与批注"]')!
+      .click();
+  });
+  const composerFocusSpy = vi.spyOn(
+    host.querySelector("textarea")!,
+    "focus",
+  );
+  outsideFocus.focus();
+  expect(
+    host.querySelector('[data-tour="assistant"]')?.getAttribute("data-open"),
+  ).toBe("false");
+  expect(useReaderStore.getState().theme.readerLayout?.assistantOpen).toBe(
+    false,
+  );
+  toastInfo.mockClear();
+
+  // Resolving the background SVG must not reopen the sidebar, switch tabs, steal focus, or toast.
+  await act(async () => {
+    resolvePendingSvg();
+    await Promise.resolve();
+    await Promise.resolve();
+    await nextFrame();
+  });
+  expect(
+    host.querySelector('[data-tour="assistant"]')?.getAttribute("data-open"),
+  ).toBe("false");
+  expect(useReaderStore.getState().theme.readerLayout?.assistantOpen).toBe(
+    false,
+  );
+  expect(
+    [
+      ...host
+        .querySelector('[data-tour="assistant"]')!
+        .querySelectorAll<HTMLElement>('[role="tab"]'),
+    ].find((el) => el.getAttribute("aria-selected") === "true")?.textContent,
+  ).toMatch(/^批注/);
+  expect(document.activeElement).toBe(outsideFocus);
+  expect(composerFocusSpy).not.toHaveBeenCalled();
+  expect(toastInfo).not.toHaveBeenCalled();
+  expect(host.querySelectorAll(".image-attachments img")).toHaveLength(0);
+
+  // Reopen the sidebar and switch back to sess-origin: the SVG was preserved on its originating draft.
+  await act(async () => {
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="Agent 与批注"]')!
+      .click();
+  });
+  await act(async () => {
+    [...host.querySelectorAll<HTMLElement>('[role="tab"]')]
+      .find((el) => el.textContent?.includes("Agent"))!
+      .click();
+  });
+  await switchSession("原始对话");
+  expect(host.querySelectorAll(".image-attachments img")).toHaveLength(1);
+
+  // Fill sess-origin to 4 attachments, trigger a 5th async SVG attach, switch away and close the
+  // sidebar before rasterization finishes: the 4-attachment limit notice stays suppressed.
+  for (const idx of [2, 3, 4]) {
+    await act(async () => {
+      panels.reader!.events.epubBlockAction?.(
+        {
+          id: `origin-img-${idx}`,
+          chapterHref: "ch1.xhtml",
+          label: "image",
+          image: `images/origin-${idx}.png`,
+          text: `Origin figure ${idx}`,
+          location: {
+            type: "epub",
+            href: "ch1.xhtml",
+            blockId: `origin-img-${idx}`,
+          },
+        } as never,
+        "attach",
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  }
+  await vi.waitFor(() =>
+    expect(host.querySelectorAll(".image-attachments img")).toHaveLength(4),
+  );
+  let resolveOverflowSvg!: () => void;
+  rasterSpy.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        resolveOverflowSvg = resolve;
+      }),
+  );
+  await act(async () => {
+    panels.reader!.events.epubBlockAction?.(
+      {
+        id: "origin-svg-5",
+        chapterHref: "ch1.xhtml",
+        label: "image",
+        image: "images/origin-5.svg",
+        text: "Overflow SVG",
+        location: { type: "epub", href: "ch1.xhtml", blockId: "origin-svg-5" },
+      } as never,
+      "attach",
+    );
+  });
+  await switchSession("切换后的对话");
+  await act(async () => {
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="Agent 与批注"]')!
+      .click();
+  });
+  composerFocusSpy.mockClear();
+  outsideFocus.focus();
+  toastInfo.mockClear();
+
+  await act(async () => {
+    resolveOverflowSvg();
+    await Promise.resolve();
+    await Promise.resolve();
+    await nextFrame();
+  });
+  expect(
+    host.querySelector('[data-tour="assistant"]')?.getAttribute("data-open"),
+  ).toBe("false");
+  expect(document.activeElement).toBe(outsideFocus);
+  expect(composerFocusSpy).not.toHaveBeenCalled();
+  expect(toastInfo).not.toHaveBeenCalled();
+
+  // Confirm sess-origin remained capped at 4 attachments.
+  await act(async () => {
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="Agent 与批注"]')!
+      .click();
+  });
+  await switchSession("原始对话");
+  expect(host.querySelectorAll(".image-attachments img")).toHaveLength(4);
 });
