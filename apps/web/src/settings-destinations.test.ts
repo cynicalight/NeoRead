@@ -28,6 +28,8 @@ it("finds regrouped settings in their new tabs", () => {
   expect(ids("表格显示列")).toEqual(["settings-library-display"]);
   expect(ids("ocr")[0]).toBe("settings-ocr");
   expect(ids("gpu")[0]).toBe("settings-gpu");
+  expect(ids("问答提示词")[0]).toBe("settings-chat-prompt");
+  expect(ids("chat prompt")).toContain("settings-chat-prompt");
 });
 
 it("ignores blank queries and unknown words", () => {

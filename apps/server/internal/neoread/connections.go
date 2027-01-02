@@ -57,6 +57,7 @@ type AIConfig struct {
 	TranslationModels  map[string]string            `json:"translationModels,omitempty"`
 	TranslationEfforts map[string]map[string]string `json:"translationEfforts,omitempty"`
 	TranslationPrompt  *string                      `json:"translationPrompt,omitempty"`
+	ChatPrompt         *string                      `json:"chatPrompt,omitempty"`
 	// The API agent also picks a model for image input. Other agents send
 	// images to their chat model.
 	VisionModels  map[string]string            `json:"visionModels,omitempty"`
@@ -359,6 +360,14 @@ func (s *Server) putAIConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		c.TranslationPrompt = &value
 	}
+	if c.ChatPrompt != nil {
+		value := strings.TrimSpace(*c.ChatPrompt)
+		if utf8.RuneCountInString(value) > 6000 {
+			fail(w, 400, "问答提示词不能超过 6000 个字符")
+			return
+		}
+		c.ChatPrompt = &value
+	}
 	for _, efforts := range []map[string]map[string]string{c.Efforts, c.TranslationEfforts, c.VisionEfforts} {
 		for provider, models := range efforts {
 			// Preserve settings from providers unavailable in this build when
@@ -387,6 +396,9 @@ func (s *Server) putAIConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	if c.TranslationPrompt == nil {
 		c.TranslationPrompt = old.TranslationPrompt
+	}
+	if c.ChatPrompt == nil {
+		c.ChatPrompt = old.ChatPrompt
 	}
 	if c.Efforts == nil {
 		c.Efforts = old.Efforts

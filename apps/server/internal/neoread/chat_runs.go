@@ -266,6 +266,9 @@ func (s *Server) startManagedSessionChat(admission, parent context.Context, sess
 	}
 	s.chatRuns[sessionID] = run
 	chat := &chatInput{WebAPI: searchAPIConnection(config), WebSearch: user.WebSearch, server: s, SessionID: sessionID, WorkDirectory: session.WorkDirectory, WorkPermission: session.WorkPermission, WorkExtensions: session.WorkExtensions, AutomationSession: session.Automation, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: text, History: history, ReadingLocation: user.ReadingLocation, Skill: skill}
+	if automation == nil && !session.Automation {
+		chat.ChatPrompt = chatPromptText(config.ChatPrompt)
+	}
 	chat.readingKind = document.readingKind()
 	chat.appliedInstructions = appliedInstructions
 	chat.Libraries, chat.DocumentIDs = user.Libraries, user.DocumentIDs

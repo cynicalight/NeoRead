@@ -101,6 +101,9 @@ func (in AIInput) chatSystemPrompt(tools chatTools) string {
 	}
 	b.WriteString(webInstructions(tools.web))
 	chat.writeTurnScope(&b, tools)
+	if chat.ChatPrompt != "" && chat.AutomationID == "" && !chat.AutomationSession {
+		return appendChatPrompt(b.String(), chat.ChatPrompt)
+	}
 	return b.String()
 }
 

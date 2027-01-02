@@ -1112,6 +1112,8 @@ export interface AIConfig {
   translationEfforts?: Record<string, Record<string, ReasoningEffort>>;
   /** Translation style and terminology preferences. Empty uses the default. */
   translationPrompt?: string;
+  /** Assistant answer style and explanation preferences for manual chat. Empty uses the default. */
+  chatPrompt?: string;
   /** Image-input model of the "api" agent; other agents use their chat model. */
   visionModels?: Record<string, string>;
   visionEfforts?: Record<string, Record<string, ReasoningEffort>>;

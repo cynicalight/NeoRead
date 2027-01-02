@@ -280,6 +280,8 @@
   "已开始下载译文 Markdown": "Started downloading translation Markdown",
   "译文导出失败，请重试": "Couldn't export translation. Try again.",
   "任务模型": "Task models",
+  "问答提示词": "Chat prompt",
+  "例如：先给结论再展开，解释术语时保留英文，讲架构或流程时优先画图。": "For example: lead with the takeaway, keep English terms in parentheses, and use diagrams for architectures or workflows.",
   "翻译提示词": "Translation prompt",
   "外观": "Appearance",
   "书库_settings": "Library",
