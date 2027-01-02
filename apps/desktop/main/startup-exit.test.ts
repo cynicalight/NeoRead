@@ -289,6 +289,34 @@ it("waits for fonts and images, tolerating failed embedded assets", async () => 
   expect(prepared).toBe(true);
 });
 
+it("protects the whole window until handoff, then only the visible splash", async () => {
+  const exit = await prepareStartupExit(loading, target);
+  const host = overlay()!;
+  const veil = shadow().querySelector<HTMLElement>(".veil")!;
+  const mark = shadow().querySelector("main")!;
+  expect(host.style.pointerEvents).toBe("auto");
+  const pending = exit();
+  expect(host.style.pointerEvents).toBe("none");
+  expect(veil.style.pointerEvents).toBe("auto");
+  expect(mark.style.pointerEvents).toBe("auto");
+  const press = new page.window.MouseEvent("mousedown", {
+    bubbles: true,
+    composed: true,
+    cancelable: true,
+  });
+  veil.dispatchEvent(press);
+  expect(press.defaultPrevented).toBe(true);
+  const [shrink, fade] = animations;
+  if (!shrink || !fade) throw new Error("Expected both startup animations");
+  fade.resolve();
+  await Promise.resolve();
+  expect(mark.style.pointerEvents).toBe("none");
+  expect(veil.style.pointerEvents).toBe("auto");
+  shrink.resolve();
+  await pending;
+  assertClean();
+});
+
 it("runs the accepted 600ms veil and 288ms delayed surface fade only once", async () => {
   const exit = await prepareStartupExit(loading, target);
   const pending = exit();
